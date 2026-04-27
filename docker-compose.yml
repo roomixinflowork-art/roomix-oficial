@@ -18,6 +18,14 @@ services:
       CHANNEL_MANAGER_MODE: ${CHANNEL_MANAGER_MODE:-mock}
     ports:
       - "127.0.0.1:${STAGING_HOST_PORT:-3000}:${API_PORT:-3000}"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: n8n_default
+      traefik.http.routers.roomix-staging.rule: "Host(`staging.roomix.com.br`)"
+      traefik.http.routers.roomix-staging.entrypoints: web,websecure
+      traefik.http.routers.roomix-staging.tls: "true"
+      traefik.http.routers.roomix-staging.tls.certresolver: mytlschallenge
+      traefik.http.services.roomix-staging.loadbalancer.server.port: "3000"
     healthcheck:
       test:
         [
@@ -32,7 +40,10 @@ services:
       start_period: 20s
     networks:
       - roomix-staging
+      - n8n_default
 
 networks:
   roomix-staging:
     driver: bridge
+  n8n_default:
+    external: true

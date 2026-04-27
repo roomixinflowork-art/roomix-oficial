@@ -61,7 +61,7 @@ jobs:
     needs: validate
     environment: staging
     env:
-      DEPLOY_BUNDLE: ${{ runner.temp }}/roomix-deploy.tar.gz
+      DEPLOY_BUNDLE: /tmp/roomix-deploy.tar.gz
     steps:
       - name: Checkout
         uses: actions/checkout@v4

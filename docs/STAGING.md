@@ -1,0 +1,261 @@
+# Roomix Staging / QA Deploy
+
+Este documento prepara o ambiente `staging.roomix.com.br` ou `qa.roomix.com.br` para testes de QA.
+
+O objetivo deste ambiente nao e producao final. Ele existe para a Marina acessar por navegador, testar o Roomix e registrar bugs sem precisar clonar o projeto ou rodar comandos locais.
+
+## Arquitetura atual
+
+- Aplicacao monolitica Node.js:
+  - `server.ts` roda Express.
+  - Em desenvolvimento, Express usa middleware do Vite.
+  - Em producao/staging, Express serve o `dist/` gerado por `npm run build`.
+- API atual:
+  - rotas `/api/*` no mesmo processo Express.
+  - healthcheck em `/api/health`.
+- Banco de dados:
+  - nenhum banco server-side esta em uso neste momento.
+  - dados de produto/mock ainda vivem no frontend/localStorage ou em memoria no backend.
+  - `DATABASE_URL` existe apenas como placeholder futuro.
+- Channel Manager:
+  - manter `CHANNEL_MANAGER_MODE=mock` em QA, salvo se houver ambiente staging seguro do Channel Manager.
+
+## Branch staging
+
+Crie e publique a branch de staging no repositorio GitHub:
+
+```bash
+git checkout -b staging
+git push -u origin staging
+```
+
+Depois disso, qualquer push ou merge na branch `staging` aciona `.github/workflows/staging-deploy.yml`.
+
+## Se o projeto veio de ZIP
+
+Este projeto pode ter sido extraido de um ZIP e nao ter `.git` nem `origin`.
+
+Nesse caso, e seguro preparar Git localmente, mas o push depende do repositorio real:
+
+```bash
+git init
+git checkout -b staging
+git add .
+git commit -m "Prepare staging environment and QA workflow"
+git remote add origin URL_REAL_DO_REPOSITORIO
+git push -u origin staging
+```
+
+Use apenas a URL real do repositorio Roomix. Nao use URL ficticia.
+
+Depois do push, abra um Pull Request com:
+
+- Titulo: `Prepare staging environment and QA workflow`
+- Base: branch principal do repositorio
+- Head: `staging`
+
+Um texto sugerido de PR esta em `docs/PULL_REQUEST_STAGING.md`.
+
+## DNS
+
+Escolha um subdominio de teste:
+
+- `staging.roomix.com.br`, ou
+- `qa.roomix.com.br`
+
+Crie no DNS:
+
+- Registro `A` apontando para o IPv4 da VPS, ou
+- Registro `CNAME` apontando para o host da VPS, se o provedor exigir.
+
+Nao altere `roomix.com.br` enquanto este ambiente for apenas QA/staging.
+
+## VPS
+
+Instale na VPS:
+
+- Git
+- Docker Engine
+- Docker Compose plugin
+- Caddy ou Nginx
+
+Exemplo Ubuntu:
+
+```bash
+sudo apt update
+sudo apt install -y git ca-certificates curl
+```
+
+Instale Docker seguindo a documentacao oficial do Docker para sua distribuicao.
+
+## Clone inicial na VPS
+
+Na primeira configuracao, clone o repositorio na pasta definida por `STAGING_PATH`.
+
+Exemplo:
+
+```bash
+sudo mkdir -p /opt/roomix-staging
+sudo chown -R $USER:$USER /opt/roomix-staging
+git clone git@github.com:ORG/REPO.git /opt/roomix-staging
+cd /opt/roomix-staging
+git checkout staging
+```
+
+Substitua `ORG/REPO` pelo repositorio real do Roomix.
+
+## Variaveis de ambiente
+
+Crie `.env` na VPS com base em `.env.example`.
+
+Exemplo seguro para QA:
+
+```bash
+NODE_ENV=production
+API_PORT=3000
+PORT=3000
+STAGING_HOST_PORT=3000
+APP_URL=https://staging.roomix.com.br
+FRONTEND_ORIGIN=https://staging.roomix.com.br
+VITE_API_BASE_URL=/api
+CHANNEL_MANAGER_MODE=mock
+CHANNEL_MANAGER_BASE_URL=https://channel-manager-staging.example.invalid
+CHANNEL_MANAGER_ADVANCED_PANEL_URL=https://channel-manager-panel-staging.example.invalid
+CHANNEL_MANAGER_SERVICE_TOKEN=replace-on-vps-only
+CHANNEL_MANAGER_WEBHOOK_SECRET=replace-on-vps-only
+CHANNEL_MANAGER_TIMEOUT_MS=10000
+DATABASE_URL=
+JWT_SECRET=replace-with-random-staging-secret
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+QA_TEMP_PASSWORD=replace-on-vps-only
+```
+
+Nunca commite `.env`.
+
+## Reverse proxy recomendado: Caddy
+
+Caddy e o caminho mais simples porque emite HTTPS automaticamente.
+
+Exemplo `/etc/caddy/Caddyfile`:
+
+```caddyfile
+staging.roomix.com.br {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+Depois:
+
+```bash
+sudo systemctl reload caddy
+```
+
+Se usar `qa.roomix.com.br`, troque o host no Caddyfile e em `APP_URL`/`FRONTEND_ORIGIN`.
+
+## Deploy manual
+
+Na VPS:
+
+```bash
+cd /opt/roomix-staging
+git fetch origin staging
+git checkout staging
+git reset --hard origin/staging
+docker compose build
+docker compose up -d --remove-orphans
+docker compose ps
+```
+
+Verifique:
+
+```bash
+curl http://127.0.0.1:3000/api/health
+```
+
+## Deploy automatico via GitHub Actions
+
+Workflow: `.github/workflows/staging-deploy.yml`
+
+Trigger:
+
+- push na branch `staging`
+
+Validacoes:
+
+- `npm ci`
+- `npm run i18n:audit`
+- `npm run lint`
+- `npm run build`
+
+Deploy:
+
+- SSH na VPS
+- `git fetch origin staging`
+- `git reset --hard origin/staging`
+- opcionalmente escreve `.env` a partir de `STAGING_ENV_FILE`
+- `docker compose build`
+- `docker compose up -d --remove-orphans`
+- `docker compose ps`
+
+## GitHub Secrets necessarios
+
+Configure em GitHub repository settings:
+
+- `STAGING_HOST`: IP ou host da VPS.
+- `STAGING_USER`: usuario SSH da VPS.
+- `STAGING_SSH_KEY`: chave privada SSH autorizada na VPS.
+- `STAGING_PATH`: pasta do projeto na VPS, por exemplo `/opt/roomix-staging`.
+- `STAGING_ENV_FILE`: opcional, conteudo completo do `.env` de staging.
+
+Se `STAGING_ENV_FILE` nao for configurado, o `.env` deve existir manualmente na VPS.
+
+## Logs e operacao
+
+```bash
+cd /opt/roomix-staging
+docker compose ps
+docker compose logs -f roomix
+docker compose restart roomix
+docker compose down
+docker compose up -d
+```
+
+## Rollback basico
+
+Na VPS:
+
+```bash
+cd /opt/roomix-staging
+git log --oneline -10
+git reset --hard COMMIT_ANTERIOR
+docker compose build
+docker compose up -d --remove-orphans
+```
+
+Alternativa recomendada: reverta a branch `staging` no GitHub e deixe o workflow redeployar.
+
+## Seeds e dados falsos
+
+Nao existe comando de seed server-side seguro hoje.
+
+O app possui dados mock no frontend para prototipo. Para QA, use apenas dados falsos:
+
+- Hotel Teste Roomix
+- Quarto 101
+- Quarto 102
+- Reserva Teste
+- Hospede Teste
+- Canal Booking Teste
+- Canal Airbnb Teste
+
+Quando autenticacao/backend real forem adicionados, criar um script de seed separado e idempotente, por exemplo `npm run seed:qa`, consumindo senhas temporarias via variaveis de ambiente.
+
+## Itens ainda manuais
+
+- Apontar DNS do subdominio para a VPS.
+- Configurar Caddy/Nginx na VPS.
+- Configurar GitHub Secrets.
+- Garantir que a VPS tenha acesso ao repositorio GitHub.
+- Definir se o subdominio oficial sera `staging.roomix.com.br` ou `qa.roomix.com.br`.

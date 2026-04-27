@@ -1,0 +1,313 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Semantic UI Colors */
+  --color-surface-base: #FFFFFF;
+  --color-surface-muted: #F9FAFB;
+  --color-surface-hover: #F3F4F6;
+  --color-border-subtle: rgba(0, 0, 0, 0.05);
+  --color-border-strong: rgba(0, 0, 0, 0.1);
+
+  /* Operational Semantic States */
+  --color-state-paid: #10B981;       /* Strong Green */
+  --color-state-inhouse: #3B82F6;    /* Soft Blue */
+  --color-state-pending: #F59E0B;   /* Amber/Yellow */
+  --color-state-unpaid: #EF4444;    /* Red */
+  --color-state-cancelled: #9CA3AF; /* Gray */
+  
+  /* Text */
+  --color-text-main: #111827;
+  --color-text-muted: #6B7280;
+  --color-text-vibrant: #3B82F6;
+}
+
+:root {
+  color-scheme: light;
+  --roomix-accent: #3B82F6;
+  --roomix-active-bg: #111827;
+  --roomix-active-text: #FFFFFF;
+  --roomix-card-bg: #FFFFFF;
+  --roomix-elevated-bg: #F9FAFB;
+  --roomix-selected-bg: #111827;
+  --roomix-selected-text: #FFFFFF;
+  --roomix-hover-bg: #F3F4F6;
+  --roomix-focus-ring: rgba(59, 130, 246, 0.35);
+}
+
+:root[data-roomix-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-roomix-theme="dark"] {
+  color-scheme: dark;
+  --color-surface-base: #0A0A0B;
+  --color-surface-muted: #111113;
+  --color-surface-hover: #1A1A1D;
+  --color-border-subtle: rgba(255, 255, 255, 0.09);
+  --color-border-strong: rgba(255, 255, 255, 0.18);
+  --color-text-main: #F5F5F6;
+  --color-text-muted: #A1A1AA;
+  --roomix-active-bg: #18181B;
+  --roomix-active-text: #FFFFFF;
+  --roomix-card-bg: #101012;
+  --roomix-elevated-bg: #18181B;
+  --roomix-selected-bg: #202024;
+  --roomix-selected-text: #F5F5F6;
+  --roomix-hover-bg: #18181B;
+  --roomix-focus-ring: rgba(59, 130, 246, 0.45);
+}
+
+:root[data-roomix-theme="dark"] body {
+  background: #070708;
+}
+
+:root[data-roomix-theme="dark"] .bg-white,
+:root[data-roomix-theme="dark"] .glass-header {
+  background-color: var(--roomix-card-bg) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-white\/50,
+:root[data-roomix-theme="dark"] .bg-white\/70,
+:root[data-roomix-theme="dark"] .bg-white\/80 {
+  background-color: rgba(16, 16, 18, 0.78) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-text-main\/20,
+:root[data-roomix-theme="dark"] .bg-text-main\/30,
+:root[data-roomix-theme="dark"] .bg-text-main\/40,
+:root[data-roomix-theme="dark"] .bg-text-main\/50,
+:root[data-roomix-theme="dark"] .bg-text-main\/60,
+:root[data-roomix-theme="dark"] .bg-text-main\/70,
+:root[data-roomix-theme="dark"] .bg-text-main\/80 {
+  background-color: rgba(0, 0, 0, 0.72) !important;
+}
+
+:root[data-roomix-theme="dark"] .hover\:bg-white:hover,
+:root[data-roomix-theme="dark"] .hover\:bg-white\/50:hover {
+  background-color: var(--roomix-elevated-bg) !important;
+}
+
+:root[data-roomix-theme="dark"] .group:hover .group-hover\:bg-white,
+:root[data-roomix-theme="dark"] .group:hover .group-hover\:bg-white\/50 {
+  background-color: var(--roomix-hover-bg) !important;
+}
+
+:root[data-roomix-theme="dark"] .focus\:bg-white:focus,
+:root[data-roomix-theme="dark"] .focus\:bg-white\/50:focus,
+:root[data-roomix-theme="dark"] .active\:bg-white:active,
+:root[data-roomix-theme="dark"] .active\:bg-white\/50:active {
+  background-color: var(--roomix-selected-bg) !important;
+  color: var(--roomix-selected-text) !important;
+}
+
+:root[data-roomix-theme="dark"] button:active,
+:root[data-roomix-theme="dark"] [role="button"]:active,
+:root[data-roomix-theme="dark"] .cursor-pointer:active {
+  border-color: var(--color-border-strong);
+}
+
+:root[data-roomix-theme="dark"] .hover\:shadow-xl:hover,
+:root[data-roomix-theme="dark"] .hover\:shadow-2xl:hover,
+:root[data-roomix-theme="dark"] .hover\:shadow-lg:hover {
+  --tw-shadow-color: rgb(0 0 0 / 0.55) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-text-main,
+:root[data-roomix-theme="dark"] .hover\:bg-text-main:hover {
+  background-color: var(--roomix-active-bg) !important;
+}
+
+:root[data-roomix-theme="dark"] .group:hover .group-hover\:bg-text-main {
+  background-color: var(--roomix-selected-bg) !important;
+}
+
+:root[data-roomix-theme="dark"] .group:hover .group-hover\:text-white {
+  color: var(--roomix-selected-text) !important;
+}
+
+:root[data-roomix-theme="dark"] .from-text-main {
+  --tw-gradient-from: var(--roomix-active-bg) var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgb(24 24 27 / 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+:root[data-roomix-theme="dark"] .to-text-main {
+  --tw-gradient-to: var(--roomix-active-bg) var(--tw-gradient-to-position) !important;
+}
+
+:root[data-roomix-theme="dark"] .border-white,
+:root[data-roomix-theme="dark"] .border-white\/40,
+:root[data-roomix-theme="dark"] .border-white\/50 {
+  border-color: var(--color-border-subtle) !important;
+}
+
+:root[data-roomix-theme="dark"] .shadow-black\/10,
+:root[data-roomix-theme="dark"] .shadow-black\/20 {
+  --tw-shadow-color: rgb(0 0 0 / 0.45) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-blue-50 {
+  background-color: rgb(59 130 246 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-blue-600 {
+  color: #93C5FD !important;
+}
+
+:root[data-roomix-theme="dark"] .border-blue-100 {
+  border-color: rgb(147 197 253 / 0.24) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-gray-50 {
+  background-color: rgb(39 39 42 / 0.72) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-gray-600 {
+  color: #D4D4D8 !important;
+}
+
+:root[data-roomix-theme="dark"] .border-gray-100 {
+  border-color: rgb(255 255 255 / 0.12) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-amber-50 {
+  background-color: rgb(245 158 11 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-amber-600,
+:root[data-roomix-theme="dark"] .text-amber-800,
+:root[data-roomix-theme="dark"] .text-amber-900 {
+  color: #FCD34D !important;
+}
+
+:root[data-roomix-theme="dark"] .border-amber-100 {
+  border-color: rgb(252 211 77 / 0.22) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-red-50,
+:root[data-roomix-theme="dark"] .hover\:bg-red-50:hover,
+:root[data-roomix-theme="dark"] .hover\:bg-state-unpaid\/5:hover {
+  background-color: rgb(239 68 68 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-emerald-50 {
+  background-color: rgb(16 185 129 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-emerald-600 {
+  color: #6EE7B7 !important;
+}
+
+:root[data-roomix-theme="dark"] .border-emerald-100 {
+  border-color: rgb(110 231 183 / 0.2) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-purple-50 {
+  background-color: rgb(168 85 247 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-purple-600 {
+  color: #C084FC !important;
+}
+
+:root[data-roomix-theme="dark"] .border-purple-100 {
+  border-color: rgb(192 132 252 / 0.22) !important;
+}
+
+:root[data-roomix-theme="dark"] .bg-orange-50 {
+  background-color: rgb(249 115 22 / 0.14) !important;
+}
+
+:root[data-roomix-theme="dark"] .text-orange-600 {
+  color: #FDBA74 !important;
+}
+
+:root[data-roomix-theme="dark"] .border-orange-100 {
+  border-color: rgb(253 186 116 / 0.22) !important;
+}
+
+:root[data-roomix-theme="dark"] input,
+:root[data-roomix-theme="dark"] textarea {
+  background-color: var(--roomix-elevated-bg);
+  color: var(--color-text-main);
+  border-color: var(--color-border-subtle);
+}
+
+:root[data-roomix-theme="dark"] input:focus,
+:root[data-roomix-theme="dark"] textarea:focus {
+  background-color: #202024;
+}
+
+:root[data-roomix-theme="dark"] button:focus-visible,
+:root[data-roomix-theme="dark"] [role="button"]:focus-visible,
+:root[data-roomix-theme="dark"] a:focus-visible,
+:root[data-roomix-theme="dark"] input:focus-visible,
+:root[data-roomix-theme="dark"] textarea:focus-visible {
+  outline: 2px solid var(--roomix-focus-ring) !important;
+  outline-offset: 2px;
+  --tw-ring-offset-color: var(--color-surface-base) !important;
+}
+
+:root[data-roomix-theme="dark"] [aria-selected="true"],
+:root[data-roomix-theme="dark"] [data-active="true"],
+:root[data-roomix-theme="dark"] [data-state="active"],
+:root[data-roomix-theme="dark"] tr[aria-selected="true"],
+:root[data-roomix-theme="dark"] .roomix-selected {
+  background-color: var(--roomix-selected-bg) !important;
+  color: var(--roomix-selected-text) !important;
+  border-color: var(--color-border-strong) !important;
+}
+
+:root[data-roomix-theme="dark"] [aria-selected="true"] *,
+:root[data-roomix-theme="dark"] [data-active="true"] *,
+:root[data-roomix-theme="dark"] [data-state="active"] *,
+:root[data-roomix-theme="dark"] tr[aria-selected="true"] * {
+  color: inherit;
+}
+
+:root[data-roomix-theme="dark"] .ring-offset-2,
+:root[data-roomix-theme="dark"] .ring-offset-white {
+  --tw-ring-offset-color: var(--color-surface-base) !important;
+}
+
+:root[data-roomix-theme="dark"] .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+@layer base {
+  body {
+    @apply bg-surface-muted text-text-main font-sans antialiased selection:bg-text-vibrant/10 selection:text-text-vibrant;
+  }
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  @apply bg-black/10 rounded-full hover:bg-black/20;
+}
+
+/* Glass effect for premium UI */
+.glass-header {
+  @apply bg-white/80 backdrop-blur-md border-b border-border-subtle;
+}
+
+/* Map Grid specific styles */
+.map-grid-cell {
+  @apply border-r border-b border-border-subtle transition-colors duration-150;
+}
+
+/* Operational UI tweaks */
+input, button {
+  @apply outline-none;
+}

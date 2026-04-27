@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+coverage/
+
+# Logs
+logs/
+*.log
+
+# Environment variables
+.env
+.env.local
+.env.production
+.env.development
+.env.staging
+.env.*.local
+!.env.example
+
+# Databases
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql
+data/
+storage/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# Secrets and keys
+*.pem
+*.key
+
+# Temporary files
+.vercel/
+.railway/
+.supabase/
+.cache/
+tmp/
+temp/
+uploads/
+*.pid
+*.layer*-backup-*
+*.bak
+*.backup

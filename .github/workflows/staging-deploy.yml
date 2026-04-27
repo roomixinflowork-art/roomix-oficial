@@ -67,10 +67,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Create deployment bundle
+        env:
+          STAGING_ENV_FILE: ${{ secrets.STAGING_ENV_FILE }}
         run: |
           set -euo pipefail
           mkdir -p deploy-artifact
-          rm -f "$DEPLOY_BUNDLE"
+          rm -f "$DEPLOY_BUNDLE" deploy-artifact/staging.env
+          printf '%s\n' "$STAGING_ENV_FILE" > deploy-artifact/staging.env
+          chmod 600 deploy-artifact/staging.env
           tar \
             --exclude='./deploy-artifact' \
             --exclude='./.git' \
@@ -126,7 +130,7 @@ jobs:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
-          source: deploy-artifact/roomix-deploy.tar.gz
+          source: deploy-artifact/roomix-deploy.tar.gz,deploy-artifact/staging.env
           target: ${{ secrets.STAGING_PATH }}/.deploy
           overwrite: true
 
@@ -147,7 +151,6 @@ jobs:
             fi
 
             cd "$STAGING_PATH"
-            HAS_STAGING_ENV_FILE="${{ secrets.STAGING_ENV_FILE != '' }}"
 
             shopt -s dotglob nullglob
             for item in "$STAGING_PATH"/* "$STAGING_PATH"/.[!.]* "$STAGING_PATH"/..?*; do
@@ -170,10 +173,9 @@ jobs:
 
             tar -xzf "$BUNDLE_PATH" -C "$STAGING_PATH"
 
-            if [ "$HAS_STAGING_ENV_FILE" = "true" ]; then
-              cat > "$STAGING_PATH/.env" <<'ROOMIX_STAGING_ENV'
-            ${{ secrets.STAGING_ENV_FILE }}
-            ROOMIX_STAGING_ENV
+            ENV_FILE_PATH="$(find "$STAGING_PATH/.deploy" -type f -name 'staging.env' -print -quit)"
+            if [ -n "$ENV_FILE_PATH" ]; then
+              cp "$ENV_FILE_PATH" "$STAGING_PATH/.env"
               chmod 600 "$STAGING_PATH/.env"
             elif [ ! -f "$STAGING_PATH/.env" ]; then
               echo ".env is missing on the VPS. Configure STAGING_ENV_FILE or create .env manually."

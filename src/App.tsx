@@ -215,6 +215,29 @@ const TRANSLATIONS: Record<Language, any> = {
       hygieneKit: "Premium Hygiene Kit",
       towelRental: "Extra Towel Rental",
     },
+    auth: {
+      title: "Roomix access",
+      loadingBrand: "Roomix staging",
+      subtitle: "Sign in with a staging QA account to continue.",
+      stagingBadge: "Staging QA",
+      email: "Email",
+      password: "Password",
+      emailPlaceholder: "maryna.qa@roomix.test",
+      passwordPlaceholder: "Temporary QA password",
+      login: "Sign in",
+      loading: "Signing in...",
+      validationRequired: "Enter email and password.",
+      invalidCredentials: "Invalid email or password.",
+      notConfigured: "Authentication is not configured for this environment.",
+      qaOnly: "Test environment.",
+      qaOnlyDesc: "Use only fictional data. Do not enter real guest, document or payment information.",
+      stagingEnvironmentNotice: "Staging environment for QA - do not use real data",
+      roles: {
+        QA: "QA",
+        RECEPTION: "Reception",
+        HOUSEKEEPING: "Housekeeping",
+      },
+    },
     sidebar: {
       ops: "Operations",
       business: "Business Intelligence",
@@ -1640,6 +1663,29 @@ const TRANSLATIONS: Record<Language, any> = {
       hygieneKit: "Kit Higiene Premium",
       towelRental: "Aluguel de Toalha Extra",
     },
+    auth: {
+      title: "Acesso Roomix",
+      loadingBrand: "Roomix staging",
+      subtitle: "Entre com uma conta de QA/staging para continuar.",
+      stagingBadge: "Staging QA",
+      email: "E-mail",
+      password: "Senha",
+      emailPlaceholder: "maryna.qa@roomix.test",
+      passwordPlaceholder: "Senha temporaria de QA",
+      login: "Entrar",
+      loading: "Entrando...",
+      validationRequired: "Informe e-mail e senha.",
+      invalidCredentials: "E-mail ou senha invalidos.",
+      notConfigured: "A autenticacao nao esta configurada neste ambiente.",
+      qaOnly: "Ambiente de teste.",
+      qaOnlyDesc: "Use apenas dados ficticios. Nao informe dados reais de hospedes, documentos ou pagamentos.",
+      stagingEnvironmentNotice: "Ambiente staging para QA - nao use dados reais",
+      roles: {
+        QA: "QA",
+        RECEPTION: "Recepcao",
+        HOUSEKEEPING: "Governanca",
+      },
+    },
     sidebar: {
       ops: "Operações",
       business: "Inteligência de Negócio",
@@ -2333,6 +2379,29 @@ const TRANSLATIONS: Record<Language, any> = {
       airportTransfer: "Transfer Aeropuerto (Privado)",
       hygieneKit: "Kit Higiene Premium",
       towelRental: "Alquiler de Toalla Extra",
+    },
+    auth: {
+      title: "Acceso Roomix",
+      loadingBrand: "Roomix staging",
+      subtitle: "Inicia sesión con una cuenta de QA/staging para continuar.",
+      stagingBadge: "Staging QA",
+      email: "Correo electrónico",
+      password: "Contraseña",
+      emailPlaceholder: "maryna.qa@roomix.test",
+      passwordPlaceholder: "Contraseña temporal de QA",
+      login: "Entrar",
+      loading: "Entrando...",
+      validationRequired: "Informa correo y contraseña.",
+      invalidCredentials: "Correo o contraseña inválidos.",
+      notConfigured: "La autenticación no está configurada en este entorno.",
+      qaOnly: "Entorno de prueba.",
+      qaOnlyDesc: "Usa solo datos ficticios. No ingreses datos reales de huéspedes, documentos o pagos.",
+      stagingEnvironmentNotice: "Entorno staging para QA - no uses datos reales",
+      roles: {
+        QA: "QA",
+        RECEPTION: "Recepción",
+        HOUSEKEEPING: "Gobernanza",
+      },
     },
     sidebar: {
       ops: "Operaciones",
@@ -6962,7 +7031,11 @@ type AppRole =
   | "Property Admin"
   | "Property Staff"
   | "SUPER_ADMIN"
+  | "QA"
   | "ACCOUNT_OWNER"
+  | "OWNER"
+  | "RECEPTION"
+  | "HOUSEKEEPING"
   | "STAFF"
   | "VIEWER";
 
@@ -6996,6 +7069,17 @@ interface StaffUser {
   activePropertyId?: string;
   organizationId?: string;
   organizationIds?: string[];
+  isPlatformUser?: boolean;
+}
+
+interface AuthSessionUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "SUPER_ADMIN" | "QA" | "OWNER" | "RECEPTION" | "HOUSEKEEPING";
+  propertyIds: string[];
+  activePropertyId?: string;
+  preferredLanguage?: Language;
   isPlatformUser?: boolean;
 }
 
@@ -8066,15 +8150,83 @@ const normalizePropertyProvisioning = (property: PropertyConfig): PropertyConfig
 };
 
 const isPlatformRole = (role?: AppRole) =>
-  role === "SUPER_ADMIN" || Boolean(role?.startsWith("Platform"));
+  role === "SUPER_ADMIN" || role === "QA" || Boolean(role?.startsWith("Platform"));
 
 const getRoleTranslationKey = (role?: AppRole) => {
   if (role === "Platform Owner" || role === "SUPER_ADMIN") return "platform.owner";
+  if (role === "QA") return "auth.roles.QA";
   if (role === "Platform Admin") return "platform.admin";
   if (role === "Platform Support") return "platform.support";
-  if (role === "ACCOUNT_OWNER") return "platform.accountOwner";
+  if (role === "ACCOUNT_OWNER" || role === "OWNER") return "platform.accountOwner";
+  if (role === "RECEPTION") return "auth.roles.RECEPTION";
+  if (role === "HOUSEKEEPING") return "auth.roles.HOUSEKEEPING";
   if (role === "STAFF" || role === "Property Staff") return "platform.propStaff";
   return "platform.propAdmin";
+};
+
+const getAllowedViewsForUser = (property: PropertyConfig, user: StaffUser): View[] => {
+  const propertyViews = getEnabledModulesForProperty(property);
+  if (isPlatformRole(user.role)) return propertyViews;
+
+  if (user.role === "RECEPTION") {
+    return propertyViews.filter((view) =>
+      ["dashboard", "map", "list", "checkin-queue", "full-reservation", "rates"].includes(view),
+    );
+  }
+
+  if (user.role === "HOUSEKEEPING") {
+    return propertyViews.filter((view) => ["dashboard", "housekeeping"].includes(view));
+  }
+
+  return propertyViews;
+};
+
+const getDefaultViewForUser = (user: StaffUser, property: PropertyConfig): View => {
+  const allowedViews = getAllowedViewsForUser(property, user);
+  if (user.role === "HOUSEKEEPING" && allowedViews.includes("housekeeping")) return "housekeeping";
+  if (user.role === "RECEPTION" && allowedViews.includes("map")) return "map";
+  if (allowedViews.includes("dashboard")) return "dashboard";
+  return allowedViews[0] || "map";
+};
+
+const buildStaffUserFromAuthSession = (
+  authUser: AuthSessionUser,
+  properties: PropertyConfig[],
+): StaffUser => {
+  const isPlatformUser = Boolean(authUser.isPlatformUser) || authUser.role === "SUPER_ADMIN" || authUser.role === "QA";
+  const propertyIds = isPlatformUser
+    ? properties.map((item) => item.id)
+    : authUser.propertyIds || [];
+  const activePropertyId = authUser.activePropertyId || propertyIds[0] || properties[0]?.id;
+  const activeProperty = properties.find((item) => item.id === activePropertyId) || properties[0];
+
+  return {
+    id: authUser.id,
+    name: authUser.name,
+    email: authUser.email,
+    role: authUser.role === "OWNER" ? "ACCOUNT_OWNER" : authUser.role,
+    status: "Active",
+    permissions: [],
+    preferredLanguage: authUser.preferredLanguage,
+    platformAccess: propertyIds,
+    tenantId: activeProperty?.tenantId,
+    workspaceIds: properties
+      .filter((item) => propertyIds.includes(item.id))
+      .map((item) => item.workspaceId)
+      .filter(Boolean) as string[],
+    activeWorkspaceId: activeProperty?.workspaceId,
+    activePropertyId: activeProperty?.id,
+    organizationId: activeProperty?.organizationId,
+    organizationIds: Array.from(
+      new Set(
+        properties
+          .filter((item) => propertyIds.includes(item.id))
+          .map((item) => item.organizationId)
+          .filter(Boolean),
+      ),
+    ) as string[],
+    isPlatformUser,
+  };
 };
 
 const buildOwnerSessionUser = (
@@ -13047,7 +13199,11 @@ const PropertySetup = ({
       Manager: t("setup.users.roleManager"),
       "Platform Owner": t("platform.owner"),
       SUPER_ADMIN: t("platform.owner"),
+      QA: t("auth.roles.QA"),
       ACCOUNT_OWNER: t("platform.accountOwner"),
+      OWNER: t("platform.accountOwner"),
+      RECEPTION: t("auth.roles.RECEPTION"),
+      HOUSEKEEPING: t("auth.roles.HOUSEKEEPING"),
     };
     return labels[role] || role;
   };
@@ -29308,7 +29464,7 @@ const Sidebar = ({
   const capacityPercent = Math.min(100, (activeRooms / 20) * 100);
   const { t } = useRoomixTranslation(lang);
 
-  const allowedViews = getEnabledModulesForProperty(property);
+  const allowedViews = getAllowedViewsForUser(property, currentUser);
   const isPlatformOwner = isPlatformRole(currentUser.role);
 
   const translatedNavGroups = [
@@ -29675,6 +29831,7 @@ const TopNav = ({
   view,
   setView,
   showToast,
+  onLogout,
 }: {
   property: PropertyConfig;
   properties: PropertyConfig[];
@@ -29694,6 +29851,7 @@ const TopNav = ({
   view: View;
   setView: (v: View) => void;
   showToast: (m: string, t?: any) => void;
+  onLogout: () => void;
 }) => {
   const [showPropertySelect, setShowPropertySelect] = useState(false);
   const [propertySearch, setPropertySearch] = useState("");
@@ -29703,7 +29861,7 @@ const TopNav = ({
   const { t } = useRoomixTranslation(lang);
 
   const isPlatformUser = isPlatformRole(currentUser.role);
-  const allowedViews = getEnabledModulesForProperty(property);
+  const allowedViews = getAllowedViewsForUser(property, currentUser);
   const activeNetworkAccount = getNetworkAccountForProperty(organizations, property);
   const activeOrganization =
     (activeOrganizationId
@@ -30185,7 +30343,10 @@ const TopNav = ({
                     <Users size={16} /> {t("topNav.profile")}
                   </button>
                   <button
-                    onClick={() => setShowProfileMenu(false)}
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onLogout();
+                    }}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-xs font-bold text-state-unpaid hover:bg-state-unpaid/5 transition-all mt-1"
                   >
                     <LogOut size={16} /> {t("topNav.logout")}
@@ -31440,7 +31601,7 @@ const ProfileSettingsModal = ({
                     <span className="text-xs font-bold text-text-main">
                       {isPlatformOwner
                         ? t("topNav.profileSettings.superuser")
-                        : user.role}
+                        : t(getRoleTranslationKey(user.role))}
                     </span>
                     <span className="px-2 py-1 bg-text-vibrant/10 text-text-vibrant rounded-md text-[9px] font-black uppercase tracking-widest">
                       {t("platform.activeStatus")}
@@ -31491,6 +31652,149 @@ const ProfileSettingsModal = ({
   );
 };
 
+const AuthLoadingScreen = () => {
+  const initialLanguage = useMemo(() => {
+    if (typeof navigator === "undefined") return "pt-BR";
+    return normalizeLanguage(navigator.language);
+  }, []);
+  const { t } = useRoomixTranslation(initialLanguage);
+
+  return (
+    <div className="min-h-screen w-full bg-surface-base text-text-main flex items-center justify-center">
+      <div className="flex flex-col items-center gap-5">
+        <div className="w-14 h-14 rounded-2xl bg-text-main text-white flex items-center justify-center shadow-2xl shadow-black/20 animate-pulse">
+          <ShieldCheck size={24} />
+        </div>
+        <p className="text-[10px] font-black uppercase tracking-[0.3em] text-text-muted">
+          {t("auth.loadingBrand")}
+        </p>
+      </div>
+    </div>
+  );
+};
+
+const LoginScreen = ({
+  onLogin,
+  error,
+}: {
+  onLogin: (email: string, password: string) => Promise<void>;
+  error: string | null;
+}) => {
+  const initialLanguage = useMemo(() => {
+    if (typeof navigator === "undefined") return "pt-BR";
+    return normalizeLanguage(navigator.language);
+  }, []);
+  const { t } = useRoomixTranslation(initialLanguage);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setLocalError(null);
+    if (!email.trim() || !password) {
+      setLocalError(t("auth.validationRequired"));
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await onLogin(email.trim(), password);
+    } catch {
+      // Parent state owns the localized authentication error.
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-surface-base text-text-main flex items-center justify-center p-6">
+      <div className="absolute inset-x-0 top-0 h-1 bg-text-vibrant" />
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md bg-surface-raised border border-border-subtle rounded-[2rem] shadow-2xl shadow-black/10 p-8 space-y-8"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="w-12 h-12 rounded-2xl bg-text-main text-white flex items-center justify-center shadow-xl shadow-black/20">
+              <ShieldCheck size={22} />
+            </div>
+            <span className="px-3 py-1.5 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[9px] font-black uppercase tracking-[0.2em]">
+              {t("auth.stagingBadge")}
+            </span>
+          </div>
+          <div>
+            <h1 className="text-3xl font-black uppercase tracking-tight italic text-text-main">
+              {t("auth.title")}
+            </h1>
+            <p className="mt-2 text-sm font-bold text-text-muted leading-relaxed">
+              {t("auth.subtitle")}
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+              {t("auth.email")}
+            </span>
+            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+              <Mail size={16} className="text-text-muted" />
+              <input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="email"
+                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                placeholder={t("auth.emailPlaceholder")}
+              />
+            </div>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+              {t("auth.password")}
+            </span>
+            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+              <Lock size={16} className="text-text-muted" />
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                placeholder={t("auth.passwordPlaceholder")}
+              />
+            </div>
+          </label>
+
+          {(localError || error) && (
+            <div className="rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 px-4 py-3 text-xs font-bold text-state-unpaid">
+              {localError || (error ? t(error) : null)}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
+          >
+            {isSubmitting ? t("auth.loading") : t("auth.login")}
+          </button>
+        </form>
+
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
+          <span className="text-amber-600 font-black uppercase tracking-widest">
+            {t("auth.qaOnly")}
+          </span>{" "}
+          {t("auth.qaOnlyDesc")}
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
 export default function App() {
   const [view, setView] = useState<View>("dashboard");
   const [staff, setStaff] = useState<StaffUser[]>(INITIAL_STAFF);
@@ -31499,6 +31803,10 @@ export default function App() {
     return admin || INITIAL_STAFF[2];
   });
   const [platformPreviewUser, setPlatformPreviewUser] = useState<StaffUser | null>(null);
+  const [authStatus, setAuthStatus] = useState<
+    "checking" | "authenticated" | "unauthenticated"
+  >("checking");
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // Guard: Protect Platform Admin view
   useEffect(() => {
@@ -31748,6 +32056,86 @@ export default function App() {
     });
     return next;
   }, [organizations, properties]);
+
+  const applyAuthSession = useCallback(
+    (authUser: AuthSessionUser) => {
+      const sessionUser = buildStaffUserFromAuthSession(authUser, properties);
+      const targetProperty =
+        properties.find((item) => item.id === sessionUser.activePropertyId) ||
+        properties[0] ||
+        property;
+      const normalized = normalizePropertyProvisioning(targetProperty);
+
+      setCurrentUser(sessionUser);
+      setActivePropertyId(normalized.id);
+      setPropertyState(normalized);
+      setActiveScope("PROPERTY");
+      setActiveOrganizationId(getOrganizationIdForProperty(normalized));
+      setView(getDefaultViewForUser(sessionUser, normalized));
+      setPlatformPreviewUser(null);
+    },
+    [properties, property],
+  );
+
+  useEffect(() => {
+    let isMounted = true;
+
+    fetch("/api/auth/me", { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("UNAUTHENTICATED");
+        return response.json();
+      })
+      .then((data) => {
+        if (!isMounted) return;
+        applyAuthSession(data.user);
+        setAuthStatus("authenticated");
+        setAuthError(null);
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setAuthStatus("unauthenticated");
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleLogin = useCallback(
+    async (email: string, password: string) => {
+      setAuthError(null);
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (!response.ok) {
+        const message =
+          response.status === 503 ? "auth.notConfigured" : "auth.invalidCredentials";
+        setAuthError(message);
+        throw new Error(message);
+      }
+
+      const data = await response.json();
+      applyAuthSession(data.user);
+      setAuthStatus("authenticated");
+      setAuthError(null);
+    },
+    [applyAuthSession],
+  );
+
+  const handleLogout = useCallback(async () => {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    }).catch(() => undefined);
+    setAuthStatus("unauthenticated");
+    setAuthError(null);
+    setPlatformPreviewUser(null);
+  }, []);
+
   const [allRooms, setAllRooms] = useState<Room[]>(() =>
     loadScopedLocalStorage(ROOM_STORAGE_KEY, INITIAL_ROOMS, normalizeRoomScope),
   );
@@ -32754,6 +33142,14 @@ export default function App() {
 
   const ActiveIcon = activeItem?.icon;
 
+  if (authStatus === "checking") {
+    return <AuthLoadingScreen />;
+  }
+
+  if (authStatus === "unauthenticated") {
+    return <LoginScreen onLogin={handleLogin} error={authError} />;
+  }
+
   return (
     <div className="flex h-screen w-full bg-surface-base text-text-main select-none overflow-hidden font-sans">
       <Sidebar
@@ -32819,6 +33215,9 @@ export default function App() {
             </button>
           </div>
         )}
+        <div className="px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-700 text-[10px] font-black uppercase tracking-[0.2em] text-center relative z-[120]">
+          {t("auth.stagingEnvironmentNotice")}
+        </div>
         <TopNav
           property={property}
           properties={properties}
@@ -32838,6 +33237,7 @@ export default function App() {
           view={view}
           setView={setView}
           showToast={showToast}
+          onLogout={handleLogout}
         />
         <main className="flex-1 overflow-hidden relative flex flex-col">
           <motion.div
@@ -32850,7 +33250,7 @@ export default function App() {
             {/* Content Rendering Control */}
             {(() => {
               const isPlatformOwner = isPlatformRole(currentUser.role);
-              const allowedViews = getEnabledModulesForProperty(property);
+              const allowedViews = getAllowedViewsForUser(property, currentUser);
               const isBlocked = !allowedViews.includes(view);
               const shouldBlock = isBlocked && !isPlatformOwner;
               const networkOrganization =

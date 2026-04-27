@@ -3,6 +3,7 @@ import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
+import crypto from "crypto";
 import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 
@@ -10,6 +11,203 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+type QaAuthRole = "SUPER_ADMIN" | "QA" | "OWNER" | "RECEPTION" | "HOUSEKEEPING";
+
+interface QaAuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: QaAuthRole;
+  passwordHash: string;
+  propertyIds: string[];
+  activePropertyId?: string;
+  preferredLanguage?: string;
+}
+
+interface SessionPayload {
+  sub: string;
+  email: string;
+  exp: number;
+}
+
+const AUTH_COOKIE_NAME = "roomix_session";
+const AUTH_SESSION_TTL_SECONDS = Number(process.env.AUTH_SESSION_TTL_SECONDS || 60 * 60 * 8);
+const authRuntimeSecret =
+  process.env.ROOMIX_AUTH_SECRET ||
+  process.env.JWT_SECRET ||
+  (process.env.NODE_ENV === "production" ? "" : crypto.randomBytes(32).toString("hex"));
+
+const parseListEnv = (value?: string) =>
+  (value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+const authUserDefinitions: {
+  suffix: string;
+  role: QaAuthRole;
+  defaultName: string;
+  defaultEmail: string;
+  defaultPropertyIds: string[];
+  preferredLanguage?: string;
+}[] = [
+  {
+    suffix: "SUPER_ADMIN",
+    role: "SUPER_ADMIN",
+    defaultName: "Superadmin Interno",
+    defaultEmail: "superadmin@roomix.test",
+    defaultPropertyIds: ["prop-01", "prop-02", "prop-03"],
+    preferredLanguage: "pt-BR",
+  },
+  {
+    suffix: "QA_MARYNA",
+    role: "QA",
+    defaultName: "QA Maryna",
+    defaultEmail: "maryna.qa@roomix.test",
+    defaultPropertyIds: ["prop-01", "prop-02", "prop-03"],
+    preferredLanguage: "pt-BR",
+  },
+  {
+    suffix: "OWNER",
+    role: "OWNER",
+    defaultName: "Proprietário Teste",
+    defaultEmail: "owner@roomix.test",
+    defaultPropertyIds: ["prop-01"],
+    preferredLanguage: "pt-BR",
+  },
+  {
+    suffix: "RECEPTION",
+    role: "RECEPTION",
+    defaultName: "Recepção Teste",
+    defaultEmail: "reception@roomix.test",
+    defaultPropertyIds: ["prop-01"],
+    preferredLanguage: "pt-BR",
+  },
+  {
+    suffix: "HOUSEKEEPING",
+    role: "HOUSEKEEPING",
+    defaultName: "Governança Teste",
+    defaultEmail: "housekeeping@roomix.test",
+    defaultPropertyIds: ["prop-01"],
+    preferredLanguage: "pt-BR",
+  },
+];
+
+const getAuthUsers = (): QaAuthUser[] => {
+  const defaultHash = process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "";
+
+  return authUserDefinitions
+    .map((definition): QaAuthUser | null => {
+      const prefix = `ROOMIX_AUTH_${definition.suffix}`;
+      const passwordHash = process.env[`${prefix}_PASSWORD_HASH`] || defaultHash;
+      if (!passwordHash) return null;
+
+      const propertyIds =
+        parseListEnv(process.env[`${prefix}_PROPERTY_IDS`]).length > 0
+          ? parseListEnv(process.env[`${prefix}_PROPERTY_IDS`])
+          : definition.defaultPropertyIds;
+
+      return {
+        id: process.env[`${prefix}_ID`] || `qa-${definition.role.toLowerCase()}`,
+        name: process.env[`${prefix}_NAME`] || definition.defaultName,
+        email: (process.env[`${prefix}_EMAIL`] || definition.defaultEmail).toLowerCase(),
+        role: definition.role,
+        passwordHash,
+        propertyIds,
+        activePropertyId:
+          process.env[`${prefix}_ACTIVE_PROPERTY_ID`] || propertyIds[0] || "prop-01",
+        preferredLanguage:
+          process.env[`${prefix}_LANGUAGE`] || definition.preferredLanguage || "pt-BR",
+      } satisfies QaAuthUser;
+    })
+    .filter((user): user is QaAuthUser => Boolean(user));
+};
+
+const safeAuthUser = (user: QaAuthUser) => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  propertyIds: user.propertyIds,
+  activePropertyId: user.activePropertyId,
+  preferredLanguage: user.preferredLanguage,
+  isPlatformUser: user.role === "SUPER_ADMIN" || user.role === "QA",
+});
+
+const scryptAsync = (password: string, salt: string) =>
+  new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, derivedKey) => {
+      if (error) reject(error);
+      else resolve(derivedKey as Buffer);
+    });
+  });
+
+const verifyPasswordHash = async (password: string, storedHash: string) => {
+  const [algorithm, salt, hash] = storedHash.split(":");
+  if (algorithm !== "scrypt" || !salt || !hash) return false;
+  const derivedKey = await scryptAsync(password, salt);
+  const storedKey = Buffer.from(hash, "hex");
+  return storedKey.length === derivedKey.length && crypto.timingSafeEqual(storedKey, derivedKey);
+};
+
+const signSession = (payload: SessionPayload) => {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", authRuntimeSecret).update(body).digest("base64url");
+  return `${body}.${signature}`;
+};
+
+const verifySession = (token?: string) => {
+  if (!token || !authRuntimeSecret) return null;
+  const [body, signature] = token.split(".");
+  if (!body || !signature) return null;
+  const expectedSignature = crypto
+    .createHmac("sha256", authRuntimeSecret)
+    .update(body)
+    .digest("base64url");
+  const actual = Buffer.from(signature);
+  const expected = Buffer.from(expectedSignature);
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionPayload;
+  return payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
+};
+
+const getCookieValue = (cookieHeader: string | undefined, name: string) => {
+  if (!cookieHeader) return undefined;
+  const cookies = cookieHeader.split(";").map((cookie) => cookie.trim());
+  const target = cookies.find((cookie) => cookie.startsWith(`${name}=`));
+  return target ? decodeURIComponent(target.slice(name.length + 1)) : undefined;
+};
+
+const buildSessionCookie = (token: string) => {
+  const secureCookie =
+    process.env.APP_URL?.startsWith("https://") || process.env.NODE_ENV === "production";
+  return [
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${AUTH_SESSION_TTL_SECONDS}`,
+    secureCookie ? "Secure" : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+};
+
+const clearSessionCookie = () => {
+  const secureCookie =
+    process.env.APP_URL?.startsWith("https://") || process.env.NODE_ENV === "production";
+  return [
+    `${AUTH_COOKIE_NAME}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+    secureCookie ? "Secure" : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+};
 
 async function startServer() {
   const app = express();
@@ -33,6 +231,80 @@ async function startServer() {
   }
 
   // --- API Routes for Roomix SaaS Backend ---
+
+  app.post("/api/auth/login", async (req, res) => {
+    if (!authRuntimeSecret) {
+      res.status(503).json({
+        error: "AUTH_NOT_CONFIGURED",
+        message: "Authentication is not configured for this environment.",
+      });
+      return;
+    }
+
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "");
+    const users = getAuthUsers();
+    if (users.length === 0) {
+      res.status(503).json({
+        error: "AUTH_NOT_CONFIGURED",
+        message: "No QA authentication users are configured for this environment.",
+      });
+      return;
+    }
+    const user = users.find((candidate) => candidate.email === email);
+
+    if (!user || !(await verifyPasswordHash(password, user.passwordHash))) {
+      res.status(401).json({ error: "INVALID_CREDENTIALS" });
+      return;
+    }
+
+    const token = signSession({
+      sub: user.id,
+      email: user.email,
+      exp: Math.floor(Date.now() / 1000) + AUTH_SESSION_TTL_SECONDS,
+    });
+
+    res.setHeader("Set-Cookie", buildSessionCookie(token));
+    res.json({ user: safeAuthUser(user) });
+  });
+
+  app.post("/api/auth/logout", (_req, res) => {
+    res.setHeader("Set-Cookie", clearSessionCookie());
+    res.json({ ok: true });
+  });
+
+  app.get("/api/auth/me", (req, res) => {
+    const session = verifySession(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+    if (!session) {
+      res.status(401).json({ error: "UNAUTHENTICATED" });
+      return;
+    }
+
+    const user = getAuthUsers().find(
+      (candidate) => candidate.id === session.sub && candidate.email === session.email,
+    );
+    if (!user) {
+      res.status(401).json({ error: "UNAUTHENTICATED" });
+      return;
+    }
+
+    res.json({ user: safeAuthUser(user) });
+  });
+
+  app.use("/api", (req, res, next) => {
+    if (req.path === "/health") {
+      next();
+      return;
+    }
+
+    const session = verifySession(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+    if (!session) {
+      res.status(401).json({ error: "UNAUTHENTICATED" });
+      return;
+    }
+
+    next();
+  });
 
   // M2: Provision Property Workflow
   app.post("/api/properties", async (req, res) => {

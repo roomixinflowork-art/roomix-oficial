@@ -126,12 +126,64 @@ CHANNEL_MANAGER_WEBHOOK_SECRET=replace-on-vps-only
 CHANNEL_MANAGER_TIMEOUT_MS=10000
 DATABASE_URL=
 JWT_SECRET=replace-with-random-staging-secret
+ROOMIX_AUTH_SECRET=replace-with-random-staging-auth-secret
+AUTH_SESSION_TTL_SECONDS=28800
+ROOMIX_AUTH_DEFAULT_PASSWORD_HASH=scrypt:replace-with-generated-hash
+ROOMIX_AUTH_SUPER_ADMIN_EMAIL=superadmin@roomix.test
+ROOMIX_AUTH_QA_MARYNA_EMAIL=maryna.qa@roomix.test
+ROOMIX_AUTH_OWNER_EMAIL=owner@roomix.test
+ROOMIX_AUTH_RECEPTION_EMAIL=reception@roomix.test
+ROOMIX_AUTH_HOUSEKEEPING_EMAIL=housekeeping@roomix.test
+ROOMIX_AUTH_OWNER_PROPERTY_IDS=prop-01
+ROOMIX_AUTH_RECEPTION_PROPERTY_IDS=prop-01
+ROOMIX_AUTH_HOUSEKEEPING_PROPERTY_IDS=prop-01
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
-QA_TEMP_PASSWORD=replace-on-vps-only
 ```
 
 Nunca commite `.env`.
+
+## Autenticacao minima de QA
+
+O staging usa autenticacao minima no backend Express:
+
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
+
+A sessao e gravada em cookie httpOnly assinado. As senhas nao devem ficar em texto puro: gere hashes scrypt e coloque apenas os hashes no `STAGING_ENV_FILE` ou no `.env` da VPS.
+
+Gerar hash de senha temporaria:
+
+```bash
+npm run auth:hash -- "senha-temporaria-forte"
+```
+
+Use o resultado em:
+
+```bash
+ROOMIX_AUTH_DEFAULT_PASSWORD_HASH=scrypt:...
+```
+
+Ou configure hashes separados por perfil:
+
+```bash
+ROOMIX_AUTH_SUPER_ADMIN_PASSWORD_HASH=scrypt:...
+ROOMIX_AUTH_QA_MARYNA_PASSWORD_HASH=scrypt:...
+ROOMIX_AUTH_OWNER_PASSWORD_HASH=scrypt:...
+ROOMIX_AUTH_RECEPTION_PASSWORD_HASH=scrypt:...
+ROOMIX_AUTH_HOUSEKEEPING_PASSWORD_HASH=scrypt:...
+```
+
+Usuarios padrao de QA:
+
+- `superadmin@roomix.test` / SUPER_ADMIN
+- `maryna.qa@roomix.test` / QA
+- `owner@roomix.test` / OWNER
+- `reception@roomix.test` / RECEPTION
+- `housekeeping@roomix.test` / HOUSEKEEPING
+
+Compartilhe as senhas temporarias com a Maryna por canal seguro. Nao registre senhas reais em README, Issues, commits ou prints.
 
 ## Reverse proxy recomendado: Caddy
 
@@ -191,13 +243,15 @@ Validacoes:
 
 Deploy:
 
-- SSH na VPS
-- `git fetch origin staging`
-- `git reset --hard origin/staging`
-- opcionalmente escreve `.env` a partir de `STAGING_ENV_FILE`
-- `docker compose build`
-- `docker compose up -d --remove-orphans`
-- `docker compose ps`
+- SSH na VPS.
+- envia bundle do projeto via SCP.
+- envia `staging.env` gerado a partir de `STAGING_ENV_FILE`.
+- extrai a release no `STAGING_PATH`.
+- copia `staging.env` para `.env`.
+- `docker compose build`.
+- `docker compose up -d --remove-orphans`.
+- `docker compose ps`.
+- healthcheck com retry em `/api/health`.
 
 ## GitHub Secrets necessarios
 
@@ -238,9 +292,9 @@ Alternativa recomendada: reverta a branch `staging` no GitHub e deixe o workflow
 
 ## Seeds e dados falsos
 
-Nao existe comando de seed server-side seguro hoje.
+Nao existe comando de seed server-side completo hoje. O app possui dados mock no frontend/localStorage para prototipo e usuarios de QA por variaveis de ambiente.
 
-O app possui dados mock no frontend para prototipo. Para QA, use apenas dados falsos:
+Para QA, use apenas dados falsos:
 
 - Hotel Teste Roomix
 - Quarto 101
@@ -250,7 +304,7 @@ O app possui dados mock no frontend para prototipo. Para QA, use apenas dados fa
 - Canal Booking Teste
 - Canal Airbnb Teste
 
-Quando autenticacao/backend real forem adicionados, criar um script de seed separado e idempotente, por exemplo `npm run seed:qa`, consumindo senhas temporarias via variaveis de ambiente.
+Quando backend persistente for adicionado, criar um script de seed separado e idempotente, por exemplo `npm run seed:qa`, consumindo hashes/senhas temporarias via variaveis de ambiente.
 
 ## Itens ainda manuais
 

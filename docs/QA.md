@@ -1,42 +1,52 @@
 # Guia de QA - Roomix Staging
 
-Este guia e para a Marina testar o Roomix pelo navegador, sem clonar projeto, sem terminal e sem zip.
+Este guia e para a Maryna testar o Roomix pelo navegador, sem clonar projeto, sem terminal e sem zip.
 
 ## URL do ambiente
 
-Ambiente alvo:
-
 - `https://staging.roomix.com.br`
 
-Alternativa, se definida pelo time:
+Nao use dados reais neste ambiente.
 
-- `https://qa.roomix.com.br`
+## Login
 
-## Usuarios de teste
+O staging agora exige login antes de abrir o sistema.
 
-Autenticacao real ainda nao esta implementada neste prototipo. Por isso, os perfis abaixo sao a matriz desejada para o seed de QA quando o login real existir:
+Usuarios de teste esperados:
 
-- Superadmin Interno
-- QA Marina
-- Proprietario Teste
-- Recepcao Teste
-- Governanca Teste
+| Usuario | Perfil | E-mail sugerido |
+| --- | --- | --- |
+| Superadmin Interno | SUPER_ADMIN | `superadmin@roomix.test` |
+| QA Maryna | QA | `maryna.qa@roomix.test` |
+| Proprietario Teste | OWNER | `owner@roomix.test` |
+| Recepcao Teste | RECEPTION | `reception@roomix.test` |
+| Governanca Teste | HOUSEKEEPING | `housekeeping@roomix.test` |
 
-Nao use dados reais de hospedes, documentos, pagamentos ou propriedades.
+As senhas temporarias nao ficam neste repositorio. Elas devem ser configuradas no `.env` de staging como hashes e compartilhadas com a Maryna por canal seguro.
 
-Quando o login real for implementado, as senhas temporarias devem vir de variavel de ambiente ou script de seed seguro. Nunca devem ficar hardcoded no codigo ou no README.
+## Perfis
+
+- SUPER_ADMIN: acessa tudo, incluindo Platform Admin.
+- QA: acessa tudo para teste e ve o aviso visual de staging/QA.
+- OWNER: acessa a visao da propriedade vinculada.
+- RECEPTION: acessa reservas, mapa e check-in.
+- HOUSEKEEPING: acessa governanca/limpeza.
+
+Algumas permissoes ainda sao uma base de QA em mock/localStorage. Qualquer regra mais granular deve virar tarefa separada.
 
 ## Dados falsos recomendados
 
-Use dados ficticios:
+Use apenas dados ficticios:
 
-- Propriedade: Hotel Teste Roomix
+- Propriedade: Roomix Waterfront ou Hotel Teste Roomix
 - Quarto: Quarto 101
 - Quarto: Quarto 102
 - Reserva: Reserva Teste
 - Hospede: Hospede Teste
 - Canal: Booking Teste
 - Canal: Airbnb Teste
+
+Nao use dados reais de hospedes, documentos, cartoes, pagamentos, notas fiscais ou propriedades.
 
 ## Como registrar bug
 
@@ -66,23 +76,27 @@ Inclua sempre:
 
 ## Checklist inicial
 
-1. Abrir ambiente de staging pelo navegador.
-2. Confirmar que a tela carrega sem tela branca.
-3. Abrir Painel Executivo.
-4. Abrir Mapa de Reservas.
-5. Criar ou abrir uma reserva de teste.
-6. Abrir Tarifas e Disponibilidade.
-7. Criar bloco de preco ficticio.
-8. Abrir Configuracao da Propriedade.
-9. Criar quarto/unidade ficticia.
-10. Abrir Inventario & POS.
-11. Validar que moeda e idioma seguem a propriedade.
-12. Abrir Platform Admin com perfil interno.
-13. Criar propriedade teste.
-14. Abrir Preview como proprietario.
-15. Confirmar que dados de outra propriedade nao aparecem.
-16. Alternar tema claro/escuro.
-17. Registrar bugs com evidencias.
+1. Abrir `https://staging.roomix.com.br`.
+2. Fazer login com cada perfil de teste.
+3. Confirmar que o aviso visual de staging aparece.
+4. Confirmar que SUPER_ADMIN e QA conseguem acessar Platform Admin.
+5. Confirmar que OWNER nao ve Platform Admin.
+6. Confirmar que RECEPTION acessa reservas/mapa/check-in.
+7. Confirmar que HOUSEKEEPING acessa governanca/limpeza.
+8. Abrir Painel Executivo.
+9. Abrir Mapa de Reservas.
+10. Criar ou abrir uma reserva de teste.
+11. Abrir Tarifas e Disponibilidade.
+12. Criar bloco de preco ficticio.
+13. Abrir Configuracao da Propriedade.
+14. Criar quarto/unidade ficticia.
+15. Abrir Inventario & POS.
+16. Validar que moeda e idioma seguem a propriedade.
+17. Criar propriedade teste.
+18. Abrir Preview como proprietario.
+19. Confirmar que dados de outra propriedade nao aparecem.
+20. Alternar tema claro/escuro.
+21. Registrar bugs com evidencias.
 
 ## Evidencias recomendadas
 
@@ -93,23 +107,13 @@ Inclua sempre:
 - Navegador e versao.
 - Perfil usado no teste.
 
-## Escopo de QA atual
-
-Este staging ainda usa dados mock/localStorage e backend de prototipo. O objetivo e validar:
-
-- UX principal
-- i18n pt-BR/en/es
-- isolamento por propriedade
-- fluxos de provisionamento
-- tarifas e reservas mock
-- modais, dropdowns, tema claro/escuro
-- integracoes em modo mock
+## Fora do escopo deste staging
 
 Nao validar ainda:
 
 - pagamento real
 - OTA sync real
 - envio de email real
-- autenticacao de producao
 - checkout publico
 - dados fiscais reais
+- dados reais de cliente

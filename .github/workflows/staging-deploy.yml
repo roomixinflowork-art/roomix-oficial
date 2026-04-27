@@ -72,9 +72,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p deploy-artifact
+          chmod 755 deploy-artifact
           rm -f "$DEPLOY_BUNDLE" deploy-artifact/staging.env
           printf '%s\n' "$STAGING_ENV_FILE" > deploy-artifact/staging.env
-          chmod 600 deploy-artifact/staging.env
+          chmod 644 deploy-artifact/staging.env
           tar \
             --exclude='./deploy-artifact' \
             --exclude='./.git' \

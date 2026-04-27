@@ -153,18 +153,6 @@ jobs:
 
             cd "$STAGING_PATH"
 
-            shopt -s dotglob nullglob
-            for item in "$STAGING_PATH"/* "$STAGING_PATH"/.[!.]* "$STAGING_PATH"/..?*; do
-              name="$(basename "$item")"
-              case "$name" in
-                .|..|.env|.deploy)
-                  continue
-                  ;;
-              esac
-              rm -rf "$item"
-            done
-            shopt -u dotglob nullglob
-
             BUNDLE_PATH="$(find "$STAGING_PATH/.deploy" -type f -name 'roomix-deploy.tar.gz' -print -quit)"
             if [ -z "$BUNDLE_PATH" ]; then
               echo "Deployment bundle not found under $STAGING_PATH/.deploy"
@@ -172,7 +160,19 @@ jobs:
               exit 1
             fi
 
-            tar -xzf "$BUNDLE_PATH" -C "$STAGING_PATH"
+            rm -rf "$STAGING_PATH/.release"
+            mkdir -p "$STAGING_PATH/.release"
+            tar -xzf "$BUNDLE_PATH" -C "$STAGING_PATH/.release"
+
+            if command -v rsync >/dev/null 2>&1; then
+              rsync -a --delete \
+                --exclude='.env' \
+                --exclude='.deploy' \
+                --exclude='.release' \
+                "$STAGING_PATH/.release/" "$STAGING_PATH/"
+            else
+              cp -a "$STAGING_PATH/.release/." "$STAGING_PATH/"
+            fi
 
             ENV_FILE_PATH="$(find "$STAGING_PATH/.deploy" -type f -name 'staging.env' -print -quit)"
             if [ -n "$ENV_FILE_PATH" ]; then
@@ -182,6 +182,8 @@ jobs:
               echo ".env is missing on the VPS. Configure STAGING_ENV_FILE or create .env manually."
               exit 1
             fi
+
+            rm -rf "$STAGING_PATH/.release"
 
             docker compose build
             docker compose up -d --remove-orphans

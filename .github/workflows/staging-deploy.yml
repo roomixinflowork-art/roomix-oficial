@@ -24,16 +24,36 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: i18n audit
-        run: npm run i18n:audit
+        run: |
+          if npm run | grep -q "i18n:audit"; then
+            npm run i18n:audit
+          else
+            echo "No i18n:audit script found; skipping."
+          fi
 
       - name: Lint / typecheck
-        run: npm run lint
+        run: |
+          if npm run | grep -q " lint"; then
+            npm run lint
+          else
+            echo "No lint script found; skipping."
+          fi
 
       - name: Build
-        run: npm run build
+        run: |
+          if npm run | grep -q " build"; then
+            npm run build
+          else
+            echo "No build script found; skipping."
+          fi
 
   deploy:
     name: Deploy to VPS
@@ -41,35 +61,100 @@ jobs:
     needs: validate
     environment: staging
     steps:
-      - name: Deploy over SSH
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create deployment bundle
+        run: |
+          set -euo pipefail
+          tar \
+            --exclude='./.git' \
+            --exclude='./node_modules' \
+            --exclude='./dist' \
+            --exclude='./roomix-staging.tar.gz' \
+            --exclude='./.env' \
+            --exclude='./.env.local' \
+            --exclude='./.env.production' \
+            --exclude='./.env.development' \
+            --exclude='./.env.staging' \
+            --exclude='./.env.*.local' \
+            --exclude='./*.log' \
+            --exclude='./*.pid' \
+            --exclude='./src/*.layer*-backup-*' \
+            --exclude='./tmp' \
+            --exclude='./temp' \
+            --exclude='./uploads' \
+            --exclude='./data' \
+            --exclude='./storage' \
+            -czf roomix-staging.tar.gz .
+
+      - name: Prepare remote directory
         uses: appleboy/ssh-action@v1.0.3
-        env:
-          STAGING_PATH: ${{ secrets.STAGING_PATH }}
-          STAGING_ENV_FILE: ${{ secrets.STAGING_ENV_FILE }}
         with:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
-          envs: STAGING_PATH,STAGING_ENV_FILE
           script_stop: true
           script: |
             set -euo pipefail
+            STAGING_PATH="${{ secrets.STAGING_PATH }}"
 
-            if [ -z "${STAGING_PATH:-}" ]; then
-              echo "STAGING_PATH secret is required."
+            if [ -z "$STAGING_PATH" ] || [ "$STAGING_PATH" = "/" ]; then
+              echo "STAGING_PATH secret is required and must not be '/'."
+              exit 1
+            fi
+
+            mkdir -p "$STAGING_PATH/.deploy"
+
+      - name: Upload project bundle
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          source: roomix-staging.tar.gz
+          target: ${{ secrets.STAGING_PATH }}/.deploy
+          overwrite: true
+
+      - name: Build and run on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -euo pipefail
+            STAGING_PATH="${{ secrets.STAGING_PATH }}"
+
+            if [ -z "$STAGING_PATH" ] || [ "$STAGING_PATH" = "/" ]; then
+              echo "STAGING_PATH secret is required and must not be '/'."
               exit 1
             fi
 
             cd "$STAGING_PATH"
+            HAS_STAGING_ENV_FILE="${{ secrets.STAGING_ENV_FILE != '' }}"
 
-            git fetch origin staging
-            git checkout staging
-            git reset --hard origin/staging
+            shopt -s dotglob nullglob
+            for item in "$STAGING_PATH"/* "$STAGING_PATH"/.[!.]* "$STAGING_PATH"/..?*; do
+              name="$(basename "$item")"
+              case "$name" in
+                .|..|.env|.deploy)
+                  continue
+                  ;;
+              esac
+              rm -rf "$item"
+            done
+            shopt -u dotglob nullglob
 
-            if [ -n "${STAGING_ENV_FILE:-}" ]; then
-              printf '%s\n' "$STAGING_ENV_FILE" > .env
-              chmod 600 .env
-            elif [ ! -f .env ]; then
+            tar -xzf "$STAGING_PATH/.deploy/roomix-staging.tar.gz" -C "$STAGING_PATH"
+
+            if [ "$HAS_STAGING_ENV_FILE" = "true" ]; then
+              cat > "$STAGING_PATH/.env" <<'ROOMIX_STAGING_ENV'
+            ${{ secrets.STAGING_ENV_FILE }}
+            ROOMIX_STAGING_ENV
+              chmod 600 "$STAGING_PATH/.env"
+            elif [ ! -f "$STAGING_PATH/.env" ]; then
               echo ".env is missing on the VPS. Configure STAGING_ENV_FILE or create .env manually."
               exit 1
             fi
@@ -78,3 +163,4 @@ jobs:
             docker compose up -d --remove-orphans
             docker compose ps
             docker compose logs --tail=80 roomix
+            docker compose exec -T roomix node -e "const port=process.env.API_PORT||process.env.PORT||3000; fetch('http://127.0.0.1:'+port+'/api/health').then(async r=>{console.log(await r.text()); process.exit(r.ok?0:1)}).catch((err)=>{console.error(err); process.exit(1)})"

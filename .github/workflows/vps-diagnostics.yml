@@ -1,0 +1,172 @@
+name: VPS Diagnostics (Read-Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Motivo do diagnóstico (opcional)"
+        required: false
+        default: "Investigar conflito de portas 80/443 no staging"
+
+jobs:
+  diagnostics:
+    name: Diagnóstico seguro da VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Configurar SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      # ─────────────────────────────────────────────
+      # 1. PORTAS 80 E 443 — quem está ocupando?
+      # ─────────────────────────────────────────────
+      - name: "[1] Processos usando portas 80 e 443"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== ss: portas 80 e 443 ===' && \
+             ss -tulpn 2>/dev/null | grep -E ':80 |:443 ' || true && \
+             echo '---' && \
+             echo '=== lsof: porta 80 ===' && \
+             lsof -i :80 2>/dev/null || true && \
+             echo '=== lsof: porta 443 ===' && \
+             lsof -i :443 2>/dev/null || true"
+
+      # ─────────────────────────────────────────────
+      # 2. CONTAINERS em execução
+      # ─────────────────────────────────────────────
+      - name: "[2] Containers Docker rodando"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== docker ps ===' && \
+             docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Status}}' 2>/dev/null || true && \
+             echo '---' && \
+             echo '=== todos os containers (incluindo parados) ===' && \
+             docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null || true"
+
+      # ─────────────────────────────────────────────
+      # 3. REDES Docker
+      # ─────────────────────────────────────────────
+      - name: "[3] Redes Docker"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== docker network ls ===' && \
+             docker network ls 2>/dev/null || true"
+
+      # ─────────────────────────────────────────────
+      # 4. DOCKER COMPOSE — stacks ativas
+      # ─────────────────────────────────────────────
+      - name: "[4] Docker Compose stacks ativas"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== docker compose ls ===' && \
+             docker compose ls 2>/dev/null || true && \
+             echo '=== docker-compose ps (legado) ===' && \
+             docker-compose ps 2>/dev/null || true"
+
+      # ─────────────────────────────────────────────
+      # 5. LABELS de proxy em todos os containers
+      # ─────────────────────────────────────────────
+      - name: "[5] Labels de proxy (Traefik, Nginx Proxy Manager, etc.)"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "IDS=\$(docker ps -q 2>/dev/null) && \
+             if [ -n \"\$IDS\" ]; then \
+               docker inspect \$IDS \
+                 --format '>>> {{.Name}}{{println}}{{json .Config.Labels}}' 2>/dev/null || true; \
+             else \
+               echo 'Nenhum container em execução.'; \
+             fi"
+
+      # ─────────────────────────────────────────────
+      # 6. SERVIÇOS de proxy do sistema
+      # ─────────────────────────────────────────────
+      - name: "[6] Status de proxies do sistema (nginx/caddy/apache2/traefik)"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "for svc in nginx caddy apache2 traefik; do \
+               echo \"=== systemctl status \$svc ===\"; \
+               systemctl status \"\$svc\" --no-pager 2>/dev/null || echo \"(\$svc não encontrado ou não é serviço systemd)\"; \
+               echo '---'; \
+             done"
+
+      # ─────────────────────────────────────────────
+      # 7. CURL — quem responde na porta 80 e 443?
+      # ─────────────────────────────────────────────
+      - name: "[7] Curl 127.0.0.1 — resposta padrão"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== HTTP 127.0.0.1 ===' && \
+             curl -sI --max-time 5 http://127.0.0.1 2>&1 || true && \
+             echo '---' && \
+             echo '=== HTTPS 127.0.0.1 ===' && \
+             curl -skI --max-time 5 https://127.0.0.1 2>&1 || true"
+
+      - name: "[8] Curl com Host: staging.roomix.com.br"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== HTTP + Host staging.roomix.com.br ===' && \
+             curl -sI --max-time 5 -H 'Host: staging.roomix.com.br' http://127.0.0.1 2>&1 || true && \
+             echo '---' && \
+             echo '=== HTTPS + Host staging.roomix.com.br ===' && \
+             curl -skI --max-time 5 -H 'Host: staging.roomix.com.br' https://127.0.0.1 2>&1 || true"
+
+      # ─────────────────────────────────────────────
+      # 8. CONTAINER roomix-staging — detalhes
+      # ─────────────────────────────────────────────
+      - name: "[9] Inspecionar container roomix-staging"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '=== docker inspect roomix-staging ===' && \
+             docker inspect roomix-staging 2>/dev/null || \
+             echo 'Container roomix-staging não encontrado pelo nome — listando containers com roomix no nome:' && \
+             docker ps -a --filter 'name=roomix' 2>/dev/null || true"
+
+      # ─────────────────────────────────────────────
+      # 9. LOGS do Traefik (se existir container)
+      # ─────────────────────────────────────────────
+      - name: "[10] Logs do container Traefik (últimas 50 linhas)"
+        run: |
+          ssh -i ~/.ssh/id_rsa \
+            -o StrictHostKeyChecking=no \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "TRAEFIK_ID=\$(docker ps -a --filter 'name=traefik' -q 2>/dev/null | head -1) && \
+             if [ -n \"\$TRAEFIK_ID\" ]; then \
+               echo '=== Logs do Traefik ===' && \
+               docker logs --tail 50 \"\$TRAEFIK_ID\" 2>&1 || true; \
+             else \
+               echo 'Nenhum container Traefik encontrado.'; \
+             fi"
+
+      # ─────────────────────────────────────────────
+      # 10. RESUMO final
+      # ─────────────────────────────────────────────
+      - name: "[RESUMO] Diagnóstico concluído"
+        run: |
+          echo "======================================"
+          echo "  Diagnóstico da VPS finalizado."
+          echo "  Nenhum serviço foi alterado."
+          echo "  Analise os logs de cada step acima."
+          echo "======================================"

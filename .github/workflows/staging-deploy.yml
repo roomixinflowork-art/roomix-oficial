@@ -61,7 +61,7 @@ jobs:
     needs: validate
     environment: staging
     env:
-      DEPLOY_BUNDLE: /tmp/roomix-deploy.tar.gz
+      DEPLOY_BUNDLE: deploy-artifact/roomix-deploy.tar.gz
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,8 +69,10 @@ jobs:
       - name: Create deployment bundle
         run: |
           set -euo pipefail
+          mkdir -p deploy-artifact
           rm -f "$DEPLOY_BUNDLE"
           tar \
+            --exclude='./deploy-artifact' \
             --exclude='./.git' \
             --exclude='./node_modules' \
             --exclude='./dist' \
@@ -124,7 +126,7 @@ jobs:
           host: ${{ secrets.STAGING_HOST }}
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
-          source: ${{ env.DEPLOY_BUNDLE }}
+          source: deploy-artifact/roomix-deploy.tar.gz
           target: ${{ secrets.STAGING_PATH }}/.deploy
           overwrite: true
 

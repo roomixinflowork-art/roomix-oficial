@@ -7,7 +7,8 @@ const source = fs.readFileSync(appPath, "utf8");
 
 const translationStart = source.indexOf("const TRANSLATIONS");
 const objectStart = source.indexOf("{", translationStart);
-const objectEnd = source.indexOf("\n};\n\nconst getNestedTranslation", objectStart);
+const endMatch = source.slice(objectStart).match(/\r?\n};\r?\n\r?\nconst getNestedTranslation/);
+const objectEnd = endMatch ? objectStart + (endMatch.index ?? 0) + endMatch[0].indexOf("}") : -1;
 
 if (translationStart < 0 || objectStart < 0 || objectEnd < 0) {
   console.error("[i18n:audit] Could not locate TRANSLATIONS in src/App.tsx");

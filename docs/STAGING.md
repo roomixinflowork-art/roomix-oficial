@@ -137,6 +137,16 @@ ROOMIX_AUTH_HOUSEKEEPING_EMAIL=housekeeping@roomix.test
 ROOMIX_AUTH_OWNER_PROPERTY_IDS=prop-01
 ROOMIX_AUTH_RECEPTION_PROPERTY_IDS=prop-01
 ROOMIX_AUTH_HOUSEKEEPING_PROPERTY_IDS=prop-01
+ROOMIX_DEFAULT_TENANT_ID=tenant-roomix-demo
+ROOMIX_DEFAULT_ORGANIZATION_ID=org-roomix-demo
+ROOMIX_DEFAULT_WORKSPACE_ID=ws-roomix-demo
+ROOMIX_LOGIN_RATE_LIMIT_WINDOW_MS=900000
+ROOMIX_LOGIN_RATE_LIMIT_MAX=8
+ROOMIX_SENSITIVE_RATE_LIMIT_WINDOW_MS=60000
+ROOMIX_SENSITIVE_RATE_LIMIT_MAX=120
+ROOMIX_JSON_BODY_LIMIT=1mb
+ROOMIX_MAX_UPLOAD_BYTES=10485760
+ROOMIX_CHANNEL_MANAGER_CONFIGURED_PROPERTY_IDS=prop-01
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
 ```
@@ -275,6 +285,18 @@ docker compose restart roomix
 docker compose down
 docker compose up -d
 ```
+
+## Validacao de seguranca
+
+Antes de publicar uma mudanca sensivel em staging, rode localmente:
+
+```bash
+npm run security:test
+npm run lint
+npm run build
+```
+
+A base de seguranca esta documentada em `docs/SECURITY.md`. Ela cobre isolamento por propriedade, RBAC, rate limit, auditoria sanitizada e protecao de uploads/documentos.
 
 ## Rollback basico
 

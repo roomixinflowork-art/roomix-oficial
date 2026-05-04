@@ -284,6 +284,69 @@
   }
 }
 
+@layer components {
+  /* Roomix operational visual system: sober panels, moderate radius, clear hierarchy. */
+  .roomix-standardized {
+    --roomix-panel-radius: 0.875rem;
+    --roomix-soft-radius: 0.75rem;
+    --roomix-panel-shadow: 0 18px 45px -38px rgba(17, 24, 39, 0.55);
+  }
+
+  .roomix-standardized .rounded-\[40px\],
+  .roomix-standardized .rounded-\[32px\],
+  .roomix-standardized .rounded-\[28px\],
+  .roomix-standardized .rounded-\[24px\],
+  .roomix-standardized .rounded-3xl,
+  .roomix-standardized .rounded-2xl {
+    border-radius: var(--roomix-panel-radius);
+  }
+
+  .roomix-standardized .rounded-xl {
+    border-radius: var(--roomix-soft-radius);
+  }
+
+  .roomix-standardized .shadow-2xl,
+  .roomix-standardized .shadow-xl,
+  .roomix-standardized .shadow-lg {
+    box-shadow: var(--roomix-panel-shadow);
+  }
+
+  .roomix-standardized .text-\[8px\],
+  .roomix-standardized .text-\[9px\],
+  .roomix-standardized .text-\[10px\] {
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .roomix-panel {
+    @apply rounded-lg border border-border-subtle bg-white shadow-sm;
+  }
+
+  .roomix-section {
+    @apply rounded-lg border border-border-subtle bg-white p-5 shadow-sm;
+  }
+
+  .roomix-muted-panel {
+    @apply rounded-lg border border-border-subtle bg-surface-muted/45;
+  }
+
+  .roomix-metric-card {
+    @apply rounded-lg border border-border-subtle bg-white p-5 shadow-sm;
+  }
+
+  .roomix-tab-button {
+    @apply rounded-lg px-3 py-2 text-sm font-bold transition-all;
+  }
+
+  .roomix-badge {
+    @apply inline-flex items-center rounded-md border border-border-subtle bg-surface-muted/70 px-2.5 py-1 text-xs font-bold text-text-muted;
+  }
+
+  .roomix-empty-state {
+    @apply rounded-lg border border-dashed border-border-subtle bg-white p-6 text-center text-sm font-medium text-text-muted;
+  }
+}
+
 .custom-scrollbar::-webkit-scrollbar {
   width: 5px;
   height: 5px;

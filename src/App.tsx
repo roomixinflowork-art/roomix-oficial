@@ -14,6 +14,7 @@ import React, {
 import { createPortal } from "react-dom";
 import {
   Calendar,
+  CalendarCheck,
   Settings,
   MessageSquare,
   Users,
@@ -118,6 +119,7 @@ import {
   Minus,
   Scan,
   Sparkles,
+  ClipboardCheck,
   ClipboardList,
   DoorOpen,
   Grid,
@@ -125,8 +127,77 @@ import {
   AppWindow,
   Rocket,
   Languages,
+  Bot,
+  PlayCircle,
+  RefreshCw,
 } from "lucide-react";
-import { romixChannelService } from "./services/romixChannelService";
+import {
+  InventoryApiError,
+  inventoryApiService,
+  type InventoryApiProperty,
+  type InventoryApiPropertyPayload,
+  type InventoryApiRoom,
+  type InventoryApiRoomPayload,
+  type InventoryApiRoomType,
+  type InventoryApiRoomTypePayload,
+} from "./services/inventoryApiService";
+import {
+  GuestApiError,
+  guestApiService,
+  type GuestApiGuest,
+  type GuestApiPayload,
+} from "./services/guestApiService";
+import {
+  ReservationApiError,
+  reservationApiService,
+  type ReservationApiPayload,
+  type ReservationApiPaymentStatus,
+  type ReservationApiReservation,
+  type ReservationApiStatus,
+} from "./services/reservationApiService";
+import {
+  HousekeepingApiError,
+  housekeepingApiService,
+  type HousekeepingApiTask,
+} from "./services/housekeepingApiService";
+import {
+  romixChannelService,
+  type ConnectionIntake,
+  type ConnectionIntakeListingPayload,
+  type RoomixChannelCode,
+} from "./services/romixChannelService";
+import {
+  roomixAgentsService,
+  type RoomixAgent,
+  type AgentRun,
+  type AgentTask,
+  type IntakeTrigger,
+  type ConnectionIntakeSummary,
+} from "./services/roomixAgentsService";
+import {
+  getPropertyScopedMockAvailabilityOverlay,
+  getMockCalendarCell,
+  getMockCellTone,
+} from "./services/ratesMockService";
+import {
+  RatesApiError,
+  ratesApiService,
+  type RatesWorkspaceViewData,
+} from "./services/ratesApiService";
+import {
+  BookingEngineAdminView,
+  BookingEngineInternalPreviewPage,
+} from "./components/BookingEngineAdminView";
+import { PaymentGatewaySettings } from "./components/PaymentGatewaySettings";
+import { ReservationPaymentBlock } from "./components/ReservationPaymentBlock";
+import type {
+  ApplyRatePayload,
+  CopyRatePeriodPayload,
+  GenerateRatePreviewPayload,
+  RateCalendarCell,
+  RateScopeType,
+  RateWeekday,
+} from "./types/rates";
 import { motion, AnimatePresence } from "motion/react";
 
 // --- Translation Layer ---
@@ -150,6 +221,7 @@ type View =
   | "housekeeping"
   | "finance"
   | "inventory"
+  | "reports"
   | "integrations"
   | "automations"
   | "setup"
@@ -158,12 +230,10 @@ type View =
   | "messages"
   | "platform-admin"
   | "checkin-queue"
-  | "network-overview";
+  | "roomix-agents"
+  | "booking-engine";
 
 type ActiveScope = "PROPERTY" | "NETWORK";
-
-const normalizeActiveScope = (value?: string | null): ActiveScope =>
-  value === "NETWORK" ? "NETWORK" : "PROPERTY";
 
 type ActionSeverity =
   | "safe"
@@ -228,6 +298,7 @@ const TRANSLATIONS: Record<Language, any> = {
       loading: "Signing in...",
       validationRequired: "Enter email and password.",
       invalidCredentials: "Invalid email or password.",
+      rateLimited: "Too many login attempts. Wait a moment and try again.",
       notConfigured: "Authentication is not configured for this environment.",
       qaOnly: "Test environment.",
       qaOnlyDesc: "Use only fictional data. Do not enter real guest, document or payment information.",
@@ -256,6 +327,8 @@ const TRANSLATIONS: Record<Language, any> = {
       crm: "Guests & CRM",
       automations: "Automations",
       roomsManaged: "Rooms Managed",
+      roomixAgents: "Roomix Agents",
+      bookingEngine: "Roomix Direct",
     },
     platform: {
       title: "Platform Admin",
@@ -282,7 +355,7 @@ const TRANSLATIONS: Record<Language, any> = {
       enableReadOnly: "Enable Read-Only",
       enableElevated: "Enable Elevated Privileges",
       terminateSession: "Terminate Session",
-      managedPropertiesDesc: "{{count}} active property nodes in lattice",
+      managedPropertiesDesc: "{{count}} properties under management",
       planAndModules: "Plan & Modules",
       manageModules: "Modules Managed",
       provisionDomain: "Provision Domain",
@@ -505,6 +578,8 @@ const TRANSLATIONS: Record<Language, any> = {
       commitChanges: "Commit Changes",
       saveSuccess: "Changes synchronized with OS.",
       deleteSuccess: "Successfully removed.",
+      inventoryAccessDenied: "Inventory access denied for this property.",
+      inventoryFallback: "Inventory API unavailable. Local fallback kept active.",
       handshake: "Handshake",
       moduleDesc:
         "The OS is designed for scale. This module is architected to handle high-frequency data from OTA channels, financial terminals, and automated guest flows.",
@@ -781,6 +856,37 @@ const TRANSLATIONS: Record<Language, any> = {
       dedicatedResource: "Dedicated Resource",
       extendStay: "Extend stay",
       collectShort: "Collect",
+      collectBalance: "Collect balance",
+      confirmManualPayment: "Confirm manual payment",
+      manualPending: "Awaiting payment",
+      paymentExpired: "Payment expired",
+      paymentTimeout: "Cancelled for payment timeout",
+      paymentDueAt: "Payment due",
+      alreadyPaid: "This reservation is already paid.",
+      alreadyPaidShort: "Paid",
+      pendingChargeExists: "A pending charge already exists for this reservation.",
+      paymentConfirmed: "Payment confirmed and reservation updated.",
+      collectOverdue: "Collect overdue",
+      viewStay: "View stay",
+      inStay: "Check-in done",
+      checkinAlreadyDone: "Check-in is already completed for this reservation.",
+      checkinConfirmed: "Check-in completed and map updated.",
+      checkedOut: "Check-out completed",
+      checkoutAlreadyDone: "Check-out is already completed for this reservation.",
+      checkoutRequiresCheckin: "Complete check-in before doing check-out.",
+      checkoutConfirmed: "Check-out completed. Unit marked for cleaning.",
+      needsCleaning: "Needs cleaning",
+      recentlyCheckedOutWarning: "This unit was recently vacated and still needs cleaning/release.",
+      mapRateSourceBackend: "Active property data",
+      mapRateSourceMock: "Scoped local mock",
+      mapRateSourceEmpty: "No rates",
+      mapRateSourceError: "Rates unavailable",
+      mapNoRateShort: "No rate",
+      mapSelectCheckout: "Select the check-out date on the same unit.",
+      mapSelectedNights: "{{count}} selected night(s)",
+      mapMinNightsWarning: "This period requires a minimum of {{count}} night(s).",
+      mapAdjustToMinimum: "Adjust",
+      mapMissingRateDates: "{{count}} date(s) without rate.",
       viewFull: "View Full",
       guestCountSource: "{{count}} Guest(s) • Source: {{source}}",
       totalAmount: "Total Amount",
@@ -811,6 +917,7 @@ const TRANSLATIONS: Record<Language, any> = {
       transferNotPossible: "Transfer is not possible for active check-ins",
       transferBlocked: "Transfer blocked by operational rules",
       duplicateBooking: "Duplicate booking",
+      overdue: "Overdue",
     },
     invoice: {
       title: "Invoice / Folio",
@@ -856,9 +963,9 @@ const TRANSLATIONS: Record<Language, any> = {
         "Dear {{guest}},\n\nWe hope you had a pleasant stay at {{property}}.\n\nAttached to this email, please find your tax invoice #{{id}}.\n\nSummary:\n- Period: {{start}} to {{end}}\n- Folio Reference: {{id}}\n\nThank you for choosing Roomix.\n\nWarm regards,\nOperations Team",
     },
     romixChannel: {
-      title: "Romix Channel Manager",
+      title: "ROOMIX Channel Manager",
       subtitle: "Native property distribution hub.",
-      desc: "Manage connection, mapping, calendar, and channels from Romix's own infrastructure.",
+      desc: "Manage connection, mapping, calendar, and channels from ROOMIX's own infrastructure.",
       readiness: "Readiness Score",
       readinessStatus: "Readiness State",
       mappedUnits: "Mapped Units",
@@ -966,6 +1073,11 @@ const TRANSLATIONS: Record<Language, any> = {
       noNotes: "No notes found.",
       occupied: "Occupied",
       vacant: "Vacant",
+      pendingTasks: "Pending cleaning tasks",
+      taskFromCheckout: "Created from check-out",
+      markClean: "Mark clean",
+      cleaningTaskCreated: "Cleaning task created.",
+      cleaningTaskCompleted: "Cleaning task completed.",
     },
     rates: {
       title: "Rates & Availability",
@@ -1138,7 +1250,7 @@ const TRANSLATIONS: Record<Language, any> = {
       stable: "STABLE",
       currentUnits: "Current: {{count}} units",
       reorder: "Re-order",
-      totalAssetValue: "Total Asset Value",
+      totalAssetValue: "Total Stock Value",
       criticalStock: "Critical Stock Level",
       monthlyMovements: "Monthly Movements",
       activeLocations: "Active Locations",
@@ -1222,11 +1334,12 @@ const TRANSLATIONS: Record<Language, any> = {
         femaleOnly: "Female Only",
         maleOnly: "Male Only",
         occupancyPricing: "Occupancy Pricing",
-        activeGuestPricing: "Active guest pricing",
-        baseOcc: "Base Occ.",
-        maxCap: "Max Cap.",
+        salesBaseAndCapacity: "Sales base and capacity",
+        activeGuestPricing: "Extra guest pricing rules",
+        baseOcc: "Sales base",
+        maxCap: "Maximum capacity",
         capacityWarning:
-          "Editing max capacity affects channel connection maps. Verify OTA structures carefully.",
+          "Editing maximum capacity affects channel connection maps. Verify OTA structures carefully.",
         extraSupplements: "Extra Guest Supplements",
         childRateNote: "Child rates apply up to {{age}} yrs",
         guestIndex: "Guest {{count}}",
@@ -1456,7 +1569,7 @@ const TRANSLATIONS: Record<Language, any> = {
       title: "Connectivity",
       tabs: {
         wubook: "Wubook",
-        roomix: "Romix Channel",
+        roomix: "ROOMIX Channel",
       },
       wubook: {
         title: "WuBook Connection",
@@ -1482,7 +1595,7 @@ const TRANSLATIONS: Record<Language, any> = {
         searchPlaceholder: "Search mapped units...",
       },
       roomixChannel: {
-        title: "Roomix Direct Channel",
+        title: "ROOMIX Direct Channel",
         desc: "Proprietary distribution engine for optimized yield.",
         status: "Pipeline Status",
         activeChannels: "{{count}} Active Channels",
@@ -1538,6 +1651,140 @@ const TRANSLATIONS: Record<Language, any> = {
       descExpedia: "Expand your reach across multiple travel platforms.",
       descGoogle: "Direct search visibility on Google Maps and Search.",
       descDirect: "Your own commission-free booking engine.",
+    },
+    roomixAgents: {
+      title: "Roomix Agents",
+      subtitle: "Monitor diagnostics, tasks, and operational recommendations for the platform.",
+      tabAgents: "Agents",
+      tabRuns: "Executions",
+      tabTasks: "Tasks",
+      tabIntakes: "Connection Requests",
+      runDiagnostic: "Run Diagnostic",
+      viewDetails: "View Details",
+      agentDetails: "Agent Details",
+      running: "Running...",
+      score: "Score",
+      risk: "Risk",
+      riskLevel: "Risk Level",
+      visibility: "Visibility",
+      category: "Category",
+      status: "Status",
+      lastRun: "Last Run",
+      requiresHumanApproval: "Requires Human Approval",
+      dataSources: "Data Sources",
+      allowedActions: "Allowed Actions",
+      forbiddenActions: "Forbidden Actions",
+      noAgents: "No agents available",
+      noRecommendations: "No recommendations",
+      noEvents: "No events",
+      noExecutions: "No executions",
+      noRuns: "No executions",
+      noTasks: "No tasks found",
+      noIntakes: "No connection requests",
+      blockers: "Blockers",
+      warnings: "Warnings",
+      recommendations: "Recommendations",
+      recentEvents: "Recent Events",
+      nextAction: "Next Action",
+      requiresApproval: "Requires internal approval",
+      agentRunSuccess: "Agent executed successfully.",
+      agentRunError: "Failed to execute agent.",
+      loadError: "Could not load data from Channel Manager",
+      triggers: "Triggers",
+      runTriggers: "Run Triggers",
+      runJob: "Run",
+      retryJob: "Retry",
+      triggersSuccess: "Triggers dispatched",
+      jobSuccess: "Job started",
+      created: "Created",
+      completed: "Completed",
+      summary: "Summary",
+      enabled: "Active",
+      disabled: "Disabled",
+      pending: "Pending",
+      open: "Open",
+      analysisInProgress: "Analysis in progress",
+      prepared: "Prepared",
+      done: "Done",
+      awaitingApproval: "Actions Awaiting Approval",
+      tasksCreated: "Tasks Created",
+      refresh: "Refresh",
+      draft: "Draft",
+      active: "Active",
+      internal: "Internal",
+      customer: "Customer",
+      planGated: "Plan-gated",
+      low: "Low",
+      medium: "Medium",
+      high: "High",
+      failed: "Failed",
+      queued: "Queued",
+      runningStatus: "Running",
+      visibilityInternal: "Internal",
+      visibilityCustomer: "Customer",
+      visibilityPlanGated: "Plan-gated",
+      categoryPlatformInternal: "Platform Internal",
+      categoryChannelManager: "Channel Manager",
+      categoryPropertyOperations: "Property Operations",
+      categoryRatesAvailability: "Rates & Availability",
+      categoryReservations: "Reservations",
+      categoryInventory: "Inventory",
+      categorySecurity: "Security",
+      categoryCustomerAssistive: "Customer Assistive",
+      categoryDiagnostics: "Platform Internal",
+      categoryRiskAnalysis: "Property Operations",
+      categoryOperations: "Property Operations",
+      categoryIncidentManagement: "Platform Internal",
+      categoryIntakeManagement: "Channel Manager",
+      connectedViaBackend: "Protected by Roomix.",
+      readRecommendOnly: "Reads and recommends. Critical actions require human approval.",
+      noSecrets: "Sensitive credentials are not displayed.",
+      sourceChannelManager: "Channel Manager",
+      sourcePropertySetup: "Property setup",
+      sourceInventory: "Inventory",
+      sourceRates: "Rates and availability",
+      sourceReservations: "Reservations",
+      sourcePayments: "Payment status",
+      sourceSecurity: "Security context",
+      allowedReadAnalyze: "Read/analyze/recommend",
+      allowedCreateTasks: "Create recommendations and tasks",
+      allowedPrepareMessages: "Prepare operational messages",
+      forbiddenAutonomousWrite: "Autonomous write to reservations, rates, channels or payments",
+      forbiddenSecretExposure: "Expose credentials, tokens or OTPs",
+      agentNames: {
+        "channel-intake": "Channel Intake Agent",
+        "channel-mapping": "Channel Mapping Agent",
+        "preflight-readiness": "Preflight Readiness Agent",
+        "rates-availability": "Rates & Availability Agent",
+        "holiday-events": "Holiday & Events Agent",
+        "inventory-health": "Inventory Health Agent",
+        "reservation-map-monitor": "Reservation Map Monitor Agent",
+        "payment-status": "Payment Status Agent",
+        "property-setup": "Property Setup Agent",
+        "security-isolation": "Security & Isolation Agent",
+        "pricing-assistant": "Tariff Assistant",
+        "property-setup-assistant": "Property Setup Assistant",
+        "availability-assistant": "Availability Assistant",
+        "channel-assistant": "Channel Assistant",
+        "reservation-assistant": "Reservation Assistant",
+      },
+      agentDescriptions: {
+        "channel-intake": "Validates channel connection requests and next actions.",
+        "channel-mapping": "Suggests mapping between channel listings and ROOMIX room types.",
+        "preflight-readiness": "Checks readiness before channel distribution.",
+        "rates-availability": "Analyzes rates, availability and pricing readiness.",
+        "holiday-events": "Reviews holidays, events and seasonal rules.",
+        "inventory-health": "Checks room types, units and inventory mapping health.",
+        "reservation-map-monitor": "Monitors reservation map signals and operational gaps.",
+        "payment-status": "Reviews payment status signals without moving funds.",
+        "property-setup": "Reviews property setup completeness.",
+        "security-isolation": "Checks tenant, workspace and property isolation risks.",
+        "pricing-assistant": "Future customer assistant for tariff planning.",
+        "property-setup-assistant": "Future customer assistant for setup guidance.",
+        "availability-assistant": "Future customer assistant for availability guidance.",
+        "channel-assistant": "Future customer assistant for channels.",
+        "reservation-assistant": "Future customer assistant for reservation questions.",
+      },
     },
     messages: {
       title: "Messages OS",
@@ -1617,6 +1864,11 @@ const TRANSLATIONS: Record<Language, any> = {
     "setup.roomInventory.unitNumber": "Unit number",
     "setup.roomInventory.unitNumberHelper": "Numbering is optional and only supports operational organization.",
     "rates.priceChangeHistory": "Price change history",
+    "rates.historyCreate": "Created",
+    "rates.historyUpdate": "Updated",
+    "rates.historyDelete": "Deleted",
+    "rates.previousValue": "Previous",
+    "rates.newValue": "New",
     "rates.channelSyncPreparationHint": "Rate changes will be sent automatically to connected channels when synchronization is active.",
     "rates.noPriceChanges": "No price changes recorded yet.",
     "rates.rateSyncOutbox": "Rate sync outbox",
@@ -1649,6 +1901,38 @@ const TRANSLATIONS: Record<Language, any> = {
     "analytics.occupancyTrendsVisualization": "Occupancy trends visualization",
     "analytics.underConstruction": "Under construction",
     "analytics.underConstructionDesc": "We are building real-time {{section}} analytics for your property. Derived data will be available shortly.",
+    "analytics.exportPreparing": "PDF export is being stabilized.",
+    "sidebar.reports": "Reports",
+    "reports.title": "Reports",
+    "reports.subtitle": "Operational analytics for the selected property.",
+    "reports.period": "Period",
+    "reports.reservationReports": "Reservation Reports",
+    "reports.guestReports": "Guest Reports",
+    "reports.checkInOutReports": "Check-in / Check-out Reports",
+    "reports.occupancyReports": "Occupancy Reports",
+    "reports.financialReport": "Financial Summary",
+    "reports.cancellationsNoShow": "Cancellations and no-show",
+    "reports.governanceReports": "Housekeeping Reports",
+    "reports.inventoryReports": "Inventory Reports",
+    "reports.channelReports": "Channel Reports",
+    "reports.pulseReports": "Operational Pulse Reports",
+    "reports.noDataForPeriod": "No data found for this period.",
+    "reports.insufficientData": "This report does not have enough data yet.",
+    "reports.exportPreparing": "Export is being prepared.",
+    "reports.today": "Today",
+    "reports.sevenDays": "7 days",
+    "reports.thirtyDays": "30 days",
+    "reports.thisMonth": "This month",
+    "reports.totalReservations": "Total reservations",
+    "reports.averageOccupancy": "Average occupancy",
+    "reports.estimatedRevenue": "Estimated revenue",
+    "reports.checkIns": "Check-ins",
+    "reports.checkOuts": "Check-outs",
+    "reports.cancellations": "Cancellations",
+    "reports.noShows": "No-shows",
+    "reports.coreReports": "Core reports",
+    "reports.moduleReports": "Module reports",
+    "reports.reportReady": "Report ready",
     "rates.fixed": "Fixed",
     "setup.roomInventory.inheritBlueprintHelper": "Uses the structure of the selected room type in this property.",
     "setup.roomInventory.activateUnit": "Activate unit",
@@ -1676,6 +1960,7 @@ const TRANSLATIONS: Record<Language, any> = {
       loading: "Entrando...",
       validationRequired: "Informe e-mail e senha.",
       invalidCredentials: "E-mail ou senha invalidos.",
+      rateLimited: "Muitas tentativas de login. Aguarde um pouco e tente novamente.",
       notConfigured: "A autenticacao nao esta configurada neste ambiente.",
       qaOnly: "Ambiente de teste.",
       qaOnlyDesc: "Use apenas dados ficticios. Nao informe dados reais de hospedes, documentos ou pagamentos.",
@@ -1704,6 +1989,142 @@ const TRANSLATIONS: Record<Language, any> = {
       crm: "Hóspedes e CRM",
       automations: "Automações",
       roomsManaged: "Quartos Gerenciados",
+      roomixAgents: "Agentes Roomix",
+      bookingEngine: "Roomix Direct",
+    },
+    roomixAgents: {
+      title: "Agentes Roomix",
+      subtitle: "Monitore diagnosticos, tarefas e recomendacoes operacionais da plataforma.",
+      tabAgents: "Agentes",
+      tabRuns: "Execucoes",
+      tabTasks: "Tarefas",
+      tabIntakes: "Solicitacoes de Conexao",
+      runDiagnostic: "Executar diagnostico",
+      viewDetails: "Ver detalhes",
+      agentDetails: "Detalhes do agente",
+      running: "Executando...",
+      score: "Score",
+      risk: "Risco",
+      riskLevel: "Nivel de risco",
+      visibility: "Visibilidade",
+      category: "Categoria",
+      status: "Status",
+      lastRun: "Ultima execucao",
+      requiresHumanApproval: "Exige aprovacao humana",
+      dataSources: "Fontes de dados",
+      allowedActions: "Acoes permitidas",
+      forbiddenActions: "Acoes proibidas",
+      noAgents: "Nenhum agente disponivel",
+      noRecommendations: "Nenhuma recomendacao",
+      noEvents: "Nenhum evento",
+      noExecutions: "Nenhuma execucao",
+      noRuns: "Nenhuma execucao",
+      noTasks: "Nenhuma tarefa",
+      noIntakes: "Nenhuma solicitacao de conexao",
+      blockers: "Bloqueadores",
+      warnings: "Alertas",
+      recommendations: "Recomendacoes",
+      recentEvents: "Eventos recentes",
+      nextAction: "Proxima acao",
+      requiresApproval: "Exige aprovacao interna",
+      agentRunSuccess: "Agente executado com sucesso.",
+      agentRunError: "Nao foi possivel executar o agente.",
+      loadError: "Nao foi possivel carregar dados do Channel Manager",
+      triggers: "Triggers",
+      runTriggers: "Executar triggers",
+      runJob: "Executar",
+      retryJob: "Tentar novamente",
+      triggersSuccess: "Triggers disparados",
+      jobSuccess: "Job iniciado",
+      created: "Criado",
+      completed: "Concluido",
+      summary: "Resumo",
+      enabled: "Ativo",
+      disabled: "Desativado",
+      pending: "Pendente",
+      open: "Aberto",
+      analysisInProgress: "Analise em andamento",
+      prepared: "Preparado",
+      done: "Concluido",
+      awaitingApproval: "Acoes aguardando aprovacao",
+      tasksCreated: "Tarefas criadas",
+      refresh: "Atualizar",
+      draft: "Rascunho",
+      active: "Ativo",
+      internal: "Interno",
+      customer: "Cliente",
+      planGated: "Bloqueado por plano",
+      low: "Baixo",
+      medium: "Medio",
+      high: "Alto",
+      failed: "Falhou",
+      queued: "Na fila",
+      runningStatus: "Em execucao",
+      visibilityInternal: "Interno",
+      visibilityCustomer: "Cliente",
+      visibilityPlanGated: "Bloqueado por plano",
+      categoryPlatformInternal: "Interno da plataforma",
+      categoryChannelManager: "Channel Manager",
+      categoryPropertyOperations: "Operacao da propriedade",
+      categoryRatesAvailability: "Tarifas e disponibilidade",
+      categoryReservations: "Reservas",
+      categoryInventory: "Inventario",
+      categorySecurity: "Seguranca",
+      categoryCustomerAssistive: "Assistivo para cliente",
+      categoryDiagnostics: "Interno da plataforma",
+      categoryRiskAnalysis: "Operacao da propriedade",
+      categoryOperations: "Operacao da propriedade",
+      categoryIncidentManagement: "Interno da plataforma",
+      categoryIntakeManagement: "Channel Manager",
+      connectedViaBackend: "Operacao protegida pela Roomix.",
+      readRecommendOnly: "Le e recomenda. Acoes criticas exigem aprovacao humana.",
+      noSecrets: "Credenciais sensiveis nao sao exibidas.",
+      sourceChannelManager: "Channel Manager",
+      sourcePropertySetup: "Configuracao da propriedade",
+      sourceInventory: "Inventario",
+      sourceRates: "Tarifas e disponibilidade",
+      sourceReservations: "Reservas",
+      sourcePayments: "Status de pagamento",
+      sourceSecurity: "Contexto de seguranca",
+      allowedReadAnalyze: "Ler, analisar e recomendar",
+      allowedCreateTasks: "Criar recomendacoes e tarefas",
+      allowedPrepareMessages: "Preparar mensagens operacionais",
+      forbiddenAutonomousWrite: "Alterar reservas, tarifas, canais ou pagamentos automaticamente",
+      forbiddenSecretExposure: "Expor credenciais, tokens ou OTPs",
+      agentNames: {
+        "channel-intake": "Agente de Intake de Canais",
+        "channel-mapping": "Agente de Mapeamento de Canais",
+        "preflight-readiness": "Agente de Prontidao de Preflight",
+        "rates-availability": "Agente de Tarifas e Disponibilidade",
+        "holiday-events": "Agente de Feriados e Eventos",
+        "inventory-health": "Agente de Saude do Inventario",
+        "reservation-map-monitor": "Agente Monitor do Mapa de Reservas",
+        "payment-status": "Agente de Status de Pagamento",
+        "property-setup": "Agente de Configuracao da Propriedade",
+        "security-isolation": "Agente de Seguranca e Isolamento",
+        "pricing-assistant": "Assistente de Tarifas",
+        "property-setup-assistant": "Assistente de Configuracao da Propriedade",
+        "availability-assistant": "Assistente de Disponibilidade",
+        "channel-assistant": "Assistente de Canais",
+        "reservation-assistant": "Assistente de Reservas",
+      },
+      agentDescriptions: {
+        "channel-intake": "Valida solicitacoes de conexao de canais e proximas acoes.",
+        "channel-mapping": "Sugere vinculos entre anuncios dos canais e tipos de quarto ROOMIX.",
+        "preflight-readiness": "Verifica prontidao antes da distribuicao em canais.",
+        "rates-availability": "Analisa tarifas, disponibilidade e prontidao de precos.",
+        "holiday-events": "Revisa feriados, eventos e regras sazonais.",
+        "inventory-health": "Confere tipos de quarto, unidades e saude do inventario.",
+        "reservation-map-monitor": "Monitora sinais do mapa de reservas e lacunas operacionais.",
+        "payment-status": "Revisa sinais de pagamento sem movimentar valores.",
+        "property-setup": "Revisa a completude da configuracao da propriedade.",
+        "security-isolation": "Verifica riscos de isolamento entre tenant, workspace e propriedade.",
+        "pricing-assistant": "Assistente futuro para planejamento de tarifas do cliente.",
+        "property-setup-assistant": "Assistente futuro para orientar configuracao da propriedade.",
+        "availability-assistant": "Assistente futuro para orientar disponibilidade.",
+        "channel-assistant": "Assistente futuro para canais.",
+        "reservation-assistant": "Assistente futuro para duvidas de reservas.",
+      },
     },
     rates: {
       title: "Tarifas e Disponibilidade",
@@ -1836,6 +2257,11 @@ const TRANSLATIONS: Record<Language, any> = {
       noNotes: "Sem observações.",
       occupied: "Ocupado",
       vacant: "Vago",
+      pendingTasks: "Pendencias de limpeza",
+      taskFromCheckout: "Criada a partir do check-out",
+      markClean: "Marcar limpa",
+      cleaningTaskCreated: "Tarefa de limpeza criada.",
+      cleaningTaskCompleted: "Tarefa de limpeza concluida.",
     },
     inventory: {
       title: "Inventário & POS",
@@ -1900,7 +2326,7 @@ const TRANSLATIONS: Record<Language, any> = {
       stable: "ESTÁVEL",
       currentUnits: "Atual: {{count}} unidades",
       reorder: "Pedir mais",
-      totalAssetValue: "Valor Total de Ativos",
+      totalAssetValue: "Valor total em estoque",
       criticalStock: "Nível de Estoque Crítico",
       monthlyMovements: "Movimentações Mensais",
       activeLocations: "Locais Ativos",
@@ -1950,6 +2376,7 @@ const TRANSLATIONS: Record<Language, any> = {
       platformOps: "Operações da Plataforma",
       auditLogs: "Logs de Auditoria",
       managedProperties: "Propriedades Gerenciadas",
+      managedPropertiesDesc: "{{count}} propriedades em gestão",
       staffManagement: "Gestão de Staff",
       auditDesc: "Rastreabilidade global de mudanças de configuração e acessos internos.",
       systemHealth: "Saúde do Sistema",
@@ -2162,6 +2589,8 @@ const TRANSLATIONS: Record<Language, any> = {
       commitChanges: "Confirmar Alterações",
       saveSuccess: "Alterações sincronizadas com o SO.",
       deleteSuccess: "Removido com sucesso.",
+      inventoryAccessDenied: "Acesso negado ao inventario desta propriedade.",
+      inventoryFallback: "API de inventario indisponivel. Fallback local mantido.",
       handshake: "Sincronização",
       moduleDesc: "O SO foi projetado para escala. Este módulo foi arquitetado para lidar com dados de alta frequência de canais OTA, terminais financeiros e fluxos automatizados de hóspedes.",
       modulePerformance: "Desempenho do Módulo",
@@ -2279,12 +2708,45 @@ const TRANSLATIONS: Record<Language, any> = {
       addDoc: "Adicionar Documento",
       extend: "Estender",
       extendStay: "Estender estadia",
+      collectShort: "Cobrar",
+      collectBalance: "Cobrar saldo",
+      confirmManualPayment: "Confirmar pagamento manual",
+      manualPending: "Aguardando pagamento",
+      paymentExpired: "Pagamento expirado",
+      paymentTimeout: "Cancelada por falta de pagamento",
+      paymentDueAt: "Prazo de pagamento",
+      alreadyPaid: "Esta reserva ja esta paga.",
+      alreadyPaidShort: "Pago",
+      pendingChargeExists: "Ja existe uma cobranca pendente para esta reserva.",
+      paymentConfirmed: "Pagamento confirmado e reserva atualizada.",
+      collectOverdue: "Cobrar vencido",
+      viewStay: "Ver estadia",
+      inStay: "Check-in realizado",
+      checkinAlreadyDone: "Check-in ja realizado para esta reserva.",
+      checkinConfirmed: "Check-in realizado e mapa atualizado.",
+      checkedOut: "Check-out realizado",
+      checkoutAlreadyDone: "Check-out ja realizado para esta reserva.",
+      checkoutRequiresCheckin: "Realize o check-in antes do check-out.",
+      checkoutConfirmed: "Check-out realizado. Unidade marcada para limpeza.",
+      needsCleaning: "Precisa de limpeza",
+      recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberacao.",
+      mapRateSourceBackend: "Dados da propriedade ativa",
+      mapRateSourceMock: "Mock local escopado",
+      mapRateSourceEmpty: "Sem tarifas",
+      mapRateSourceError: "Tarifas indisponiveis",
+      mapNoRateShort: "Sem tarifa",
+      mapSelectCheckout: "Selecione a data de check-out na mesma unidade.",
+      mapSelectedNights: "{{count}} noite(s) selecionada(s)",
+      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noite(s).",
+      mapAdjustToMinimum: "Ajustar",
+      mapMissingRateDates: "{{count}} data(s) sem tarifa.",
       sendToGuest: "Enviar ao hóspede",
       whatsappTemplate: "Modelo de WhatsApp",
       cancellationReason: "Motivo do cancelamento",
       cancelWarning: "Esta ação liberará o inventário e pode acionar penalidades de cancelamento conforme a política.",
       relocationNecessity: "Necessidade de realocação",
       duplicateBooking: "Reserva duplicada",
+      overdue: "Vencido",
       exposure: "Exposição",
       penalty: "Penalidade",
       standard: "Padrão",
@@ -2393,6 +2855,7 @@ const TRANSLATIONS: Record<Language, any> = {
       loading: "Entrando...",
       validationRequired: "Informa correo y contraseña.",
       invalidCredentials: "Correo o contraseña inválidos.",
+      rateLimited: "Demasiados intentos de inicio de sesión. Espera un momento e inténtalo de nuevo.",
       notConfigured: "La autenticación no está configurada en este entorno.",
       qaOnly: "Entorno de prueba.",
       qaOnlyDesc: "Usa solo datos ficticios. No ingreses datos reales de huéspedes, documentos o pagos.",
@@ -2416,6 +2879,142 @@ const TRANSLATIONS: Record<Language, any> = {
       integrations: "Canal Manager",
       setup: "Configuración de la Propiedad",
       rates: "Tarifas y Disponibilidad",
+      roomixAgents: "Agentes Roomix",
+      bookingEngine: "Roomix Direct",
+    },
+    roomixAgents: {
+      title: "Agentes Roomix",
+      subtitle: "Monitorea diagnosticos, tareas y recomendaciones operativas de la plataforma.",
+      tabAgents: "Agentes",
+      tabRuns: "Ejecuciones",
+      tabTasks: "Tareas",
+      tabIntakes: "Solicitudes de conexion",
+      runDiagnostic: "Ejecutar diagnostico",
+      viewDetails: "Ver detalles",
+      agentDetails: "Detalles del agente",
+      running: "Ejecutando...",
+      score: "Score",
+      risk: "Riesgo",
+      riskLevel: "Nivel de riesgo",
+      visibility: "Visibilidad",
+      category: "Categoria",
+      status: "Estado",
+      lastRun: "Ultima ejecucion",
+      requiresHumanApproval: "Requiere aprobacion humana",
+      dataSources: "Fuentes de datos",
+      allowedActions: "Acciones permitidas",
+      forbiddenActions: "Acciones prohibidas",
+      noAgents: "No hay agentes disponibles",
+      noRecommendations: "Sin recomendaciones",
+      noEvents: "Sin eventos",
+      noExecutions: "Sin ejecuciones",
+      noRuns: "Sin ejecuciones",
+      noTasks: "No hay tareas",
+      noIntakes: "No hay solicitudes de conexion",
+      blockers: "Bloqueadores",
+      warnings: "Alertas",
+      recommendations: "Recomendaciones",
+      recentEvents: "Eventos recientes",
+      nextAction: "Proxima accion",
+      requiresApproval: "Requiere aprobacion interna",
+      agentRunSuccess: "Agente ejecutado correctamente.",
+      agentRunError: "No fue posible ejecutar el agente.",
+      loadError: "No fue posible cargar datos del Channel Manager",
+      triggers: "Triggers",
+      runTriggers: "Ejecutar triggers",
+      runJob: "Ejecutar",
+      retryJob: "Reintentar",
+      triggersSuccess: "Triggers enviados",
+      jobSuccess: "Job iniciado",
+      created: "Creado",
+      completed: "Completado",
+      summary: "Resumen",
+      enabled: "Activo",
+      disabled: "Deshabilitado",
+      pending: "Pendiente",
+      open: "Abierto",
+      analysisInProgress: "Analisis en curso",
+      prepared: "Preparado",
+      done: "Completado",
+      awaitingApproval: "Acciones esperando aprobacion",
+      tasksCreated: "Tareas creadas",
+      refresh: "Actualizar",
+      draft: "Borrador",
+      active: "Activo",
+      internal: "Interno",
+      customer: "Cliente",
+      planGated: "Bloqueado por plan",
+      low: "Bajo",
+      medium: "Medio",
+      high: "Alto",
+      failed: "Fallido",
+      queued: "En cola",
+      runningStatus: "En ejecucion",
+      visibilityInternal: "Interno",
+      visibilityCustomer: "Cliente",
+      visibilityPlanGated: "Bloqueado por plan",
+      categoryPlatformInternal: "Interno de plataforma",
+      categoryChannelManager: "Channel Manager",
+      categoryPropertyOperations: "Operacion de la propiedad",
+      categoryRatesAvailability: "Tarifas y disponibilidad",
+      categoryReservations: "Reservas",
+      categoryInventory: "Inventario",
+      categorySecurity: "Seguridad",
+      categoryCustomerAssistive: "Asistente para cliente",
+      categoryDiagnostics: "Interno de plataforma",
+      categoryRiskAnalysis: "Operacion de la propiedad",
+      categoryOperations: "Operacion de la propiedad",
+      categoryIncidentManagement: "Interno de plataforma",
+      categoryIntakeManagement: "Channel Manager",
+      connectedViaBackend: "Operacion protegida por Roomix.",
+      readRecommendOnly: "Lee y recomienda. Acciones criticas requieren aprobacion humana.",
+      noSecrets: "No se muestran credenciales sensibles.",
+      sourceChannelManager: "Channel Manager",
+      sourcePropertySetup: "Configuracion de la propiedad",
+      sourceInventory: "Inventario",
+      sourceRates: "Tarifas y disponibilidad",
+      sourceReservations: "Reservas",
+      sourcePayments: "Estado de pago",
+      sourceSecurity: "Contexto de seguridad",
+      allowedReadAnalyze: "Leer, analizar y recomendar",
+      allowedCreateTasks: "Crear recomendaciones y tareas",
+      allowedPrepareMessages: "Preparar mensajes operativos",
+      forbiddenAutonomousWrite: "Cambiar reservas, tarifas, canales o pagos automaticamente",
+      forbiddenSecretExposure: "Exponer credenciales, tokens u OTPs",
+      agentNames: {
+        "channel-intake": "Agente de Intake de Canales",
+        "channel-mapping": "Agente de Mapeo de Canales",
+        "preflight-readiness": "Agente de Preparacion Preflight",
+        "rates-availability": "Agente de Tarifas y Disponibilidad",
+        "holiday-events": "Agente de Festivos y Eventos",
+        "inventory-health": "Agente de Salud del Inventario",
+        "reservation-map-monitor": "Agente Monitor del Mapa de Reservas",
+        "payment-status": "Agente de Estado de Pago",
+        "property-setup": "Agente de Configuracion de la Propiedad",
+        "security-isolation": "Agente de Seguridad y Aislamiento",
+        "pricing-assistant": "Asistente de Tarifas",
+        "property-setup-assistant": "Asistente de Configuracion de la Propiedad",
+        "availability-assistant": "Asistente de Disponibilidad",
+        "channel-assistant": "Asistente de Canales",
+        "reservation-assistant": "Asistente de Reservas",
+      },
+      agentDescriptions: {
+        "channel-intake": "Valida solicitudes de conexion de canales y proximas acciones.",
+        "channel-mapping": "Sugiere vinculos entre anuncios de canales y tipos de habitacion ROOMIX.",
+        "preflight-readiness": "Verifica preparacion antes de distribuir en canales.",
+        "rates-availability": "Analiza tarifas, disponibilidad y preparacion de precios.",
+        "holiday-events": "Revisa festivos, eventos y reglas estacionales.",
+        "inventory-health": "Revisa tipos de habitacion, unidades y salud del inventario.",
+        "reservation-map-monitor": "Monitorea senales del mapa de reservas y brechas operativas.",
+        "payment-status": "Revisa senales de pago sin mover fondos.",
+        "property-setup": "Revisa la completitud de la configuracion de la propiedad.",
+        "security-isolation": "Verifica riesgos de aislamiento entre tenant, workspace y propiedad.",
+        "pricing-assistant": "Asistente futuro para planificacion de tarifas del cliente.",
+        "property-setup-assistant": "Asistente futuro para orientar configuracion de propiedad.",
+        "availability-assistant": "Asistente futuro para orientar disponibilidad.",
+        "channel-assistant": "Asistente futuro para canales.",
+        "reservation-assistant": "Asistente futuro para preguntas de reservas.",
+      },
     },
     rates: {
       title: "Tarifas y Disponibilidad",
@@ -2548,6 +3147,11 @@ const TRANSLATIONS: Record<Language, any> = {
       noNotes: "Sin observaciones.",
       occupied: "Ocupado",
       vacant: "Vacante",
+      pendingTasks: "Pendientes de limpieza",
+      taskFromCheckout: "Creada desde el check-out",
+      markClean: "Marcar limpia",
+      cleaningTaskCreated: "Tarea de limpieza creada.",
+      cleaningTaskCompleted: "Tarea de limpieza concluida.",
     },
     inventory: {
       title: "Inventario y POS",
@@ -2612,7 +3216,7 @@ const TRANSLATIONS: Record<Language, any> = {
       stable: "ESTABLE",
       currentUnits: "Actual: {{count}} unidades",
       reorder: "Re-ordenar",
-      totalAssetValue: "Valor Total de Activos",
+      totalAssetValue: "Valor total en stock",
       criticalStock: "Nivel de Stock Crítico",
       monthlyMovements: "Movimientos Mensuales",
       activeLocations: "Ubicaciones Activas",
@@ -2662,6 +3266,7 @@ const TRANSLATIONS: Record<Language, any> = {
       platformOps: "Operaciones de la Plataforma",
       auditLogs: "Logs de Auditoría",
       managedProperties: "Propiedades Gestionadas",
+      managedPropertiesDesc: "{{count}} propiedades gestionadas",
       staffManagement: "Gestión de Personal",
       auditDesc: "Trazabilidad global de cambios de configuración y accesos internos.",
       systemHealth: "Salud del Sistema",
@@ -2874,6 +3479,8 @@ const TRANSLATIONS: Record<Language, any> = {
       commitChanges: "Confirmar Cambios",
       saveSuccess: "Cambios sincronizados con el SO.",
       deleteSuccess: "Eliminado con éxito.",
+      inventoryAccessDenied: "Acceso al inventario denegado para esta propiedad.",
+      inventoryFallback: "API de inventario no disponible. Fallback local activo.",
       handshake: "Sincronización",
       moduleDesc: "El SO está diseñado para escala. Este módulo está arquitectado para manejar datos de alta frecuencia de canales OTA, terminales financieros y flujos automatizados de huéspedes.",
       modulePerformance: "Rendimiento del Módulo",
@@ -2978,6 +3585,38 @@ const TRANSLATIONS: Record<Language, any> = {
       checkoutDirectives: "Directivas de Check-out",
       addPayment: "Añadir Pago",
       extend: "Extender",
+      collectShort: "Cobrar",
+      collectBalance: "Cobrar saldo",
+      confirmManualPayment: "Confirmar pago manual",
+      manualPending: "Esperando pago",
+      paymentExpired: "Pago expirado",
+      paymentTimeout: "Cancelada por falta de pago",
+      paymentDueAt: "Plazo de pago",
+      alreadyPaid: "Esta reserva ya esta pagada.",
+      alreadyPaidShort: "Pagada",
+      pendingChargeExists: "Ya existe un cobro pendiente para esta reserva.",
+      paymentConfirmed: "Pago confirmado y reserva actualizada.",
+      collectOverdue: "Cobrar vencido",
+      viewStay: "Ver estadia",
+      inStay: "Check-in realizado",
+      checkinAlreadyDone: "Check-in ya realizado para esta reserva.",
+      checkinConfirmed: "Check-in realizado y mapa actualizado.",
+      checkedOut: "Check-out realizado",
+      checkoutAlreadyDone: "Check-out ya realizado para esta reserva.",
+      checkoutRequiresCheckin: "Realiza el check-in antes del check-out.",
+      checkoutConfirmed: "Check-out realizado. Unidad marcada para limpieza.",
+      needsCleaning: "Necesita limpieza",
+      recentlyCheckedOutWarning: "Esta unidad fue desocupada recientemente y aun necesita limpieza/liberacion.",
+      mapRateSourceBackend: "Datos de la propiedad activa",
+      mapRateSourceMock: "Mock local con alcance",
+      mapRateSourceEmpty: "Sin tarifas",
+      mapRateSourceError: "Tarifas no disponibles",
+      mapNoRateShort: "Sin tarifa",
+      mapSelectCheckout: "Selecciona la fecha de check-out en la misma unidad.",
+      mapSelectedNights: "{{count}} noche(s) seleccionada(s)",
+      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noche(s).",
+      mapAdjustToMinimum: "Ajustar",
+      mapMissingRateDates: "{{count}} fecha(s) sin tarifa.",
       extendStay: "Extender estadía",
       sendToGuest: "Enviar al huésped",
       whatsappTemplate: "Plantilla de WhatsApp",
@@ -2985,6 +3624,7 @@ const TRANSLATIONS: Record<Language, any> = {
       cancelWarning: "Esta acción liberará el inventario y puede activar penalizaciones de cancelación según la política.",
       relocationNecessity: "Necesidad de reubicación",
       duplicateBooking: "Reserva duplicada",
+      overdue: "Vencido",
       exposure: "Exposición",
       penalty: "Penalización",
       standard: "Estándar",
@@ -3143,6 +3783,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "common.ownerName": "Owner name",
     "common.role": "Role",
     "common.saveChanges": "Save Changes",
+    "common.saveSuccess": "Saved successfully.",
+    "common.changesSaved": "Changes saved.",
+    "common.deleted": "Removed.",
+    "common.requiredField": "Required field.",
     "common.system": "System",
     "common.timezone": "Timezone",
     "common.type": "Type",
@@ -3261,6 +3905,8 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.contactPhone": "Phone / WhatsApp",
     "reservation.secureChat": "Secure chat",
     "reservation.discounts": "Discounts",
+    "reservation.discount": "Discount",
+    "reservation.surcharge": "Surcharge",
     "reservation.noVouchers": "No vouchers",
     "reservation.operationalLive": "Operational live",
     "reservation.stayInterval": "Stay interval",
@@ -3310,7 +3956,15 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.alertSeverity.critical": "Critical",
     "romixChannel.alertSeverity.warning": "Warning",
     "romixChannel.alertSeverity.pending": "Pending",
+    "common.saving": "Saving...",
     "reservation.reservationCancelled": "Reservation cancelled.",
+    "reservation.backendAccessDenied": "Session or permission invalid. Local fallback was not used.",
+    "reservation.backendFallbackLocal": "Backend unavailable. Temporary local fallback kept for this property.",
+    "reservation.backendConflict": "Reservation conflict: this room already has a reservation in this period.",
+    "reservation.backendInvalidDates": "Check-out date must be after check-in.",
+    "reservation.backendRoomUnavailable": "This room is not available for reservation.",
+    "reservation.backendLinkedDataInvalid": "Guest, room or room type is invalid for this property.",
+    "reservation.pastDateWarning": "This date has already passed. Confirm that you want to register a retroactive reservation.",
     "reservation.unitRelocated": "Unit relocated successfully.",
     "reservation.relocationTriggered": "Relocation flow opened.",
     "reservation.notes.vipPrepaid": "VIP guest. Pre-paid.",
@@ -3325,6 +3979,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.dna.esLabel": "Spanish",
     "setup.tabs.locationIdentity": "Location & Identity",
     "setup.tabs.taxesServices": "Taxes & Services",
+    "setup.tabs.payments": "Payments",
     "setup.tabs.plan": "Plan",
     "setup.tabs.brand": "Brand",
     "setup.tabs.inventory": "Inventory",
@@ -3337,7 +3992,12 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.inventoryTabs.occupancyPricing": "Occupancy Pricing",
     "setup.inventoryTabs.channelMapping": "Channel Mapping",
     "setup.fees.addFeeSoon": "Add fee functionality is under development.",
+    "setup.fees.localScopeNotice": "Fees are saved locally for this property in this workspace. Backend synchronization is still pending.",
+    "integrations.bulkActions": "Bulk Actions",
+    "integrations.bulkActionsPreparing": "Bulk actions are being prepared.",
     "setup.brandingUI.logoUploadTriggered": "Logo upload triggered.",
+    "setup.brandingUI.logoPreviewReady": "Logo preview ready. Save changes to persist.",
+    "setup.brandingUI.logoInvalidFile": "Select an image file to upload a logo.",
     "setup.brandingUI.colorUsageHelper": "These colors will be used in property visual elements, interface details and direct engine materials when applicable.",
     "setup.brandingUI.themeMode": "Theme",
     "setup.brandingUI.lightTheme": "Light theme",
@@ -3372,6 +4032,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomInventory.icalApi": "iCal / API",
     "setup.roomInventory.apiTwoWay": "Two-way API",
     "setup.roomInventory.directFeed": "Direct feed",
+    "setup.roomType.salesBaseAndCapacity": "Sales base and capacity",
+    "setup.roomType.baseOcc": "Sales base",
+    "setup.roomType.maxCap": "Maximum capacity",
     "setup.roomType.noDynamicSlots": "No dynamic occupancy slots detected for this type.",
     "setup.roomType.channelGuidelines": "Channel matrix guidelines",
     "setup.roomType.channelSupportStandard": "Standard",
@@ -3390,6 +4053,53 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomType.lastUpdate": "Last update",
     "setup.roomType.restore": "Restore",
     "setup.roomType.noSavedRules": "No saved rules found for this property scope.",
+    "setup.roomType.isPrivateRoom": "Private room?",
+    "setup.roomType.sharedRoom": "Shared room",
+    "setup.roomType.totalCapacity": "Total capacity",
+    "setup.roomType.baseRateGuests": "People included in the base rate",
+    "setup.roomType.maximumGuestLimit": "Maximum guest limit",
+    "setup.roomType.sharedRoomPricingHelper": "In shared rooms, the base rate is per bed/guest. The sales base is fixed at 1.",
+    "setup.roomType.roomsOfThisType": "Rooms of this type",
+    "setup.roomType.noLinkedRooms": "No rooms linked to this type.",
+    "setup.roomType.addRoomsToThisType": "Add rooms to this type",
+    "setup.roomType.noRoomTypes": "No room types configured for this property.",
+    "setup.roomType.noPricingTargets": "No room type available for pricing.",
+    "setup.roomType.pricingTarget": "Room type to price",
+    "setup.roomType.pricingTargetOption": "{{name}} — base {{base}} guest(s) — capacity {{max}} guest(s) — {{rooms}} room(s)",
+    "setup.roomType.selectedPricingTarget": "Selected pricing target",
+    "setup.roomType.linkedRoomsSummary": "{{count}} linked physical room(s)",
+    "setup.roomType.noPhysicalRooms": "No physical rooms registered for this property.",
+    "setup.roomType.activeInactiveCount": "{{active}} active / {{inactive}} inactive",
+    "setup.roomType.roomNumbersPlaceholder": "101, 102, 103",
+    "setup.roomType.roomNumbersHelper": "Separate room/unit numbers with comma, space or semicolon.",
+    "setup.roomType.unitsSection": "Units of this type",
+    "setup.roomType.howManyUnits": "How many units of this type?",
+    "setup.roomType.createWithoutUnits": "Create without units for now",
+    "setup.roomType.createWithoutUnitsHelper": "You can add units later.",
+    "setup.roomType.unitLabel": "Unit {{index}}",
+    "setup.roomType.unitNamePlaceholder": "e.g. Suite 01, Blue Room, Cabin 3",
+    "setup.roomType.addUnit": "Add unit",
+    "setup.roomType.removeUnit": "Remove",
+    "setup.roomType.autoGenerateNames": "Auto-generate names",
+    "setup.roomType.unitNameOptional": "Name is optional. System will use \"Unit 1\", \"Unit 2\" etc. if left blank.",
+    "setup.roomType.summaryTitle": "Summary",
+    "setup.roomType.summaryType": "Type",
+    "setup.roomType.summaryUnits": "{{count}} unit(s)",
+    "setup.roomType.summaryNoUnits": "No units — you can add later",
+    "setup.roomType.noUnitsWarning": "This type has no units registered yet.",
+    "setup.roomType.addUnitsNow": "Add units",
+    "setup.roomType.emptyStateTitle": "No room types yet",
+    "setup.roomType.emptyStateDescription": "Room types organize your units and allow you to configure rates, availability and reservations.",
+    "setup.roomType.emptyStateCta": "Create first room type",
+    "setup.roomType.sectionInfo": "Type information",
+    "setup.roomType.sectionCapacity": "Capacity and sales",
+    "setup.roomType.sectionUnits": "Units of this type",
+    "setup.roomType.deleteLinkedRoomsWarning": "This room type has {{count}} linked rooms. Deleting it will also remove linked rooms when safe.",
+    "setup.roomType.channelConnectedBlocking": "This room type has rooms connected to channels.",
+    "setup.roomType.disconnectOrRemapBeforeDelete": "Disconnect or remap before deleting.",
+    "setup.roomType.futureReservationDeactivationWarning": "Linked rooms have future reservations. They will be deactivated instead of hard deleted.",
+    "setup.roomType.deactivateRoomTypeAndRooms": "Deactivate room type and linked rooms",
+    "setup.roomType.deleteRoomTypeAndLinkedRooms": "Delete room type and linked rooms",
     "setup.delete.removeUnit": "Remove unit",
     "setup.delete.removeRoomType": "Remove room type",
     "setup.delete.removeBed": "Remove bed",
@@ -3416,6 +4126,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.permissions.modules.users": "Users",
     "setup.users.workEmail": "Work email",
     "setup.users.initialRole": "Initial role",
+    "setup.users.emptyTitle": "No collaborators in this property",
+    "setup.users.emptyDesc": "Invite property collaborators to show access here. Roomix internal access is listed separately.",
+    "setup.users.internalAccess": "Roomix internal access",
+    "setup.users.internalAccessDesc": "Support and platform users are separated from property collaborators.",
     "setup.users.roleAdmin": "Administrator (full access)",
     "setup.users.roleReception": "Reception / front desk",
     "setup.users.roleHousekeeping": "Housekeeping / ops",
@@ -3425,7 +4139,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.users.sendInvitationPacket": "Send invitation packet",
     "setup.users.removedFromWorkspace": "{{name}} removed from workspace.",
     "setup.users.cannotRemovePrimaryAdmin": "Cannot remove primary admin.",
+    "common.configure": "Configure",
+    "common.viewDetails": "View details",
     "setup.plan.activeTier": "Active tier: {{tier}}",
+    "setup.plan.currentPlan": "Current plan: {{tier}}",
     "setup.plan.operationalExcellence": "Engineering global hospitality with real-time operational excellence.",
     "setup.plan.provisionedScale": "Provisioned scale",
     "setup.plan.globalUnits": "Global units",
@@ -3466,6 +4183,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.sync": "Sync",
     "integrations.ready": "Ready",
     "integrations.activeChannels": "{{count}} active channels",
+    "integrations.noIntegrationsConfigured": "No integrations configured for this property.",
+    "integrations.wubookNotConfigured": "Wubook is not configured for this property yet.",
+    "integrations.roomixNotConfigured": "Roomix Channel is not configured for this property yet.",
     "integrations.wubook.title": "Wubook Integration",
     "integrations.wubook.desc": "Credentials, OTA search, mapping and synchronization.",
     "integrations.wubook.credentials": "Credentials",
@@ -3486,7 +4206,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.wubook.zeroAvailability": "Zero availability by period",
     "integrations.wubook.syncArea": "Synchronization area",
     "integrations.wubook.atomicSyncActive": "Atomic sync active",
-    "romixChannel.errorLoadingData": "Error loading Romix Channel data.",
+    "romixChannel.errorLoadingData": "Error loading ROOMIX Channel data.",
     "romixChannel.requestingAdvancedSession": "Requesting secure advanced session...",
     "romixChannel.errorOpeningAdvancedPanel": "Error opening advanced panel.",
     "romixChannel.noPricingPermission": "Pricing edits require elevated access.",
@@ -3533,6 +4253,62 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.dynamic.syncedBackend": "Synced via backend",
     "romixChannel.dynamic.noPendingAction": "No pending action",
     "romixChannel.dynamic.monitoringDirect": "Monitoring direct reservations",
+    "romixChannel.nativeDistributionCenter": "Native property distribution center",
+    "romixChannel.readyForActivation": "Ready for activation",
+    "romixChannel.withWarnings": "With alerts",
+    "romixChannel.runPreflight": "Run preflight",
+    "romixChannel.diagnosticComplete": "Diagnostic completed.",
+    "romixChannel.preflightComplete": "Preflight completed.",
+    "romixChannel.virtualRooms": "Virtual rooms",
+    "romixChannel.virtualRoomRequired": "Virtual room required",
+    "romixChannel.suggestedVirtualRoom": "Suggested virtual room",
+    "romixChannel.privateRoom": "Private room",
+    "romixChannel.sharedRoom": "Shared room",
+    "romixChannel.soldByBed": "Sold by bed",
+    "romixChannel.channelSurcharge": "Channel surcharge",
+    "romixChannel.channelCommission": "Channel commission",
+    "romixChannel.autoCompensateCommission": "Auto-compensate commission",
+    "romixChannel.breakfastOptional": "Optional breakfast",
+    "romixChannel.breakfastIncluded": "Breakfast included",
+    "romixChannel.noMeals": "No meals",
+    "romixChannel.optionalService": "Optional service",
+    "romixChannel.minStayRule": "Minimum stay rule",
+    "romixChannel.arrivalDays": "Arrival days",
+    "romixChannel.futureReservationsChecked": "Future reservations checked",
+    "romixChannel.openAvailability": "Availability open",
+    "romixChannel.mappedRatePlan": "Mapped rate plan",
+    "romixChannel.cancellationPolicy": "Cancellation policy",
+    "romixChannel.mealPlan": "Meal plan",
+    "romixChannel.actionRequired": "Action required",
+    "romixChannel.notSupportedByChannel": "Not supported by this channel",
+    "romixChannel.manualConfigurationRequired": "Manual configuration required",
+    "romixChannel.preflightChecklist": "Preflight checklist",
+    "romixChannel.channelCapabilityMatrix": "Channel capability matrix",
+    "romixChannel.pricingRulesPreview": "Pricing rules preview",
+    "romixChannel.futureReservationsValidation": "Future reservations validation",
+    "romixChannel.safeBackendNotice": "Connector actions use the Roomix backend and Channel Manager service. No service tokens are exposed in the frontend.",
+    "romixChannel.sharedRoomHelper": "Shared rooms are sold per bed/person. Airbnb stock should follow total beds while guest capacity remains 1.",
+    "romixChannel.privateRoomHelper": "Private rooms with sales base below maximum capacity may need virtual rooms on channels that price full capacity.",
+    "romixChannel.fixedAddonWarning": "Fixed add-ons may require manual/native channel configuration.",
+    "romixChannel.bookingBreakfastWarning": "Booking.com breakfast fixed values may need manual setup or percentage strategy.",
+    "romixChannel.futureReservationsWarning": "Verify existing future reservations before activating external channels to avoid overbooking.",
+    "romixChannel.propertyProvisioned": "Property provisioned",
+    "romixChannel.directChannelActive": "Direct Channel active",
+    "romixChannel.roomsMapped": "Active rooms/units mapped",
+    "romixChannel.capacityValidated": "Sales base/capacity validated",
+    "romixChannel.sharedRoomsValidated": "Shared rooms configured correctly",
+    "romixChannel.virtualRoomsResolved": "Virtual rooms resolved",
+    "romixChannel.ratePlansCreated": "Rate plans created",
+    "romixChannel.ratePlansMapped": "Rate plans mapped",
+    "romixChannel.cancellationPoliciesMapped": "Cancellation policies mapped",
+    "romixChannel.mealPlansMapped": "Meal plans mapped",
+    "romixChannel.optionalServicesStrategy": "Optional services strategy selected",
+    "romixChannel.minStayConfigured": "Minimum stay rules configured",
+    "romixChannel.extraGuestFeesAcknowledged": "Extra guest fees configured or acknowledged",
+    "romixChannel.testConnectionPassed": "Last test connection passed",
+    "romixChannel.noBlockingAlerts": "No blocking alerts",
+    "romixChannel.blockingAlerts": "Blocking alerts",
+    "romixChannel.notApplicable": "Not applicable",
     "platform.audit.completedCommitPropertyConfiguration": "Completed: property configuration committed",
     "platform.audit.blockedCommitPropertyConfiguration": "Blocked: property configuration commit",
     "platform.audit.terminatedSupportSession": "Support session terminated",
@@ -3557,11 +4333,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomInventory.internalStatus": "Internal status",
     "setup.dna.currency": "Currency",
     "setup.dna.timezone": "Time zone",
-    "setup.dna.classification": "Classification",
-    "setup.dna.category": "Property category",
+    "setup.dna.classification": "Commercial classification",
+    "setup.dna.category": "Property type",
     "setup.dna.country": "Country",
     "setup.dna.cityRegion": "City",
-    "setup.dna.propertyType": "Property category",
+    "setup.dna.propertyType": "Operational segment",
     "setup.dna.propertyName": "Property name",
     "setup.dna.lineColor": "Primary line color",
     "setup.dna.secondaryLineColor": "Secondary line color",
@@ -3673,8 +4449,19 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.organizationName": "Organization name",
     "network.accountProperties": "Account properties",
     "network.addPropertyToAccount": "Add property to account",
-    "network.createNewAccount": "Create new account",
-    "network.linkExistingAccount": "Link existing account",
+    "network.addPropertyToNetwork": "Add property to network",
+    "network.createNewAccount": "Create standalone property/account",
+    "network.createNetworkAccount": "Create network account",
+    "network.createNetwork": "Create network",
+    "network.linkExistingAccount": "Add property to existing network",
+    "network.convertToNetwork": "Convert to network",
+    "network.networkName": "Network name",
+    "network.networkProperties": "Network properties",
+    "network.standaloneAccount": "Standalone account",
+    "network.networkAccount": "Network account",
+    "network.networkPrefix": "Network",
+    "network.noNetworkProperties": "This network has no properties yet.",
+    "network.selectPropertyForConfiguration": "Select a property to configure this module.",
     "network.propertyLimit": "Property limit",
     "network.primaryProperty": "Primary property",
     "network.allProperties": "All properties",
@@ -3695,6 +4482,56 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.propertyColor": "Property color",
     "network.propertyTag": "Property tag",
     "network.propertyCode": "Property code",
+    "network.property": "Property",
+    "network.code": "Code",
+    "network.tag": "Tag",
+    "network.propertyFilter": "Property filter",
+    "network.propertySelector": "Property selector",
+    "network.advancedFilter": "Advanced filter",
+    "network.viewDetails": "View details",
+    "network.networkProperty": "Network property",
+    "network.currentProperty": "Current property",
+    "network.networkScope": "Network scope",
+    "network.propertyScope": "Property scope",
+    "network.selectedScope": "Selected scope",
+    "network.searchProperties": "Search properties...",
+    "network.selectPropertyForModule": "Select a property to access this module.",
+    "network.allPropertiesStillPreparing": "The All properties view is still being prepared.",
+    "network.integrationsPropertyScoped": "Integrations are configured per property.",
+    "network.currentPropertyConfiguration": "Current property configuration",
+    "network.consolidatedMap": "Consolidated map",
+    "network.consolidatedReports": "Consolidated reports",
+    "network.map": "Network Map",
+    "network.grid": "Network grid",
+    "network.readOnlyPreview": "Read-only preview",
+    "network.selectedProperties": "Selected properties",
+    "network.noRoomsConfigured": "No rooms configured for this property.",
+    "network.noReservationsInPeriod": "No reservations in the selected period.",
+    "network.openPropertyToEditReservation": "Open the property to edit this reservation.",
+    "network.openProperty": "Open property",
+    "network.viewPropertyReservations": "View property reservations",
+    "network.editInPropertyContext": "Edit in property context",
+    "network.reservationDetails": "Reservation details",
+    "network.period": "Network period",
+    "network.period.today": "Today",
+    "network.period.7": "7 days",
+    "network.period.14": "14 days",
+    "network.period.30": "30 days",
+    "network.readOnly": "Read-only",
+    "network.networkReservation": "Network reservation",
+    "network.mapHelper": "Read-only preview of the selected properties.",
+    "network.roomsCount": "{{count}} rooms",
+    "network.reservationsCount": "{{count}} reservations",
+    "network.includedProperties": "Included properties",
+    "network.additionalProperties": "Additional properties",
+    "network.additionalProperty": "Additional property",
+    "network.additionalPropertyPriceMonthly": "Additional property monthly price",
+    "network.totalAccountProperties": "Total account properties",
+    "network.networkMonthlyImpact": "Network monthly impact",
+    "network.networkEstimatedMonthlyTotal": "Network estimated monthly total",
+    "network.networkModeMonthly": "Network Mode monthly",
+    "network.custom": "Custom",
+    "network.additionalPropertiesAllowed": "Additional properties allowed",
     "network.enabled": "Enabled",
     "network.disabled": "Disabled",
     "network.entitlement.included": "Included",
@@ -3850,10 +4687,63 @@ const MISSING_KEY_FALLBACKS: Record<
     "common.ownerName": "Nome do responsável",
     "common.role": "Função",
     "common.saveChanges": "Salvar alterações",
+    "common.saveSuccess": "Salvo com sucesso.",
+    "common.changesSaved": "Alterações salvas.",
+    "common.deleted": "Removido.",
+    "common.requiredField": "Campo obrigatório.",
     "common.system": "Sistema",
     "common.timezone": "Fuso horário",
+    "setup.roomType.isPrivateRoom": "Quarto privativo?",
+    "setup.roomType.sharedRoom": "Quarto compartilhado",
+    "setup.roomType.totalCapacity": "Capacidade total",
+    "setup.roomType.baseRateGuests": "Pessoas incluídas na tarifa base",
+    "setup.roomType.maximumGuestLimit": "Limite máximo de hóspedes",
+    "setup.roomType.sharedRoomPricingHelper": "Em quartos compartilhados, a tarifa base é por cama/hóspede. A base de venda fica fixa em 1.",
+    "setup.roomType.roomsOfThisType": "Quartos deste tipo",
+    "setup.roomType.noLinkedRooms": "Nenhum quarto vinculado a este tipo.",
+    "setup.roomType.addRoomsToThisType": "Adicionar quartos a este tipo",
+    "setup.roomType.noRoomTypes": "Nenhum tipo de quarto cadastrado nesta propriedade.",
+    "setup.roomType.noPricingTargets": "Nenhum tipo de quarto disponível para precificação.",
+    "setup.roomType.pricingTarget": "Tipo de quarto para precificação",
+    "setup.roomType.pricingTargetOption": "{{name}} — base {{base}} hóspede(s) — capacidade {{max}} hóspede(s) — {{rooms}} quarto(s)",
+    "setup.roomType.selectedPricingTarget": "Alvo de precificação selecionado",
+    "setup.roomType.linkedRoomsSummary": "{{count}} quarto(s) físico(s) vinculado(s)",
+    "setup.roomType.noPhysicalRooms": "Nenhum quarto físico cadastrado nesta propriedade.",
+    "setup.roomType.activeInactiveCount": "{{active}} ativos / {{inactive}} inativos",
+    "setup.roomType.roomNumbersPlaceholder": "101, 102, 103",
+    "setup.roomType.roomNumbersHelper": "Separe os números das unidades por vírgula, espaço ou ponto e vírgula.",
+    "setup.roomType.unitsSection": "Unidades deste tipo",
+    "setup.roomType.howManyUnits": "Quantas unidades deste tipo?",
+    "setup.roomType.createWithoutUnits": "Criar sem unidades agora",
+    "setup.roomType.createWithoutUnitsHelper": "Você pode cadastrar as unidades depois.",
+    "setup.roomType.unitLabel": "Unidade {{index}}",
+    "setup.roomType.unitNamePlaceholder": "Ex: Suíte 01, Quarto Azul, Chalé 3",
+    "setup.roomType.addUnit": "Adicionar unidade",
+    "setup.roomType.removeUnit": "Remover",
+    "setup.roomType.autoGenerateNames": "Gerar nomes automaticamente",
+    "setup.roomType.unitNameOptional": "O nome é opcional. O sistema usará \"Unidade 1\", \"Unidade 2\" etc. se deixado em branco.",
+    "setup.roomType.summaryTitle": "Resumo",
+    "setup.roomType.summaryType": "Tipo",
+    "setup.roomType.summaryUnits": "{{count}} unidade(s)",
+    "setup.roomType.summaryNoUnits": "Sem unidades — você pode adicionar depois",
+    "setup.roomType.noUnitsWarning": "Este tipo ainda não possui unidades cadastradas.",
+    "setup.roomType.addUnitsNow": "Adicionar unidades",
+    "setup.roomType.emptyStateTitle": "Nenhum tipo de quarto cadastrado",
+    "setup.roomType.emptyStateDescription": "Tipos de quarto organizam suas unidades e permitem configurar tarifas, disponibilidade e reservas.",
+    "setup.roomType.emptyStateCta": "Criar primeiro tipo de quarto",
+    "setup.roomType.sectionInfo": "Informações do tipo",
+    "setup.roomType.sectionCapacity": "Capacidade e venda",
+    "setup.roomType.sectionUnits": "Unidades deste tipo",
+    "setup.roomType.deleteLinkedRoomsWarning": "Este tipo possui {{count}} quartos vinculados. A exclusão também removerá os quartos vinculados quando for seguro.",
+    "setup.roomType.channelConnectedBlocking": "Este tipo de quarto possui quartos conectados a canais.",
+    "setup.roomType.disconnectOrRemapBeforeDelete": "Desconecte ou remapeie antes de excluir.",
+    "setup.roomType.futureReservationDeactivationWarning": "Há reservas futuras em quartos vinculados. Eles serão desativados em vez de excluídos definitivamente.",
+    "setup.roomType.deactivateRoomTypeAndRooms": "Desativar tipo e quartos vinculados",
+    "setup.roomType.deleteRoomTypeAndLinkedRooms": "Excluir tipo e quartos vinculados",
     "common.type": "Tipo",
     "common.value": "Valor",
+    "common.configure": "Configurar",
+    "common.viewDetails": "Ver detalhes",
     "common.selectOption": "Selecionar opção",
     "dashboard.activeStatus": "Status ativo",
     "dashboard.noRecentData": "Nenhum dado recente",
@@ -3999,6 +4889,8 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.contactPhone": "Telefone / WhatsApp",
     "reservation.secureChat": "Chat seguro",
     "reservation.discounts": "Descontos",
+    "reservation.discount": "Desconto",
+    "reservation.surcharge": "Acréscimo",
     "reservation.noVouchers": "Sem vouchers",
     "reservation.operationalLive": "Operação ao vivo",
     "reservation.stayInterval": "Intervalo da estadia",
@@ -4047,7 +4939,15 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.alertSeverity.critical": "Crítico",
     "romixChannel.alertSeverity.warning": "Aviso",
     "romixChannel.alertSeverity.pending": "Pendente",
+    "common.saving": "Salvando...",
     "reservation.reservationCancelled": "Reserva cancelada.",
+    "reservation.backendAccessDenied": "Sessão ou permissão inválida. O fallback local não foi usado.",
+    "reservation.backendFallbackLocal": "Backend indisponível. Fallback local temporário mantido para esta propriedade.",
+    "reservation.backendConflict": "Conflito de reserva: este quarto já possui reserva neste período.",
+    "reservation.backendInvalidDates": "A data de saída deve ser posterior à entrada.",
+    "reservation.backendRoomUnavailable": "Este quarto não está disponível para reserva.",
+    "reservation.backendLinkedDataInvalid": "Hóspede, quarto ou tipo de quarto inválido para esta propriedade.",
+    "reservation.pastDateWarning": "Esta data já passou. Confira se deseja registrar uma reserva retroativa.",
     "reservation.unitRelocated": "Unidade realocada com sucesso.",
     "reservation.relocationTriggered": "Fluxo de realocação aberto.",
     "reservation.notes.vipPrepaid": "Hóspede VIP. Pré-pago.",
@@ -4061,6 +4961,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "common.exportCsv": "Exportar CSV",
     "setup.tabs.locationIdentity": "Localização e identidade",
     "setup.tabs.taxesServices": "Taxas e serviços",
+    "setup.tabs.payments": "Pagamentos",
     "setup.tabs.plan": "Plano",
     "setup.tabs.brand": "Marca",
     "setup.tabs.inventory": "Inventário",
@@ -4073,7 +4974,12 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.inventoryTabs.occupancyPricing": "Preços por ocupação",
     "setup.inventoryTabs.channelMapping": "Mapeamento de canais",
     "setup.fees.addFeeSoon": "A criação de taxa ainda está em desenvolvimento.",
+    "setup.fees.localScopeNotice": "Taxas ficam salvas localmente para esta propriedade neste workspace. A sincronização backend ainda está pendente.",
+    "integrations.bulkActions": "Ações em massa",
+    "integrations.bulkActionsPreparing": "Ações em massa em preparação.",
     "setup.brandingUI.logoUploadTriggered": "Upload de logo acionado.",
+    "setup.brandingUI.logoPreviewReady": "Prévia do logo pronta. Salve as alterações para persistir.",
+    "setup.brandingUI.logoInvalidFile": "Selecione um arquivo de imagem para enviar o logo.",
     "setup.brandingUI.colorUsageHelper": "Estas cores serão usadas em elementos visuais da propriedade, detalhes da interface e materiais do motor direto quando aplicável.",
     "setup.brandingUI.themeMode": "Tema",
     "setup.brandingUI.lightTheme": "Tema claro",
@@ -4121,7 +5027,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomType.blueprint": "Estrutura do tipo",
     "setup.roomType.architectural": "Base estrutural",
     "setup.roomType.occupancyPricing": "Preços por ocupação",
-    "setup.roomType.activeGuestPricing": "Preços por hóspede ativos",
+    "setup.roomType.salesBaseAndCapacity": "Base de venda e capacidade",
+    "setup.roomType.activeGuestPricing": "Regras de preço por hóspede adicional",
+    "setup.roomType.baseOcc": "Base de venda",
+    "setup.roomType.maxCap": "Capacidade máxima",
     "setup.roomType.guestIndex": "Hóspede {{count}}",
     "setup.roomType.validityPeriod": "Período de validade",
     "setup.roomType.startDate": "Data inicial",
@@ -4180,6 +5089,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.permissions.modules.users": "Usuários",
     "setup.users.workEmail": "E-mail de trabalho",
     "setup.users.initialRole": "Função inicial",
+    "setup.users.emptyTitle": "Nenhum colaborador nesta propriedade",
+    "setup.users.emptyDesc": "Convide colaboradores da propriedade para exibir acessos aqui. O acesso interno Roomix fica separado.",
+    "setup.users.internalAccess": "Acesso interno Roomix",
+    "setup.users.internalAccessDesc": "Suporte e usuários de plataforma ficam separados dos colaboradores da propriedade.",
     "setup.users.roleAdmin": "Administrador (acesso total)",
     "setup.users.roleReception": "Recepção / front desk",
     "setup.users.roleHousekeeping": "Governança / operações",
@@ -4190,6 +5103,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.users.removedFromWorkspace": "{{name}} removido da área de trabalho.",
     "setup.users.cannotRemovePrimaryAdmin": "Não é possível remover o administrador principal.",
     "setup.plan.activeTier": "Plano ativo: {{tier}}",
+    "setup.plan.currentPlan": "Plano atual: {{tier}}",
     "setup.plan.operationalExcellence": "Engenharia de hospitalidade global com excelência operacional em tempo real.",
     "setup.plan.provisionedScale": "Escala provisionada",
     "setup.plan.globalUnits": "Unidades globais",
@@ -4230,6 +5144,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.sync": "Sincronizar",
     "integrations.ready": "Pronto",
     "integrations.activeChannels": "{{count}} canais ativos",
+    "integrations.noIntegrationsConfigured": "Nenhuma integração configurada para esta propriedade.",
+    "integrations.wubookNotConfigured": "Wubook ainda não configurado para esta propriedade.",
+    "integrations.roomixNotConfigured": "Roomix Channel ainda não configurado para esta propriedade.",
     "integrations.wubook.title": "Integração Wubook",
     "integrations.wubook.desc": "Credenciais, busca de OTAs, mapeamento e sincronização.",
     "integrations.wubook.credentials": "Credenciais",
@@ -4250,7 +5167,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.wubook.zeroAvailability": "Zerar disponibilidade por período",
     "integrations.wubook.syncArea": "Área de sincronização",
     "integrations.wubook.atomicSyncActive": "Sincronização atômica ativa",
-    "romixChannel.errorLoadingData": "Erro ao carregar dados do Romix Channel.",
+    "romixChannel.errorLoadingData": "Erro ao carregar dados do ROOMIX Channel.",
     "romixChannel.requestingAdvancedSession": "Solicitando sessão avançada segura...",
     "romixChannel.errorOpeningAdvancedPanel": "Erro ao abrir o painel avançado.",
     "romixChannel.noPricingPermission": "Alterações de preço exigem acesso elevado.",
@@ -4297,6 +5214,62 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.dynamic.syncedBackend": "Sincronizado via backend",
     "romixChannel.dynamic.noPendingAction": "Nenhuma ação pendente",
     "romixChannel.dynamic.monitoringDirect": "Monitorando reservas diretas",
+    "romixChannel.nativeDistributionCenter": "Central nativa de distribuição da propriedade",
+    "romixChannel.readyForActivation": "Pronto para ativação",
+    "romixChannel.withWarnings": "Com alertas",
+    "romixChannel.runPreflight": "Executar preflight",
+    "romixChannel.diagnosticComplete": "Diagnóstico concluído.",
+    "romixChannel.preflightComplete": "Preflight concluído.",
+    "romixChannel.virtualRooms": "Quartos virtuais",
+    "romixChannel.virtualRoomRequired": "Quarto virtual necessário",
+    "romixChannel.suggestedVirtualRoom": "Quarto virtual sugerido",
+    "romixChannel.privateRoom": "Quarto privativo",
+    "romixChannel.sharedRoom": "Quarto compartilhado",
+    "romixChannel.soldByBed": "Vendido por cama",
+    "romixChannel.channelSurcharge": "Acréscimo por canal",
+    "romixChannel.channelCommission": "Comissão do canal",
+    "romixChannel.autoCompensateCommission": "Compensar comissão automaticamente",
+    "romixChannel.breakfastOptional": "Café da manhã opcional",
+    "romixChannel.breakfastIncluded": "Café da manhã incluso",
+    "romixChannel.noMeals": "Sem refeições",
+    "romixChannel.optionalService": "Serviço opcional",
+    "romixChannel.minStayRule": "Regra de estadia mínima",
+    "romixChannel.arrivalDays": "Dias de chegada",
+    "romixChannel.futureReservationsChecked": "Reservas futuras verificadas",
+    "romixChannel.openAvailability": "Disponibilidade aberta",
+    "romixChannel.mappedRatePlan": "Plano tarifário mapeado",
+    "romixChannel.cancellationPolicy": "Política de cancelamento",
+    "romixChannel.mealPlan": "Plano de refeições",
+    "romixChannel.actionRequired": "Ação necessária",
+    "romixChannel.notSupportedByChannel": "Não suportado por este canal",
+    "romixChannel.manualConfigurationRequired": "Configuração manual necessária",
+    "romixChannel.preflightChecklist": "Checklist de preflight",
+    "romixChannel.channelCapabilityMatrix": "Matriz de capacidades dos canais",
+    "romixChannel.pricingRulesPreview": "Prévia das regras de preço",
+    "romixChannel.futureReservationsValidation": "Validação de reservas futuras",
+    "romixChannel.safeBackendNotice": "As ações de conector usam o backend da Roomix e o serviço Channel Manager. Nenhum token de serviço é exposto no frontend.",
+    "romixChannel.sharedRoomHelper": "Quartos compartilhados são vendidos por cama/hóspede. No Airbnb, o estoque deve seguir o total de camas enquanto a capacidade por pessoa fica em 1.",
+    "romixChannel.privateRoomHelper": "Quartos privativos com base de venda menor que a capacidade máxima podem exigir quartos virtuais em canais que interpretam preço por capacidade total.",
+    "romixChannel.fixedAddonWarning": "Adicionais de valor fixo podem exigir configuração manual/nativa no canal.",
+    "romixChannel.bookingBreakfastWarning": "Valores fixos de café da manhã na Booking.com podem exigir configuração manual ou estratégia percentual.",
+    "romixChannel.futureReservationsWarning": "Verifique reservas futuras existentes antes de ativar canais externos para evitar overbooking.",
+    "romixChannel.propertyProvisioned": "Propriedade provisionada",
+    "romixChannel.directChannelActive": "Direct Channel ativo",
+    "romixChannel.roomsMapped": "Quartos/unidades ativos mapeados",
+    "romixChannel.capacityValidated": "Base de venda/capacidade validada",
+    "romixChannel.sharedRoomsValidated": "Quartos compartilhados configurados corretamente",
+    "romixChannel.virtualRoomsResolved": "Quartos virtuais resolvidos",
+    "romixChannel.ratePlansCreated": "Planos tarifários criados",
+    "romixChannel.ratePlansMapped": "Planos tarifários mapeados",
+    "romixChannel.cancellationPoliciesMapped": "Políticas de cancelamento mapeadas",
+    "romixChannel.mealPlansMapped": "Planos de refeições mapeados",
+    "romixChannel.optionalServicesStrategy": "Estratégia de serviços opcionais selecionada",
+    "romixChannel.minStayConfigured": "Regras de estadia mínima configuradas",
+    "romixChannel.extraGuestFeesAcknowledged": "Acréscimos de hóspede configurados ou reconhecidos",
+    "romixChannel.testConnectionPassed": "Último teste de conexão aprovado",
+    "romixChannel.noBlockingAlerts": "Sem alertas bloqueantes",
+    "romixChannel.blockingAlerts": "Alertas bloqueantes",
+    "romixChannel.notApplicable": "Não aplicável",
     "platform.audit.completedCommitPropertyConfiguration": "Concluído: configuração da propriedade confirmada",
     "platform.audit.blockedCommitPropertyConfiguration": "Bloqueado: confirmação da configuração da propriedade",
     "platform.audit.terminatedSupportSession": "Sessão de suporte encerrada",
@@ -4321,11 +5294,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomInventory.internalStatus": "Status interno",
     "setup.dna.currency": "Moeda",
     "setup.dna.timezone": "Fuso horário",
-    "setup.dna.classification": "Classificação",
-    "setup.dna.category": "Categoria da propriedade",
+    "setup.dna.classification": "Classificação comercial",
+    "setup.dna.category": "Tipo de propriedade",
     "setup.dna.country": "País",
     "setup.dna.cityRegion": "Cidade",
-    "setup.dna.propertyType": "Categoria da propriedade",
+    "setup.dna.propertyType": "Segmento operacional",
     "setup.dna.propertyName": "Nome da propriedade",
     "setup.dna.lineColor": "Cor da linha principal",
     "setup.dna.secondaryLineColor": "Cor da linha secundária",
@@ -4432,8 +5405,19 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.organizationName": "Nome da organizacao",
     "network.accountProperties": "Propriedades da conta",
     "network.addPropertyToAccount": "Adicionar propriedade a conta",
-    "network.createNewAccount": "Criar nova conta",
-    "network.linkExistingAccount": "Vincular a conta existente",
+    "network.addPropertyToNetwork": "Adicionar propriedade a rede",
+    "network.createNewAccount": "Criar conta individual",
+    "network.createNetworkAccount": "Criar conta rede",
+    "network.createNetwork": "Criar rede",
+    "network.linkExistingAccount": "Adicionar propriedade a rede existente",
+    "network.convertToNetwork": "Converter em rede",
+    "network.networkName": "Nome da rede",
+    "network.networkProperties": "Propriedades da rede",
+    "network.standaloneAccount": "Conta individual",
+    "network.networkAccount": "Conta rede",
+    "network.networkPrefix": "Rede",
+    "network.noNetworkProperties": "Esta rede ainda nao possui propriedades.",
+    "network.selectPropertyForConfiguration": "Selecione uma propriedade para configurar este modulo.",
     "network.propertyLimit": "Limite de propriedades",
     "network.primaryProperty": "Propriedade principal",
     "network.allProperties": "Todas as propriedades",
@@ -4454,6 +5438,56 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.propertyColor": "Cor da propriedade",
     "network.propertyTag": "Etiqueta da propriedade",
     "network.propertyCode": "Codigo da propriedade",
+    "network.property": "Propriedade",
+    "network.code": "Codigo",
+    "network.tag": "Etiqueta",
+    "network.propertyFilter": "Filtro de propriedades",
+    "network.propertySelector": "Seletor de propriedade",
+    "network.advancedFilter": "Filtro avançado",
+    "network.viewDetails": "Ver detalhes",
+    "network.networkProperty": "Propriedade da rede",
+    "network.currentProperty": "Propriedade atual",
+    "network.networkScope": "Escopo da rede",
+    "network.propertyScope": "Escopo da propriedade",
+    "network.selectedScope": "Escopo selecionado",
+    "network.searchProperties": "Buscar propriedades...",
+    "network.selectPropertyForModule": "Selecione uma propriedade para acessar este modulo.",
+    "network.allPropertiesStillPreparing": "A visao Todas as propriedades ainda esta em preparacao.",
+    "network.integrationsPropertyScoped": "Integracoes sao configuradas por propriedade.",
+    "network.currentPropertyConfiguration": "Configuracao da propriedade atual",
+    "network.consolidatedMap": "Mapa consolidado",
+    "network.consolidatedReports": "Relatorios consolidados",
+    "network.map": "Mapa da rede",
+    "network.grid": "Grade da rede",
+    "network.readOnlyPreview": "Prévia somente leitura",
+    "network.selectedProperties": "Propriedades selecionadas",
+    "network.noRoomsConfigured": "Nenhum quarto configurado nesta propriedade.",
+    "network.noReservationsInPeriod": "Nenhuma reserva no periodo selecionado.",
+    "network.openPropertyToEditReservation": "Abra a propriedade para editar esta reserva.",
+    "network.openProperty": "Abrir propriedade",
+    "network.viewPropertyReservations": "Ver reservas da propriedade",
+    "network.editInPropertyContext": "Editar no contexto da propriedade",
+    "network.reservationDetails": "Detalhes da reserva",
+    "network.period": "Periodo da rede",
+    "network.period.today": "Hoje",
+    "network.period.7": "7 dias",
+    "network.period.14": "14 dias",
+    "network.period.30": "30 dias",
+    "network.readOnly": "Somente leitura",
+    "network.networkReservation": "Reserva da rede",
+    "network.mapHelper": "Prévia somente leitura das propriedades selecionadas.",
+    "network.roomsCount": "{{count}} quartos",
+    "network.reservationsCount": "{{count}} reservas",
+    "network.includedProperties": "Propriedades incluidas",
+    "network.additionalProperties": "Propriedades adicionais",
+    "network.additionalProperty": "Propriedade adicional",
+    "network.additionalPropertyPriceMonthly": "Valor por propriedade adicional",
+    "network.totalAccountProperties": "Total de propriedades da conta",
+    "network.networkMonthlyImpact": "Impacto mensal da rede",
+    "network.networkEstimatedMonthlyTotal": "Estimativa mensal da rede",
+    "network.networkModeMonthly": "Mensalidade do Modo Rede",
+    "network.custom": "Personalizado",
+    "network.additionalPropertiesAllowed": "Propriedades adicionais permitidas",
     "network.enabled": "Ativado",
     "network.disabled": "Desativado",
     "network.entitlement.included": "Incluido",
@@ -4601,6 +5635,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "rates.noPriceChanges": "Nenhuma alteração de preço registrada ainda.",
     "rates.channelSyncPreparationHint": "Alterações de tarifa serão enviadas automaticamente aos canais conectados quando a sincronização estiver ativa.",
     "rates.priceChangeHistory": "Histórico de alterações de preço",
+    "rates.historyCreate": "Criado",
+    "rates.historyUpdate": "Atualizado",
+    "rates.historyDelete": "Excluído",
+    "rates.previousValue": "Anterior",
+    "rates.newValue": "Novo",
     "rates.priorityRuleHelper": "A prioridade define qual regra vence quando duas tarifas cobrem a mesma data e unidade. Tarifas sazonais ou promocionais devem ter prioridade maior que a tarifa base.",
     "reservation.noRateConfiguredForDateUnit": "Nenhuma tarifa configurada para esta data/unidade.",
     "reservation.additionalGuests": "Hóspedes adicionais",
@@ -4622,6 +5661,38 @@ const MISSING_KEY_FALLBACKS: Record<
     "analytics.occupancyTrendsVisualization": "Visualização de tendências de ocupação",
     "analytics.underConstruction": "Em construção",
     "analytics.underConstructionDesc": "Estamos construindo análises em tempo real de {{section}} para esta propriedade. Os dados derivados estarão disponíveis em breve.",
+    "analytics.exportPreparing": "Exportação em PDF em estabilização.",
+    "sidebar.reports": "Relatórios",
+    "reports.title": "Relatórios",
+    "reports.subtitle": "Análises operacionais da propriedade selecionada.",
+    "reports.period": "Período",
+    "reports.reservationReports": "Relatórios de reservas",
+    "reports.guestReports": "Relatórios de hóspedes",
+    "reports.checkInOutReports": "Entradas e saídas",
+    "reports.occupancyReports": "Relatórios de ocupação",
+    "reports.financialReport": "Relatório financeiro",
+    "reports.cancellationsNoShow": "Cancelamentos e no-show",
+    "reports.governanceReports": "Relatórios de governança",
+    "reports.inventoryReports": "Relatórios de inventário",
+    "reports.channelReports": "Relatórios de canais",
+    "reports.pulseReports": "Relatórios do pulso operacional",
+    "reports.noDataForPeriod": "Nenhum dado encontrado para este período.",
+    "reports.insufficientData": "Este relatório ainda não possui dados suficientes.",
+    "reports.exportPreparing": "Exportação em preparação.",
+    "reports.today": "Hoje",
+    "reports.sevenDays": "7 dias",
+    "reports.thirtyDays": "30 dias",
+    "reports.thisMonth": "Este mês",
+    "reports.totalReservations": "Total de reservas",
+    "reports.averageOccupancy": "Ocupação média",
+    "reports.estimatedRevenue": "Receita estimada",
+    "reports.checkIns": "Check-ins",
+    "reports.checkOuts": "Check-outs",
+    "reports.cancellations": "Cancelamentos",
+    "reports.noShows": "No-shows",
+    "reports.coreReports": "Relatórios básicos",
+    "reports.moduleReports": "Relatórios por módulo",
+    "reports.reportReady": "Relatório disponível",
     "rates.fixed": "Fixo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa a estrutura do tipo de quarto selecionado nesta propriedade.",
     "setup.roomInventory.activateUnit": "Ativar unidade",
@@ -4670,10 +5741,63 @@ const MISSING_KEY_FALLBACKS: Record<
     "common.ownerName": "Nombre del responsable",
     "common.role": "Rol",
     "common.saveChanges": "Guardar cambios",
+    "common.saveSuccess": "Guardado correctamente.",
+    "common.changesSaved": "Cambios guardados.",
+    "common.deleted": "Eliminado.",
+    "common.requiredField": "Campo obligatorio.",
     "common.system": "Sistema",
     "common.timezone": "Zona horaria",
+    "setup.roomType.isPrivateRoom": "¿Habitación privada?",
+    "setup.roomType.sharedRoom": "Habitación compartida",
+    "setup.roomType.totalCapacity": "Capacidad total",
+    "setup.roomType.baseRateGuests": "Personas incluidas en la tarifa base",
+    "setup.roomType.maximumGuestLimit": "Límite máximo de huéspedes",
+    "setup.roomType.sharedRoomPricingHelper": "En habitaciones compartidas, la tarifa base es por cama/huésped. La base de venta queda fija en 1.",
+    "setup.roomType.roomsOfThisType": "Habitaciones de este tipo",
+    "setup.roomType.noLinkedRooms": "Ninguna habitación vinculada a este tipo.",
+    "setup.roomType.addRoomsToThisType": "Agregar habitaciones a este tipo",
+    "setup.roomType.noRoomTypes": "Ningún tipo de habitación configurado para esta propiedad.",
+    "setup.roomType.noPricingTargets": "Ningún tipo de habitación disponible para precios.",
+    "setup.roomType.pricingTarget": "Tipo de habitación para precio",
+    "setup.roomType.pricingTargetOption": "{{name}} — base {{base}} huésped(es) — capacidad {{max}} huésped(es) — {{rooms}} habitación(es)",
+    "setup.roomType.selectedPricingTarget": "Objetivo de precio seleccionado",
+    "setup.roomType.linkedRoomsSummary": "{{count}} habitación(es) física(s) vinculada(s)",
+    "setup.roomType.noPhysicalRooms": "Ninguna habitación física registrada en esta propiedad.",
+    "setup.roomType.activeInactiveCount": "{{active}} activas / {{inactive}} inactivas",
+    "setup.roomType.roomNumbersPlaceholder": "101, 102, 103",
+    "setup.roomType.roomNumbersHelper": "Separa los números de unidades con coma, espacio o punto y coma.",
+    "setup.roomType.unitsSection": "Unidades de este tipo",
+    "setup.roomType.howManyUnits": "¿Cuántas unidades de este tipo?",
+    "setup.roomType.createWithoutUnits": "Crear sin unidades por ahora",
+    "setup.roomType.createWithoutUnitsHelper": "Puedes agregar unidades después.",
+    "setup.roomType.unitLabel": "Unidad {{index}}",
+    "setup.roomType.unitNamePlaceholder": "Ej: Suite 01, Habitación Azul, Cabaña 3",
+    "setup.roomType.addUnit": "Agregar unidad",
+    "setup.roomType.removeUnit": "Eliminar",
+    "setup.roomType.autoGenerateNames": "Generar nombres automáticamente",
+    "setup.roomType.unitNameOptional": "El nombre es opcional. El sistema usará \"Unidad 1\", \"Unidad 2\" etc. si se deja vacío.",
+    "setup.roomType.summaryTitle": "Resumen",
+    "setup.roomType.summaryType": "Tipo",
+    "setup.roomType.summaryUnits": "{{count}} unidad(es)",
+    "setup.roomType.summaryNoUnits": "Sin unidades — puedes agregar después",
+    "setup.roomType.noUnitsWarning": "Este tipo aún no tiene unidades registradas.",
+    "setup.roomType.addUnitsNow": "Agregar unidades",
+    "setup.roomType.emptyStateTitle": "Ningún tipo de habitación registrado",
+    "setup.roomType.emptyStateDescription": "Los tipos de habitación organizan tus unidades y permiten configurar tarifas, disponibilidad y reservas.",
+    "setup.roomType.emptyStateCta": "Crear primer tipo de habitación",
+    "setup.roomType.sectionInfo": "Información del tipo",
+    "setup.roomType.sectionCapacity": "Capacidad y venta",
+    "setup.roomType.sectionUnits": "Unidades de este tipo",
+    "setup.roomType.deleteLinkedRoomsWarning": "Este tipo tiene {{count}} habitaciones vinculadas. Al eliminarlo también se retirarán las habitaciones vinculadas cuando sea seguro.",
+    "setup.roomType.channelConnectedBlocking": "Este tipo de habitación tiene habitaciones conectadas a canales.",
+    "setup.roomType.disconnectOrRemapBeforeDelete": "Desconecta o remapea antes de eliminar.",
+    "setup.roomType.futureReservationDeactivationWarning": "Hay reservas futuras en habitaciones vinculadas. Se desactivarán en lugar de eliminarse definitivamente.",
+    "setup.roomType.deactivateRoomTypeAndRooms": "Desactivar tipo y habitaciones vinculadas",
+    "setup.roomType.deleteRoomTypeAndLinkedRooms": "Eliminar tipo y habitaciones vinculadas",
     "common.type": "Tipo",
     "common.value": "Valor",
+    "common.configure": "Configurar",
+    "common.viewDetails": "Ver detalles",
     "common.selectOption": "Seleccionar opción",
     "dashboard.activeStatus": "Estado activo",
     "dashboard.noRecentData": "No hay datos recientes",
@@ -4819,6 +5943,8 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.contactPhone": "Teléfono / WhatsApp",
     "reservation.secureChat": "Chat seguro",
     "reservation.discounts": "Descuentos",
+    "reservation.discount": "Descuento",
+    "reservation.surcharge": "Recargo",
     "reservation.noVouchers": "Sin cupones",
     "reservation.operationalLive": "Operación en vivo",
     "reservation.stayInterval": "Intervalo de estadía",
@@ -4868,7 +5994,15 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.alertSeverity.critical": "Crítico",
     "romixChannel.alertSeverity.warning": "Aviso",
     "romixChannel.alertSeverity.pending": "Pendiente",
+    "common.saving": "Guardando...",
     "reservation.reservationCancelled": "Reserva cancelada.",
+    "reservation.backendAccessDenied": "Sesión o permiso inválido. No se usó el fallback local.",
+    "reservation.backendFallbackLocal": "Backend no disponible. Se mantuvo el fallback local temporal para esta propiedad.",
+    "reservation.backendConflict": "Conflicto de reserva: esta habitación ya tiene una reserva en este período.",
+    "reservation.backendInvalidDates": "La fecha de salida debe ser posterior a la entrada.",
+    "reservation.backendRoomUnavailable": "Esta habitación no está disponible para reserva.",
+    "reservation.backendLinkedDataInvalid": "Huésped, habitación o tipo de habitación inválido para esta propiedad.",
+    "reservation.pastDateWarning": "Esta fecha ya pasó. Confirma si quieres registrar una reserva retroactiva.",
     "reservation.unitRelocated": "Unidad reubicada con éxito.",
     "reservation.relocationTriggered": "Flujo de reubicación abierto.",
     "reservation.notes.vipPrepaid": "Huésped VIP. Prepago.",
@@ -4882,6 +6016,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "common.exportCsv": "Exportar CSV",
     "setup.tabs.locationIdentity": "Ubicación e identidad",
     "setup.tabs.taxesServices": "Tasas y servicios",
+    "setup.tabs.payments": "Pagos",
     "setup.tabs.plan": "Plan",
     "setup.tabs.brand": "Marca",
     "setup.tabs.inventory": "Inventario",
@@ -4894,7 +6029,12 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.inventoryTabs.occupancyPricing": "Precios por ocupación",
     "setup.inventoryTabs.channelMapping": "Mapeo de canales",
     "setup.fees.addFeeSoon": "La creación de tasas aún está en desarrollo.",
+    "setup.fees.localScopeNotice": "Las tasas se guardan localmente para esta propiedad en este workspace. La sincronización backend sigue pendiente.",
+    "integrations.bulkActions": "Acciones masivas",
+    "integrations.bulkActionsPreparing": "Acciones masivas en preparación.",
     "setup.brandingUI.logoUploadTriggered": "Carga de logo activada.",
+    "setup.brandingUI.logoPreviewReady": "Vista previa del logo lista. Guarda los cambios para persistir.",
+    "setup.brandingUI.logoInvalidFile": "Selecciona un archivo de imagen para subir el logo.",
     "setup.brandingUI.colorUsageHelper": "Estos colores se usarán en elementos visuales de la propiedad, detalles de la interfaz y materiales del motor directo cuando aplique.",
     "setup.brandingUI.themeMode": "Tema",
     "setup.brandingUI.lightTheme": "Tema claro",
@@ -4942,7 +6082,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomType.blueprint": "Estructura del tipo",
     "setup.roomType.architectural": "Base estructural",
     "setup.roomType.occupancyPricing": "Precios por ocupación",
-    "setup.roomType.activeGuestPricing": "Precios por huésped activos",
+    "setup.roomType.salesBaseAndCapacity": "Base de venta y capacidad",
+    "setup.roomType.activeGuestPricing": "Reglas de precio por huésped adicional",
+    "setup.roomType.baseOcc": "Base de venta",
+    "setup.roomType.maxCap": "Capacidad máxima",
     "setup.roomType.guestIndex": "Huésped {{count}}",
     "setup.roomType.validityPeriod": "Período de validez",
     "setup.roomType.startDate": "Fecha inicial",
@@ -5001,6 +6144,10 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.permissions.modules.users": "Usuarios",
     "setup.users.workEmail": "Correo de trabajo",
     "setup.users.initialRole": "Rol inicial",
+    "setup.users.emptyTitle": "No hay colaboradores en esta propiedad",
+    "setup.users.emptyDesc": "Invita colaboradores de la propiedad para ver sus accesos aquí. El acceso interno Roomix queda separado.",
+    "setup.users.internalAccess": "Acceso interno Roomix",
+    "setup.users.internalAccessDesc": "Soporte y usuarios de plataforma se separan de los colaboradores de la propiedad.",
     "setup.users.roleAdmin": "Administrador (acceso total)",
     "setup.users.roleReception": "Recepción / mostrador",
     "setup.users.roleHousekeeping": "Gobernanza / operaciones",
@@ -5011,6 +6158,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.users.removedFromWorkspace": "{{name}} eliminado del workspace.",
     "setup.users.cannotRemovePrimaryAdmin": "No se puede eliminar el administrador principal.",
     "setup.plan.activeTier": "Plan activo: {{tier}}",
+    "setup.plan.currentPlan": "Plan actual: {{tier}}",
     "setup.plan.operationalExcellence": "Ingeniería de hospitalidad global con excelencia operativa en tiempo real.",
     "setup.plan.provisionedScale": "Escala provisionada",
     "setup.plan.globalUnits": "Unidades globales",
@@ -5051,6 +6199,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.sync": "Sincronizar",
     "integrations.ready": "Listo",
     "integrations.activeChannels": "{{count}} canales activos",
+    "integrations.noIntegrationsConfigured": "Ninguna integración configurada para esta propiedad.",
+    "integrations.wubookNotConfigured": "Wubook aún no está configurado para esta propiedad.",
+    "integrations.roomixNotConfigured": "Roomix Channel aún no está configurado para esta propiedad.",
     "integrations.wubook.title": "Integración Wubook",
     "integrations.wubook.desc": "Credenciales, búsqueda de OTAs, mapeo y sincronización.",
     "integrations.wubook.credentials": "Credenciales",
@@ -5071,7 +6222,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "integrations.wubook.zeroAvailability": "Poner disponibilidad en cero por período",
     "integrations.wubook.syncArea": "Área de sincronización",
     "integrations.wubook.atomicSyncActive": "Sincronización atómica activa",
-    "romixChannel.errorLoadingData": "Error al cargar datos de Romix Channel.",
+    "romixChannel.errorLoadingData": "Error al cargar datos de ROOMIX Channel.",
     "romixChannel.requestingAdvancedSession": "Solicitando sesión avanzada segura...",
     "romixChannel.errorOpeningAdvancedPanel": "Error al abrir el panel avanzado.",
     "romixChannel.noPricingPermission": "Los cambios de precio requieren acceso elevado.",
@@ -5118,6 +6269,62 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.dynamic.syncedBackend": "Sincronizado vía backend",
     "romixChannel.dynamic.noPendingAction": "Ninguna acción pendiente",
     "romixChannel.dynamic.monitoringDirect": "Monitoreando reservas directas",
+    "romixChannel.nativeDistributionCenter": "Central nativa de distribución de la propiedad",
+    "romixChannel.readyForActivation": "Listo para activación",
+    "romixChannel.withWarnings": "Con alertas",
+    "romixChannel.runPreflight": "Ejecutar preflight",
+    "romixChannel.diagnosticComplete": "Diagnóstico completado.",
+    "romixChannel.preflightComplete": "Preflight completado.",
+    "romixChannel.virtualRooms": "Habitaciones virtuales",
+    "romixChannel.virtualRoomRequired": "Habitación virtual necesaria",
+    "romixChannel.suggestedVirtualRoom": "Habitación virtual sugerida",
+    "romixChannel.privateRoom": "Habitación privada",
+    "romixChannel.sharedRoom": "Habitación compartida",
+    "romixChannel.soldByBed": "Vendido por cama",
+    "romixChannel.channelSurcharge": "Recargo por canal",
+    "romixChannel.channelCommission": "Comisión del canal",
+    "romixChannel.autoCompensateCommission": "Compensar comisión automáticamente",
+    "romixChannel.breakfastOptional": "Desayuno opcional",
+    "romixChannel.breakfastIncluded": "Desayuno incluido",
+    "romixChannel.noMeals": "Sin comidas",
+    "romixChannel.optionalService": "Servicio opcional",
+    "romixChannel.minStayRule": "Regla de estadía mínima",
+    "romixChannel.arrivalDays": "Días de llegada",
+    "romixChannel.futureReservationsChecked": "Reservas futuras verificadas",
+    "romixChannel.openAvailability": "Disponibilidad abierta",
+    "romixChannel.mappedRatePlan": "Plan tarifario mapeado",
+    "romixChannel.cancellationPolicy": "Política de cancelación",
+    "romixChannel.mealPlan": "Plan de comidas",
+    "romixChannel.actionRequired": "Acción necesaria",
+    "romixChannel.notSupportedByChannel": "No soportado por este canal",
+    "romixChannel.manualConfigurationRequired": "Configuración manual necesaria",
+    "romixChannel.preflightChecklist": "Checklist de preflight",
+    "romixChannel.channelCapabilityMatrix": "Matriz de capacidades de canales",
+    "romixChannel.pricingRulesPreview": "Vista previa de reglas de precio",
+    "romixChannel.futureReservationsValidation": "Validación de reservas futuras",
+    "romixChannel.safeBackendNotice": "Las acciones de conectores usan el backend de Roomix y el servicio Channel Manager. Ningún token de servicio se expone en el frontend.",
+    "romixChannel.sharedRoomHelper": "Las habitaciones compartidas se venden por cama/huésped. En Airbnb, el stock debe seguir el total de camas y la capacidad por persona queda en 1.",
+    "romixChannel.privateRoomHelper": "Las habitaciones privadas con base de venta menor que la capacidad máxima pueden requerir habitaciones virtuales en canales que interpretan precio por capacidad total.",
+    "romixChannel.fixedAddonWarning": "Los adicionales de valor fijo pueden requerir configuración manual/nativa en el canal.",
+    "romixChannel.bookingBreakfastWarning": "Los valores fijos de desayuno en Booking.com pueden requerir configuración manual o estrategia porcentual.",
+    "romixChannel.futureReservationsWarning": "Verifica reservas futuras existentes antes de activar canales externos para evitar overbooking.",
+    "romixChannel.propertyProvisioned": "Propiedad provisionada",
+    "romixChannel.directChannelActive": "Direct Channel activo",
+    "romixChannel.roomsMapped": "Habitaciones/unidades activas mapeadas",
+    "romixChannel.capacityValidated": "Base de venta/capacidad validada",
+    "romixChannel.sharedRoomsValidated": "Habitaciones compartidas configuradas correctamente",
+    "romixChannel.virtualRoomsResolved": "Habitaciones virtuales resueltas",
+    "romixChannel.ratePlansCreated": "Planes tarifarios creados",
+    "romixChannel.ratePlansMapped": "Planes tarifarios mapeados",
+    "romixChannel.cancellationPoliciesMapped": "Políticas de cancelación mapeadas",
+    "romixChannel.mealPlansMapped": "Planes de comidas mapeados",
+    "romixChannel.optionalServicesStrategy": "Estrategia de servicios opcionales seleccionada",
+    "romixChannel.minStayConfigured": "Reglas de estadía mínima configuradas",
+    "romixChannel.extraGuestFeesAcknowledged": "Recargos por huésped configurados o reconocidos",
+    "romixChannel.testConnectionPassed": "Última prueba de conexión aprobada",
+    "romixChannel.noBlockingAlerts": "Sin alertas bloqueantes",
+    "romixChannel.blockingAlerts": "Alertas bloqueantes",
+    "romixChannel.notApplicable": "No aplicable",
     "platform.audit.completedCommitPropertyConfiguration": "Completado: configuración de la propiedad confirmada",
     "platform.audit.blockedCommitPropertyConfiguration": "Bloqueado: confirmación de configuración de la propiedad",
     "platform.audit.terminatedSupportSession": "Sesión de soporte finalizada",
@@ -5142,11 +6349,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.roomInventory.internalStatus": "Estado interno",
     "setup.dna.currency": "Moneda",
     "setup.dna.timezone": "Zona horaria",
-    "setup.dna.classification": "Clasificación",
-    "setup.dna.category": "Categoría de la propiedad",
+    "setup.dna.classification": "Clasificación comercial",
+    "setup.dna.category": "Tipo de propiedad",
     "setup.dna.country": "País",
     "setup.dna.cityRegion": "Ciudad",
-    "setup.dna.propertyType": "Categoría de la propiedad",
+    "setup.dna.propertyType": "Segmento operativo",
     "setup.dna.propertyName": "Nombre de la propiedad",
     "setup.dna.lineColor": "Color de la línea principal",
     "setup.dna.secondaryLineColor": "Color de la línea secundaria",
@@ -5253,8 +6460,19 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.organizationName": "Nombre de la organizacion",
     "network.accountProperties": "Propiedades de la cuenta",
     "network.addPropertyToAccount": "Agregar propiedad a la cuenta",
-    "network.createNewAccount": "Crear nueva cuenta",
-    "network.linkExistingAccount": "Vincular cuenta existente",
+    "network.addPropertyToNetwork": "Agregar propiedad a la red",
+    "network.createNewAccount": "Crear cuenta individual",
+    "network.createNetworkAccount": "Crear cuenta red",
+    "network.createNetwork": "Crear red",
+    "network.linkExistingAccount": "Agregar propiedad a red existente",
+    "network.convertToNetwork": "Convertir en red",
+    "network.networkName": "Nombre de la red",
+    "network.networkProperties": "Propiedades de la red",
+    "network.standaloneAccount": "Cuenta individual",
+    "network.networkAccount": "Cuenta red",
+    "network.networkPrefix": "Red",
+    "network.noNetworkProperties": "Esta red aun no tiene propiedades.",
+    "network.selectPropertyForConfiguration": "Selecciona una propiedad para configurar este modulo.",
     "network.propertyLimit": "Limite de propiedades",
     "network.primaryProperty": "Propiedad principal",
     "network.allProperties": "Todas las propiedades",
@@ -5275,6 +6493,56 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.propertyColor": "Color de la propiedad",
     "network.propertyTag": "Etiqueta de la propiedad",
     "network.propertyCode": "Codigo de la propiedad",
+    "network.property": "Propiedad",
+    "network.code": "Codigo",
+    "network.tag": "Etiqueta",
+    "network.propertyFilter": "Filtro de propiedades",
+    "network.propertySelector": "Selector de propiedad",
+    "network.advancedFilter": "Filtro avanzado",
+    "network.viewDetails": "Ver detalles",
+    "network.networkProperty": "Propiedad de la red",
+    "network.currentProperty": "Propiedad actual",
+    "network.networkScope": "Alcance de la red",
+    "network.propertyScope": "Alcance de la propiedad",
+    "network.selectedScope": "Alcance seleccionado",
+    "network.searchProperties": "Buscar propiedades...",
+    "network.selectPropertyForModule": "Selecciona una propiedad para acceder a este modulo.",
+    "network.allPropertiesStillPreparing": "La vista Todas las propiedades aun esta en preparacion.",
+    "network.integrationsPropertyScoped": "Las integraciones se configuran por propiedad.",
+    "network.currentPropertyConfiguration": "Configuracion de la propiedad actual",
+    "network.consolidatedMap": "Mapa consolidado",
+    "network.consolidatedReports": "Reportes consolidados",
+    "network.map": "Mapa de red",
+    "network.grid": "Cuadricula de red",
+    "network.readOnlyPreview": "Vista previa solo lectura",
+    "network.selectedProperties": "Propiedades seleccionadas",
+    "network.noRoomsConfigured": "Ninguna habitacion configurada para esta propiedad.",
+    "network.noReservationsInPeriod": "Ninguna reserva en el periodo seleccionado.",
+    "network.openPropertyToEditReservation": "Abre la propiedad para editar esta reserva.",
+    "network.openProperty": "Abrir propiedad",
+    "network.viewPropertyReservations": "Ver reservas de la propiedad",
+    "network.editInPropertyContext": "Editar en el contexto de la propiedad",
+    "network.reservationDetails": "Detalles de la reserva",
+    "network.period": "Periodo de red",
+    "network.period.today": "Hoy",
+    "network.period.7": "7 dias",
+    "network.period.14": "14 dias",
+    "network.period.30": "30 dias",
+    "network.readOnly": "Solo lectura",
+    "network.networkReservation": "Reserva de red",
+    "network.mapHelper": "Vista previa solo lectura de las propiedades seleccionadas.",
+    "network.roomsCount": "{{count}} habitaciones",
+    "network.reservationsCount": "{{count}} reservas",
+    "network.includedProperties": "Propiedades incluidas",
+    "network.additionalProperties": "Propiedades adicionales",
+    "network.additionalProperty": "Propiedad adicional",
+    "network.additionalPropertyPriceMonthly": "Valor por propiedad adicional",
+    "network.totalAccountProperties": "Total de propiedades de la cuenta",
+    "network.networkMonthlyImpact": "Impacto mensual de red",
+    "network.networkEstimatedMonthlyTotal": "Estimacion mensual de red",
+    "network.networkModeMonthly": "Mensualidad del Modo Red",
+    "network.custom": "Personalizado",
+    "network.additionalPropertiesAllowed": "Propiedades adicionales permitidas",
     "network.enabled": "Activado",
     "network.disabled": "Desactivado",
     "network.entitlement.included": "Incluido",
@@ -5401,6 +6669,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "rates.noPriceChanges": "Aún no hay cambios de precio registrados.",
     "rates.channelSyncPreparationHint": "Los cambios de tarifa se enviarán automáticamente a los canales conectados cuando la sincronización esté activa.",
     "rates.priceChangeHistory": "Historial de cambios de precio",
+    "rates.historyCreate": "Creado",
+    "rates.historyUpdate": "Actualizado",
+    "rates.historyDelete": "Eliminado",
+    "rates.previousValue": "Anterior",
+    "rates.newValue": "Nuevo",
     "rates.priorityRuleHelper": "La prioridad define qué regla gana cuando dos tarifas cubren la misma fecha y unidad. Las tarifas estacionales o promocionales deben tener mayor prioridad que la tarifa base.",
     "reservation.noRateConfiguredForDateUnit": "No hay tarifa configurada para esta fecha/unidad.",
     "reservation.additionalGuests": "Huéspedes adicionales",
@@ -5422,6 +6695,38 @@ const MISSING_KEY_FALLBACKS: Record<
     "analytics.occupancyTrendsVisualization": "Visualización de tendencias de ocupación",
     "analytics.underConstruction": "En construcción",
     "analytics.underConstructionDesc": "Estamos construyendo análisis en tiempo real de {{section}} para esta propiedad. Los datos derivados estarán disponibles pronto.",
+    "analytics.exportPreparing": "Exportación PDF en estabilización.",
+    "sidebar.reports": "Informes",
+    "reports.title": "Informes",
+    "reports.subtitle": "Análisis operativos de la propiedad seleccionada.",
+    "reports.period": "Período",
+    "reports.reservationReports": "Informes de reservas",
+    "reports.guestReports": "Informes de huéspedes",
+    "reports.checkInOutReports": "Entradas y salidas",
+    "reports.occupancyReports": "Informes de ocupación",
+    "reports.financialReport": "Informe financiero",
+    "reports.cancellationsNoShow": "Cancelaciones y no-show",
+    "reports.governanceReports": "Informes de gobernanza",
+    "reports.inventoryReports": "Informes de inventario",
+    "reports.channelReports": "Informes de canales",
+    "reports.pulseReports": "Informes del pulso operativo",
+    "reports.noDataForPeriod": "No se encontraron datos para este período.",
+    "reports.insufficientData": "Este informe aún no tiene datos suficientes.",
+    "reports.exportPreparing": "Exportación en preparación.",
+    "reports.today": "Hoy",
+    "reports.sevenDays": "7 días",
+    "reports.thirtyDays": "30 días",
+    "reports.thisMonth": "Este mes",
+    "reports.totalReservations": "Total de reservas",
+    "reports.averageOccupancy": "Ocupación media",
+    "reports.estimatedRevenue": "Ingresos estimados",
+    "reports.checkIns": "Check-ins",
+    "reports.checkOuts": "Check-outs",
+    "reports.cancellations": "Cancelaciones",
+    "reports.noShows": "No-shows",
+    "reports.coreReports": "Informes básicos",
+    "reports.moduleReports": "Informes por módulo",
+    "reports.reportReady": "Informe disponible",
     "rates.fixed": "Fijo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa la estructura del tipo de habitación seleccionado en esta propiedad.",
     "setup.roomInventory.activateUnit": "Activar unidad",
@@ -6376,7 +7681,7 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Last Health": "Última verificação",
     "Last Sync": "Última sincronização",
     "Operational Summary": "Resumo operacional",
-    "Error loading Romix Channel data": "Erro ao carregar dados do Romix Channel",
+    "Error loading Romix Channel data": "Erro ao carregar dados do ROOMIX Channel",
     "Requesting secure advanced session...": "Solicitando sessão avançada segura...",
     "Error opening advanced panel": "Erro ao abrir painel avançado",
     "You don't have permission to edit pricing rules": "Você não tem permissão para editar regras de preço",
@@ -6588,7 +7893,7 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Last Health": "Última verificación",
     "Last Sync": "Última sincronización",
     "Operational Summary": "Resumen operativo",
-    "Error loading Romix Channel data": "Error al cargar datos de Romix Channel",
+    "Error loading Romix Channel data": "Error al cargar datos de ROOMIX Channel",
     "Requesting secure advanced session...": "Solicitando sesión avanzada segura...",
     "Error opening advanced panel": "Error al abrir el panel avanzado",
     "You don't have permission to edit pricing rules": "No tienes permiso para editar reglas de precios",
@@ -6869,13 +8174,55 @@ interface User {
 
 interface Bed {
   id: string;
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
   name?: string; // For compatibility
   label: string;
   status: "clean" | "dirty" | "inspected" | "in-progress" | "out-of-service";
   occupancy: "vacant" | "occupied";
   active: boolean;
   order?: number;
+  channelShortName?: string;
+  externalChannelBedIds?: Record<string, string>;
+  mappingStatus?: ChannelReadinessStatus;
+  mappingWarnings?: string[];
 }
+
+type ChannelReadinessStatus =
+  | "ready"
+  | "warning"
+  | "blocked"
+  | "not_configured"
+  | "not_applicable";
+
+type RomixPreflightTarget =
+  | "room-types"
+  | "channel-mapping"
+  | "rate-plans"
+  | "availability"
+  | "integrations"
+  | "future-reservations"
+  | "optional-services";
+
+type ChannelFeeSupportStatus = "supported" | "limited" | "unsupported" | "manual";
+
+type MealPlanCode =
+  | "none"
+  | "no_meals"
+  | "breakfast_included"
+  | "breakfast_optional"
+  | "custom";
+
+type ChannelExtraGuestFee = {
+  channel: string;
+  feeType: "percent" | "fixed" | "composite" | "native";
+  amount?: number;
+  percent?: number;
+  appliesFromGuestNumber: number;
+  notes?: string;
+  supportStatus: ChannelFeeSupportStatus;
+};
 
 interface RoomExtraGuestPricing {
   guestIndex: number;
@@ -6890,13 +8237,30 @@ interface RoomType {
   propertyId?: string;
   workspaceId?: string;
   name: string;
+  shortName?: string;
+  channelShortName?: string;
   categoryId: string;
+  isPrivateRoom?: boolean;
   isShared: boolean;
   isSuite: boolean;
   genderRule: "mixed" | "female" | "male";
   defaultSalesBase: "per-room" | "per-bed";
+  saleBase?: number;
+  baseOccupancy?: number;
+  baseDeVenda?: number;
   defaultOccupancy: number;
   maxOccupancy?: number;
+  maxCapacity?: number;
+  totalCapacity?: number;
+  capacidadeMaxima?: number;
+  bedCount?: number;
+  defaultMealPlan?: MealPlanCode;
+  occupancyPricingEnabled?: boolean;
+  virtualRoomRequired?: boolean;
+  virtualRoomStrategy?: string;
+  channelMappingStatus?: ChannelReadinessStatus;
+  channelMappingWarnings?: string[];
+  extraGuestFeesByChannel?: ChannelExtraGuestFee[];
   adultExtraRate?: number; // legacy
   childExtraRate?: number; // legacy
   extraGuestPricing?: RoomExtraGuestPricing[];
@@ -6988,8 +8352,10 @@ interface Room {
   id: string; // Room Code/Number
   propertyId?: string;
   workspaceId?: string;
+  tenantId?: string;
   unitNumber?: string;
   displayName?: string;
+  roomTypeId?: string;
   typeId: string; // Link to RoomType
   floor?: string;
   inventoryType:
@@ -7005,6 +8371,10 @@ interface Room {
   active: boolean;
   notes?: string;
   channelEnabled: boolean;
+  channelShortName?: string;
+  externalChannelRoomIds?: Record<string, string>;
+  mappingStatus?: ChannelReadinessStatus;
+  mappingWarnings?: string[];
   beds?: Bed[];
   priority?: "low" | "normal" | "medium" | "high";
   occupancy?: "vacant" | "occupied";
@@ -7014,6 +8384,25 @@ interface Room {
   isShared?: boolean;
   capacity?: number;
   name?: string;
+}
+
+interface HousekeepingTask {
+  id: string;
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
+  type: "housekeeping_cleaning";
+  roomId: string;
+  roomName?: string;
+  reservationId?: string | null;
+  guestName?: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+  priority: "low" | "normal" | "high" | "urgent";
+  createdFrom: string;
+  createdAt: Date;
+  dueAt?: Date;
+  completedAt?: Date;
+  completedBy?: string;
 }
 
 interface ChannelMapping {
@@ -7031,11 +8420,17 @@ type AppRole =
   | "Property Admin"
   | "Property Staff"
   | "SUPER_ADMIN"
+  | "SUPER_ADMIN_ROOMIX"
   | "QA"
   | "ACCOUNT_OWNER"
+  | "TENANT_OWNER"
   | "OWNER"
+  | "PROPERTY_ADMIN"
+  | "MANAGER"
+  | "FRONT_DESK"
   | "RECEPTION"
   | "HOUSEKEEPING"
+  | "FINANCE"
   | "STAFF"
   | "VIEWER";
 
@@ -7076,7 +8471,19 @@ interface AuthSessionUser {
   id: string;
   name: string;
   email: string;
-  role: "SUPER_ADMIN" | "QA" | "OWNER" | "RECEPTION" | "HOUSEKEEPING";
+  role:
+    | "SUPER_ADMIN"
+    | "SUPER_ADMIN_ROOMIX"
+    | "QA"
+    | "OWNER"
+    | "TENANT_OWNER"
+    | "PROPERTY_ADMIN"
+    | "MANAGER"
+    | "FRONT_DESK"
+    | "RECEPTION"
+    | "HOUSEKEEPING"
+    | "FINANCE"
+    | "VIEWER";
   propertyIds: string[];
   activePropertyId?: string;
   preferredLanguage?: Language;
@@ -7135,6 +8542,24 @@ type PropertyCategory =
   | "vacation-rental"
   | "apartments-rooms"
   | "multi-address";
+const PROPERTY_CATEGORIES: PropertyCategory[] = [
+  "hotel",
+  "hostel",
+  "pousada",
+  "guest-house",
+  "vacation-rental",
+  "apartments-rooms",
+  "multi-address",
+];
+const normalizePropertyCategoryValue = (
+  value?: string | null,
+): PropertyCategory => {
+  if (value === "apartment") return "apartments-rooms";
+  if (PROPERTY_CATEGORIES.includes(value as PropertyCategory)) {
+    return value as PropertyCategory;
+  }
+  return "hotel";
+};
 type ChannelAddonId =
   | "booking"
   | "airbnb"
@@ -7145,7 +8570,7 @@ type ChannelAddonId =
   | "romix-direct";
 type UnitBillingMode = "PER_ROOM" | "PER_UNIT" | "PER_BED" | "MIXED";
 type SubscriptionStatus = "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED";
-type FeatureLimitValue = number | null | "ADD_ON" | "CUSTOM";
+type FeatureLimitValue = number | null | "ADD_ON" | "CUSTOM" | "UNLIMITED";
 type LegalDocumentType = "CPF" | "CNPJ" | "OTHER";
 
 interface PropertyCategoryProfile {
@@ -7194,6 +8619,16 @@ interface BillingEstimate {
   currency: string;
   billingCycle: "monthly";
   calculatedAt: string;
+}
+
+interface NetworkBillingEstimate {
+  includedProperties: number;
+  currentPropertyCount: number;
+  additionalPropertyCount: number;
+  additionalPropertyPriceMonthly: number;
+  additionalPropertiesMonthlyTotal: number;
+  networkModeMonthly: number;
+  networkEstimatedMonthlyTotal: number;
 }
 
 interface PropertySubscription {
@@ -7289,13 +8724,51 @@ interface PropertyConfig {
   subscription?: PropertySubscription;
   integrations?: IntegrationConfig;
   baseUrl?: string;
+  channelManagerPropertyId?: string;
+  channelManagerProvisioningStatus?:
+    | "not_configured"
+    | "pending"
+    | "provisioned"
+    | "blocked"
+    | "failed";
+  externalPropertyId?: string;
+  channelManagerReadinessScore?: number;
+  channelManagerLastSyncAt?: string;
+  channelManagerLastHealthCheckAt?: string;
+  channelManagerMode?: "mock" | "api";
+  directChannelStatus?: ChannelReadinessStatus;
+  externalChannelsStatus?: Record<string, ChannelReadinessStatus>;
+  futureReservationsChecked?: boolean;
+  futureReservationsImportSupported?: boolean;
+  futureReservationsImportStatus?:
+    | "not_checked"
+    | "supported"
+    | "manual_required"
+    | "imported"
+    | "blocked";
+  futureReservationsManualActionRequired?: boolean;
+  futureReservationsLastCheckedAt?: string;
+  futureReservationsNotes?: string;
 }
+
+type PropertyFee = {
+  id: string;
+  label: string;
+  value: number;
+  type: "fixed" | "percentage";
+  frequency: "per_reservation" | "per_night_per_guest";
+};
 
 type NetworkEntitlementStatus = "included" | "add-on-ready" | "not-included";
 
 interface NetworkPlanRule {
   networkModeEnabled: boolean;
   propertyLimit: FeatureLimitValue;
+  includedProperties: number;
+  additionalPropertiesAllowed: boolean;
+  maxProperties: FeatureLimitValue;
+  additionalPropertyPriceMonthly: number;
+  networkModeMonthly: number;
   entitlementStatus: NetworkEntitlementStatus;
 }
 
@@ -7306,6 +8779,12 @@ interface NetworkAccount {
   plan: PlanTier | "Platform Sandbox";
   networkModeEnabled: boolean;
   propertyLimit: FeatureLimitValue;
+  includedProperties: number;
+  additionalPropertiesAllowed: boolean;
+  maxProperties: FeatureLimitValue;
+  additionalPropertyPriceMonthly: number;
+  networkModeMonthly: number;
+  networkBilling?: NetworkBillingEstimate;
   properties: string[];
   createdAt: string;
   status: PropertyStatus;
@@ -7350,6 +8829,22 @@ const getRoomUnitNumber = (room?: Pick<Room, "id" | "unitNumber"> | null) => {
   if (explicit) return explicit;
   const id = room?.id?.trim();
   return id && /^\d+[A-Za-z]?$/.test(id) ? id : "";
+};
+
+const reserveUniqueRoomUnitNumber = (baseName: string, reserved: Set<string>) => {
+  const base = baseName.trim() || "Unidade 1";
+  const match = base.match(/^(.*?)(\d+)$/);
+  const prefix = match ? match[1] : `${base} `;
+  let nextNumber = match ? Number(match[2]) + 1 : 2;
+  let candidate = base;
+
+  while (reserved.has(candidate.toLowerCase())) {
+    candidate = match ? `${prefix}${nextNumber}` : `${base} ${nextNumber}`;
+    nextNumber += 1;
+  }
+
+  reserved.add(candidate.toLowerCase());
+  return candidate;
 };
 
 const getRoomDisplayReference = (
@@ -7487,9 +8982,11 @@ const CORE_REQUIRED_MODULES: View[] = [
   "map",
   "list",
   "rates",
+  "reports",
   "setup",
   "full-reservation",
   "checkin-queue",
+  "booking-engine",
 ];
 
 const MODULE_ENTITLEMENTS: Record<string, View[]> = {
@@ -7520,7 +9017,6 @@ const MODULE_ENTITLEMENTS: Record<string, View[]> = {
     "automations",
     "finance",
     "integrations",
-    "platform-admin",
   ],
   "Platform Sandbox": [
     "dashboard",
@@ -7536,7 +9032,6 @@ const MODULE_ENTITLEMENTS: Record<string, View[]> = {
     "automations",
     "finance",
     "integrations",
-    "platform-admin",
   ],
 };
 
@@ -7572,7 +9067,7 @@ const PLAN_FEATURE_LIMITS: Record<PlanTier, FeatureLimits> = {
     messageTemplateLimit: null,
     automationRuleLimit: null,
     channelConnectionLimit: "CUSTOM",
-    propertyLimit: null,
+    propertyLimit: "CUSTOM",
     advancedReportLimit: null,
     inventoryItemsLimit: null,
     staffUserLimit: null,
@@ -7583,21 +9078,41 @@ const NETWORK_PLAN_RULES: Record<PlanTier, NetworkPlanRule> = {
   Starter: {
     networkModeEnabled: false,
     propertyLimit: 1,
+    includedProperties: 1,
+    additionalPropertiesAllowed: false,
+    maxProperties: 1,
+    additionalPropertyPriceMonthly: 0,
+    networkModeMonthly: 0,
     entitlementStatus: "not-included",
   },
   Growth: {
     networkModeEnabled: false,
     propertyLimit: 1,
-    entitlementStatus: "not-included",
+    includedProperties: 1,
+    additionalPropertiesAllowed: false,
+    maxProperties: 1,
+    additionalPropertyPriceMonthly: 129,
+    networkModeMonthly: 0,
+    entitlementStatus: "add-on-ready",
   },
   Evolution: {
     networkModeEnabled: false,
     propertyLimit: 2,
+    includedProperties: 1,
+    additionalPropertiesAllowed: true,
+    maxProperties: 2,
+    additionalPropertyPriceMonthly: 99,
+    networkModeMonthly: 0,
     entitlementStatus: "add-on-ready",
   },
   Enterprise: {
     networkModeEnabled: true,
-    propertyLimit: null,
+    propertyLimit: "CUSTOM",
+    includedProperties: 1,
+    additionalPropertiesAllowed: true,
+    maxProperties: "CUSTOM",
+    additionalPropertyPriceMonthly: 0,
+    networkModeMonthly: 0,
     entitlementStatus: "included",
   },
 };
@@ -7623,11 +9138,16 @@ const CHANNEL_ADD_ONS: { id: ChannelAddonId; label: string }[] = [
 
 const uniqueViews = (views: View[] = []) => Array.from(new Set(views));
 
+const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "roomix-agents"]);
+
+const sanitizePropertyModules = (views: View[] = []) =>
+  uniqueViews(views).filter((view) => !INTERNAL_ONLY_MODULES.has(view));
+
 const isCoreRequiredModule = (moduleId: View) =>
   CORE_REQUIRED_MODULES.includes(moduleId);
 
 const ensureCoreModules = (modules: View[] = []) =>
-  uniqueViews([...CORE_REQUIRED_MODULES, ...modules]);
+  sanitizePropertyModules([...CORE_REQUIRED_MODULES, ...modules]);
 
 const getDefaultModulesForPlan = (planTier?: string): View[] =>
   ensureCoreModules(MODULE_ENTITLEMENTS[planTier || "Starter"] || MODULE_ENTITLEMENTS.Starter);
@@ -7640,6 +9160,48 @@ const getPlanNetworkRules = (planTier?: string): NetworkPlanRule =>
 
 const getNumericPropertyLimit = (limit: FeatureLimitValue) =>
   typeof limit === "number" ? limit : null;
+
+const getNetworkMaxProperties = (account: Pick<NetworkAccount, "maxProperties" | "propertyLimit">) =>
+  account.maxProperties === undefined ? account.propertyLimit : account.maxProperties;
+
+const normalizeNetworkCountValue = (value: unknown, fallback: number) => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.max(0, Math.floor(numeric)) : fallback;
+};
+
+const normalizeNetworkPriceValue = (value: unknown, fallback: number) => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.max(0, numeric) : fallback;
+};
+
+const buildNetworkBillingEstimate = (
+  account: Pick<
+    NetworkAccount,
+    | "includedProperties"
+    | "additionalPropertyPriceMonthly"
+    | "networkModeMonthly"
+  >,
+  currentPropertyCount: number,
+): NetworkBillingEstimate => {
+  const includedProperties = normalizeNetworkCountValue(account.includedProperties, 1);
+  const additionalPropertyPriceMonthly = normalizeNetworkPriceValue(
+    account.additionalPropertyPriceMonthly,
+    0,
+  );
+  const networkModeMonthly = normalizeNetworkPriceValue(account.networkModeMonthly, 0);
+  const additionalPropertyCount = Math.max(0, currentPropertyCount - includedProperties);
+  const additionalPropertiesMonthlyTotal =
+    additionalPropertyCount * additionalPropertyPriceMonthly;
+  return {
+    includedProperties,
+    currentPropertyCount,
+    additionalPropertyCount,
+    additionalPropertyPriceMonthly,
+    additionalPropertiesMonthlyTotal,
+    networkModeMonthly,
+    networkEstimatedMonthlyTotal: networkModeMonthly + additionalPropertiesMonthlyTotal,
+  };
+};
 
 const canToggleNetworkModeForPlan = (planTier?: string) => {
   const rule = getPlanNetworkRules(planTier);
@@ -7696,9 +9258,20 @@ const formatFeatureLimit = (
   value: FeatureLimitValue | undefined,
   t: (path: string, params?: Record<string, any>) => string,
 ) => {
-  if (value === null) return t("platform.unlimited");
+  if (value === null) return t("platform.customPricing");
   if (value === "ADD_ON") return t("platform.addOnBased");
   if (value === "CUSTOM") return t("platform.customPricing");
+  if (value === "UNLIMITED") return t("platform.unlimited");
+  return String(value ?? 0);
+};
+
+const formatNetworkPropertyLimit = (
+  value: FeatureLimitValue | undefined,
+  t: (path: string, params?: Record<string, any>) => string,
+) => {
+  if (value === "UNLIMITED") return t("platform.unlimited");
+  if (value === null || value === "CUSTOM") return t("network.custom");
+  if (value === "ADD_ON") return t("platform.addOnBased");
   return String(value ?? 0);
 };
 
@@ -7708,6 +9281,7 @@ const getProvisioningModuleOptions = (
   { id: "map", label: t("sidebar.map"), icon: MapIcon },
   { id: "list", label: t("sidebar.list"), icon: ListIcon },
   { id: "rates", label: t("sidebar.rates"), icon: DollarSign },
+  { id: "reports", label: t("sidebar.reports"), icon: ClipboardList },
   { id: "setup", label: t("sidebar.setup"), icon: Settings },
   { id: "full-reservation", label: t("platform.modules.basicReservationDetails"), icon: FileText },
   { id: "checkin-queue", label: t("platform.modules.basicCheckinCheckout"), icon: UserCheck },
@@ -7720,6 +9294,8 @@ const getProvisioningModuleOptions = (
   { id: "automations", label: t("sidebar.automations"), icon: Zap },
   { id: "finance", label: t("sidebar.finance"), icon: Wallet },
   { id: "integrations", label: t("sidebar.integrations"), icon: Globe },
+  { id: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
+  { id: "booking-engine", label: t("sidebar.bookingEngine"), icon: Rocket },
 ];
 
 const buildChannelEntitlements = (
@@ -7936,6 +9512,32 @@ const normalizeNetworkAccount = (
       ...relatedProperties.map((property) => property.id),
     ]),
   );
+  const includedProperties = normalizeNetworkCountValue(
+    account.includedProperties,
+    rules.includedProperties,
+  );
+  const additionalPropertyPriceMonthly = normalizeNetworkPriceValue(
+    account.additionalPropertyPriceMonthly,
+    rules.additionalPropertyPriceMonthly,
+  );
+  const networkModeMonthly = normalizeNetworkPriceValue(
+    account.networkModeMonthly,
+    rules.networkModeMonthly,
+  );
+  const maxProperties =
+    account.maxProperties === undefined
+      ? account.propertyLimit === undefined
+        ? rules.maxProperties
+        : account.propertyLimit
+      : account.maxProperties;
+  const networkBilling = buildNetworkBillingEstimate(
+    {
+      includedProperties,
+      additionalPropertyPriceMonthly,
+      networkModeMonthly,
+    },
+    propertyIds.length,
+  );
   return {
     organizationId,
     organizationName:
@@ -7947,7 +9549,16 @@ const normalizeNetworkAccount = (
       account.networkModeEnabled === undefined
         ? rules.networkModeEnabled
         : Boolean(account.networkModeEnabled),
-    propertyLimit: account.propertyLimit === undefined ? rules.propertyLimit : account.propertyLimit,
+    propertyLimit: maxProperties,
+    includedProperties,
+    additionalPropertiesAllowed:
+      account.additionalPropertiesAllowed === undefined
+        ? rules.additionalPropertiesAllowed
+        : Boolean(account.additionalPropertiesAllowed),
+    maxProperties,
+    additionalPropertyPriceMonthly,
+    networkModeMonthly,
+    networkBilling,
     properties: propertyIds,
     createdAt: account.createdAt || primaryProperty?.createdAt || new Date().toISOString(),
     status: account.status || primaryProperty?.status || "trial",
@@ -7998,9 +9609,11 @@ const canAddPropertyToNetworkAccount = (
   account: NetworkAccount,
   properties: PropertyConfig[],
 ) => {
-  const limit = getNumericPropertyLimit(account.propertyLimit);
-  if (limit === null) return true;
-  return getPropertiesForOrganization(properties, account.organizationId).length < limit;
+  const currentPropertyCount = getPropertiesForOrganization(properties, account.organizationId).length;
+  const maxProperties = getNumericPropertyLimit(getNetworkMaxProperties(account));
+  if (maxProperties !== null && currentPropertyCount >= maxProperties) return false;
+  if (currentPropertyCount < account.includedProperties) return true;
+  return account.additionalPropertiesAllowed;
 };
 
 const getAccountOwnerAccessibleProperties = (
@@ -8032,9 +9645,7 @@ const normalizePropertyProvisioning = (property: PropertyConfig): PropertyConfig
   );
   const currency = property.currency || property.preferences?.currency || "USD";
   const propertyType =
-    property.propertyType ||
-    ((property.category === "apartment" ? "apartments-rooms" : property.category) as PropertyCategory) ||
-    "hotel";
+    normalizePropertyCategoryValue(property.propertyType || property.category);
   const propertyCategoryProfile =
     property.propertyCategoryProfile || buildPropertyCategoryProfile(propertyType);
   const unitCapacity = Math.max(1, property.unitCapacity || property.channelCapacity || 1);
@@ -8150,7 +9761,35 @@ const normalizePropertyProvisioning = (property: PropertyConfig): PropertyConfig
 };
 
 const isPlatformRole = (role?: AppRole) =>
-  role === "SUPER_ADMIN" || role === "QA" || Boolean(role?.startsWith("Platform"));
+  role === "SUPER_ADMIN" ||
+  role === "SUPER_ADMIN_ROOMIX" ||
+  role === "QA" ||
+  Boolean(role?.startsWith("Platform"));
+
+const canUseInternalRoomixModules = (user: Pick<StaffUser, "role">) =>
+  user.role === "SUPER_ADMIN" || user.role === "SUPER_ADMIN_ROOMIX";
+
+const isRoomixInternalStaff = (user: StaffUser) =>
+  user.isPlatformUser ||
+  isPlatformRole(user.role) ||
+  /@roomix(\.|$)|@support\.roomix\.io$/i.test(user.email);
+
+const getStaffPropertyAccessIds = (user: StaffUser) =>
+  user.platformAccess && user.platformAccess.length > 0
+    ? user.platformAccess
+    : user.activePropertyId
+      ? [user.activePropertyId]
+      : [];
+
+const staffCanAccessProperty = (
+  user: StaffUser,
+  property: Pick<PropertyConfig, "id" | "workspaceId">,
+) => {
+  const propertyIds = getStaffPropertyAccessIds(user);
+  if (propertyIds.includes(property.id)) return true;
+  if (property.workspaceId && user.workspaceIds?.includes(property.workspaceId)) return true;
+  return isRoomixInternalStaff(user) && propertyIds.length === 0;
+};
 
 const getRoleTranslationKey = (role?: AppRole) => {
   if (role === "Platform Owner" || role === "SUPER_ADMIN") return "platform.owner";
@@ -8166,19 +9805,25 @@ const getRoleTranslationKey = (role?: AppRole) => {
 
 const getAllowedViewsForUser = (property: PropertyConfig, user: StaffUser): View[] => {
   const propertyViews = getEnabledModulesForProperty(property);
-  if (isPlatformRole(user.role)) return propertyViews;
+  if (isPlatformRole(user.role)) {
+    const internalViews = canUseInternalRoomixModules(user)
+      ? (["platform-admin", "roomix-agents"] as View[])
+      : [];
+    return uniqueViews([...propertyViews, ...internalViews]);
+  }
+  const customerSafeViews = propertyViews.filter((view) => view !== "roomix-agents").filter((view) => !INTERNAL_ONLY_MODULES.has(view));
 
   if (user.role === "RECEPTION") {
-    return propertyViews.filter((view) =>
+    return customerSafeViews.filter((view) =>
       ["dashboard", "map", "list", "checkin-queue", "full-reservation", "rates"].includes(view),
     );
   }
 
   if (user.role === "HOUSEKEEPING") {
-    return propertyViews.filter((view) => ["dashboard", "housekeeping"].includes(view));
+    return customerSafeViews.filter((view) => ["dashboard", "housekeeping"].includes(view));
   }
 
-  return propertyViews;
+  return customerSafeViews;
 };
 
 const getDefaultViewForUser = (user: StaffUser, property: PropertyConfig): View => {
@@ -8193,18 +9838,32 @@ const buildStaffUserFromAuthSession = (
   authUser: AuthSessionUser,
   properties: PropertyConfig[],
 ): StaffUser => {
-  const isPlatformUser = Boolean(authUser.isPlatformUser) || authUser.role === "SUPER_ADMIN" || authUser.role === "QA";
+  const isPlatformUser =
+    Boolean(authUser.isPlatformUser) ||
+    authUser.role === "SUPER_ADMIN" ||
+    authUser.role === "SUPER_ADMIN_ROOMIX" ||
+    authUser.role === "QA";
   const propertyIds = isPlatformUser
     ? properties.map((item) => item.id)
     : authUser.propertyIds || [];
   const activePropertyId = authUser.activePropertyId || propertyIds[0] || properties[0]?.id;
   const activeProperty = properties.find((item) => item.id === activePropertyId) || properties[0];
+  const appRole: AppRole =
+    authUser.role === "SUPER_ADMIN_ROOMIX"
+      ? "SUPER_ADMIN"
+      : authUser.role === "OWNER" || authUser.role === "TENANT_OWNER"
+        ? "ACCOUNT_OWNER"
+        : authUser.role === "PROPERTY_ADMIN"
+          ? "Property Admin"
+          : authUser.role === "FRONT_DESK"
+            ? "RECEPTION"
+            : authUser.role;
 
   return {
     id: authUser.id,
     name: authUser.name,
     email: authUser.email,
-    role: authUser.role === "OWNER" ? "ACCOUNT_OWNER" : authUser.role,
+    role: appRole,
     status: "Active",
     permissions: [],
     preferredLanguage: authUser.preferredLanguage,
@@ -8258,6 +9917,8 @@ interface Booking {
   workspaceId?: string;
   roomId: string;
   bedId?: string; // Optional for shared rooms
+  guestId?: string;
+  reservationCode?: string;
   guest: string;
   email?: string;
   phone?: string;
@@ -8268,14 +9929,29 @@ interface Booking {
   guests?: ReservationAdditionalGuest[];
   start: Date;
   duration: number;
-  status: "paid" | "in-house" | "pending" | "unpaid" | "cancelled";
-  paymentStatus: "fully-paid" | "partial" | "unpaid" | "refunded";
+  status: "paid" | "in-house" | "checked_out" | "pending" | "unpaid" | "cancelled";
+  paymentStatus: "fully-paid" | "partial" | "unpaid" | "manual_pending" | "expired" | "refunded";
   channel: string;
   hasDebt: boolean;
   price?: number;
   totalPrice?: number;
+  paidAmount?: number;
+  paymentDueAt?: Date;
+  paymentConfirmedAt?: Date;
+  paymentConfirmedByUserId?: string;
+  cancellationReason?: string;
+  cancelledAt?: Date;
+  cancelledBy?: string;
+  manualPaymentMethod?: string;
+  manualPaymentReference?: string;
+  reservationMetadata?: Record<string, unknown>;
   baseRateTotal?: number;
   occupancySupplement?: number;
+  adjustment?: {
+    type: "discount" | "surcharge";
+    amount: number;
+    reason?: string;
+  };
   notes?: string;
   createdAt: Date;
 }
@@ -8306,6 +9982,9 @@ interface RatePlan {
   workspaceId?: string;
   tenantId?: string;
   name: string;
+  internalCode?: string;
+  channel?: string;
+  mappedChannelRatePlanId?: string;
   targetChannel?: string;
   variationType:
     | "discount-value"
@@ -8320,11 +9999,82 @@ interface RatePlan {
     | "half-board"
     | "full-board"
     | "all-inclusive";
+  mealPlanCode?: MealPlanCode;
+  cancellationPolicyId?: string;
+  surchargeType?: "none" | "percent" | "fixed" | "composite";
+  surchargePercent?: number;
+  surchargeAmount?: number;
+  currency?: string;
+  channelCommissionPercent?: number;
+  autoCompensateCommission?: boolean;
+  finalPricePreview?: number;
+  mappingStatus?: ChannelReadinessStatus;
+  warnings?: string[];
   strategyType?: RatePlanStrategy;
   extraGuestRule?: string;
   notes?: string;
   active: boolean;
   isReady: boolean;
+}
+
+interface OptionalService {
+  id: string;
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
+  name: string;
+  type: "breakfast" | "parking" | "pet" | "cleaning" | "custom";
+  pricingType: "per_guest_per_night" | "per_stay" | "per_unit" | "percent" | "fixed";
+  amount: number;
+  currency: string;
+  active: boolean;
+  channelVisibility: "internal" | "public" | "manual";
+  channelSupportStatus?: Record<string, ChannelFeeSupportStatus>;
+  recommendedStrategy?: Record<string, string>;
+}
+
+interface CancellationPolicy {
+  id: string;
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
+  name: string;
+  type: "flexible" | "non_refundable" | "partial" | "custom";
+  freeCancellationUntilDaysBeforeArrival?: number;
+  penaltyType: "none" | "percent" | "fixed" | "first_night" | "custom";
+  penaltyValue?: number;
+  channelMappingStatus?: ChannelReadinessStatus;
+  warnings?: string[];
+}
+
+interface MinStayRule {
+  id: string;
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
+  label: string;
+  dateRangeStart: string;
+  dateRangeEnd: string;
+  minNights: number;
+  appliesToArrivalDays: number[];
+  active: boolean;
+  channelSyncStatus?: ChannelReadinessStatus;
+  notes?: string;
+}
+
+interface ChannelCapability {
+  supportsFixedSurcharge: boolean;
+  supportsPercentSurcharge: boolean;
+  supportsCompositeSurcharge: boolean;
+  supportsNativeExtraGuestFee: boolean;
+  requiresVirtualRoomsWhenBaseLessThanCapacity: boolean;
+  supportsFutureReservationImport: boolean;
+  supportsMealPlanMapping: boolean;
+  supportsCancellationPolicyMapping: boolean;
+  supportsMinStay: boolean;
+  supportsArrivalDayMinStay: boolean;
+  supportsPromotionsManagement: boolean;
+  notes?: string;
 }
 
 const RATE_PLAN_STRATEGY_KEYS: Record<RatePlanStrategy, string> = {
@@ -8389,7 +10139,7 @@ interface AuditRecord {
   timestamp: Date;
   user: string;
   operation: "create" | "update" | "delete" | "restore";
-  entityType: "rate-plan" | "pricing" | "availability" | "availability-rule";
+  entityType: "rate-plan" | "pricing" | "availability" | "availability-rule" | "reservation" | "housekeeping";
   summary: string;
 }
 
@@ -8401,7 +10151,7 @@ interface RateChangeHistoryEntry {
   pricingBlockId: string;
   changedAt: Date;
   changedBy: string;
-  operation: "create" | "update";
+  operation: "create" | "update" | "delete";
   oldValue?: string;
   newValue?: string;
   affectedDates: string;
@@ -8424,6 +10174,9 @@ interface RateSyncOutboxEntry {
 }
 
 interface MessageTemplate {
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
   id: string;
   title: string;
   type:
@@ -8443,6 +10196,9 @@ interface MessageTemplate {
 }
 
 interface AutomationRule {
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
   id: string;
   templateId: string;
   trigger: "on-creation" | "pre-check-in" | "pre-check-out" | "post-check-out";
@@ -8452,6 +10208,9 @@ interface AutomationRule {
 }
 
 interface DeliveryLog {
+  propertyId?: string;
+  workspaceId?: string;
+  tenantId?: string;
   id: string;
   reservationId: string;
   guestName: string;
@@ -8824,6 +10583,33 @@ const ACTIVE_PROPERTY_STORAGE_KEY = "roomix.activePropertyId";
 const ACTIVE_WORKSPACE_STORAGE_KEY = "roomix.activeWorkspaceId";
 const ACTIVE_SCOPE_STORAGE_KEY = "roomix.activeScope";
 const ACTIVE_ORGANIZATION_STORAGE_KEY = "roomix.activeOrganizationId";
+const SELECTED_NETWORK_PROPERTY_IDS_STORAGE_KEY = "roomix.selectedNetworkPropertyIds";
+const PLATFORM_OWNER_PREVIEW_STORAGE_KEY = "roomix.platformOwnerPreview";
+
+const readPlatformOwnerPreview = () => {
+  if (typeof window === "undefined") return null;
+  try {
+    const stored = window.localStorage.getItem(PLATFORM_OWNER_PREVIEW_STORAGE_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored) as { propertyId?: string };
+    return parsed.propertyId ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writePlatformOwnerPreview = (propertyId: string) => {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(
+    PLATFORM_OWNER_PREVIEW_STORAGE_KEY,
+    JSON.stringify({ propertyId, startedAt: new Date().toISOString() }),
+  );
+};
+
+const clearPlatformOwnerPreview = () => {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(PLATFORM_OWNER_PREVIEW_STORAGE_KEY);
+};
 
 const loadManagedProperties = () => {
   if (typeof window === "undefined") return MANAGED_PROPERTIES;
@@ -9032,6 +10818,7 @@ const INITIAL_STAFF: StaffUser[] = [
     status: "Active",
     preferredLanguage: "en",
     permissions: [{ module: "map", actions: ["view", "create", "edit"] }],
+    platformAccess: ["prop-01"],
   },
   {
     id: "st-03",
@@ -9474,16 +11261,31 @@ const ContextMenu = ({
 const Toast = ({
   message,
   type,
+  action,
   onClose,
 }: {
   message: string;
   type: "success" | "error" | "info" | "warning";
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
   onClose: () => void;
 }) => (
   <motion.div
     initial={{ opacity: 0, y: 50, x: "-50%" }}
     animate={{ opacity: 1, y: 0, x: "-50%" }}
     exit={{ opacity: 0, y: 50, x: "-50%" }}
+    role={action ? "button" : "status"}
+    tabIndex={action ? 0 : undefined}
+    onClick={action?.onClick}
+    onKeyDown={(event) => {
+      if (!action) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        action.onClick();
+      }
+    }}
     className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[200] px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-4 min-w-[320px] max-w-md ${
       type === "error"
         ? "bg-state-unpaid text-white"
@@ -9492,15 +11294,23 @@ const Toast = ({
           : type === "warning"
             ? "bg-state-pending text-white"
             : "bg-text-main text-white"
-    }`}
+    } ${action ? "cursor-pointer" : ""}`}
   >
     {type === "error" && <XCircle size={20} />}
     {type === "success" && <CheckCircle2 size={20} />}
     {type === "warning" && <AlertCircle size={20} />}
     {type === "info" && <Info size={20} />}
     <p className="text-sm font-bold flex-1">{message}</p>
+    {action && (
+      <span className="rounded-md bg-white/20 px-2.5 py-1 text-xs font-black uppercase tracking-wide">
+        {action.label}
+      </span>
+    )}
     <button
-      onClick={onClose}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClose();
+      }}
       className="p-1 hover:bg-white/20 rounded-full transition-colors"
     >
       <X size={16} />
@@ -9659,6 +11469,32 @@ const toSafeDate = (value: Date | string | number | null | undefined, fallback =
   return Number.isNaN(candidate.getTime()) ? fallback : candidate;
 };
 
+const toRoomixDateKey = (value: Date | string | number | null | undefined, fallback = new Date()) => {
+  const date = toSafeDate(value, fallback);
+  const year = date.getFullYear();
+  const month = `${date.getMonth() + 1}`.padStart(2, "0");
+  const day = `${date.getDate()}`.padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const parseRoomixDateKey = (
+  value: Date | string | number | null | undefined,
+  fallback = new Date(),
+) => {
+  if (typeof value === "string") {
+    const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) {
+      const parsed = new Date(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+      );
+      return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+    }
+  }
+  return toSafeDate(value, fallback);
+};
+
 const IS_SAME_DAY = (d1: Date, d2: Date) =>
   toSafeDate(d1).getFullYear() === toSafeDate(d2).getFullYear() &&
   toSafeDate(d1).getMonth() === toSafeDate(d2).getMonth() &&
@@ -9676,6 +11512,10 @@ const PROMOTIONAL_OFFER_STORAGE_KEY = "roomix.promotionalOffers";
 const PROMO_COUPON_STORAGE_KEY = "roomix.promoCoupons";
 const COMMERCIAL_PACKAGE_STORAGE_KEY = "roomix.commercialPackages";
 const ADJUSTMENT_PRESET_STORAGE_KEY = "roomix.adjustmentPresets";
+const MESSAGE_TEMPLATE_STORAGE_KEY = "roomix.messageTemplates";
+const MESSAGE_AUTOMATION_STORAGE_KEY = "roomix.messageAutomations";
+const MESSAGE_DELIVERY_LOG_STORAGE_KEY = "roomix.messageDeliveryLogs";
+const PROPERTY_FEE_STORAGE_KEY = "roomix.propertyFees";
 const DEFAULT_SEED_PROPERTY_ID = INITIAL_PROPERTY.id;
 const DEFAULT_SEED_WORKSPACE_ID = `workspace-${INITIAL_PROPERTY.id}`;
 const DEFAULT_SEED_TENANT_ID = INITIAL_PROPERTY.tenantId || `tenant-${INITIAL_PROPERTY.id}`;
@@ -9703,15 +11543,797 @@ const isItemForProperty = (
   return false;
 };
 
+const getPropertyFeeStorageKey = (propertyId: string) =>
+  `${PROPERTY_FEE_STORAGE_KEY}.${propertyId}`;
+
+const normalizePropertyFee = (fee: unknown): PropertyFee | null => {
+  if (!fee || typeof fee !== "object") return null;
+  const candidate = fee as Partial<PropertyFee>;
+  const label = typeof candidate.label === "string" ? candidate.label.trim() : "";
+  if (!label) return null;
+  const rawValue = Number(candidate.value);
+  const value = Number.isFinite(rawValue) && rawValue >= 0 ? rawValue : 0;
+  const type = candidate.type === "percentage" ? "percentage" : "fixed";
+  const frequency =
+    candidate.frequency === "per_night_per_guest"
+      ? "per_night_per_guest"
+      : "per_reservation";
+  const fallbackId = `fee-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || Date.now()}`;
+
+  return {
+    id: typeof candidate.id === "string" && candidate.id.trim() ? candidate.id : fallbackId,
+    label,
+    value,
+    type,
+    frequency,
+  };
+};
+
+const loadPropertyFeesForProperty = (
+  propertyId: string,
+  fallback: PropertyFee[],
+) => {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const stored = window.localStorage.getItem(getPropertyFeeStorageKey(propertyId));
+    if (!stored) return fallback;
+    const parsed = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return fallback;
+    const normalized = parsed
+      .map(normalizePropertyFee)
+      .filter((fee): fee is PropertyFee => Boolean(fee));
+    return normalized.length > 0 ? normalized : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const savePropertyFeesForProperty = (propertyId: string, fees: PropertyFee[]) => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      getPropertyFeeStorageKey(propertyId),
+      JSON.stringify(fees.map(normalizePropertyFee).filter(Boolean)),
+    );
+  } catch {
+    // Local fee editing should keep working even when storage is unavailable.
+  }
+};
+
 const normalizeRoomScope = (room: Room): Room =>
   room.propertyId || room.workspaceId
     ? room
     : { ...room, propertyId: DEFAULT_SEED_PROPERTY_ID, workspaceId: DEFAULT_SEED_WORKSPACE_ID };
 
-const normalizeRoomTypeScope = (roomType: RoomType): RoomType =>
-  roomType.propertyId || roomType.workspaceId
-    ? roomType
-    : { ...roomType, propertyId: DEFAULT_SEED_PROPERTY_ID, workspaceId: DEFAULT_SEED_WORKSPACE_ID };
+const isRoomTypePrivate = (roomType?: Pick<RoomType, "isPrivateRoom" | "isShared"> | null) => {
+  if (!roomType) return true;
+  return roomType.isPrivateRoom ?? !roomType.isShared;
+};
+
+const normalizeRoomTypeModel = (roomType: RoomType): RoomType => {
+  const isPrivateRoom = isRoomTypePrivate(roomType);
+  const baseOccupancy = isPrivateRoom
+    ? Math.max(
+        1,
+        Number(roomType.saleBase) ||
+          Number(roomType.baseOccupancy) ||
+          Number(roomType.baseDeVenda) ||
+          Number(roomType.defaultOccupancy) ||
+          1,
+      )
+    : 1;
+  const maxOccupancy = Math.max(
+    baseOccupancy,
+    Number(roomType.maxCapacity) ||
+      Number(roomType.totalCapacity) ||
+      Number(roomType.capacidadeMaxima) ||
+      Number(roomType.maxOccupancy) ||
+      baseOccupancy,
+  );
+  const channelShortName =
+    roomType.channelShortName ||
+    roomType.shortName ||
+    roomType.name
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 6)
+      .toUpperCase() ||
+    roomType.id.slice(-4).toUpperCase();
+  return {
+    ...roomType,
+    shortName: roomType.shortName || channelShortName,
+    channelShortName,
+    isPrivateRoom,
+    isShared: !isPrivateRoom,
+    defaultSalesBase: isPrivateRoom
+      ? roomType.defaultSalesBase || "per-room"
+      : "per-bed",
+    saleBase: baseOccupancy,
+    baseOccupancy,
+    baseDeVenda: baseOccupancy,
+    defaultOccupancy: baseOccupancy,
+    maxOccupancy,
+    maxCapacity: maxOccupancy,
+    totalCapacity: maxOccupancy,
+    capacidadeMaxima: maxOccupancy,
+    bedCount: roomType.bedCount ?? maxOccupancy,
+    defaultMealPlan: roomType.defaultMealPlan || "no_meals",
+    occupancyPricingEnabled: isPrivateRoom,
+    channelMappingStatus: roomType.channelMappingStatus || "not_configured",
+    channelMappingWarnings: roomType.channelMappingWarnings || [],
+  };
+};
+
+const normalizeRoomTypeScope = (roomType: RoomType): RoomType => {
+  const normalized = normalizeRoomTypeModel(roomType);
+  return normalized.propertyId || normalized.workspaceId
+    ? normalized
+    : {
+        ...normalized,
+        propertyId: DEFAULT_SEED_PROPERTY_ID,
+        workspaceId: DEFAULT_SEED_WORKSPACE_ID,
+      };
+};
+
+const mapInventoryPropertyToApp = (
+  apiProperty: InventoryApiProperty,
+  template: PropertyConfig,
+): PropertyConfig => {
+  const planTier = apiProperty.planTier || template.planTier || "Starter";
+  const enabledModules = getDefaultModulesForPlan(planTier);
+  return normalizePropertyProvisioning({
+    ...template,
+    id: apiProperty.id,
+    propertyId: apiProperty.id,
+    tenantId: apiProperty.tenantId,
+    organizationId: apiProperty.organizationId,
+    workspaceId: apiProperty.workspaceId,
+    name: apiProperty.name,
+    propertyName: apiProperty.name,
+    propertyCode: apiProperty.code,
+    propertyTagLabel: template.propertyTagLabel || apiProperty.code,
+    status: apiProperty.status === "active" ? "active" : "suspended",
+    planTier,
+    enabledModules,
+    allowedViews: enabledModules,
+    moduleEntitlements: buildModuleEntitlements(enabledModules),
+    planLimits: getPlanFeatureLimits(planTier),
+    timezone: apiProperty.timezone,
+    currency: apiProperty.currency,
+    checkInTime: apiProperty.checkInTime,
+    checkOutTime: apiProperty.checkOutTime,
+    preferences: {
+      ...template.preferences,
+      timezone: apiProperty.timezone,
+      currency: apiProperty.currency,
+      defaultLanguage: normalizeLanguage(apiProperty.locale),
+      systemLanguage: normalizeLanguage(apiProperty.locale),
+    },
+  });
+};
+
+const buildInventoryPropertyPayload = (
+  property: PropertyConfig,
+): InventoryApiPropertyPayload => ({
+  sourcePropertyId: property.id,
+  name: property.name || property.propertyName || property.propertyCode || "Nova propriedade",
+  propertyCode: property.propertyCode || property.propertyTagLabel || property.id,
+  timezone: property.timezone || property.preferences?.timezone || "America/Sao_Paulo",
+  currency: getPropertyCurrency(property),
+  locale: getPropertyLanguage(property),
+  checkInTime: property.checkInTime || "14:00",
+  checkOutTime: property.checkOutTime || "11:00",
+  city: property.city || null,
+  state: null,
+  country: property.country || null,
+});
+
+const SEEDED_PROPERTY_IDS = new Set(MANAGED_PROPERTIES.map((item) => item.id));
+
+const mergeInventoryProperties = (
+  current: PropertyConfig[],
+  backendProperties: PropertyConfig[],
+) => {
+  const backendIds = new Set(backendProperties.map((item) => item.id));
+  return [
+    ...current.filter(
+      (item) => !backendIds.has(item.id) && !SEEDED_PROPERTY_IDS.has(item.id),
+    ),
+    ...backendProperties,
+  ];
+};
+
+const mapInventoryRoomTypeToApp = (
+  roomType: InventoryApiRoomType,
+  property: PropertyConfig,
+  defaultCategoryId = "cat-01",
+): RoomType =>
+  normalizeRoomTypeModel(
+    withPropertyScope<RoomType>(
+      {
+        id: roomType.id,
+        name: roomType.name,
+        categoryId: defaultCategoryId,
+        isPrivateRoom: true,
+        isShared: false,
+        isSuite: false,
+        genderRule: "mixed",
+        defaultSalesBase: "per-room",
+        saleBase: roomType.baseOccupancy,
+        baseOccupancy: roomType.baseOccupancy,
+        baseDeVenda: roomType.baseOccupancy,
+        defaultOccupancy: roomType.baseOccupancy,
+        maxOccupancy: roomType.maxOccupancy,
+        maxCapacity: roomType.maxOccupancy,
+        totalCapacity: roomType.maxOccupancy,
+        capacidadeMaxima: roomType.maxOccupancy,
+        bedCount: roomType.maxOccupancy,
+        notes: roomType.description || "",
+        active: roomType.status === "active",
+        channelIds: {},
+        channelMappingStatus: "not_configured",
+        channelMappingWarnings: [],
+      },
+      property,
+    ),
+  );
+
+const mapAppRoomTypeToInventoryPayload = (
+  roomType: RoomType,
+): InventoryApiRoomTypePayload => {
+  const normalized = normalizeRoomTypeModel(roomType);
+  const maxOccupancy = Math.max(1, Number(normalized.maxOccupancy) || 1);
+  const baseOccupancy = Math.min(
+    maxOccupancy,
+    Math.max(1, Number(normalized.defaultOccupancy) || Number(normalized.baseOccupancy) || 1),
+  );
+
+  return {
+    name: normalized.name.trim() || normalized.id,
+    description: normalized.notes?.trim() || null,
+    capacityAdults: maxOccupancy,
+    capacityChildren: 0,
+    maxOccupancy,
+    baseOccupancy,
+    status: normalized.active === false ? "inactive" : "active",
+  };
+};
+
+const mapInventoryRoomToApp = (
+  room: InventoryApiRoom,
+  property: PropertyConfig,
+): Room => {
+  const isOperational = room.isActive && room.status !== "inactive";
+  const housekeepingStatus: Room["status"] =
+    room.status === "maintenance" || room.status === "blocked"
+      ? "out-of-service"
+      : room.housekeepingStatus === "cleaning"
+        ? "in-progress"
+        : room.housekeepingStatus;
+
+  return withPropertyScope<Room>(
+    {
+      id: room.id,
+      unitNumber: room.number,
+      displayName: room.name || "",
+      roomTypeId: room.roomTypeId,
+      typeId: room.roomTypeId,
+      floor: room.floor || "",
+      inventoryType:
+        room.status === "maintenance" || room.status === "blocked"
+          ? "maintenance"
+          : "physical",
+      status: housekeepingStatus,
+      active: isOperational,
+      notes: "",
+      channelEnabled: false,
+      mappingStatus: "not_configured",
+      mappingWarnings: [],
+      occupancy: "vacant",
+      priority: "normal",
+    },
+    property,
+  );
+};
+
+const mapAppRoomToInventoryPayload = (room: Room): InventoryApiRoomPayload => {
+  const roomNumber = (room.unitNumber || getRoomUnitNumber(room) || room.id).trim();
+  const roomTypeId = room.roomTypeId || room.typeId;
+  const isUnavailable =
+    room.inventoryType === "maintenance" || room.status === "out-of-service";
+  const status: InventoryApiRoomPayload["status"] =
+    room.active === false ? "inactive" : isUnavailable ? "maintenance" : "active";
+  const housekeepingStatus: InventoryApiRoomPayload["housekeepingStatus"] =
+    room.status === "in-progress"
+      ? "cleaning"
+      : room.status === "inspected" || room.status === "dirty" || room.status === "clean"
+        ? room.status
+        : "clean";
+
+  return {
+    roomTypeId,
+    number: roomNumber || room.id,
+    name: room.displayName?.trim() || room.name?.trim() || null,
+    floor: room.floor?.trim() || null,
+    status,
+    housekeepingStatus,
+    maintenanceStatus: isUnavailable ? "out_of_order" : "ok",
+    isActive: room.active !== false,
+  };
+};
+
+const isInventoryAccessError = (error: unknown) =>
+  error instanceof InventoryApiError && (error.status === 401 || error.status === 403);
+
+const isInventoryMissingPropertyError = (error: unknown) =>
+  error instanceof InventoryApiError &&
+  error.status === 404 &&
+  error.code === "PROPERTY_NOT_FOUND";
+
+const isApiShapeError = (error: unknown) =>
+  Boolean(
+    error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof (error as { code?: unknown }).code === "string" &&
+      /_API_(HTML_RESPONSE|NON_JSON_RESPONSE|INVALID_JSON)$/.test((error as { code: string }).code),
+  );
+
+const shouldUseInventoryFallback = (error: unknown) =>
+  !isApiShapeError(error) &&
+  (!(error instanceof InventoryApiError) ||
+    ![400, 401, 403, 404, 409].includes(error.status));
+
+const isGuestAccessError = (error: unknown) =>
+  error instanceof GuestApiError && (error.status === 401 || error.status === 403);
+
+const isGuestMissingPropertyError = (error: unknown) =>
+  error instanceof GuestApiError &&
+  error.status === 404 &&
+  error.code === "PROPERTY_NOT_FOUND";
+
+const shouldUseGuestFallback = (error: unknown) =>
+  !isApiShapeError(error) &&
+  (!(error instanceof GuestApiError) || ![400, 401, 403, 404].includes(error.status));
+
+const isReservationAccessError = (error: unknown) =>
+  error instanceof ReservationApiError && (error.status === 401 || error.status === 403);
+
+const isHousekeepingAccessError = (error: unknown) =>
+  error instanceof HousekeepingApiError && (error.status === 401 || error.status === 403);
+
+const isReservationMissingPropertyError = (error: unknown) =>
+  error instanceof ReservationApiError &&
+  error.status === 404 &&
+  error.code === "PROPERTY_NOT_FOUND";
+
+const shouldUseReservationFallback = (error: unknown) =>
+  !isApiShapeError(error) &&
+  (!(error instanceof ReservationApiError) ||
+    ![400, 401, 403, 404, 409].includes(error.status));
+
+const mapReservationApiStatusToBookingStatus = (
+  status: ReservationApiStatus,
+  totalAmount: number | null,
+  paidAmount: number | null,
+): Booking["status"] => {
+  if (status === "cancelled" || status === "no_show") return "cancelled";
+  if (status === "checked_in" || status === "in_stay") return "in-house";
+  if (status === "checked_out") return "checked_out";
+  if (status === "confirmed") {
+    return totalAmount !== null && paidAmount !== null && paidAmount >= totalAmount
+      ? "paid"
+      : "pending";
+  }
+  if (status === "blocked") return "unpaid";
+  return "pending";
+};
+
+const mapBookingStatusToReservationApiStatus = (booking: Booking): ReservationApiStatus => {
+  if (booking.status === "cancelled") return "cancelled";
+  if (booking.status === "checked_out") return "checked_out";
+  if (booking.status === "in-house") return "in_stay";
+  if (booking.status === "paid") return "confirmed";
+  if (booking.status === "unpaid") return "pending";
+  return "pending";
+};
+
+const mapReservationAmountsToPaymentStatus = (
+  totalAmount: number | null,
+  paidAmount: number | null,
+  status: ReservationApiStatus,
+  paymentStatus?: ReservationApiPaymentStatus | null,
+): Booking["paymentStatus"] => {
+  if (paymentStatus === "manual_pending") return "manual_pending";
+  if (paymentStatus === "expired" || paymentStatus === "cancelled") return "expired";
+  if (paymentStatus === "paid") return "fully-paid";
+  if (status === "cancelled" || status === "no_show") return "refunded";
+  const total = Number(totalAmount || 0);
+  const paid = Number(paidAmount || 0);
+  if (total > 0 && paid >= total) return "fully-paid";
+  if (paid > 0) return "partial";
+  return "unpaid";
+};
+
+const getBookingTotalAmount = (booking: Partial<Booking> | null | undefined) => {
+  const total = Number(booking?.totalPrice ?? 0);
+  if (Number.isFinite(total) && total > 0) return total;
+  const nightly = Number(booking?.price ?? 0);
+  const duration = Math.max(1, Number(booking?.duration || 1));
+  return Number.isFinite(nightly) && nightly > 0 ? Math.round(nightly * duration * 100) / 100 : 0;
+};
+
+const getBookingPaidAmount = (
+  booking: Partial<Booking> | null | undefined,
+  totalAmount = getBookingTotalAmount(booking),
+) => {
+  const explicitPaid = Number(booking?.paidAmount);
+  if (Number.isFinite(explicitPaid) && explicitPaid >= 0) {
+    return Math.min(totalAmount || explicitPaid, Math.round(explicitPaid * 100) / 100);
+  }
+  const status = String(booking?.paymentStatus || "").toLowerCase();
+  if (["fully-paid", "paid"].includes(status)) return totalAmount;
+  if (status === "partial") return Math.round(totalAmount * 0.5 * 100) / 100;
+  return 0;
+};
+
+const deriveBookingPaymentStatus = (
+  totalAmount: number,
+  paidAmount: number,
+  currentStatus?: Booking["paymentStatus"],
+): Booking["paymentStatus"] => {
+  if (currentStatus === "refunded") return "refunded";
+  if (currentStatus === "expired") return "expired";
+  if (currentStatus === "manual_pending" && paidAmount <= 0) return "manual_pending";
+  if (totalAmount > 0 && paidAmount >= totalAmount) return "fully-paid";
+  if (paidAmount > 0) return "partial";
+  return "unpaid";
+};
+
+const withBookingPaymentAmounts = (
+  booking: Booking,
+  paidAmount: number,
+): Booking => {
+  const totalAmount = getBookingTotalAmount(booking);
+  const safePaidAmount = Math.max(0, Math.min(totalAmount || paidAmount, Math.round(paidAmount * 100) / 100));
+  const paymentStatus = deriveBookingPaymentStatus(totalAmount, safePaidAmount, booking.paymentStatus);
+  return {
+    ...booking,
+    totalPrice: totalAmount || booking.totalPrice,
+    paidAmount: safePaidAmount,
+    paymentStatus,
+    status:
+      booking.status === "in-house" || booking.status === "checked_out"
+        ? booking.status
+        : paymentStatus === "fully-paid" && booking.status !== "cancelled"
+          ? "paid"
+          : booking.status,
+    hasDebt: paymentStatus !== "fully-paid" && paymentStatus !== "refunded",
+  };
+};
+
+const mapBookingPaymentToPaidAmount = (booking: Booking) => {
+  const total = getBookingTotalAmount(booking);
+  const explicitPaid = Number(booking.paidAmount);
+  if (Number.isFinite(explicitPaid) && explicitPaid >= 0) return Math.min(total || explicitPaid, explicitPaid);
+  if (booking.paymentStatus === "fully-paid") return total;
+  if (booking.paymentStatus === "partial") return Math.max(0, Math.round(total * 0.5 * 100) / 100);
+  return 0;
+};
+
+const mapGuestApiToBookingContact = (guest?: GuestApiGuest) => ({
+  guest: guest?.fullName || "",
+  email: guest?.email || undefined,
+  phone: guest?.phone || undefined,
+  documentId: guest?.documentNumberMasked || undefined,
+});
+
+const mapReservationApiToBooking = (
+  reservation: ReservationApiReservation,
+  guests: GuestApiGuest[],
+  property: PropertyConfig,
+): Booking => {
+  const guest = guests.find((item) => item.id === reservation.guestId);
+  const checkIn = toSafeDate(`${reservation.checkInDate}T00:00:00`, new Date());
+  const checkOut = toSafeDate(`${reservation.checkOutDate}T00:00:00`, ADD_DAYS(checkIn, 1));
+  const duration = Math.max(
+    1,
+    Math.round((getDateOnlyTime(checkOut) - getDateOnlyTime(checkIn)) / 86400000),
+  );
+  const paymentStatus = mapReservationAmountsToPaymentStatus(
+    reservation.totalAmount,
+    reservation.paidAmount,
+    reservation.status,
+    reservation.paymentStatus,
+  );
+  const totalPrice = reservation.totalAmount ?? undefined;
+  const guestContact = mapGuestApiToBookingContact(guest);
+
+  return normalizeBookingScope(
+    withPropertyScope<Booking>(
+      {
+        id: reservation.id,
+        roomId: reservation.roomId,
+        guestId: reservation.guestId,
+        reservationCode: reservation.reservationCode,
+        guest: guestContact.guest || reservation.reservationCode,
+        email: guestContact.email,
+        phone: guestContact.phone,
+        documentId: guestContact.documentId,
+        guestCount: Math.max(1, Number(reservation.adults || 0) + Number(reservation.children || 0)),
+        adultCount: Math.max(1, Number(reservation.adults || 1)),
+        childCount: Math.max(0, Number(reservation.children || 0)),
+        start: checkIn,
+        duration,
+        status: mapReservationApiStatusToBookingStatus(
+          reservation.status,
+          reservation.totalAmount,
+          reservation.paidAmount,
+        ),
+        paymentStatus,
+        channel: reservation.source || "direct",
+        hasDebt: paymentStatus !== "fully-paid" && paymentStatus !== "refunded",
+        price:
+          reservation.totalAmount !== null
+            ? Math.round((Number(reservation.totalAmount) / duration) * 100) / 100
+            : undefined,
+        totalPrice,
+        paidAmount: reservation.paidAmount ?? undefined,
+        paymentDueAt: reservation.paymentDueAt ? toSafeDate(reservation.paymentDueAt, new Date()) : undefined,
+        paymentConfirmedAt: reservation.paymentConfirmedAt ? toSafeDate(reservation.paymentConfirmedAt, new Date()) : undefined,
+        paymentConfirmedByUserId: reservation.paymentConfirmedByUserId || undefined,
+        cancellationReason: reservation.cancellationReason || undefined,
+        cancelledAt: reservation.cancelledAt ? toSafeDate(reservation.cancelledAt, new Date()) : undefined,
+        cancelledBy: reservation.cancelledBy || undefined,
+        manualPaymentMethod: reservation.manualPaymentMethod || undefined,
+        manualPaymentReference: reservation.manualPaymentReference || undefined,
+        reservationMetadata: reservation.metadata || undefined,
+        notes: reservation.notes || undefined,
+        createdAt: checkIn,
+      },
+      property,
+    ),
+  );
+};
+
+const mapBookingToGuestApiPayload = (booking: Booking): GuestApiPayload => ({
+  fullName: booking.guest.trim(),
+  email: booking.email?.trim() || null,
+  phone: booking.phone?.trim() || null,
+  documentType: booking.documentId ? "other" : null,
+  documentNumber:
+    booking.documentId && !booking.documentId.startsWith("***")
+      ? booking.documentId.trim()
+      : null,
+  notes: booking.notes?.trim() || null,
+  status: "active",
+});
+
+const mapBookingToReservationApiPayload = (
+  booking: Booking,
+  guestId: string,
+  rooms: Room[],
+): ReservationApiPayload => {
+  const room = rooms.find((item) => item.id === booking.roomId);
+  const roomTypeId = room?.roomTypeId || room?.typeId || "";
+  const checkInDate = toRoomixDateKey(booking.start);
+  const checkOutDate = toRoomixDateKey(ADD_DAYS(booking.start, Math.max(1, booking.duration || 1)));
+  const totalAmount = getBookingTotalAmount(booking);
+
+  return {
+    guestId,
+    roomId: booking.roomId,
+    roomTypeId,
+    reservationCode: booking.id.startsWith("RES-") ? booking.id : undefined,
+    checkInDate,
+    checkOutDate,
+    status: mapBookingStatusToReservationApiStatus(booking),
+    source: booking.channel || "direct",
+    adults: Math.max(1, Number(booking.adultCount || booking.guestCount || 1)),
+    children: Math.max(0, Number(booking.childCount || 0)),
+    totalAmount: Number.isFinite(totalAmount) && totalAmount > 0 ? totalAmount : null,
+    paidAmount: mapBookingPaymentToPaidAmount(booking),
+    paymentStatus:
+      booking.paymentStatus === "manual_pending"
+        ? "manual_pending"
+        : booking.paymentStatus === "expired"
+          ? "expired"
+          : booking.paymentStatus === "fully-paid"
+            ? "paid"
+            : undefined,
+    paymentDueAt: booking.paymentDueAt?.toISOString() || null,
+    manualPaymentMethod: booking.manualPaymentMethod || null,
+    manualPaymentReference: booking.manualPaymentReference || null,
+    metadata: booking.reservationMetadata,
+    notes: booking.notes?.trim() || null,
+  };
+};
+
+const getReservationApiErrorMessage = (
+  error: unknown,
+  t: (key: string, params?: any) => string,
+) => {
+  if (error instanceof ReservationApiError) {
+    if (error.code === "RESERVATION_DATE_CONFLICT") return t("reservation.backendConflict");
+    if (error.code === "RESERVATION_DATES_INVALID") return t("reservation.backendInvalidDates");
+    if (error.code === "RESERVATION_CHECKIN_DUPLICATE") return t("reservation.checkinAlreadyDone");
+    if (error.code === "RESERVATION_PAYMENT_DUPLICATE") return t("reservation.alreadyPaid");
+    if (error.code === "ROOM_UNAVAILABLE") return t("reservation.backendRoomUnavailable");
+    if (
+      error.code === "GUEST_NOT_FOUND" ||
+      error.code === "ROOM_NOT_FOUND" ||
+      error.code === "ROOM_TYPE_NOT_FOUND" ||
+      error.code === "ROOM_TYPE_MISMATCH"
+    ) {
+      return t("reservation.backendLinkedDataInvalid");
+    }
+    if (isReservationAccessError(error)) return t("reservation.backendAccessDenied");
+  }
+  if (isGuestAccessError(error)) return t("reservation.backendAccessDenied");
+  return t("common.error");
+};
+
+const CHANNEL_CAPABILITY_MATRIX: Record<string, ChannelCapability> = {
+  "romix-direct": {
+    supportsFixedSurcharge: true,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: true,
+    supportsNativeExtraGuestFee: true,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: false,
+    supportsFutureReservationImport: true,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: true,
+  },
+  direct: {
+    supportsFixedSurcharge: true,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: true,
+    supportsNativeExtraGuestFee: true,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: false,
+    supportsFutureReservationImport: true,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: true,
+  },
+  booking: {
+    supportsFixedSurcharge: false,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: false,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: true,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: true,
+    notes: "Fixed add-ons often need manual/native channel configuration.",
+  },
+  airbnb: {
+    supportsFixedSurcharge: true,
+    supportsPercentSurcharge: false,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: true,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: false,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: false,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: false,
+    supportsPromotionsManagement: true,
+  },
+  expedia: {
+    supportsFixedSurcharge: false,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: false,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: true,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: true,
+  },
+  hostelworld: {
+    supportsFixedSurcharge: false,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: false,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: false,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: false,
+    supportsCancellationPolicyMapping: false,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: false,
+    supportsPromotionsManagement: false,
+  },
+  decolar: {
+    supportsFixedSurcharge: false,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: false,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: true,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: false,
+  },
+  hrs: {
+    supportsFixedSurcharge: false,
+    supportsPercentSurcharge: true,
+    supportsCompositeSurcharge: false,
+    supportsNativeExtraGuestFee: false,
+    requiresVirtualRoomsWhenBaseLessThanCapacity: true,
+    supportsFutureReservationImport: false,
+    supportsMealPlanMapping: true,
+    supportsCancellationPolicyMapping: true,
+    supportsMinStay: true,
+    supportsArrivalDayMinStay: true,
+    supportsPromotionsManagement: false,
+  },
+};
+
+const normalizeChannelKey = (channel?: string) => {
+  const key = (channel || "romix-direct").toLowerCase();
+  if (key.includes("booking")) return "booking";
+  if (key.includes("airbnb")) return "airbnb";
+  if (key.includes("expedia")) return "expedia";
+  if (key.includes("hostel")) return "hostelworld";
+  if (key.includes("decolar") || key.includes("despegar")) return "decolar";
+  if (key.includes("hrs")) return "hrs";
+  if (key.includes("direct") || key.includes("roomix")) return "romix-direct";
+  return key;
+};
+
+const getChannelDisplayName = (channel?: string) => {
+  const key = normalizeChannelKey(channel);
+  const labels: Record<string, string> = {
+    booking: "Booking.com",
+    airbnb: "Airbnb",
+    expedia: "Expedia",
+    hostelworld: "Hostelworld",
+    decolar: "Decolar/Despegar",
+    hrs: "HRS",
+    "romix-direct": "ROOMIX Direct Channel",
+  };
+  return labels[key] || channel || "ROOMIX Direct Channel";
+};
+
+const getChannelCapability = (channel?: string) =>
+  CHANNEL_CAPABILITY_MATRIX[normalizeChannelKey(channel)] || CHANNEL_CAPABILITY_MATRIX["romix-direct"];
+
+const getSuggestedVirtualRoomShortName = (roomType: RoomType) => {
+  const normalized = normalizeRoomTypeModel(roomType);
+  const code = (normalized.channelShortName || normalized.shortName || normalized.id)
+    .replace(/[^A-Za-z0-9]/g, "")
+    .slice(0, 6)
+    .toUpperCase();
+  return `R${code || normalized.id.slice(-3).toUpperCase()}-P${normalized.defaultOccupancy}`;
+};
+
+const needsVirtualRoom = (channel: string, roomType: RoomType) => {
+  const normalized = normalizeRoomTypeModel(roomType);
+  const capability = getChannelCapability(channel);
+  return (
+    capability.requiresVirtualRoomsWhenBaseLessThanCapacity &&
+    isRoomTypePrivate(normalized) &&
+    normalized.defaultOccupancy < (normalized.maxOccupancy || normalized.defaultOccupancy)
+  );
+};
+
+const getVirtualRoomWarnings = (channel: string, roomType: RoomType) =>
+  needsVirtualRoom(channel, roomType)
+    ? [`${getSuggestedVirtualRoomShortName(roomType)} ${channel}`]
+    : [];
 
 const normalizeBookingScope = (booking: Booking): Booking => ({
   ...booking,
@@ -9801,6 +12423,69 @@ const normalizeAdjustmentPresetScope = (preset: AdjustmentPreset): AdjustmentPre
   tenantId: preset.tenantId || DEFAULT_SEED_TENANT_ID,
 });
 
+const normalizeMessageTemplateScope = (template: MessageTemplate): MessageTemplate => ({
+  ...template,
+  propertyId: template.propertyId || DEFAULT_SEED_PROPERTY_ID,
+  workspaceId: template.workspaceId || DEFAULT_SEED_WORKSPACE_ID,
+  tenantId: template.tenantId || DEFAULT_SEED_TENANT_ID,
+});
+
+const normalizeAutomationRuleScope = (rule: AutomationRule): AutomationRule => ({
+  ...rule,
+  propertyId: rule.propertyId || DEFAULT_SEED_PROPERTY_ID,
+  workspaceId: rule.workspaceId || DEFAULT_SEED_WORKSPACE_ID,
+  tenantId: rule.tenantId || DEFAULT_SEED_TENANT_ID,
+});
+
+const normalizeDeliveryLogScope = (log: DeliveryLog): DeliveryLog => ({
+  ...log,
+  propertyId: log.propertyId || DEFAULT_SEED_PROPERTY_ID,
+  workspaceId: log.workspaceId || DEFAULT_SEED_WORKSPACE_ID,
+  tenantId: log.tenantId || DEFAULT_SEED_TENANT_ID,
+});
+
+const normalizeHousekeepingTaskScope = (task: HousekeepingTask): HousekeepingTask => ({
+  ...task,
+  propertyId: task.propertyId || DEFAULT_SEED_PROPERTY_ID,
+  workspaceId: task.workspaceId || DEFAULT_SEED_WORKSPACE_ID,
+  tenantId: task.tenantId || DEFAULT_SEED_TENANT_ID,
+  type: task.type || "housekeeping_cleaning",
+  status: task.status || "pending",
+  priority: task.priority || "normal",
+  createdFrom: task.createdFrom || "checkout",
+  createdAt: toSafeDate(task.createdAt, new Date()),
+  dueAt: task.dueAt ? toSafeDate(task.dueAt, task.createdAt) : undefined,
+  completedAt: task.completedAt ? toSafeDate(task.completedAt, task.createdAt) : undefined,
+});
+
+const mapHousekeepingApiTaskToApp = (
+  task: HousekeepingApiTask,
+  property: Pick<PropertyConfig, "id" | "workspaceId" | "tenantId">,
+): HousekeepingTask =>
+  normalizeHousekeepingTaskScope(
+    withPropertyScope<HousekeepingTask>(
+      {
+        id: task.id,
+        type: task.type,
+        roomId: task.roomId,
+        roomName:
+          typeof task.metadata?.roomName === "string"
+            ? task.metadata.roomName
+            : undefined,
+        reservationId: task.reservationId,
+        guestName: task.guestName || undefined,
+        status: task.status,
+        priority: task.priority,
+        createdFrom: task.createdFrom || "manual",
+        createdAt: toSafeDate(task.createdAt, new Date()),
+        dueAt: task.dueAt ? toSafeDate(task.dueAt, new Date()) : undefined,
+        completedAt: task.completedAt ? toSafeDate(task.completedAt, new Date()) : undefined,
+        completedBy: task.completedByUserId || undefined,
+      },
+      property,
+    ),
+  );
+
 const loadScopedLocalStorage = <T,>(
   key: string,
   fallback: T[],
@@ -9829,6 +12514,11 @@ const getBookingsForProperty = (
   bookings: Booking[],
   property: Pick<PropertyConfig, "id" | "workspaceId">,
 ) => bookings.filter((booking) => isItemForProperty(booking, property));
+
+const getHousekeepingTasksForProperty = (
+  tasks: HousekeepingTask[],
+  property: Pick<PropertyConfig, "id" | "workspaceId">,
+) => tasks.filter((task) => isItemForProperty(task, property));
 
 const getPricingBlocksForProperty = (
   blocks: PricingBlock[],
@@ -9864,6 +12554,21 @@ const getAdjustmentPresetsForProperty = (
   presets: AdjustmentPreset[],
   property: Pick<PropertyConfig, "id" | "workspaceId">,
 ) => presets.filter((preset) => isItemForProperty(preset, property));
+
+const getMessageTemplatesForProperty = (
+  templates: MessageTemplate[],
+  property: Pick<PropertyConfig, "id" | "workspaceId">,
+) => templates.filter((template) => isItemForProperty(template, property));
+
+const getAutomationRulesForProperty = (
+  rules: AutomationRule[],
+  property: Pick<PropertyConfig, "id" | "workspaceId">,
+) => rules.filter((rule) => isItemForProperty(rule, property));
+
+const getDeliveryLogsForProperty = (
+  logs: DeliveryLog[],
+  property: Pick<PropertyConfig, "id" | "workspaceId">,
+) => logs.filter((log) => isItemForProperty(log, property));
 
 const getInventoryProductsForProperty = <T extends { propertyId?: string; workspaceId?: string }>(
   products: T[],
@@ -9974,6 +12679,22 @@ const resolveOccupancyPricingForStay = ({
       })),
     };
   }
+  if (!isRoomTypePrivate(roomType)) {
+    const maxOccupancy = Math.max(1, roomType.maxOccupancy || totalOccupancy);
+    return {
+      totalOccupancy,
+      defaultOccupancy: 1,
+      maxOccupancy,
+      maxExceeded: totalOccupancy > maxOccupancy,
+      hasConfiguredRules: false,
+      applied: false,
+      totalSupplement: 0,
+      nightlySupplements: Array.from({ length: Math.max(1, nights) }, (_, nightIndex) => ({
+        date: ADD_DAYS(startDate, nightIndex),
+        amount: 0,
+      })),
+    };
+  }
   const defaultOccupancy = Math.max(1, roomType?.defaultOccupancy || 1);
   const maxOccupancy = Math.max(defaultOccupancy, roomType?.maxOccupancy || defaultOccupancy);
   const occupants = [
@@ -10043,6 +12764,11 @@ const BookingModalContent_V1 = ({
   nights,
   room,
   lang,
+  isCollectingPayment,
+  isReadOnly,
+  isOperationalActionRunning,
+  isCheckingIn,
+  isCheckingOut,
 }: {
   booking: Booking;
   onClose: () => void;
@@ -10055,6 +12781,11 @@ const BookingModalContent_V1 = ({
   nights: { date: Date; price: number }[];
   room: Room | undefined;
   lang: Language;
+  isCollectingPayment?: boolean;
+  isReadOnly?: boolean;
+  isOperationalActionRunning?: boolean;
+  isCheckingIn?: boolean;
+  isCheckingOut?: boolean;
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
   const formatPropertyCurrency = useCallback(
@@ -10107,37 +12838,38 @@ const BookingModalContent_V1 = ({
               className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest flex items-center gap-1.5 ${
                 booking.status === "in-house"
                   ? "bg-state-inhouse text-white shadow-lg shadow-state-inhouse/20"
-                  : booking.status === "pending"
+                  : booking.status === "checked_out"
+                    ? "bg-text-muted text-white shadow-lg shadow-text-muted/20"
+                    : booking.status === "pending"
                     ? "bg-state-pending text-white shadow-lg shadow-state-pending/20"
                     : "bg-state-paid text-white shadow-lg shadow-state-paid/20"
               }`}
             >
-              {booking.status === "in-house" ? (
+              {booking.status === "checked_out" ? (
+                <CheckCircle2 size={10} />
+              ) : booking.status === "in-house" ? (
                 <Key size={10} />
               ) : (
                 <Clock size={10} />
               )}
-              {booking.status === "in-house"
-                ? t("reservation.inHouse")
-                : booking.status === "pending"
+              {booking.status === "checked_out"
+                ? t("reservation.checkedOut")
+                : booking.status === "in-house"
+                  ? t("reservation.inHouse")
+                  : booking.status === "pending"
                   ? t("reservation.pending")
                   : t("reservation.confirmed")}
             </span>
             <span
-              className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${
-                booking.paymentStatus === "fully-paid"
-                  ? "bg-state-paid text-white shadow-lg shadow-state-paid/20"
-                  : booking.paymentStatus === "partial"
-                    ? "bg-amber-500 text-white shadow-lg shadow-amber-500/20"
-                    : "bg-state-unpaid text-white shadow-lg shadow-state-unpaid/20"
-              }`}
+              className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${getPaymentStatusBadgeClass(booking)}`}
             >
-              {booking.paymentStatus === "fully-paid"
-                ? t("reservation.paid")
-                : booking.paymentStatus === "partial"
-                  ? t("reservation.partial")
-                  : t("reservation.unpaid")}
+              {t(`reservation.${getPaymentStatusKey(booking)}`)}
             </span>
+            {booking.paymentDueAt && isManualPaymentPending(booking) && (
+              <span className="px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest bg-surface-muted text-text-muted border border-border-subtle">
+                {t("reservation.paymentDueAt")}: {formatDate(booking.paymentDueAt)}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -10798,17 +13530,41 @@ const BookingModalContent_V1 = ({
           <div className="w-px h-10 bg-border-subtle mx-2" />
           <button
             onClick={() => handleAction("collect")}
-            className="px-10 py-3 bg-text-vibrant text-white rounded-xl text-[10px] font-black uppercase tracking-[0.2em] shadow-xl shadow-text-vibrant/20 transition-all hover:-translate-y-1 active:scale-95"
+            disabled={isBookingPaid(booking) || isCollectingPayment}
+            className={`px-10 py-3 rounded-xl text-[10px] font-black uppercase tracking-[0.2em] shadow-xl transition-all active:scale-95 ${
+              isBookingPaid(booking) || isCollectingPayment
+                ? "bg-surface-muted text-text-muted cursor-not-allowed shadow-none"
+                : "bg-text-vibrant text-white shadow-text-vibrant/20 hover:-translate-y-1"
+            }`}
           >
-            {t("reservation.collect")}
+            {isCollectingPayment
+              ? t("common.saving")
+              : isBookingPaid(booking)
+                ? t("reservation.alreadyPaidShort")
+                : normalizePaymentStatus(booking) === "overdue"
+                  ? t("reservation.collectOverdue")
+                : normalizePaymentStatus(booking) === "partial"
+                  ? t("reservation.collectBalance")
+                : isManualPaymentPending(booking)
+                  ? t("reservation.confirmManualPayment")
+                  : t("reservation.collect")}
           </button>
           <button
             onClick={() => handleAction("checkout")}
-            className="px-10 py-3 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 transition-all hover:-translate-y-1 active:scale-95"
+            disabled={isReadOnly || isOperationalActionRunning || isCheckingIn || isCheckingOut || isBookingCheckedOut(booking)}
+            className={`px-10 py-3 rounded-xl text-[10px] font-black uppercase tracking-[0.2em] shadow-xl transition-all active:scale-95 ${
+              isReadOnly || isOperationalActionRunning || isCheckingIn || isCheckingOut || isBookingCheckedOut(booking)
+                ? "bg-surface-muted text-text-muted cursor-not-allowed shadow-none"
+                : "bg-text-main text-white shadow-black/20 hover:-translate-y-1"
+            }`}
           >
-            {booking.status === "in-house"
-              ? t("reservation.checkout")
-              : t("reservation.finalizeCheckin")}
+            {isOperationalActionRunning || isCheckingIn || isCheckingOut
+              ? t("common.saving")
+              : isBookingCheckedOut(booking)
+                ? t("reservation.checkedOut")
+                : booking.status === "in-house"
+                  ? t("reservation.checkout")
+                  : t("reservation.finalizeCheckin")}
           </button>
         </div>
       </div>
@@ -11238,6 +13994,7 @@ const RoomixDatePicker = ({
   icon: Icon = Calendar,
   disabled = false,
   className = "",
+  inline = false,
 }: {
   label?: string;
   value: Date;
@@ -11246,6 +14003,7 @@ const RoomixDatePicker = ({
   icon?: any;
   disabled?: boolean;
   className?: string;
+  inline?: boolean;
 }) => {
   const { formatDate } = useRoomixTranslation(lang);
   const [isOpen, setIsOpen] = useState(false);
@@ -11262,14 +14020,25 @@ const RoomixDatePicker = ({
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const estimatedHeight = 360;
+    const estimatedWidth = Math.max(320, Math.min(rect.width, 380));
     const openUp = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - estimatedWidth - 8),
+    );
     setCoords({
       top: openUp ? rect.top : rect.bottom,
-      left: rect.left,
-      width: rect.width,
+      left,
+      width: estimatedWidth,
       openUp,
     });
   }, []);
+
+  const openPicker = useCallback(() => {
+    if (disabled) return;
+    updateCoords();
+    setIsOpen(true);
+  }, [disabled, updateCoords]);
 
   React.useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -11307,11 +14076,10 @@ const RoomixDatePicker = ({
     <div
       className={`space-y-1.5 text-left relative ${className}`}
       ref={containerRef}
-      onClick={() => {
-        if (!disabled && !isOpen) {
-          updateCoords();
-          setIsOpen(true);
-        }
+      onMouseDown={(event) => {
+        if (disabled) return;
+        event.stopPropagation();
+        if (!isOpen) openPicker();
       }}
     >
       {label && (
@@ -11322,10 +14090,16 @@ const RoomixDatePicker = ({
       <button
         type="button"
         disabled={disabled}
-        onClick={(event) => {
+        onMouseDown={(event) => {
           event.stopPropagation();
+          event.preventDefault();
           updateCoords();
           setIsOpen((open) => !open);
+        }}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!isOpen) openPicker();
         }}
         className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 group hover:border-text-vibrant/30 transition-all focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 outline-none"
       >
@@ -11337,7 +14111,26 @@ const RoomixDatePicker = ({
       </button>
 
       <AnimatePresence>
-        {isOpen && coords && createPortal(
+        {isOpen && inline && (
+          <motion.div
+            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.98 }}
+            ref={dropdownRef}
+            className="absolute left-0 top-[calc(100%+8px)] z-[1200] w-full min-w-[320px] max-w-[360px] bg-surface-base rounded-[32px] shadow-3xl border border-border-strong p-1"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <RoomixCalendar
+              selectedDate={value}
+              onSelect={(d) => {
+                onChange(d);
+                setIsOpen(false);
+              }}
+              lang={lang}
+            />
+          </motion.div>
+        )}
+        {isOpen && !inline && coords && createPortal(
           <motion.div
             initial={{ opacity: 0, y: 10, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -11346,12 +14139,13 @@ const RoomixDatePicker = ({
               position: "fixed",
               top: coords.openUp ? undefined : coords.top + 8,
               bottom: coords.openUp ? window.innerHeight - coords.top + 8 : undefined,
-              left: Math.min(coords.left, window.innerWidth - 340),
-              minWidth: 320,
-              zIndex: 9999,
+              left: coords.left,
+              width: coords.width,
+              maxWidth: "calc(100vw - 16px)",
+              zIndex: 100000,
             }}
             ref={dropdownRef}
-            className="bg-surface-base rounded-[32px] shadow-3xl border border-border-strong p-1"
+            className="bg-surface-base rounded-[32px] shadow-3xl border border-border-strong p-1 pointer-events-auto"
           >
             <RoomixCalendar
               selectedDate={value}
@@ -11369,12 +14163,190 @@ const RoomixDatePicker = ({
   );
 };
 
+const OccupancyPricingDateField = ({
+  label,
+  value,
+  onChange,
+  lang,
+  isOpen,
+  onOpen,
+  onClose,
+}: {
+  label: string;
+  value: Date;
+  onChange: (d: Date) => void;
+  lang: Language;
+  isOpen: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}) => {
+  const calendarWidth = 300;
+  const calendarHeight = 316;
+  const { formatDate } = useRoomixTranslation(lang);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const popoverRef = React.useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
+
+  const updateCoords = useCallback(() => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const estimatedHeight = calendarHeight;
+    const estimatedWidth = calendarWidth;
+    const openUp =
+      window.innerHeight - rect.bottom < estimatedHeight + 12 &&
+      rect.top > window.innerHeight - rect.bottom;
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - estimatedWidth - 8),
+    );
+    setCoords({
+      top: openUp ? rect.top : rect.bottom,
+      left,
+      width: estimatedWidth,
+      openUp,
+    });
+  }, [calendarHeight, calendarWidth]);
+
+  const handleOpen = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      updateCoords();
+      onOpen();
+    },
+    [onOpen, updateCoords],
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      onClose();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updateCoords();
+    window.addEventListener("resize", updateCoords);
+    window.addEventListener("scroll", updateCoords, true);
+    return () => {
+      window.removeEventListener("resize", updateCoords);
+      window.removeEventListener("scroll", updateCoords, true);
+    };
+  }, [isOpen, updateCoords]);
+
+  const resolvedCoords = (() => {
+    if (coords) return coords;
+    if (typeof window === "undefined") return null;
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return {
+        top: 96,
+        left: 16,
+        width: calendarWidth,
+        openUp: false,
+      };
+    }
+    const estimatedHeight = calendarHeight;
+    const estimatedWidth = calendarWidth;
+    const openUp =
+      window.innerHeight - rect.bottom < estimatedHeight + 12 &&
+      rect.top > window.innerHeight - rect.bottom;
+    return {
+      top: openUp ? rect.top : rect.bottom,
+      left: Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - estimatedWidth - 8),
+      ),
+      width: estimatedWidth,
+      openUp,
+    };
+  })();
+
+  return (
+    <div className="space-y-1.5 text-left">
+      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+        {label}
+      </label>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={isOpen}
+        onPointerDown={handleOpen}
+        onClick={(event) => event.preventDefault()}
+        className={`w-full bg-surface-muted border rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 group transition-all outline-none ${
+          isOpen
+            ? "border-text-vibrant ring-2 ring-text-vibrant/20 bg-white"
+            : "border-border-subtle hover:border-text-vibrant/30 focus:bg-white focus:ring-2 focus:ring-text-vibrant/20"
+        }`}
+      >
+        <Calendar
+          size={16}
+          className="text-text-vibrant transition-colors shrink-0"
+        />
+        <span className="flex-1 text-center">{formatDate(value)}</span>
+      </button>
+
+      {isOpen &&
+        resolvedCoords &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              position: "fixed",
+              top: resolvedCoords.openUp ? undefined : resolvedCoords.top + 8,
+              bottom: resolvedCoords.openUp
+                ? window.innerHeight - resolvedCoords.top + 8
+                : undefined,
+              left: resolvedCoords.left,
+              width: resolvedCoords.width,
+              maxWidth: "calc(100vw - 16px)",
+              zIndex: 120000,
+            }}
+            className="pointer-events-auto"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <RoomixCalendar
+              selectedDate={value}
+              onSelect={(date) => {
+                onChange(date);
+                onClose();
+              }}
+              lang={lang}
+            />
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+};
+
 const StatusBadge = ({ status, lang }: { status: string; lang: Language }) => {
   const { t } = useRoomixTranslation(lang);
   const styles: Record<string, string> = {
     paid: "bg-state-paid text-white",
     "fully-paid": "bg-state-paid text-white",
     "in-house": "bg-state-inhouse text-white",
+    checked_out: "bg-text-muted text-white",
     pending: "bg-state-pending text-white",
     partial: "bg-amber-500 text-white",
     unpaid: "bg-state-unpaid text-white",
@@ -11384,6 +14356,7 @@ const StatusBadge = ({ status, lang }: { status: string; lang: Language }) => {
   const keyByStatus: Record<string, string> = {
     paid: "paid",
     "fully-paid": "paid",
+    checked_out: "checkedOut",
     partial: "partial",
     unpaid: "unpaid",
     refunded: "refunded",
@@ -11396,6 +14369,187 @@ const StatusBadge = ({ status, lang }: { status: string; lang: Language }) => {
       {t(`reservation.${keyByStatus[status] || status}`)}
     </span>
   );
+};
+
+type NormalizedPaymentStatus = "paid" | "partial" | "pending" | "manual_pending" | "overdue" | "expired" | "refunded";
+
+const normalizePaymentStatus = (booking?: Partial<Booking> | null): NormalizedPaymentStatus => {
+  const totalAmount = getBookingTotalAmount(booking);
+  const paidAmount = getBookingPaidAmount(booking, totalAmount);
+  const rawPayment = String(booking?.paymentStatus || "").toLowerCase().trim();
+  const rawStatus = String(booking?.status || "").toLowerCase().trim();
+  if (rawPayment === "refunded") {
+    return "refunded";
+  }
+  if (rawPayment === "manual_pending") {
+    return "manual_pending";
+  }
+  if (rawPayment === "expired" || rawPayment === "cancelled") {
+    return "expired";
+  }
+  if (totalAmount > 0 && paidAmount >= totalAmount) {
+    return "paid";
+  }
+  if (paidAmount > 0) {
+    return "partial";
+  }
+  if (["fully-paid", "paid", "settled", "complete", "completed"].includes(rawPayment)) {
+    return "paid";
+  }
+  if (["partial", "partially-paid", "partially_paid"].includes(rawPayment)) {
+    return "partial";
+  }
+  if (["overdue", "past-due", "past_due", "late"].includes(rawPayment)) {
+    return "overdue";
+  }
+  if (["paid", "fully-paid"].includes(rawStatus)) {
+    return "paid";
+  }
+  if (
+    booking?.start &&
+    !["cancelled", "refunded"].includes(rawStatus) &&
+    toSafeDate(booking.start, new Date()).getTime() < getDateOnlyTime(new Date())
+  ) {
+    return "overdue";
+  }
+  return "pending";
+};
+
+const isBookingPaid = (booking?: Partial<Booking> | null) =>
+  normalizePaymentStatus(booking) === "paid";
+
+const isBookingPaymentPending = (booking?: Partial<Booking> | null) =>
+  normalizePaymentStatus(booking) === "pending" ||
+  normalizePaymentStatus(booking) === "manual_pending" ||
+  normalizePaymentStatus(booking) === "partial" ||
+  normalizePaymentStatus(booking) === "overdue";
+
+const isManualPaymentPending = (booking?: Partial<Booking> | null) =>
+  normalizePaymentStatus(booking) === "manual_pending";
+
+const isBookingCheckedIn = (booking?: Partial<Booking> | null) =>
+  booking?.status === "in-house";
+
+const isBookingCheckedOut = (booking?: Partial<Booking> | null) =>
+  booking?.status === "checked_out";
+
+const getPaymentStatusKey = (booking?: Partial<Booking> | null) => {
+  const status = normalizePaymentStatus(booking);
+  if (status === "paid") return "paid";
+  if (status === "partial") return "partial";
+  if (status === "manual_pending") return "manualPending";
+  if (status === "expired") return "paymentExpired";
+  if (status === "overdue") return "overdue";
+  if (status === "refunded") return "refunded";
+  return "pending";
+};
+
+type ReservationMapAgentEvent =
+  | "reservation_map_rate_loaded"
+  | "reservation_map_rate_load_failed"
+  | "reservation_map_period_selected"
+  | "reservation_map_missing_rate_selected"
+  | "reservation_map_min_nights_warning"
+  | "reservation_map_reservation_created"
+  | "reservation_map_overbooking_attempt"
+  | "reservation_map_checkin_completed"
+  | "reservation_map_checkin_duplicate_blocked"
+  | "reservation_map_checkout_completed"
+  | "reservation_map_checkout_duplicate_blocked"
+  | "reservation_map_checkout_without_checkin_blocked"
+  | "reservation_map_room_marked_dirty"
+  | "reservation_map_payment_confirmed"
+  | "reservation_map_duplicate_charge_blocked";
+
+const sanitizeMapAgentMetadata = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sanitizeMapAgentMetadata);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !/password|token|cookie|authorization|secret|document|email|phone|guest/i.test(key))
+      .map(([key, entry]) => [key, sanitizeMapAgentMetadata(entry)]),
+  );
+};
+
+const recordReservationMapAgentEvent = (
+  event: ReservationMapAgentEvent,
+  metadata: Record<string, unknown> = {},
+) => {
+  if (typeof console === "undefined") return;
+  console.info("[roomix:reservation-map:event]", {
+    event,
+    occurredAt: new Date().toISOString(),
+    metadata: sanitizeMapAgentMetadata(metadata),
+  });
+};
+
+const buildRateCellLookup = (cells: RateCalendarCell[]) => {
+  const lookup = new Map<string, RateCalendarCell>();
+  for (const cell of cells) {
+    if (cell.roomId) lookup.set(`${cell.date}|room:${cell.roomId}`, cell);
+    if (cell.roomTypeId) lookup.set(`${cell.date}|roomType:${cell.roomTypeId}`, cell);
+    lookup.set(`${cell.date}|property`, cell);
+  }
+  return lookup;
+};
+
+const getRateCellForRoom = (
+  lookup: Map<string, RateCalendarCell>,
+  room: Pick<Room, "id" | "roomTypeId" | "typeId"> | null | undefined,
+  date: Date | string,
+) => {
+  if (!room) return null;
+  const dateKey = typeof date === "string" ? date : toRoomixDateKey(date);
+  const roomTypeId = room.roomTypeId || room.typeId;
+  return (
+    lookup.get(`${dateKey}|room:${room.id}`) ||
+    (roomTypeId ? lookup.get(`${dateKey}|roomType:${roomTypeId}`) : undefined) ||
+    lookup.get(`${dateKey}|property`) ||
+    null
+  );
+};
+
+const getStayRateSummary = ({
+  lookup,
+  room,
+  startDate,
+  nights,
+}: {
+  lookup: Map<string, RateCalendarCell>;
+  room: Pick<Room, "id" | "roomTypeId" | "typeId"> | null | undefined;
+  startDate: Date;
+  nights: number;
+}) => {
+  const stayDates = Array.from({ length: Math.max(1, nights) }, (_, index) => ADD_DAYS(startDate, index));
+  const cells = stayDates.map((date) => getRateCellForRoom(lookup, room, date));
+  const missingDates = stayDates.filter((date, index) => {
+    const cell = cells[index];
+    return !cell || cell.isMissingRate || cell.finalAmount === null;
+  });
+  const estimatedTotal = cells.reduce((sum, cell) => sum + Math.max(0, Number(cell?.finalAmount || 0)), 0);
+  const minNights = cells.reduce((max, cell) => Math.max(max, Number(cell?.minNights || 1)), 1);
+  const restrictionLabels = [
+    ...new Set(cells.flatMap((cell) => cell?.restrictions?.labels || [])),
+  ];
+  return {
+    cells,
+    stayDates,
+    estimatedTotal,
+    minNights,
+    missingDates,
+    restrictionLabels,
+  };
+};
+
+const getPaymentStatusBadgeClass = (booking?: Partial<Booking> | null) => {
+  const status = normalizePaymentStatus(booking);
+  if (status === "paid") return "bg-state-paid text-white shadow-lg shadow-state-paid/20";
+  if (status === "partial") return "bg-amber-500 text-white shadow-lg shadow-amber-500/20";
+  if (status === "manual_pending") return "bg-state-pending text-white shadow-lg shadow-state-pending/20";
+  if (status === "expired") return "bg-state-unpaid text-white shadow-lg shadow-state-unpaid/20";
+  if (status === "overdue") return "bg-state-unpaid text-white shadow-lg shadow-state-unpaid/20";
+  if (status === "refunded") return "bg-text-muted text-white";
+  return "bg-state-pending text-white shadow-lg shadow-state-pending/20";
 };
 
 const BOOKING_NOTE_KEYS: Record<string, string> = {
@@ -11489,11 +14643,8 @@ const InvoiceView = ({
     booking.start.getTime() + booking.duration * 86400000,
   );
   const totalAccommodation = booking.totalPrice ?? (booking.price ? booking.price * booking.duration : 0);
-  const balance =
-    booking.paymentStatus === "fully-paid"
-      ? 0
-      : totalAccommodation * (booking.paymentStatus === "unpaid" ? 1 : 0.4);
-  const paidAmount = totalAccommodation - balance;
+  const paidAmount = getBookingPaidAmount(booking, totalAccommodation);
+  const balance = Math.max(0, totalAccommodation - paidAmount);
   const room = rooms.find((r) => r.id === booking.roomId);
 
   const handlePrint = () => {
@@ -12101,6 +15252,946 @@ const RoomixSelect = ({
   );
 };
 
+const RISK_COLORS: Record<string, string> = {
+  LOW: "text-state-paid bg-state-paid/10",
+  MEDIUM: "text-yellow-600 bg-yellow-50",
+  HIGH: "text-red-600 bg-red-50",
+};
+
+const ROOMIX_AGENT_CODE_ALIASES: Record<string, string> = {
+  "connection-intake-validator": "channel-intake",
+  "mapping-match": "channel-mapping",
+  "connection-readiness": "preflight-readiness",
+  "pricing-integrity": "rates-availability",
+  "credential-readiness": "preflight-readiness",
+};
+
+const ROOMIX_AGENT_VISIBILITY: Record<string, "internal" | "customer" | "planGated"> = {
+  "channel-intake": "internal",
+  "channel-mapping": "internal",
+  "preflight-readiness": "internal",
+  "rates-availability": "internal",
+  "holiday-events": "internal",
+  "inventory-health": "internal",
+  "reservation-map-monitor": "internal",
+  "payment-status": "internal",
+  "property-setup": "internal",
+  "security-isolation": "internal",
+  "pricing-assistant": "planGated",
+  "property-setup-assistant": "planGated",
+  "availability-assistant": "planGated",
+  "channel-assistant": "planGated",
+  "reservation-assistant": "planGated",
+};
+
+const ROOMIX_KNOWN_AGENT_CODES = new Set(Object.keys(ROOMIX_AGENT_VISIBILITY));
+
+const ROOMIX_AGENT_CATEGORY_KEYS: Record<string, string> = {
+  "platform-internal": "categoryPlatformInternal",
+  platform: "categoryPlatformInternal",
+  diagnostics: "categoryDiagnostics",
+  "risk-analysis": "categoryRiskAnalysis",
+  operations: "categoryOperations",
+  "incident-management": "categoryIncidentManagement",
+  "intake-management": "categoryIntakeManagement",
+  "channel-manager": "categoryChannelManager",
+  "property-operations": "categoryPropertyOperations",
+  "rates-availability": "categoryRatesAvailability",
+  reservations: "categoryReservations",
+  inventory: "categoryInventory",
+  security: "categorySecurity",
+  "customer-assistive": "categoryCustomerAssistive",
+};
+
+// â”€â”€ BookingEngineView â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const BookingEngineView = ({
+  propertyId,
+  propertyName,
+  showToast,
+  lang,
+  isReadOnly,
+  currentUser,
+  roomTypes,
+}: {
+  propertyId: string;
+  propertyName: string;
+  showToast: (m: string, t?: any) => void;
+  lang: Language;
+  isReadOnly?: boolean;
+  currentUser: StaffUser;
+  roomTypes: RoomType[];
+}) => {
+  const { t } = useRoomixTranslation(lang);
+  type BETab = "overview" | "branding" | "content" | "sales" | "payment" | "policies";
+  const [activeTab, setActiveTab] = useState<BETab>("overview");
+  const [settings, setSettings] = useState<any>(null);
+  const [readiness, setReadiness] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [s, r] = await Promise.all([
+        fetch(`/api/properties/${encodeURIComponent(propertyId)}/booking-engine/settings`, { credentials: "include" }).then(r => r.json()),
+        fetch(`/api/properties/${encodeURIComponent(propertyId)}/booking-engine/readiness`, { credentials: "include" }).then(r => r.json()),
+      ]);
+      setSettings(s); setReadiness(r);
+    } catch { showToast("Failed to load Roomix Direct settings", "error"); }
+    setLoading(false);
+  }, [propertyId, showToast]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const handleSaveSection = async (section: string, data: Record<string, unknown>) => {
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/properties/${encodeURIComponent(propertyId)}/booking-engine/settings/${section}`,
+        { method: "PATCH", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(data) }
+      );
+      if (!res.ok) throw new Error("Save failed");
+      const updated = await res.json();
+      setSettings(updated); setDirty(false);
+      showToast("Settings saved successfully");
+      const r = await fetch(`/api/properties/${encodeURIComponent(propertyId)}/booking-engine/readiness`, { credentials: "include" }).then(r => r.json());
+      setReadiness(r);
+    } catch { showToast("Failed to save settings", "error"); }
+    setSaving(false);
+  };
+
+  const updateField = (section: string, field: string, value: unknown) => {
+    setSettings((prev: any) => ({ ...prev, [section]: { ...prev?.[section], [field]: value } }));
+    setDirty(true);
+  };
+
+  const tabs: { id: BETab; label: string; icon: string }[] = [
+    { id: "overview", label: "Overview", icon: "ðŸ“Š" },
+    { id: "branding", label: "Branding", icon: "ðŸŽ¨" },
+    { id: "content", label: "Content", icon: "ðŸ“" },
+    { id: "sales", label: "Sales Rules", icon: "ðŸ’°" },
+    { id: "payment", label: "Payment", icon: "ðŸ’³" },
+    { id: "policies", label: "Policies", icon: "ðŸ“‹" },
+  ];
+
+  if (loading) return (
+    <div className="flex items-center justify-center h-64">
+      <div className="animate-spin w-8 h-8 border-4 border-accent-primary border-t-transparent rounded-full" />
+    </div>
+  );
+
+  const readinessScore = readiness ? Math.round((readiness.passed / readiness.total) * 100) : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold text-text-primary flex items-center gap-3">
+            <span className="text-3xl">ðŸš€</span> Roomix Direct
+          </h2>
+          <p className="text-sm text-text-muted mt-1">
+            Native booking engine configuration for <strong>{propertyName}</strong>
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
+            settings?.publicationStatus === "published" ? "bg-green-500/20 text-green-400" :
+            settings?.publicationStatus === "ready_to_publish" ? "bg-yellow-500/20 text-yellow-400" :
+            "bg-zinc-700/50 text-zinc-400"
+          }`}>
+            {settings?.publicationStatus === "not_published" ? "â¸ Not Published" :
+             settings?.publicationStatus === "in_preparation" ? "ðŸ”§ In Preparation" :
+             settings?.publicationStatus === "ready_to_publish" ? "âœ… Ready" :
+             "ðŸŸ¢ Published"}
+          </div>
+        </div>
+      </div>
+
+      {/* Publication Safety Banner */}
+      <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-start gap-3">
+        <span className="text-xl">ðŸ”’</span>
+        <div>
+          <p className="text-sm font-semibold text-amber-400">Publication Locked</p>
+          <p className="text-xs text-amber-400/70 mt-0.5">
+            Public booking engine is not yet available. Configure your settings now â€” publication will be enabled in a future release.
+          </p>
+        </div>
+      </div>
+
+      {/* Tab Navigation */}
+      <div className="flex gap-1 bg-surface-raised/50 rounded-xl p-1 overflow-x-auto">
+        {tabs.map(tab => (
+          <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-all ${
+              activeTab === tab.id
+                ? "bg-accent-primary text-white shadow-md"
+                : "text-text-muted hover:text-text-primary hover:bg-surface-hover"
+            }`}>
+            <span className="mr-1.5">{tab.icon}</span>{tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab Content */}
+      <div className="bg-surface-raised rounded-xl border border-border-subtle p-6">
+        {activeTab === "overview" && (
+          <div className="space-y-6">
+            <h3 className="text-lg font-semibold text-text-primary">Readiness Report</h3>
+            {/* Score Ring */}
+            <div className="flex items-center gap-8">
+              <div className="relative w-28 h-28">
+                <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                  <circle cx="50" cy="50" r="42" fill="none" stroke="currentColor" className="text-surface-hover" strokeWidth="8"/>
+                  <circle cx="50" cy="50" r="42" fill="none"
+                    stroke={readinessScore >= 80 ? "#22c55e" : readinessScore >= 50 ? "#eab308" : "#ef4444"}
+                    strokeWidth="8" strokeLinecap="round"
+                    strokeDasharray={`${readinessScore * 2.64} 264`}/>
+                </svg>
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span className="text-2xl font-bold text-text-primary">{readinessScore}%</span>
+                </div>
+              </div>
+              <div>
+                <p className="text-sm text-text-muted">{readiness?.passed ?? 0} of {readiness?.total ?? 0} checks passed</p>
+                <p className="text-xs text-text-muted/60 mt-1">Complete all required items to enable publication</p>
+              </div>
+            </div>
+            {/* Checklist */}
+            <div className="space-y-2 mt-4">
+              {(readiness?.items || []).map((item: any) => (
+                <div key={item.id} className={`flex items-center gap-3 p-3 rounded-lg ${
+                  item.passed ? "bg-green-500/10" : item.required ? "bg-red-500/10" : "bg-zinc-700/30"
+                }`}>
+                  <span className="text-lg">{item.passed ? "âœ…" : item.required ? "âŒ" : "âšª"}</span>
+                  <span className={`text-sm ${item.passed ? "text-green-400" : "text-text-primary"}`}>{item.label}</span>
+                  {item.required && !item.passed && <span className="ml-auto text-[10px] text-red-400 font-medium">REQUIRED</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "branding" && (
+          <BESection title="Branding" section="branding" settings={settings} saving={saving} dirty={dirty}
+            onSave={() => handleSaveSection("branding", settings?.branding || {})}
+            fields={[
+              { key: "primaryColor", label: "Primary Color", type: "color" },
+              { key: "secondaryColor", label: "Secondary Color", type: "color" },
+              { key: "visualStyle", label: "Visual Style", type: "select", options: ["modern","classic","minimal"] },
+              { key: "logoUrl", label: "Logo URL", type: "text" },
+              { key: "coverImageUrl", label: "Cover Image URL", type: "text" },
+            ]}
+            onChange={(f, v) => updateField("branding", f, v)}
+            isReadOnly={isReadOnly}
+          />
+        )}
+
+        {activeTab === "content" && (
+          <BESection title="Content" section="content" settings={settings} saving={saving} dirty={dirty}
+            onSave={() => handleSaveSection("content", settings?.content || {})}
+            fields={[
+              { key: "commercialName", label: "Commercial Name", type: "text" },
+              { key: "shortDescription", label: "Short Description", type: "text" },
+              { key: "fullDescription", label: "Full Description", type: "textarea" },
+              { key: "displayLocation", label: "Display Location", type: "text" },
+              { key: "contactPhone", label: "Contact Phone", type: "text" },
+              { key: "contactEmail", label: "Contact Email", type: "text" },
+              { key: "contactWhatsapp", label: "WhatsApp", type: "text" },
+            ]}
+            onChange={(f, v) => updateField("content", f, v)}
+            isReadOnly={isReadOnly}
+          />
+        )}
+
+        {activeTab === "sales" && (
+          <BESection title="Sales Rules" section="salesRules" settings={settings} saving={saving} dirty={dirty}
+            onSave={() => handleSaveSection("salesRules", settings?.salesRules || {})}
+            fields={[
+              { key: "minNights", label: "Minimum Nights", type: "number" },
+              { key: "breakfastOption", label: "Breakfast", type: "select", options: ["included","optional","not_available"] },
+              { key: "extraGuestFee", label: "Extra Guest Fee", type: "number" },
+              { key: "commercialPolicies", label: "Commercial Policies", type: "textarea" },
+            ]}
+            onChange={(f, v) => updateField("salesRules", f, v)}
+            isReadOnly={isReadOnly}
+          />
+        )}
+
+        {activeTab === "payment" && (
+          <BESection title="Payment Configuration" section="paymentConfig" settings={settings} saving={saving} dirty={dirty}
+            onSave={() => handleSaveSection("paymentConfig", settings?.paymentConfig || {})}
+            fields={[
+              { key: "payAtProperty", label: "Pay at Property", type: "toggle" },
+              { key: "pixManual", label: "PIX (Manual)", type: "toggle" },
+              { key: "pixKey", label: "PIX Key", type: "text" },
+              { key: "cardAtProperty", label: "Card at Property", type: "toggle" },
+              { key: "externalPaymentLink", label: "External Payment Link", type: "text" },
+              { key: "paymentInstructions", label: "Payment Instructions", type: "textarea" },
+            ]}
+            onChange={(f, v) => updateField("paymentConfig", f, v)}
+            isReadOnly={isReadOnly}
+          />
+        )}
+
+        {activeTab === "policies" && (
+          <BESection title="Policies" section="policies" settings={settings} saving={saving} dirty={dirty}
+            onSave={() => handleSaveSection("policies", settings?.policies || {})}
+            fields={[
+              { key: "cancellationPolicy", label: "Cancellation Policy", type: "textarea" },
+              { key: "cancellationDeadlineHours", label: "Cancellation Deadline (hours)", type: "number" },
+              { key: "checkInTime", label: "Check-in Time", type: "text" },
+              { key: "checkOutTime", label: "Check-out Time", type: "text" },
+              { key: "childrenPolicy", label: "Children Policy", type: "text" },
+              { key: "petPolicy", label: "Pet Policy", type: "text" },
+              { key: "lgpdConsent", label: "LGPD Consent Text", type: "textarea" },
+              { key: "termsUrl", label: "Terms URL", type: "text" },
+            ]}
+            onChange={(f, v) => updateField("policies", f, v)}
+            isReadOnly={isReadOnly}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+// â”€â”€ BESection (Booking Engine generic form section) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+type BEFieldDef = { key: string; label: string; type: "text" | "textarea" | "number" | "color" | "toggle" | "select"; options?: string[] };
+const BESection = ({ title, section, settings, saving, dirty, onSave, fields, onChange, isReadOnly }: {
+  title: string; section: string; settings: any; saving: boolean; dirty: boolean;
+  onSave: () => void; fields: BEFieldDef[];
+  onChange: (field: string, value: unknown) => void; isReadOnly?: boolean;
+}) => {
+  const data = settings?.[section] || {};
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h3 className="text-lg font-semibold text-text-primary">{title}</h3>
+        {!isReadOnly && (
+          <button onClick={onSave} disabled={saving || !dirty}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+              dirty ? "bg-accent-primary text-white hover:bg-accent-primary/80" : "bg-surface-hover text-text-muted cursor-not-allowed"
+            }`}>
+            {saving ? "Saving..." : "Save Changes"}
+          </button>
+        )}
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {fields.map(f => (
+          <div key={f.key} className={f.type === "textarea" ? "col-span-full" : ""}>
+            <label className="block text-xs font-medium text-text-muted mb-1.5">{f.label}</label>
+            {f.type === "text" && (
+              <input type="text" value={data[f.key] || ""} disabled={isReadOnly}
+                onChange={e => onChange(f.key, e.target.value)}
+                className="w-full px-3 py-2 bg-surface-base rounded-lg border border-border-subtle text-sm text-text-primary focus:border-accent-primary focus:outline-none disabled:opacity-50"/>
+            )}
+            {f.type === "number" && (
+              <input type="number" value={data[f.key] ?? ""} disabled={isReadOnly}
+                onChange={e => onChange(f.key, e.target.value === "" ? undefined : Number(e.target.value))}
+                className="w-full px-3 py-2 bg-surface-base rounded-lg border border-border-subtle text-sm text-text-primary focus:border-accent-primary focus:outline-none disabled:opacity-50"/>
+            )}
+            {f.type === "textarea" && (
+              <textarea rows={3} value={data[f.key] || ""} disabled={isReadOnly}
+                onChange={e => onChange(f.key, e.target.value)}
+                className="w-full px-3 py-2 bg-surface-base rounded-lg border border-border-subtle text-sm text-text-primary focus:border-accent-primary focus:outline-none resize-y disabled:opacity-50"/>
+            )}
+            {f.type === "color" && (
+              <div className="flex items-center gap-2">
+                <input type="color" value={data[f.key] || "#4f46e5"} disabled={isReadOnly}
+                  onChange={e => onChange(f.key, e.target.value)}
+                  className="w-10 h-10 rounded-lg border border-border-subtle cursor-pointer"/>
+                <span className="text-xs text-text-muted font-mono">{data[f.key] || "#4f46e5"}</span>
+              </div>
+            )}
+            {f.type === "toggle" && (
+              <button onClick={() => !isReadOnly && onChange(f.key, !data[f.key])} disabled={isReadOnly}
+                className={`relative w-11 h-6 rounded-full transition-colors ${data[f.key] ? "bg-accent-primary" : "bg-zinc-600"} disabled:opacity-50`}>
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${data[f.key] ? "translate-x-5" : ""}`}/>
+              </button>
+            )}
+            {f.type === "select" && (
+              <select value={data[f.key] || ""} disabled={isReadOnly}
+                onChange={e => onChange(f.key, e.target.value)}
+                className="w-full px-3 py-2 bg-surface-base rounded-lg border border-border-subtle text-sm text-text-primary focus:border-accent-primary focus:outline-none disabled:opacity-50">
+                <option value="">â€” Select â€”</option>
+                {(f.options || []).map(o => <option key={o} value={o}>{o}</option>)}
+              </select>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+
+const RoomixAgentsView = ({
+  propertyId,
+  showToast,
+  lang,
+  isReadOnly,
+}: {
+  propertyId: string;
+  showToast: (m: string, t?: any) => void;
+  lang: Language;
+  isReadOnly?: boolean;
+}) => {
+  const { t, formatDate } = useRoomixTranslation(lang);
+  const [activeTab, setActiveTab] = useState<"agents" | "runs" | "tasks" | "intakes">("agents");
+  const [agents, setAgents] = useState<RoomixAgent[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [tasks, setTasks] = useState<AgentTask[]>([]);
+  const [intakes, setIntakes] = useState<ConnectionIntakeSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [runningAgent, setRunningAgent] = useState<string | null>(null);
+  const [selectedRun, setSelectedRun] = useState<AgentRun | null>(null);
+  const [selectedIntakeId, setSelectedIntakeId] = useState<string | null>(null);
+  const [intakeTriggers, setIntakeTriggers] = useState<IntakeTrigger[]>([]);
+  const [loadError, setLoadError] = useState(false);
+
+  const loadAgents = useCallback(async () => {
+    try {
+      const data = await roomixAgentsService.listAgents(propertyId);
+      setAgents(Array.isArray(data.agents) ? data.agents : []);
+      setLoadError(false);
+    } catch {
+      setLoadError(true);
+    }
+  }, [propertyId]);
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const data = await roomixAgentsService.listRuns(propertyId);
+      setRuns(Array.isArray(data.runs) ? data.runs : []);
+    } catch { /* silent */ }
+  }, [propertyId]);
+
+  const loadTasks = useCallback(async () => {
+    try {
+      const data = await roomixAgentsService.listTasks(propertyId);
+      setTasks(Array.isArray(data.tasks) ? data.tasks : []);
+    } catch { /* silent */ }
+  }, [propertyId]);
+
+  const loadIntakes = useCallback(async () => {
+    try {
+      const data = await roomixAgentsService.listConnectionIntakes(propertyId);
+      setIntakes(Array.isArray(data.intakes) ? data.intakes : []);
+    } catch { /* silent */ }
+  }, [propertyId]);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([loadAgents(), loadRuns(), loadTasks(), loadIntakes()]).finally(() => setLoading(false));
+  }, [loadAgents, loadRuns, loadTasks, loadIntakes]);
+
+  const handleRunAgent = useCallback(async (agentCode: string) => {
+    if (isReadOnly || runningAgent) return;
+    setRunningAgent(agentCode);
+    try {
+      await roomixAgentsService.runAgent(propertyId, agentCode);
+      showToast(t("roomixAgents.agentRunSuccess"), "success");
+      await loadRuns();
+    } catch {
+      showToast(t("roomixAgents.agentRunError"), "error");
+    } finally {
+      setRunningAgent(null);
+    }
+  }, [propertyId, isReadOnly, runningAgent, showToast, t, loadRuns]);
+
+  const handleViewRun = useCallback(async (run: AgentRun) => {
+    try {
+      const detail = await roomixAgentsService.getRunDetail(propertyId, run.agentRunId);
+      setSelectedRun(detail);
+    } catch {
+      setSelectedRun(run);
+    }
+  }, [propertyId]);
+
+  const handleLoadTriggers = useCallback(async (intakeId: string) => {
+    setSelectedIntakeId(intakeId);
+    try {
+      const data = await roomixAgentsService.getIntakeTriggers(propertyId, intakeId);
+      setIntakeTriggers(Array.isArray(data.triggers) ? data.triggers : []);
+    } catch {
+      setIntakeTriggers([]);
+    }
+  }, [propertyId]);
+
+  const handleRunTriggers = useCallback(async (intakeId: string) => {
+    try {
+      await roomixAgentsService.runIntakeTriggers(propertyId, intakeId);
+      showToast(t("roomixAgents.triggersSuccess"), "success");
+      await handleLoadTriggers(intakeId);
+    } catch {
+      showToast(t("roomixAgents.agentRunError"), "error");
+    }
+  }, [propertyId, showToast, t, handleLoadTriggers]);
+
+  const handleRunJob = useCallback(async (jobId: string) => {
+    try {
+      await roomixAgentsService.runTriggerJob(propertyId, jobId);
+      showToast(t("roomixAgents.jobSuccess"), "success");
+      if (selectedIntakeId) await handleLoadTriggers(selectedIntakeId);
+    } catch {
+      showToast(t("roomixAgents.agentRunError"), "error");
+    }
+  }, [propertyId, showToast, t, selectedIntakeId, handleLoadTriggers]);
+
+  const handleRetryJob = useCallback(async (jobId: string) => {
+    try {
+      await roomixAgentsService.retryTriggerJob(propertyId, jobId);
+      showToast(t("roomixAgents.jobSuccess"), "success");
+      if (selectedIntakeId) await handleLoadTriggers(selectedIntakeId);
+    } catch {
+      showToast(t("roomixAgents.agentRunError"), "error");
+    }
+  }, [propertyId, showToast, t, selectedIntakeId, handleLoadTriggers]);
+
+  const refreshAll = useCallback(() => {
+    setLoading(true);
+    Promise.all([loadAgents(), loadRuns(), loadTasks(), loadIntakes()]).finally(() => setLoading(false));
+  }, [loadAgents, loadRuns, loadTasks, loadIntakes]);
+
+  const tabs = useMemo(() => [
+    { id: "agents" as const, label: t("roomixAgents.tabAgents"), count: agents.length },
+    { id: "runs" as const, label: t("roomixAgents.tabRuns"), count: runs.length },
+    { id: "tasks" as const, label: t("roomixAgents.tabTasks"), count: tasks.length },
+    { id: "intakes" as const, label: t("roomixAgents.tabIntakes"), count: intakes.length },
+  ], [t, agents.length, runs.length, tasks.length, intakes.length]);
+
+  const normalizeAgentCode = useCallback(
+    (code?: string) => (code ? ROOMIX_AGENT_CODE_ALIASES[code] || code : ""),
+    [],
+  );
+
+  const getAgentName = useCallback(
+    (code?: string, fallback?: string) => {
+      const normalized = normalizeAgentCode(code);
+      return normalized && ROOMIX_KNOWN_AGENT_CODES.has(normalized)
+        ? t(`roomixAgents.agentNames.${normalized}`)
+        : fallback || normalized || "";
+    },
+    [normalizeAgentCode, t],
+  );
+
+  const getAgentDescription = useCallback(
+    (agent: RoomixAgent) => {
+      const normalized = normalizeAgentCode(agent.code);
+      return normalized && ROOMIX_KNOWN_AGENT_CODES.has(normalized)
+        ? t(`roomixAgents.agentDescriptions.${normalized}`)
+        : agent.description;
+    },
+    [normalizeAgentCode, t],
+  );
+
+  const getCategoryLabel = useCallback(
+    (category?: string) => {
+      const categoryKey = ROOMIX_AGENT_CATEGORY_KEYS[category || ""];
+      return categoryKey ? t(`roomixAgents.${categoryKey}`) : category || t("roomixAgents.category");
+    },
+    [t],
+  );
+
+  const getVisibilityLabel = useCallback(
+    (agentCode?: string, enabled = true) => {
+      const normalized = normalizeAgentCode(agentCode);
+      const visibility = !enabled ? "planGated" : ROOMIX_AGENT_VISIBILITY[normalized] || "internal";
+      const key =
+        visibility === "customer"
+          ? "visibilityCustomer"
+          : visibility === "planGated"
+            ? "visibilityPlanGated"
+            : "visibilityInternal";
+      return t(`roomixAgents.${key}`);
+    },
+    [normalizeAgentCode, t],
+  );
+
+  const getRiskLabel = useCallback(
+    (risk?: string) => {
+      const key = (risk || "LOW").toUpperCase();
+      if (key === "HIGH") return t("roomixAgents.high");
+      if (key === "MEDIUM") return t("roomixAgents.medium");
+      return t("roomixAgents.low");
+    },
+    [t],
+  );
+
+  const getStatusLabel = useCallback(
+    (status?: string) => {
+      const key = (status || "").toUpperCase();
+      if (key === "ACTIVE") return t("roomixAgents.active");
+      if (key === "DRAFT") return t("roomixAgents.draft");
+      if (key === "DISABLED") return t("roomixAgents.disabled");
+      if (key === "COMPLETED" || key === "COMPLETE") return t("roomixAgents.completed");
+      if (key === "DONE") return t("roomixAgents.done");
+      if (key === "FAILED" || key === "ERROR") return t("roomixAgents.failed");
+      if (key === "RUNNING" || key === "IN_PROGRESS") return t("roomixAgents.runningStatus");
+      if (key === "QUEUED") return t("roomixAgents.queued");
+      if (key === "OPEN") return t("roomixAgents.open");
+      if (key === "PENDING") return t("roomixAgents.pending");
+      if (key === "PREPARED") return t("roomixAgents.prepared");
+      if (key === "ANALYSIS_IN_PROGRESS") return t("roomixAgents.analysisInProgress");
+      return status ? status.replace(/_/g, " ").toLowerCase() : t("roomixAgents.pending");
+    },
+    [t],
+  );
+
+  if (selectedRun) {
+    return (
+      <div className="h-full flex flex-col bg-surface-muted/5 w-full overflow-hidden">
+        <div className="px-6 py-4 bg-white border-b border-border-subtle flex items-center gap-4 sticky top-0 z-10 shadow-sm">
+          <button onClick={() => setSelectedRun(null)} className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors">
+            <ArrowLeft size={16} className="text-text-muted" />
+          </button>
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-text-vibrant text-white rounded-lg"><Bot size={16} /></div>
+            <div>
+              <h2 className="text-sm font-black uppercase tracking-tight text-text-main">{getAgentName(selectedRun.agentCode, selectedRun.agentCode)}</h2>
+              <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest">{getStatusLabel(selectedRun.status)}</p>
+            </div>
+          </div>
+          {selectedRun.score !== undefined && (
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("roomixAgents.score")}</span>
+              <span className={`text-lg font-black ${selectedRun.score >= 80 ? "text-state-paid" : selectedRun.score >= 50 ? "text-yellow-600" : "text-red-600"}`}>{selectedRun.score}</span>
+            </div>
+          )}
+        </div>
+        <div className="flex-1 overflow-auto custom-scrollbar p-6 space-y-5">
+          {selectedRun.summary && (
+            <div className="bg-white border border-border-subtle rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">{t("roomixAgents.summary")}</p>
+              <p className="text-sm text-text-main font-medium">{selectedRun.summary}</p>
+            </div>
+          )}
+          {selectedRun.blockers && selectedRun.blockers.length > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-red-600 mb-3">{t("roomixAgents.blockers")}</p>
+              {selectedRun.blockers.map((b, i) => (
+                <div key={i} className="flex items-start gap-2 mb-2">
+                  <AlertCircle size={14} className="text-red-500 mt-0.5 shrink-0" />
+                  <p className="text-xs text-red-700 font-medium">{b.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {selectedRun.warnings && selectedRun.warnings.length > 0 && (
+            <div className="bg-yellow-50 border border-yellow-200 rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-yellow-600 mb-3">{t("roomixAgents.warnings")}</p>
+              {selectedRun.warnings.map((w, i) => (
+                <div key={i} className="flex items-start gap-2 mb-2">
+                  <AlertTriangle size={14} className="text-yellow-500 mt-0.5 shrink-0" />
+                  <p className="text-xs text-yellow-700 font-medium">{w.message || (typeof w === "string" ? w : "")}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {selectedRun.recommendations && selectedRun.recommendations.length > 0 && (
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-blue-600 mb-3">{t("roomixAgents.recommendations")}</p>
+              {selectedRun.recommendations.map((r, i) => (
+                <div key={i} className="bg-white rounded-xl p-3 mb-2 border border-blue-100">
+                  <p className="text-xs font-bold text-text-main">{r.action}</p>
+                  <p className="text-[10px] text-text-muted mt-1">{r.reason}</p>
+                  <span className="mt-1 inline-block text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-blue-100 text-blue-600">{getRiskLabel(r.priority)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {(!selectedRun.recommendations || selectedRun.recommendations.length === 0) && (
+            <div className="bg-white border border-border-subtle rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("roomixAgents.noRecommendations")}</p>
+            </div>
+          )}
+          {selectedRun.actionsAwaitingApproval && selectedRun.actionsAwaitingApproval.length > 0 && (
+            <div className="bg-orange-50 border border-orange-200 rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-orange-600 mb-3">{t("roomixAgents.awaitingApproval")}</p>
+              {selectedRun.actionsAwaitingApproval.map((a: any, i: number) => (
+                <div key={i} className="flex items-center gap-2 mb-2">
+                  <ShieldAlert size={14} className="text-orange-500 shrink-0" />
+                  <p className="text-xs text-orange-700 font-medium">{a.label || a.action || JSON.stringify(a)}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {selectedRun.nextBestAction && (
+            <div className="bg-white border border-border-subtle rounded-2xl p-5">
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">{t("roomixAgents.nextAction")}</p>
+              <p className="text-sm font-bold text-text-vibrant">{selectedRun.nextBestAction}</p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-full flex flex-col bg-surface-muted/5 w-full overflow-hidden">
+      {/* Header */}
+      <div className="px-6 py-4 bg-white border-b border-border-subtle flex items-center justify-between z-10 sticky top-0 shadow-sm">
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-text-vibrant text-white rounded-lg shadow-lg shadow-text-vibrant/20"><Bot size={16} /></div>
+            <h2 className="text-base font-black uppercase tracking-tight text-text-main">{t("roomixAgents.title")}</h2>
+          </div>
+          <div className="h-4 w-px bg-border-subtle mx-2" />
+          <nav className="flex items-center gap-1">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3 py-1.5 text-[9px] font-black uppercase tracking-widest transition-all rounded-lg flex items-center gap-1.5 ${activeTab === tab.id ? "bg-text-vibrant/10 text-text-vibrant" : "text-text-muted hover:text-text-main hover:bg-surface-muted"}`}
+              >
+                {tab.label}
+                {tab.count > 0 && <span className="text-[8px] bg-surface-muted rounded-full px-1.5 py-0.5 font-black">{tab.count}</span>}
+              </button>
+            ))}
+          </nav>
+        </div>
+        <button onClick={refreshAll} disabled={loading} className="flex items-center gap-2 px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-text-vibrant hover:bg-surface-muted rounded-lg transition-all">
+          <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+          {t("roomixAgents.refresh")}
+        </button>
+      </div>
+
+      {/* Subtitle strip */}
+      <div className="px-6 py-2 bg-surface-muted/30 border-b border-border-subtle">
+        <p className="text-[10px] font-bold text-text-muted">{t("roomixAgents.subtitle")}</p>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-auto custom-scrollbar p-6">
+        {loadError && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-5 mb-5 flex items-center gap-3">
+            <AlertCircle size={16} className="text-red-500 shrink-0" />
+            <p className="text-xs font-bold text-red-700">{t("roomixAgents.loadError")}</p>
+          </div>
+        )}
+
+        {loading && !loadError && (
+          <div className="flex items-center justify-center py-20">
+            <RefreshCw size={24} className="animate-spin text-text-muted" />
+          </div>
+        )}
+
+        {/* Agents Tab */}
+        {!loading && activeTab === "agents" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {agents.length === 0 && !loadError && (
+              <p className="text-sm text-text-muted col-span-full text-center py-12">{t("roomixAgents.noAgents")}</p>
+            )}
+            {agents.map((agent) => (
+              <div key={agent.code} className="bg-white border border-border-subtle rounded-2xl p-5 hover:shadow-md transition-shadow">
+                <div className="flex items-start justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Bot size={16} className="text-text-vibrant shrink-0" />
+                    <h3 className="text-xs font-black uppercase tracking-tight text-text-main">{getAgentName(agent.code, agent.name)}</h3>
+                  </div>
+                  <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${RISK_COLORS[agent.riskLevel] || RISK_COLORS.LOW}`}>
+                    {getRiskLabel(agent.riskLevel)}
+                  </span>
+                </div>
+                <p className="text-[10px] text-text-muted font-medium mb-3 leading-relaxed">{getAgentDescription(agent)}</p>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <span className="text-[8px] font-black uppercase tracking-widest text-text-muted px-2 py-0.5 bg-surface-muted rounded-full">
+                    {getCategoryLabel(agent.category)}
+                  </span>
+                  <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${agent.enabled ? "bg-state-paid/10 text-state-paid" : "bg-surface-muted text-text-muted"}`}>
+                    {agent.enabled ? t("roomixAgents.active") : t("roomixAgents.planGated")}
+                  </span>
+                  <span className="text-[8px] font-black uppercase tracking-widest text-text-muted px-2 py-0.5 bg-surface-muted/70 rounded-full">
+                    {getVisibilityLabel(agent.code, agent.enabled)}
+                  </span>
+                </div>
+                <div className="mb-4 flex items-center gap-2 text-[10px] font-bold text-text-muted">
+                  <ShieldCheck size={12} className="text-text-vibrant shrink-0" />
+                  <span>{t("roomixAgents.readRecommendOnly")}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                    {t("roomixAgents.requiresApproval")}
+                  </span>
+                  <button
+                    onClick={() => handleRunAgent(agent.code)}
+                    disabled={isReadOnly || runningAgent === agent.code || !agent.enabled}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest rounded-xl hover:bg-text-vibrant/90 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                  >
+                    {runningAgent === agent.code ? (
+                      <><RefreshCw size={10} className="animate-spin" />{t("roomixAgents.running")}</>
+                    ) : (
+                      <><PlayCircle size={10} />{t("roomixAgents.runDiagnostic")}</>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Runs Tab */}
+        {!loading && activeTab === "runs" && (
+          <div className="space-y-3">
+            {runs.length === 0 && (
+              <p className="text-sm text-text-muted text-center py-12">{t("roomixAgents.noRuns")}</p>
+            )}
+            {runs.map((run) => (
+              <button
+                key={run.agentRunId}
+                onClick={() => handleViewRun(run)}
+                className="w-full bg-white border border-border-subtle rounded-2xl p-5 hover:shadow-md transition-shadow text-left"
+              >
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Bot size={14} className="text-text-vibrant shrink-0" />
+                    <span className="text-xs font-black uppercase tracking-tight text-text-main">{getAgentName(run.agentCode, run.agentCode)}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {run.score !== undefined && (
+                      <span className={`text-sm font-black ${run.score >= 80 ? "text-state-paid" : run.score >= 50 ? "text-yellow-600" : "text-red-600"}`}>
+                        {run.score}
+                      </span>
+                    )}
+                    <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${run.status === "completed" ? "bg-state-paid/10 text-state-paid" : run.status === "failed" ? "bg-red-50 text-red-600" : "bg-yellow-50 text-yellow-600"}`}>
+                      {getStatusLabel(run.status)}
+                    </span>
+                  </div>
+                </div>
+                {run.summary && <p className="text-[10px] text-text-muted font-medium mb-2">{run.summary}</p>}
+                <div className="flex items-center gap-4 text-[9px] text-text-muted font-bold">
+                  {run.startedAt && <span>{formatDate(run.startedAt, { dateStyle: "medium", timeStyle: "short" })}</span>}
+                  {run.warnings && run.warnings.length > 0 && (
+                    <span className="flex items-center gap-1 text-yellow-600"><AlertTriangle size={10} />{run.warnings.length}</span>
+                  )}
+                  {run.blockers && run.blockers.length > 0 && (
+                    <span className="flex items-center gap-1 text-red-600"><AlertCircle size={10} />{run.blockers.length}</span>
+                  )}
+                  {run.nextBestAction && <span className="text-text-vibrant ml-auto truncate max-w-[200px]">{run.nextBestAction}</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Tasks Tab */}
+        {!loading && activeTab === "tasks" && (
+          <div className="space-y-3">
+            {tasks.length === 0 && (
+              <p className="text-sm text-text-muted text-center py-12">{t("roomixAgents.noTasks")}</p>
+            )}
+            {tasks.map((task) => (
+              <div key={task.id} className="bg-white border border-border-subtle rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-black text-text-main">{task.title}</h3>
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${task.status === "OPEN" ? "bg-blue-50 text-blue-600" : task.status === "DONE" ? "bg-state-paid/10 text-state-paid" : "bg-surface-muted text-text-muted"}`}>
+                      {getStatusLabel(task.status)}
+                    </span>
+                    {task.priority && (
+                      <span className="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-surface-muted text-text-muted">
+                        {getRiskLabel(task.priority)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {task.recommendation && <p className="text-[10px] text-text-muted font-medium mb-2">{task.recommendation}</p>}
+                {task.nextBestAction && (
+                  <p className="text-[10px] font-bold text-text-vibrant">{task.nextBestAction}</p>
+                )}
+                <div className="flex items-center gap-3 mt-2 text-[9px] text-text-muted font-bold">
+                  {task.agentCode && <span className="flex items-center gap-1"><Bot size={10} />{getAgentName(task.agentCode, task.agentCode)}</span>}
+                  {task.createdAt && <span>{formatDate(task.createdAt, { dateStyle: "medium" })}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Intakes Tab */}
+        {!loading && activeTab === "intakes" && (
+          <div className="space-y-4">
+            {intakes.length === 0 && (
+              <p className="text-sm text-text-muted text-center py-12">{t("roomixAgents.noIntakes")}</p>
+            )}
+            {intakes.map((intake) => (
+              <div key={intake.id} className="bg-white border border-border-subtle rounded-2xl p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <h3 className="text-xs font-black text-text-main">{intake.requesterName || intake.id}</h3>
+                    <p className="text-[9px] text-text-muted font-bold mt-0.5">
+                      {intake.desiredChannels?.join(", ")}
+                    </p>
+                  </div>
+                  <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${intake.status === "COMPLETED" ? "bg-state-paid/10 text-state-paid" : intake.status === "ANALYSIS_IN_PROGRESS" ? "bg-blue-50 text-blue-600" : "bg-surface-muted text-text-muted"}`}>
+                    {getStatusLabel(intake.status)}
+                  </span>
+                </div>
+                {intake.nextBestAction && (
+                  <p className="text-[10px] font-bold text-text-vibrant mb-3">{intake.nextBestAction}</p>
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleLoadTriggers(intake.id)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-text-vibrant bg-surface-muted hover:bg-surface-muted/70 rounded-xl transition-all"
+                  >
+                    <Eye size={10} />{t("roomixAgents.triggers")}
+                  </button>
+                  <button
+                    onClick={() => handleRunTriggers(intake.id)}
+                    disabled={isReadOnly}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-white bg-text-vibrant hover:bg-text-vibrant/90 rounded-xl transition-all disabled:opacity-50 shadow-sm"
+                  >
+                    <PlayCircle size={10} />{t("roomixAgents.runTriggers")}
+                  </button>
+                </div>
+                {/* Triggers panel */}
+                {selectedIntakeId === intake.id && intakeTriggers.length > 0 && (
+                  <div className="mt-4 border-t border-border-subtle pt-4 space-y-2">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">{t("roomixAgents.triggers")}</p>
+                    {intakeTriggers.map((trigger) => (
+                      <div key={trigger.id} className="flex items-center justify-between bg-surface-muted/50 rounded-xl p-3">
+                        <div className="flex items-center gap-2">
+                          <Bot size={12} className="text-text-muted" />
+                          <span className="text-[10px] font-bold text-text-main">{getAgentName(trigger.agentCode, trigger.agentCode)}</span>
+                          <span className={`text-[8px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-full ${trigger.status === "completed" ? "bg-state-paid/10 text-state-paid" : "bg-yellow-50 text-yellow-600"}`}>
+                            {getStatusLabel(trigger.status)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleRunJob(trigger.id)}
+                            disabled={isReadOnly}
+                            className="px-2 py-1 text-[8px] font-black uppercase tracking-widest text-text-vibrant bg-text-vibrant/10 hover:bg-text-vibrant/20 rounded-lg transition-all disabled:opacity-50"
+                          >
+                            {t("roomixAgents.runJob")}
+                          </button>
+                          <button
+                            onClick={() => handleRetryJob(trigger.id)}
+                            disabled={isReadOnly}
+                            className="px-2 py-1 text-[8px] font-black uppercase tracking-widest text-text-muted bg-surface-muted hover:bg-surface-muted/70 rounded-lg transition-all disabled:opacity-50"
+                          >
+                            {t("roomixAgents.retryJob")}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {intake.createdAt && (
+                  <p className="text-[9px] text-text-muted font-bold mt-3">{t("roomixAgents.created")}: {formatDate(intake.createdAt, { dateStyle: "medium" })}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const IntegrationsView = ({
   roomTypes,
   ratePlans,
@@ -12261,7 +16352,12 @@ const IntegrationsView = ({
               className="w-full bg-surface-muted/50 border border-border-subtle rounded-xl py-1.5 pl-8 pr-4 text-[10px] font-bold focus:bg-white focus:ring-4 ring-text-vibrant/5 transition-all outline-none"
             />
           </div>
-          <button className="px-4 py-2 bg-text-main text-white text-[9px] font-black uppercase tracking-[0.15em] rounded-xl hover:bg-black transition-all shadow-md active:scale-95">
+          <button
+            type="button"
+            disabled
+            title={t("integrations.bulkActionsPreparing")}
+            className="px-4 py-2 bg-surface-muted border border-border-subtle text-text-muted text-[9px] font-black uppercase tracking-[0.15em] rounded-xl transition-all opacity-60 cursor-not-allowed"
+          >
             {t("integrations.bulkActions")}
           </button>
         </div>
@@ -12553,25 +16649,149 @@ const IntegrationsView = ({
 
 const RomixChannel = ({
   property,
+  rooms = [],
+  roomTypes = [],
+  ratePlans = [],
+  pricingBlocks = [],
   lang,
   showToast,
   currentUser,
+  onPreflightAction,
 }: {
   property: PropertyConfig;
+  rooms?: Room[];
+  roomTypes?: RoomType[];
+  ratePlans?: RatePlan[];
+  pricingBlocks?: PricingBlock[];
   lang: Language;
   showToast: (m: string, t: any) => void;
   currentUser: StaffUser;
+  onPreflightAction?: (target: RomixPreflightTarget) => void;
 }) => {
   const { t } = useRoomixTranslation(lang);
+  const CHANNEL_INTAKE_CODES: RoomixChannelCode[] = ["BOOKING", "AIRBNB", "EXPEDIA", "HOSTELWORLD"];
+  const createBlankListingDraft = (channelCode: RoomixChannelCode): ConnectionIntakeListingPayload => ({
+    channelCode,
+    listingName: "",
+    externalListingId: "",
+    listingUrl: "",
+    notes: "",
+    roomTypeId: "",
+    roomId: "",
+  });
+  const emptyListingDrafts = (): Record<RoomixChannelCode, ConnectionIntakeListingPayload[]> => ({
+    BOOKING: [createBlankListingDraft("BOOKING")],
+    AIRBNB: [createBlankListingDraft("AIRBNB")],
+    EXPEDIA: [createBlankListingDraft("EXPEDIA")],
+    HOSTELWORLD: [createBlankListingDraft("HOSTELWORLD")],
+  });
   const [summary, setSummary] = useState<any>(null);
   const [channels, setChannels] = useState<any[]>([]);
   const [mapping, setMapping] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [pricingRules, setPricingRules] = useState<any[]>([]);
+  const [connectionIntakes, setConnectionIntakes] = useState<ConnectionIntake[]>([]);
+  const [selectedIntakeId, setSelectedIntakeId] = useState("");
+  const [agentRuns, setAgentRuns] = useState<any[]>([]);
+  const [agentTasks, setAgentTasks] = useState<any[]>([]);
+  const [pendingAgentActions, setPendingAgentActions] = useState<any[]>([]);
+  const [agentBrainStatus, setAgentBrainStatus] = useState<any>(null);
+  const [agentBrainUsage, setAgentBrainUsage] = useState<any>(null);
+  const [intakeDraft, setIntakeDraft] = useState({
+    requesterName: currentUser.name || "",
+    requesterWhatsapp: "",
+    requesterEmail: currentUser.email || "",
+    observations: "",
+    desiredChannels: ["BOOKING"] as RoomixChannelCode[],
+  });
+  const [channelCredentials, setChannelCredentials] = useState<
+    Record<RoomixChannelCode, { username: string; password: string; notes: string }>
+  >({
+    BOOKING: { username: "", password: "", notes: "" },
+    AIRBNB: { username: "", password: "", notes: "" },
+    EXPEDIA: { username: "", password: "", notes: "" },
+    HOSTELWORLD: { username: "", password: "", notes: "" },
+  });
+  const [listingDrafts, setListingDrafts] = useState<Record<RoomixChannelCode, ConnectionIntakeListingPayload[]>>(
+    emptyListingDrafts,
+  );
+  const [otpDrafts, setOtpDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [intakeLoading, setIntakeLoading] = useState(false);
+  const [submittingIntake, setSubmittingIntake] = useState(false);
+  const [agentActionLoading, setAgentActionLoading] = useState<string | null>(null);
+  const [runningPreflight, setRunningPreflight] = useState(false);
+  const [runningDiagnostic, setRunningDiagnostic] = useState(false);
+  const [mappingSuggestionLoading, setMappingSuggestionLoading] = useState(false);
   const [requestingChannel, setRequestingChannel] = useState<any | null>(null);
+  const [channelWorkspaceView, setChannelWorkspaceView] = useState<
+    "overview" | "requests" | "checklist" | "mapping" | "internal"
+  >("overview");
+  const [preflightFocus, setPreflightFocus] = useState<any | null>(null);
 
   const isInternal = isPlatformRole(currentUser.role);
+  const canUseInternalChannelTools = isInternal;
+  const externallyContractedChannels = (property.channelEntitlements?.selectedChannels || []).filter(
+    (channelId) => !["romix-direct", "wubook"].includes(channelId),
+  );
+  const propertyHasChannelManagerEntitlement =
+    externallyContractedChannels.length > 0 ||
+    Boolean(property.channelManagerPropertyId) ||
+    ["pending", "provisioned", "blocked", "failed"].includes(String(property.channelManagerProvisioningStatus || ""));
+  const channelManagerIncluded =
+    isInternal ||
+    (summary?.planIncluded !== false &&
+      summary?.channelManagerStatus !== "not_included" &&
+      summary?.status !== "not_included" &&
+      (propertyHasChannelManagerEntitlement || summary?.planIncluded === true));
+  const selectedIntake = useMemo(
+    () => connectionIntakes.find((intake) => intake.id === selectedIntakeId) || connectionIntakes[0] || null,
+    [connectionIntakes, selectedIntakeId],
+  );
+
+  const loadConnectionData = useCallback(async () => {
+    if (!channelManagerIncluded) {
+      setConnectionIntakes([]);
+      setAgentRuns([]);
+      setAgentTasks([]);
+      setPendingAgentActions([]);
+      setAgentBrainStatus(null);
+      setAgentBrainUsage(null);
+      return;
+    }
+    setIntakeLoading(true);
+    try {
+      const intakes = await romixChannelService.listConnectionIntakes(property.id);
+      setConnectionIntakes(intakes);
+      setSelectedIntakeId((current) => current || intakes[0]?.id || "");
+      if (isInternal) {
+        try {
+          const [runs, tasks, pendingActions, brainStatus, usage] = await Promise.all([
+            romixChannelService.getAgentRuns(property.id),
+            romixChannelService.getAgentTasks(property.id),
+            romixChannelService.getPendingAgentActions(property.id),
+            romixChannelService.getAgentBrainStatus(property.id),
+            romixChannelService.getAgentBrainUsageSummary(property.id),
+          ]);
+          setAgentRuns(runs);
+          setAgentTasks(tasks);
+          setPendingAgentActions(pendingActions);
+          setAgentBrainStatus(brainStatus);
+          setAgentBrainUsage(usage);
+        } catch {
+          setAgentRuns([]);
+          setAgentTasks([]);
+          setPendingAgentActions([]);
+          setAgentBrainStatus(null);
+          setAgentBrainUsage(null);
+        }
+      }
+    } catch {
+      showToast("Erro ao carregar solicitações do Channel Manager.", "warning");
+    } finally {
+      setIntakeLoading(false);
+    }
+  }, [property.id, channelManagerIncluded, isInternal, showToast]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -12588,6 +16808,7 @@ const RomixChannel = ({
         setMapping(m);
         setAlerts(a);
         setPricingRules(pr);
+        await loadConnectionData();
       } catch (err) {
         showToast(t("romixChannel.errorLoadingData"), "error");
       } finally {
@@ -12595,9 +16816,239 @@ const RomixChannel = ({
       }
     };
     loadData();
-  }, [property.id]);
+  }, [property.id, loadConnectionData]);
 
-  const visibleEntitlements = summary?.entitlements?.filter((e: any) => e.visibleToClient || isInternal) || [];
+  const propertyEntitlements = useMemo(() => {
+    const selectedChannels = property.channelEntitlements?.selectedChannels || [];
+    return selectedChannels.map((channelId) => ({
+      channelId,
+      channelName: getChannelDisplayName(channelId),
+      includedInPlan: true,
+      contracted: true,
+      status: "setup_required",
+      billingMode: "included",
+      canRequestSetup: false,
+      canRunDiagnostics: true,
+      visibleToClient: true,
+      visibleToInternal: true,
+    }));
+  }, [property.channelEntitlements?.selectedChannels]);
+  const summaryEntitlements = summary?.entitlements?.filter((e: any) => e.visibleToClient || isInternal) || [];
+  const visibleEntitlements = summaryEntitlements.length > 0 ? summaryEntitlements : propertyEntitlements;
+  const contractedChannelKeys = visibleEntitlements
+    .filter((ent: any) => ent.contracted)
+    .map((ent: any) => normalizeChannelKey(ent.channelId || ent.channelName));
+  const readinessRoomTypes = roomTypes.map(normalizeRoomTypeModel);
+  const activeRooms = rooms.filter((room) => room.active !== false);
+  const activeRatePlans = ratePlans.filter((plan) => plan.active !== false);
+  const virtualRoomRecommendations = readinessRoomTypes.flatMap((roomType) =>
+    contractedChannelKeys
+      .filter((channel) => needsVirtualRoom(channel, roomType))
+      .map((channel) => ({
+        roomType,
+        channel,
+        shortName: getSuggestedVirtualRoomShortName(roomType),
+      })),
+  );
+  const sharedRoomTypes = readinessRoomTypes.filter((roomType) => !isRoomTypePrivate(roomType));
+  const mappedRooms = activeRooms.filter(
+    (room) =>
+      room.mappingStatus === "ready" ||
+      room.channelEnabled ||
+      Boolean(room.externalChannelRoomIds && Object.keys(room.externalChannelRoomIds).length),
+  );
+  const optionalServices: OptionalService[] = [];
+  const cancellationPolicies: CancellationPolicy[] = activeRatePlans
+    .filter((plan) => plan.cancellationPolicyId)
+    .map((plan) => ({
+      id: plan.cancellationPolicyId || `policy-${plan.id}`,
+      propertyId: property.id,
+      workspaceId: property.workspaceId,
+      tenantId: property.tenantId,
+      name: plan.name,
+      type: inferRatePlanStrategy(plan) === "non-refundable" ? "non_refundable" : "flexible",
+      penaltyType: inferRatePlanStrategy(plan) === "non-refundable" ? "percent" : "none",
+      penaltyValue: inferRatePlanStrategy(plan) === "non-refundable" ? 100 : 0,
+      channelMappingStatus: plan.mappingStatus || "not_configured",
+      warnings: plan.warnings || [],
+    }));
+  const minStayRules: MinStayRule[] = [];
+  const preflightItems = [
+    {
+      id: "provisioned",
+      label: t("romixChannel.propertyProvisioned"),
+      status: property.channelManagerPropertyId || property.channelManagerProvisioningStatus === "provisioned" ? "ready" : "warning",
+    },
+    {
+      id: "direct",
+      label: t("romixChannel.directChannelActive"),
+      status: summary?.channelManagerStatus === "active" || property.directChannelStatus === "ready" ? "ready" : "warning",
+    },
+    {
+      id: "rooms",
+      label: t("romixChannel.roomsMapped"),
+      status: activeRooms.length === 0 ? "blocked" : mappedRooms.length === activeRooms.length ? "ready" : "warning",
+    },
+    {
+      id: "capacity",
+      label: t("romixChannel.capacityValidated"),
+      status: readinessRoomTypes.every((type) => (type.defaultOccupancy || 1) <= (type.maxOccupancy || type.defaultOccupancy || 1)) ? "ready" : "blocked",
+    },
+    {
+      id: "shared",
+      label: t("romixChannel.sharedRoomsValidated"),
+      status: sharedRoomTypes.length === 0 ? "not_applicable" : sharedRoomTypes.every((type) => type.defaultOccupancy === 1) ? "ready" : "blocked",
+    },
+    {
+      id: "virtual",
+      label: t("romixChannel.virtualRoomsResolved"),
+      status: virtualRoomRecommendations.length === 0 ? "not_applicable" : "warning",
+    },
+    {
+      id: "rates",
+      label: t("romixChannel.ratePlansCreated"),
+      status: activeRatePlans.length > 0 ? "ready" : "warning",
+    },
+    {
+      id: "rateMapping",
+      label: t("romixChannel.ratePlansMapped"),
+      status: activeRatePlans.length === 0 ? "not_configured" : activeRatePlans.some((plan) => plan.mappedChannelRatePlanId || plan.mappingStatus === "ready") ? "ready" : "warning",
+    },
+    {
+      id: "cancellation",
+      label: t("romixChannel.cancellationPoliciesMapped"),
+      status: cancellationPolicies.length > 0 ? "warning" : "not_configured",
+    },
+    {
+      id: "meal",
+      label: t("romixChannel.mealPlansMapped"),
+      status: activeRatePlans.some((plan) => plan.mealPlan !== "none" || plan.mealPlanCode) ? "warning" : "not_applicable",
+    },
+    {
+      id: "optional",
+      label: t("romixChannel.optionalServicesStrategy"),
+      status: optionalServices.length > 0 ? "warning" : "not_configured",
+    },
+    {
+      id: "minStay",
+      label: t("romixChannel.minStayConfigured"),
+      status: minStayRules.length > 0 ? "ready" : "not_configured",
+    },
+    {
+      id: "futureReservations",
+      label: t("romixChannel.futureReservationsChecked"),
+      status: property.futureReservationsChecked ? "ready" : "warning",
+    },
+    {
+      id: "availability",
+      label: t("romixChannel.openAvailability"),
+      status: pricingBlocks.length > 0 ? "ready" : "warning",
+    },
+    {
+      id: "extraGuestFees",
+      label: t("romixChannel.extraGuestFeesAcknowledged"),
+      status: readinessRoomTypes.some((type) => (type.extraGuestFeesByChannel || []).length > 0 || (type.extraGuestPricing || []).length > 0) ? "ready" : "warning",
+    },
+    {
+      id: "connection",
+      label: t("romixChannel.testConnectionPassed"),
+      status: summary?.canTestConnection ? "ready" : "warning",
+    },
+    {
+      id: "alerts",
+      label: alerts.some((alert) => alert.severity === "critical")
+        ? t("romixChannel.blockingAlerts")
+        : t("romixChannel.noBlockingAlerts"),
+      status: alerts.some((alert) => alert.severity === "critical") ? "blocked" : "ready",
+    },
+  ] as Array<{ id: string; label: string; status: ChannelReadinessStatus }>;
+  const preflightActionById: Record<
+    string,
+    { target: RomixPreflightTarget; explanation: string }
+  > = {
+    provisioned: {
+      target: "integrations",
+      explanation: t("integrations.noIntegrationsConfigured"),
+    },
+    direct: {
+      target: "integrations",
+      explanation: t("integrations.roomixNotConfigured"),
+    },
+    rooms: {
+      target: "channel-mapping",
+      explanation: t("romixChannel.roomsMapped"),
+    },
+    capacity: {
+      target: "room-types",
+      explanation: t("romixChannel.capacityValidated"),
+    },
+    shared: {
+      target: "room-types",
+      explanation: t("romixChannel.sharedRoomHelper"),
+    },
+    virtual: {
+      target: "channel-mapping",
+      explanation: t("romixChannel.privateRoomHelper"),
+    },
+    rates: {
+      target: "rate-plans",
+      explanation: t("romixChannel.ratePlansCreated"),
+    },
+    rateMapping: {
+      target: "rate-plans",
+      explanation: t("romixChannel.ratePlansMapped"),
+    },
+    cancellation: {
+      target: "rate-plans",
+      explanation: t("romixChannel.cancellationPolicy"),
+    },
+    meal: {
+      target: "rate-plans",
+      explanation: t("romixChannel.mealPlan"),
+    },
+    optional: {
+      target: "optional-services",
+      explanation: t("romixChannel.bookingBreakfastWarning"),
+    },
+    minStay: {
+      target: "availability",
+      explanation: t("romixChannel.minStayRule"),
+    },
+    futureReservations: {
+      target: "future-reservations",
+      explanation: t("romixChannel.futureReservationsWarning"),
+    },
+    availability: {
+      target: "availability",
+      explanation: t("romixChannel.openAvailability"),
+    },
+    extraGuestFees: {
+      target: "rate-plans",
+      explanation: t("romixChannel.extraGuestFeesAcknowledged"),
+    },
+    connection: {
+      target: "integrations",
+      explanation: t("romixChannel.testConnectionPassed"),
+    },
+    alerts: {
+      target: "integrations",
+      explanation: t("romixChannel.noBlockingAlerts"),
+    },
+  };
+  const actionablePreflightItems = preflightItems.map((item) => ({
+    ...item,
+    ...(preflightActionById[item.id] || {
+      target: "integrations" as RomixPreflightTarget,
+      explanation: t("romixChannel.actionRequired"),
+    }),
+  }));
+  const derivedReadinessScore = preflightItems.length
+    ? Math.round(
+        (preflightItems.filter((item) => item.status === "ready" || item.status === "not_applicable").length /
+          preflightItems.length) *
+          100,
+      )
+    : summary?.readinessScore || 0;
 
   const getRomixChannelDisplayValue = (value?: string) => {
     if (!value) return t("common.none");
@@ -12618,6 +17069,30 @@ const RomixChannel = ({
       window.open(url, "_blank");
     } catch (err) {
       showToast(t("romixChannel.errorOpeningAdvancedPanel"), "error");
+    }
+  };
+
+  const handleRunDiagnostic = async () => {
+    setRunningDiagnostic(true);
+    try {
+      await romixChannelService.runHealthCheck(property.id);
+      showToast(t("romixChannel.diagnosticComplete"), "success");
+    } catch (err) {
+      showToast(t("romixChannel.errorLoadingData"), "error");
+    } finally {
+      setRunningDiagnostic(false);
+    }
+  };
+
+  const handleRunPreflight = async () => {
+    setRunningPreflight(true);
+    try {
+      await romixChannelService.runHealthCheck(property.id);
+      showToast(t("romixChannel.preflightComplete"), "success");
+    } catch (err) {
+      showToast(t("romixChannel.errorLoadingData"), "warning");
+    } finally {
+      setRunningPreflight(false);
     }
   };
 
@@ -12654,6 +17129,458 @@ const RomixChannel = ({
     }
   };
 
+  const updateDesiredChannel = (channelCode: RoomixChannelCode, checked: boolean) => {
+    setIntakeDraft((current) => {
+      const nextChannels = checked
+        ? Array.from(new Set([...current.desiredChannels, channelCode]))
+        : current.desiredChannels.filter((item) => item !== channelCode);
+      return { ...current, desiredChannels: nextChannels.length ? nextChannels : [channelCode] };
+    });
+  };
+
+  const updateListingDraft = (
+    channelCode: RoomixChannelCode,
+    index: number,
+    field: keyof ConnectionIntakeListingPayload,
+    value: string,
+  ) => {
+    setListingDrafts((current) => ({
+      ...current,
+      [channelCode]: (current[channelCode] || [createBlankListingDraft(channelCode)]).map((listing, itemIndex) =>
+        itemIndex === index ? { ...listing, channelCode, [field]: value } : listing,
+      ),
+    }));
+  };
+
+  const updateChannelCredential = (
+    channelCode: RoomixChannelCode,
+    field: "username" | "password" | "notes",
+    value: string,
+  ) => {
+    setChannelCredentials((current) => ({
+      ...current,
+      [channelCode]: { ...current[channelCode], [field]: value },
+    }));
+  };
+
+  const addListingDraft = (channelCode: RoomixChannelCode) => {
+    setListingDrafts((current) => ({
+      ...current,
+      [channelCode]: [...(current[channelCode] || []), createBlankListingDraft(channelCode)],
+    }));
+  };
+
+  const duplicateListingDraft = (channelCode: RoomixChannelCode, index: number) => {
+    setListingDrafts((current) => {
+      const currentListings = current[channelCode] || [createBlankListingDraft(channelCode)];
+      const source = currentListings[index] || createBlankListingDraft(channelCode);
+      const duplicate = { ...source, listingName: source.listingName ? `${source.listingName} copia` : "" };
+      return {
+        ...current,
+        [channelCode]: [
+          ...currentListings.slice(0, index + 1),
+          duplicate,
+          ...currentListings.slice(index + 1),
+        ],
+      };
+    });
+  };
+
+  const removeListingDraft = (channelCode: RoomixChannelCode, index: number) => {
+    setListingDrafts((current) => {
+      const nextListings = (current[channelCode] || []).filter((_, itemIndex) => itemIndex !== index);
+      return {
+        ...current,
+        [channelCode]: nextListings.length ? nextListings : [createBlankListingDraft(channelCode)],
+      };
+    });
+  };
+
+  const normalizedListingDrafts = () =>
+    intakeDraft.desiredChannels.flatMap((channelCode) =>
+      (listingDrafts[channelCode] || [])
+        .map((listing) => ({
+          ...listing,
+          channelCode,
+          listingId: listing.externalListingId || listing.listingId || "",
+          linkOrId: listing.externalListingId || listing.listingUrl || listing.linkOrId || "",
+          roomTypeName:
+            listing.roomTypeName || roomTypes.find((roomType) => roomType.id === listing.roomTypeId)?.name || "",
+          roomName:
+            listing.roomName ||
+            rooms.find((room) => room.id === listing.roomId)?.name ||
+            "",
+        }))
+        .filter(
+          (listing) =>
+            listing.listingName ||
+            listing.externalListingId ||
+            listing.listingUrl ||
+            listing.roomTypeId ||
+            listing.roomId ||
+            listing.notes,
+        ),
+    );
+
+  const handleSubmitConnectionIntake = async () => {
+    if (!intakeDraft.requesterName.trim() || !intakeDraft.requesterEmail.trim()) {
+      showToast("Informe nome e e-mail do solicitante.", "warning");
+      return;
+    }
+    setSubmittingIntake(true);
+    try {
+      const listingMappings = normalizedListingDrafts();
+      const intake = await romixChannelService.createConnectionIntake(property.id, {
+        ...intakeDraft,
+        listingMappings,
+      });
+      for (const channelCode of intakeDraft.desiredChannels) {
+        const credential = channelCredentials[channelCode];
+        if (credential.username || credential.password) {
+          await romixChannelService.saveIntakeCredential(
+            property.id,
+            intake.id,
+            {
+              channelCode,
+              username: credential.username,
+              password: credential.password,
+              notes: credential.notes,
+            },
+          );
+        }
+      }
+      for (const listing of listingMappings) {
+        await romixChannelService.addIntakeListing(property.id, intake.id, listing);
+      }
+      const submitted = await romixChannelService.submitConnectionIntake(property.id, intake.id);
+      setListingDrafts(emptyListingDrafts());
+      setChannelCredentials({
+        BOOKING: { username: "", password: "", notes: "" },
+        AIRBNB: { username: "", password: "", notes: "" },
+        EXPEDIA: { username: "", password: "", notes: "" },
+        HOSTELWORLD: { username: "", password: "", notes: "" },
+      });
+      setIntakeDraft((current) => ({ ...current, observations: "", desiredChannels: ["BOOKING"] }));
+      setConnectionIntakes((current) => [submitted, ...current.filter((item) => item.id !== submitted.id)]);
+      setSelectedIntakeId(submitted.id);
+      await loadConnectionData();
+      showToast("Solicitação enviada. Análise em andamento.", "success");
+    } catch {
+      showToast("Erro ao enviar solicitação de conexão.", "error");
+    } finally {
+      setSubmittingIntake(false);
+    }
+  };
+
+  const refreshSelectedIntake = async (intakeId = selectedIntake?.id) => {
+    if (!intakeId) return;
+    try {
+      const intake = await romixChannelService.getConnectionIntake(property.id, intakeId);
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      setSelectedIntakeId(intake.id);
+    } catch {
+      showToast("Erro ao atualizar solicitação.", "warning");
+    }
+  };
+
+  const handleExtractListingIds = async () => {
+    if (!selectedIntake) return;
+    try {
+      const intake = await romixChannelService.extractListingIds(property.id, selectedIntake.id);
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      showToast("IDs extraídos com segurança.", "success");
+    } catch {
+      showToast("Erro ao extrair IDs.", "error");
+    }
+  };
+
+  const handleGenerateMappingSuggestions = async () => {
+    if (!selectedIntake) return;
+    setMappingSuggestionLoading(true);
+    try {
+      const intake = await romixChannelService.generateMappingSuggestions(property.id, selectedIntake.id);
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      showToast("Sugestões de mapeamento geradas.", "success");
+    } catch {
+      showToast("Erro ao gerar sugestões.", "error");
+    } finally {
+      setMappingSuggestionLoading(false);
+    }
+  };
+
+  const handleMappingDecision = async (suggestionId: string, action: "approve" | "reject") => {
+    if (!selectedIntake || !canUseInternalChannelTools) return;
+    try {
+      const intake =
+        action === "approve"
+          ? await romixChannelService.approveMappingSuggestion(property.id, selectedIntake.id, suggestionId)
+          : await romixChannelService.rejectMappingSuggestion(property.id, selectedIntake.id, suggestionId);
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      showToast(action === "approve" ? "Sugestão aprovada." : "Sugestão rejeitada.", "success");
+    } catch {
+      showToast("Erro ao aplicar decisão de mapeamento.", "error");
+    }
+  };
+
+  const handleCopyMessage = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Mensagem copiada.", "success");
+    } catch {
+      showToast("Cópia indisponível neste navegador.", "warning");
+    }
+  };
+
+  const handleMarkMessageSent = async (messageId: string) => {
+    if (!selectedIntake) return;
+    try {
+      const intake = await romixChannelService.sendOrMarkMessage(property.id, selectedIntake.id, messageId);
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      showToast("Mensagem marcada como enviada.", "success");
+    } catch {
+      showToast("Erro ao marcar mensagem.", "error");
+    }
+  };
+
+  const handleSubmitOtp = async (challengeId: string) => {
+    if (!selectedIntake || !otpDrafts[challengeId]?.trim()) return;
+    try {
+      const intake = await romixChannelService.submitOtpCode(
+        property.id,
+        selectedIntake.id,
+        challengeId,
+        otpDrafts[challengeId].trim(),
+      );
+      setOtpDrafts((current) => ({ ...current, [challengeId]: "" }));
+      setConnectionIntakes((current) => [intake, ...current.filter((item) => item.id !== intake.id)]);
+      showToast("Código enviado ao Channel Manager.", "success");
+    } catch {
+      showToast("Erro ao enviar código.", "error");
+    }
+  };
+
+  const handleRunIntakeAgent = async (agentCode: string) => {
+    if (!canUseInternalChannelTools) return;
+    setAgentActionLoading(agentCode);
+    try {
+      await romixChannelService.runIntakeAgent(property.id, agentCode);
+      await loadConnectionData();
+      showToast("Agente ROOMIX acionado.", "success");
+    } catch {
+      showToast("Erro ao acionar agente.", "error");
+    } finally {
+      setAgentActionLoading(null);
+    }
+  };
+
+  const safeStatusText = (value?: string) =>
+    String(value || "DRAFT")
+      .replace(/_/g, " ")
+      .toLowerCase()
+      .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+  const formatIntakeDate = (value?: string) => {
+    if (!value) return "-";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+    return date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  };
+
+  const statusVisual = (status?: string) => {
+    const normalized = String(status || "").toLowerCase();
+    if (normalized.includes("progress") || normalized.includes("analysis") || normalized.includes("configuring")) {
+      return "bg-state-pending/10 text-state-pending border-state-pending/20";
+    }
+    if (normalized.includes("approved") || normalized.includes("active") || normalized.includes("completed") || normalized.includes("ready")) {
+      return "bg-state-paid/10 text-state-paid border-state-paid/20";
+    }
+    if (normalized.includes("reject") || normalized.includes("blocked") || normalized.includes("failed") || normalized.includes("error")) {
+      return "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20";
+    }
+    return "bg-surface-muted text-text-muted border-border-subtle";
+  };
+
+  const selectedChannels = (selectedIntake?.desiredChannels?.length
+    ? selectedIntake.desiredChannels
+    : intakeDraft.desiredChannels) as RoomixChannelCode[];
+  const selectedCredentialMetadata = selectedIntake?.credentialMetadata || [];
+  const selectedListingsRaw = [
+    ...((selectedIntake?.listings || []) as Array<Record<string, any>>),
+    ...((((selectedIntake as any)?.listingMappings || []) as Array<Record<string, any>>)),
+  ];
+  const selectedListings = selectedListingsRaw.filter((listing, index, list) => {
+    const key = [
+      listing.channelCode,
+      listing.listingId || listing.externalListingId || listing.linkOrId || listing.listingUrl,
+      listing.listingName,
+      listing.roomTypeId,
+      listing.roomId,
+    ].join("|");
+    return list.findIndex((item) => [
+      item.channelCode,
+      item.listingId || item.externalListingId || item.linkOrId || item.listingUrl,
+      item.listingName,
+      item.roomTypeId,
+      item.roomId,
+    ].join("|") === key) === index;
+  });
+  const getChannelListings = (channelCode: RoomixChannelCode) =>
+    selectedListings.filter((listing) => listing.channelCode === channelCode);
+  const getChannelCredentials = (channelCode: RoomixChannelCode) =>
+    selectedCredentialMetadata.filter((credential) => credential.channelCode === channelCode);
+  const getChannelExtractedIds = (channelCode: RoomixChannelCode) =>
+    (selectedIntake?.extractedListingIds || []).filter((item: any) => item.channelCode === channelCode);
+  const getChannelSuggestions = (channelCode: RoomixChannelCode) =>
+    (selectedIntake?.mappingSuggestions || []).filter((suggestion: any) => suggestion.channelCode === channelCode);
+  const getChannelChallenges = (channelCode: RoomixChannelCode) =>
+    (selectedIntake?.challenges || []).filter((challenge: any) => !challenge.channelCode || challenge.channelCode === channelCode);
+  const getChannelMessages = (channelCode: RoomixChannelCode) =>
+    (selectedIntake?.messages || []).filter((message: any) => !message.channelCode || message.channelCode === channelCode);
+
+  const resetCredentialDrafts = () =>
+    setChannelCredentials({
+      BOOKING: { username: "", password: "", notes: "" },
+      AIRBNB: { username: "", password: "", notes: "" },
+      EXPEDIA: { username: "", password: "", notes: "" },
+      HOSTELWORLD: { username: "", password: "", notes: "" },
+    });
+
+  const handleStartNewIntake = () => {
+    setIntakeDraft({
+      requesterName: currentUser.name || "",
+      requesterWhatsapp: "",
+      requesterEmail: currentUser.email || "",
+      observations: "",
+      desiredChannels: ["BOOKING"],
+    });
+    setListingDrafts(emptyListingDrafts());
+    resetCredentialDrafts();
+    showToast("Novo rascunho de solicitação iniciado.", "info");
+  };
+
+  const handleDuplicateSelectedIntake = () => {
+    if (!selectedIntake) {
+      handleStartNewIntake();
+      return;
+    }
+    const desiredChannels = (selectedIntake.desiredChannels?.length ? selectedIntake.desiredChannels : ["BOOKING"]) as RoomixChannelCode[];
+    const nextDrafts = emptyListingDrafts();
+    desiredChannels.forEach((channelCode) => {
+      const listings = getChannelListings(channelCode);
+      nextDrafts[channelCode] = listings.length
+        ? listings.map((listing) => ({
+            channelCode,
+            listingName: listing.listingName || "",
+            externalListingId: listing.externalListingId || listing.listingId || listing.linkOrId || "",
+            listingUrl: listing.listingUrl || "",
+            notes: listing.notes || "",
+            roomTypeId: listing.roomTypeId || "",
+            roomId: listing.roomId || "",
+          }))
+        : [createBlankListingDraft(channelCode)];
+    });
+    setIntakeDraft({
+      requesterName: selectedIntake.requesterName || currentUser.name || "",
+      requesterWhatsapp: selectedIntake.requesterWhatsapp || "",
+      requesterEmail: selectedIntake.requesterEmail || currentUser.email || "",
+      observations: selectedIntake.observations || "",
+      desiredChannels,
+    });
+    setListingDrafts(nextDrafts);
+    resetCredentialDrafts();
+    showToast("Dados copiados para um novo rascunho. Revise credenciais antes de reenviar.", "info");
+  };
+
+  const handleUnavailableIntakeAction = (label: string) => {
+    showToast(`${label} depende de endpoint do Channel Manager e permanece desabilitado neste contrato.`, "warning");
+  };
+
+  const preflightStatusCounts = actionablePreflightItems.reduce(
+    (acc, item) => {
+      acc[item.status] = (acc[item.status] || 0) + 1;
+      return acc;
+    },
+    {} as Record<ChannelReadinessStatus, number>,
+  );
+  const readyPreflightCount = (preflightStatusCounts.ready || 0) + (preflightStatusCounts.not_applicable || 0);
+  const warningPreflightCount = preflightStatusCounts.warning || 0;
+  const notConfiguredPreflightCount = preflightStatusCounts.not_configured || 0;
+  const blockedPreflightCount = preflightStatusCounts.blocked || 0;
+  const visualReadinessScore = Math.max(summary?.readinessScore || 0, derivedReadinessScore);
+  const preflightGroups = [
+    {
+      id: "property",
+      title: "Estrutura da propriedade",
+      description: "Provisionamento, canal direto e base operacional.",
+      itemIds: ["provisioned", "direct", "connection", "alerts"],
+    },
+    {
+      id: "inventory",
+      title: "Quartos, unidades e inventário",
+      description: "Mapeamento físico, capacidade e estruturas compartilhadas.",
+      itemIds: ["rooms", "capacity", "shared", "virtual"],
+    },
+    {
+      id: "rates",
+      title: "Tarifas, planos e restrições",
+      description: "Planos tarifários, rate mapping e regras de estadia.",
+      itemIds: ["rates", "rateMapping", "minStay"],
+    },
+    {
+      id: "policies",
+      title: "Políticas e complementos",
+      description: "Políticas comerciais, refeições e serviços opcionais.",
+      itemIds: ["cancellation", "meal", "optional", "extraGuestFees"],
+    },
+    {
+      id: "distribution",
+      title: "Distribuição e operação",
+      description: "Disponibilidade aberta e validações operacionais finais.",
+      itemIds: ["availability", "futureReservations"],
+    },
+  ];
+  const workspaceTabs = [
+    { id: "overview", label: "Visao geral", description: "Status e proximos passos" },
+    { id: "requests", label: "Solicitacoes", description: "Intakes e historico" },
+    { id: "checklist", label: "Checklist", description: "Preflight por area" },
+    { id: "mapping", label: "Mapeamentos", description: "Canais, anuncios e quartos" },
+    ...(isInternal
+      ? [{ id: "internal", label: "Operacao interna", description: "Agentes e diagnostico" }]
+      : []),
+  ] as Array<{ id: typeof channelWorkspaceView; label: string; description: string }>;
+  const directChannelReady =
+    summary?.channelManagerStatus === "active" || property.directChannelStatus === "ready";
+  const externalActiveChannels = visibleEntitlements.filter(
+    (ent: any) => ent.contracted && normalizeChannelKey(ent.channelId || ent.channelName) !== "romix-direct",
+  );
+  const getPreflightGuide = (item: any) => {
+    const base: Record<string, string> = {
+      provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configuracoes por propriedade.",
+      direct: "Ativa o ROOMIX Direct como canal nativo da distribuicao, separado dos canais externos que exigem credenciais.",
+      rooms: "Relaciona quartos e tipos de quarto cadastrados na ROOMIX com a estrutura usada pelos canais.",
+      capacity: "Garante que ocupacao padrao, maxima e base de venda estejam coerentes antes da distribuicao.",
+      shared: "Evita divergencia em quartos compartilhados, principalmente onde o canal vende por cama ou hospede.",
+      virtual: "Indica quando um tipo de quarto precisa de estrutura virtual para ser entendido corretamente pelo canal.",
+      rates: "Valida que existem planos tarifarios ativos para alimentar disponibilidade e precos.",
+      rateMapping: "Relaciona planos tarifarios da ROOMIX com planos dos canais para evitar precos soltos.",
+      cancellation: "Prepara politicas comerciais para que o canal receba regras de cancelamento coerentes.",
+      meal: "Organiza cafe, refeicoes e codigos de plano alimentar quando o canal exigir.",
+      optional: "Define como servicos opcionais devem ser tratados antes da conexao.",
+      minStay: "Valida regras de estadia minima e restricoes antes de abrir distribuicao.",
+      futureReservations: "Ajuda a testar com seguranca sem abrir disponibilidade publica indevida.",
+      availability: "Confirma que a disponibilidade usada para testes esta controlada.",
+      extraGuestFees: "Prepara acrescimos de hospede para evitar diferenca entre ROOMIX e canal.",
+      connection: "Registra se o ultimo teste tecnico de conexao foi aprovado.",
+      alerts: "Mostra pendencias reais sem expor logs ou payloads tecnicos ao cliente.",
+    };
+    return {
+      what: base[item.id] || item.explanation,
+      why: "Essa etapa reduz erro de mapeamento, preco ou disponibilidade quando a solicitacao chegar aos agentes.",
+      impact: "Os agentes usam estes dados para diagnosticar lacunas, gerar sugestoes e orientar a ativacao sem expor segredos.",
+      data: "Dados esperados: propriedade ativa, quartos/tipos, canal, status, observacoes e vinculos relevantes.",
+    };
+  };
+
   if (loading) return (
     <div className="flex flex-col items-center justify-center h-full py-20 text-text-muted">
       <div className="w-12 h-12 border-4 border-text-vibrant/20 border-t-text-vibrant rounded-full animate-spin mb-4" />
@@ -12661,8 +17588,43 @@ const RomixChannel = ({
     </div>
   );
 
+  if (!summary) return (
+    <div className="flex flex-col items-center justify-center h-full py-20 text-text-muted">
+      <AlertTriangle size={28} className="text-state-pending mb-3" />
+      <p className="text-xs font-black uppercase tracking-widest">{t("romixChannel.errorLoadingData")}</p>
+    </div>
+  );
+
+  if (!channelManagerIncluded && !isInternal) {
+    return (
+      <div className="h-full pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700">
+        <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-10 text-center max-w-3xl mx-auto">
+          <div className="w-14 h-14 rounded-3xl bg-surface-muted border border-border-subtle flex items-center justify-center mx-auto mb-6 text-text-muted">
+            <Lock size={24} />
+          </div>
+          <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant mb-3">
+            ROOMIX Channel Manager
+          </p>
+          <h3 className="text-xl font-black uppercase tracking-tight text-text-main mb-3">
+            Channel Manager não incluso no seu plano
+          </h3>
+          <p className="text-xs font-bold text-text-muted leading-relaxed max-w-xl mx-auto mb-8">
+            Para conectar Booking, Airbnb, Expedia, Hostelworld e outros canais, solicite a ativação do módulo no seu plano. Nenhum dado técnico ou credencial é necessário nesta etapa.
+          </p>
+          <button
+            type="button"
+            onClick={() => showToast("Solicitação de ativação registrada para o suporte ROOMIX.", "info")}
+            className="px-8 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95"
+          >
+            Solicitar ativação
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="h-full pb-20 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
+    <div className="h-full pb-12 space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-700">
       <AnimatePresence>
         {requestingChannel && (
           <RequestChannelModal
@@ -12676,7 +17638,7 @@ const RomixChannel = ({
       </AnimatePresence>
 
       {/* Header Area */}
-      <div className="flex flex-wrap items-center justify-between gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 mb-1">
             <span className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl border border-text-vibrant/10 shadow-sm">
@@ -12696,21 +17658,21 @@ const RomixChannel = ({
             {t("romixChannel.desc")}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <button 
-            onClick={() => showToast(t("common.saveSuccess"), "success")}
-            className="px-6 py-2.1 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted transition-all active:scale-95 shadow-sm"
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setChannelWorkspaceView("requests")}
+            className="px-5 py-2.5 bg-text-main text-white rounded-xl text-[9px] font-black uppercase tracking-widest transition-all hover:bg-text-vibrant active:scale-95 shadow-sm"
           >
-            {t("romixChannel.runDiagnostic")}
+            Abrir solicitacoes
           </button>
-          {isInternal && (
-            <button 
-              onClick={handleOpenAdvanced}
-              className="px-6 py-2.1 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition-all hover:bg-text-vibrant active:scale-95 shadow-lg shadow-text-main/10"
-            >
-              {t("romixChannel.openAdvanced")}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setChannelWorkspaceView("checklist")}
+            className="px-5 py-2.5 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted transition-all active:scale-95 shadow-sm"
+          >
+            Checklist
+          </button>
         </div>
       </div>
 
@@ -12722,11 +17684,17 @@ const RomixChannel = ({
           </p>
           <div className="flex items-center gap-2">
             <div className={`w-2 h-2 rounded-full ${
-              summary.channelManagerStatus === 'active' ? 'bg-state-paid' : 
+              summary.channelManagerStatus === 'active' ? 'bg-state-paid' :
               summary.channelManagerStatus === 'alerts' ? 'bg-state-pending' : 'bg-state-unpaid'
             } animate-pulse`} />
             <span className="text-xs font-black uppercase">
-              {t(`romixChannel.${summary.channelManagerStatus === 'alerts' ? 'withAlerts' : summary.channelManagerStatus}`)}
+              {t(`romixChannel.${
+                summary.channelManagerStatus === 'alerts'
+                  ? 'withAlerts'
+                  : summary.channelManagerStatus === 'not_connected'
+                    ? 'notConfigured'
+                    : summary.channelManagerStatus
+              }`)}
             </span>
           </div>
         </div>
@@ -12769,17 +17737,989 @@ const RomixChannel = ({
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
+        {workspaceTabs.map((tab) => {
+          const active = channelWorkspaceView === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setChannelWorkspaceView(tab.id)}
+              className={`min-w-[160px] flex-1 px-4 py-3 rounded-xl text-left transition-all ${
+                active ? "bg-text-main text-white shadow-sm" : "text-text-muted hover:bg-surface-muted/50 hover:text-text-main"
+              }`}
+            >
+              <span className="block text-[10px] font-black uppercase tracking-widest truncate">{tab.label}</span>
+              <span className={`block text-[9px] font-bold mt-1 truncate ${active ? "text-white/60" : "text-text-muted"}`}>
+                {tab.description}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {channelWorkspaceView === "overview" && (
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)] gap-6 items-start">
+          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 lg:p-8 space-y-6">
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
+              <div className="min-w-0">
+                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-vibrant mb-2">
+                  Propriedade ativa
+                </p>
+                <h4 className="text-xl font-black uppercase tracking-tight text-text-main truncate">
+                  {property.name || t("common.none")}
+                </h4>
+                <p className="text-xs font-bold text-text-muted leading-relaxed max-w-3xl mt-2">
+                  A distribuicao abaixo pertence somente a esta propriedade. Solicitacoes, checklist e mapeamentos usam quartos e tipos cadastrados nela.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-text-main text-white p-4 min-w-[170px]">
+                <p className="text-[8px] font-black uppercase tracking-widest text-white/55">Prontidao</p>
+                <div className="flex items-end gap-2 mt-1">
+                  <span className="text-4xl font-black leading-none">{visualReadinessScore}</span>
+                  <span className="text-xs font-black text-white/55 mb-1">/100</span>
+                </div>
+                <div className="h-2 bg-white/15 rounded-full overflow-hidden mt-4">
+                  <div className="h-full bg-text-vibrant rounded-full" style={{ width: `${Math.min(100, Math.max(0, visualReadinessScore))}%` }} />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-2xl bg-surface-muted/20 p-4">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">ROOMIX Direct</p>
+                <p className="text-sm font-black text-text-main mt-2">
+                  {directChannelReady ? "Modulo nativo ativo" : "Modulo nativo pendente"}
+                </p>
+                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2">
+                  Canal direto da propriedade dentro da ROOMIX, separado dos canais externos.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-muted/20 p-4">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">Canais externos</p>
+                <p className="text-sm font-black text-text-main mt-2">{externalActiveChannels.length} contratado(s)</p>
+                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2 truncate">
+                  {externalActiveChannels.map((ent: any) => ent.channelName).join(", ") || "Nenhum canal externo ativo"}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-muted/20 p-4">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">Proxima acao</p>
+                <p className="text-sm font-black text-text-main mt-2 line-clamp-2">
+                  {getRomixChannelDisplayValue(summary.nextRecommendedAction)}
+                </p>
+                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2">
+                  Use os atalhos abaixo para continuar o fluxo.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {[
+                ["Solicitacoes", "Criar ou acompanhar intakes", "requests"],
+                ["Checklist", "Preparar ativacao por area", "checklist"],
+                ["Mapeamentos", "Revisar quartos e canais", "mapping"],
+                ...(isInternal ? [["Operacao interna", "Agentes e diagnostico", "internal"]] : []),
+              ].map(([label, desc, view]) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setChannelWorkspaceView(view as typeof channelWorkspaceView)}
+                  className="text-left rounded-2xl border border-border-subtle bg-white px-4 py-4 hover:border-text-vibrant/40 hover:shadow-sm transition-all"
+                >
+                  <span className="block text-[10px] font-black uppercase tracking-widest text-text-main">{label}</span>
+                  <span className="block text-[10px] font-bold text-text-muted mt-1">{desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-4">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Historico recente</p>
+              <p className="text-[10px] font-bold text-text-muted mt-1">
+                Ultimas solicitacoes desta propriedade, sem dados sensiveis.
+              </p>
+            </div>
+            {connectionIntakes.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-border-subtle p-6 text-center">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao enviada</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {connectionIntakes.slice(0, 4).map((intake, index) => (
+                  <button
+                    key={intake.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedIntakeId(intake.id);
+                      setChannelWorkspaceView("requests");
+                    }}
+                    className="w-full text-left rounded-2xl bg-surface-muted/20 p-4 hover:bg-surface-muted/40 transition-all"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-text-main">Solicitacao #{index + 1}</p>
+                      <span className={`max-w-[160px] truncate px-2.5 py-1 rounded-lg text-[7px] font-black uppercase tracking-widest ${statusVisual(intake.status)}`}>
+                        {safeStatusText(intake.status)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] font-bold text-text-muted mt-2 truncate">
+                      {(intake.desiredChannels || []).join(", ") || "Canais nao informados"} - {formatIntakeDate(intake.createdAt)}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {channelWorkspaceView === "requests" && (
+      <div className="w-full max-w-none space-y-6 overflow-visible">
+        <div className="flex flex-col 2xl:flex-row 2xl:items-start 2xl:justify-between gap-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <h4 className="text-xl font-black uppercase tracking-tight text-text-main">
+                Solicitacao de Conexao de Canais
+              </h4>
+              {selectedIntake && (
+                <span className={`max-w-full truncate px-3 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
+                  {safeStatusText(selectedIntake.status)}
+                </span>
+              )}
+            </div>
+            <p className="text-xs font-bold text-text-muted max-w-4xl leading-relaxed mt-2">
+              Solicite conexao de canais, organize multiplos anuncios por canal e acompanhe o ROOMIX Channel Manager sem expor senhas, OTPs ou tokens.
+            </p>
+          </div>
+          <div className="flex flex-col items-start 2xl:items-end gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={handleStartNewIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95">
+                <Plus size={14} /> Nova solicitacao
+              </button>
+              <button type="button" onClick={handleDuplicateSelectedIntake} disabled={!selectedIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/70 text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed transition-all">
+                <Copy size={14} /> Duplicar / refazer
+              </button>
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edicao direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-muted text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+                Editar envio
+              </button>
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Cancelar envio")} title="Cancelar ou excluir depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-muted text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+                Cancelar envio
+              </button>
+              <button type="button" onClick={() => loadConnectionData()} disabled={intakeLoading} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-60 transition-all">
+                <RotateCw size={14} className={intakeLoading ? "animate-spin" : ""} /> Atualizar status
+              </button>
+            </div>
+            <p className="text-[9px] font-bold text-text-muted max-w-xl 2xl:text-right">
+              Para alterar um envio ja submetido, use Duplicar / refazer e reenvie os dados revisados.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.28fr)] gap-6 items-start">
+          <div className="min-w-0 rounded-[20px] bg-surface-muted/20 p-5 lg:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nova solicitacao</p>
+                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                  Adicione um anuncio por linha ou por quarto/tipo de quarto. Credenciais seguem apenas para o backend.
+                </p>
+              </div>
+              <Shield size={18} className="text-text-vibrant shrink-0 opacity-70" />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <input value={intakeDraft.requesterName} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterName: event.target.value }))} placeholder="Nome do solicitante" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+              <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="WhatsApp" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+              <input value={intakeDraft.requesterEmail} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterEmail: event.target.value }))} placeholder="E-mail" type="email" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 md:col-span-2" />
+            </div>
+            <div>
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Canais desejados</p>
+              <div className="grid grid-cols-2 xl:grid-cols-4 2xl:grid-cols-2 gap-2">
+                {CHANNEL_INTAKE_CODES.map((channelCode) => {
+                  const checked = intakeDraft.desiredChannels.includes(channelCode);
+                  return (
+                    <label key={channelCode} className={`flex items-center justify-between gap-2 px-3 py-3 rounded-2xl border text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer ${checked ? "bg-text-main text-white border-text-main shadow-sm" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/40"}`}>
+                      <span className="truncate">{channelCode}</span>
+                      <input type="checkbox" checked={checked} onChange={(event) => updateDesiredChannel(channelCode, event.target.checked)} className="accent-text-vibrant" />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Observacoes gerais" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
+            <div className="space-y-4">
+              {intakeDraft.desiredChannels.map((channelCode) => {
+                const drafts = listingDrafts[channelCode] || [createBlankListingDraft(channelCode)];
+                const credential = channelCredentials[channelCode];
+                const helper =
+                  channelCode === "BOOKING"
+                    ? "Na Booking.com, o ID pode aparecer na extranet, configuracao do quarto ou entre parenteses."
+                    : channelCode === "AIRBNB"
+                      ? "No Airbnb, use a URL publica do anuncio quando o ID nao estiver evidente."
+                      : "Informe nome, ID externo, URL e vinculo ROOMIX quando disponivel.";
+                return (
+                  <div key={channelCode} className="rounded-[22px] bg-white/80 p-4 lg:p-5 space-y-4 shadow-sm shadow-black/[0.02]">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Globe size={15} className="text-text-vibrant" />
+                          <p className="text-[11px] font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
+                        </div>
+                        <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1 max-w-2xl">{helper}</p>
+                      </div>
+                      <button type="button" onClick={() => addListingDraft(channelCode)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-muted/50 border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant hover:bg-white transition-all">
+                        <Plus size={12} /> Adicionar anuncio
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <input value={credential.username} onChange={(event) => updateChannelCredential(channelCode, "username", event.target.value)} placeholder="Usuario/e-mail da extranet" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                      <input value={credential.password} onChange={(event) => updateChannelCredential(channelCode, "password", event.target.value)} placeholder="Senha" type="password" autoComplete="new-password" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                      <input value={credential.notes} onChange={(event) => updateChannelCredential(channelCode, "notes", event.target.value)} placeholder="Observacoes de acesso" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                    </div>
+                    <div className="space-y-3">
+                      {drafts.map((draft, index) => (
+                        <div key={`${channelCode}-${index}`} className="rounded-2xl bg-surface-muted/10 p-4 space-y-4">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">Anuncio {index + 1}</span>
+                            <div className="flex items-center gap-2">
+                              <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anuncio">
+                                <Copy size={12} />
+                              </button>
+                              <button type="button" onClick={() => removeListingDraft(channelCode, index)} disabled={drafts.length <= 1} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-state-unpaid disabled:opacity-35 disabled:cursor-not-allowed" title="Remover anuncio">
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anuncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.externalListingId || ""} onChange={(event) => updateListingDraft(channelCode, index, "externalListingId", event.target.value)} placeholder={channelCode === "BOOKING" ? "ID(s) do Booking" : "ID externo"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anuncio Airbnb" : "URL do anuncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observacoes do anuncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <label className="block min-w-0">
+                              <span className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1 block">Tipo de quarto ROOMIX</span>
+                              <select value={draft.roomTypeId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomTypeId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
+                                <option value="">Selecionar tipo de quarto</option>
+                                {roomTypes.map((roomType) => (
+                                  <option key={roomType.id} value={roomType.id}>{roomType.name}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="block min-w-0">
+                              <span className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1 block">Quarto / unidade ROOMIX</span>
+                              <select value={draft.roomId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
+                                <option value="">Selecionar unidade</option>
+                                {rooms.map((room) => (
+                                  <option key={room.id} value={room.id}>{room.name || room.id}</option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`px-2.5 py-1 rounded-xl border text-[8px] font-black uppercase tracking-widest ${draft.roomTypeId || draft.roomId ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-state-pending/10 text-state-pending border-state-pending/20"}`}>
+                              {draft.roomTypeId || draft.roomId ? "Vinculo informado" : "Vinculo pendente"}
+                            </span>
+                            <button type="button" onClick={() => showToast("Revise o tipo de quarto ou unidade selecionada antes de enviar.", "info")} className="px-3 py-1.5 rounded-xl bg-white border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant">
+                              Revisar vinculo
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {roomTypes.length === 0 && rooms.length === 0 && (
+              <div className="p-4 rounded-2xl border border-dashed border-border-subtle bg-white text-[10px] font-bold text-text-muted leading-relaxed">
+                Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitacao pode ser enviada, mas o mapeamento precisara ser complementado depois.
+              </div>
+            )}
+            <button type="button" onClick={handleSubmitConnectionIntake} disabled={submittingIntake} className="w-full py-4 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all hover:bg-text-main active:scale-95 disabled:opacity-60 shadow-lg shadow-text-vibrant/10">
+              {submittingIntake ? t("common.loading") : "Enviar solicitacao"}
+            </button>
+          </div>
+
+          <div className="space-y-5 min-w-0">
+            <div className="rounded-[20px] bg-surface-muted/10 p-5 lg:p-6 shadow-sm shadow-black/[0.02] space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Historico de solicitacoes</p>
+                  <p className="text-[10px] font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e proximas acoes.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {connectionIntakes.length === 0 ? (
+                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao</span>
+                  ) : (
+                    connectionIntakes.map((intake, index) => (
+                      <button key={intake.id} type="button" onClick={() => setSelectedIntakeId(intake.id)} className={`max-w-[220px] px-3 py-2 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all truncate ${selectedIntake?.id === intake.id ? "bg-text-main text-white" : "bg-white/70 text-text-muted hover:bg-white hover:text-text-main"}`} title={safeStatusText(intake.status)}>
+                        #{index + 1} / {formatIntakeDate(intake.createdAt)} / {safeStatusText(intake.status)}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+              {selectedIntake ? (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                    {[
+                      ["Solicitante", selectedIntake.requesterName || "-"],
+                      ["WhatsApp", selectedIntake.requesterWhatsapp || "-"],
+                      ["E-mail", selectedIntake.requesterEmail || "-"],
+                      ["Status geral", safeStatusText(selectedIntake.status)],
+                      ["Canais", (selectedIntake.desiredChannels || []).join(", ") || "-"],
+                      ["Credenciais", `${selectedCredentialMetadata.length} recebida(s)`],
+                      ["Criada", formatIntakeDate(selectedIntake.createdAt)],
+                      ["Atualizada", formatIntakeDate(selectedIntake.updatedAt)],
+                    ].map(([label, value]) => (
+                      <div key={label} className="min-w-0 p-3 rounded-xl bg-white/60">
+                        <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1">{label}</p>
+                        <p className="text-[10px] font-black text-text-main truncate" title={String(value)}>{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="p-4 rounded-xl bg-text-main text-white flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[8px] font-black uppercase tracking-widest text-white/60">Proxima acao</p>
+                      <p className="text-xs font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Analise em andamento"}>
+                        {selectedIntake.nextBestAction || "Analise em andamento"}
+                      </p>
+                    </div>
+                    {canUseInternalChannelTools && (
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <button type="button" onClick={handleExtractListingIds} className="px-3 py-2 rounded-lg bg-white/10 text-[8px] font-black uppercase tracking-widest hover:bg-white/20">Extrair IDs</button>
+                        <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-white text-text-main text-[8px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-60">
+                          {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="min-h-56 flex flex-col items-center justify-center rounded-[28px] border border-dashed border-border-subtle bg-surface-muted/20 text-center p-8">
+                  <ClipboardList size={24} className="text-text-muted mb-3" />
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Crie uma solicitacao para iniciar o acompanhamento.</p>
+                </div>
+              )}
+            </div>
+            {selectedIntake && (
+              <div className="space-y-4">
+                {selectedChannels.map((channelCode) => {
+                  const channelListings = getChannelListings(channelCode);
+                  const channelCredentialsList = getChannelCredentials(channelCode);
+                  const extractedIds = getChannelExtractedIds(channelCode);
+                  const suggestions = getChannelSuggestions(channelCode);
+                  const messages = getChannelMessages(channelCode);
+                  const challenges = getChannelChallenges(channelCode);
+                  return (
+                    <div key={channelCode} className="rounded-[20px] bg-white/80 shadow-sm shadow-black/[0.02] overflow-visible">
+                      <div className="p-5 lg:p-6 border-b border-border-subtle/40 bg-surface-muted/10 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Globe size={18} className="text-text-vibrant shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
+                              <p className="text-[10px] font-bold text-text-muted truncate">{channelListings.length} anuncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestao(oes)</p>
+                            </div>
+                          </div>
+                        </div>
+                        <span className={`px-3 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
+                          {safeStatusText(selectedIntake.status)}
+                        </span>
+                      </div>
+                      <div className="p-5 lg:p-6 space-y-5">
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                          {[
+                            ["Credenciais", channelCredentialsList.length ? "Recebidas" : "Pendentes"],
+                            ["IDs extraidos", String(extractedIds.length)],
+                            ["Listings", String(channelListings.length)],
+                            ["OTP", challenges.length ? "Pendente" : "Sem pendencia"],
+                          ].map(([label, value]) => (
+                            <div key={label} className="min-w-0 p-3 rounded-xl bg-surface-muted/20">
+                              <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                              <p className="text-[10px] font-black text-text-main truncate" title={value}>{value}</p>
+                            </div>
+                          ))}
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between gap-3 mb-3">
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Anuncios do canal</p>
+                              <p className="text-[10px] font-bold text-text-muted mt-1">Listings enviados nesta solicitacao e o vinculo com quartos ROOMIX.</p>
+                            </div>
+                            <button type="button" onClick={handleDuplicateSelectedIntake} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/30 text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted">
+                              <Plus size={12} /> Novo envio com anuncio
+                            </button>
+                          </div>
+                          {channelListings.length === 0 ? (
+                            <div className="p-4 rounded-xl bg-surface-muted/20 text-[11px] font-bold text-text-muted leading-relaxed">
+                              Nenhum anuncio foi registrado para este canal nesta solicitacao. Use um novo envio para complementar os dados com seguranca.
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                              {channelListings.map((listing, index) => {
+                                const roomTypeName = listing.roomTypeName || roomTypes.find((roomType) => roomType.id === listing.roomTypeId)?.name;
+                                const roomName = listing.roomName || rooms.find((room) => room.id === listing.roomId)?.name;
+                                return (
+                                  <div key={`${channelCode}-listing-${index}`} className="min-w-0 p-4 rounded-xl bg-surface-muted/10 space-y-3">
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <p className="text-[11px] font-black uppercase text-text-main truncate" title={listing.listingName || listing.listingId || listing.externalListingId || "Listing"}>
+                                          {listing.listingName || listing.listingId || listing.externalListingId || "Listing sem nome"}
+                                        </p>
+                                        <p className="text-[10px] font-bold text-text-muted truncate mt-1" title={listing.listingUrl || listing.externalListingId || listing.linkOrId || ""}>
+                                          {listing.externalListingId || listing.listingId || listing.linkOrId || listing.listingUrl || "ID pendente"}
+                                        </p>
+                                      </div>
+                                      <span className={`shrink-0 px-2.5 py-1 rounded-md text-[8px] font-black uppercase ${listing.roomTypeId || listing.roomId ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
+                                        {listing.roomTypeId || listing.roomId ? "Vinculado" : "Revisar"}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 text-[10px] font-bold text-text-muted min-w-0">
+                                      <Bed size={12} className="text-text-vibrant shrink-0" />
+                                      <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vinculo Roomix"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anuncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vinculo</button>
+                                      <button type="button" onClick={handleDuplicateSelectedIntake} className="px-3 py-2 rounded-lg bg-white/70 text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-white">Usar em novo envio</button>
+                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anuncio")} title="Remocao de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                          <div className="rounded-xl bg-surface-muted/10 p-4">
+                            <div className="mb-3">
+                              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Sugestoes de vinculo</p>
+                              <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                                O Channel Manager compara o anuncio do canal com quartos/tipos ROOMIX e sugere o melhor vinculo.
+                              </p>
+                            </div>
+                            <div className="space-y-3">
+                              {suggestions.length === 0 ? (
+                                <div className="rounded-xl border border-dashed border-border-subtle bg-white/60 p-4 space-y-3">
+                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">
+                                    Nenhuma sugestao foi gerada ainda para este canal.
+                                    {canUseInternalChannelTools
+                                      ? " Use Gerar sugestoes para acionar os agentes de mapeamento."
+                                      : " A equipe ROOMIX gera e revisa estas sugestoes durante a analise."}
+                                  </p>
+                                  {canUseInternalChannelTools && (
+                                    <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant disabled:opacity-60">
+                                      {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                suggestions.map((suggestion: any) => (
+                                  <div key={suggestion.id} className="rounded-xl bg-white/70 p-3 space-y-3">
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="min-w-0">
+                                        <p className="text-[11px] font-black uppercase text-text-main truncate">{suggestion.listingName || suggestion.listingId}</p>
+                                        <p className="text-[10px] font-bold text-text-muted truncate mt-1">
+                                          {suggestion.listingId} {"->"} {suggestion.suggestedUnitName || suggestion.suggestedUnitId}
+                                        </p>
+                                      </div>
+                                      <span className="shrink-0 px-2.5 py-1 rounded-md bg-text-main text-white text-[8px] font-black uppercase">
+                                        {Math.round((suggestion.confidence || 0) * 100)}%
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] font-bold text-text-muted leading-relaxed line-clamp-2" title={suggestion.reason}>{suggestion.reason}</p>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className={`px-2 py-1 rounded-md text-[8px] font-black uppercase ${statusVisual(suggestion.status)}`}>
+                                        {safeStatusText(suggestion.status || "pending")}
+                                      </span>
+                                      <div className="flex gap-2">
+                                        {canUseInternalChannelTools && suggestion.status !== "approved" && (
+                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "approve")} className="px-3 py-2 rounded-lg bg-state-paid text-white text-[9px] font-black uppercase tracking-widest">Aprovar</button>
+                                        )}
+                                        {canUseInternalChannelTools && suggestion.status !== "rejected" && (
+                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "reject")} className="px-3 py-2 rounded-lg bg-state-unpaid text-white text-[9px] font-black uppercase tracking-widest">Rejeitar</button>
+                                        )}
+                                        <button type="button" onClick={() => showToast("Solicite revisao pela equipe ROOMIX no acompanhamento da solicitacao.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[9px] font-black uppercase tracking-widest text-text-main">Pedir revisao</button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-surface-muted/10 p-4 space-y-4">
+                            <div>
+                              <div className="mb-3">
+                                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Mensagens para o cliente</p>
+                                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                                  Textos preparados para copiar e enviar ao responsavel quando a analise precisar de informacao adicional.
+                                </p>
+                              </div>
+                              <div className="space-y-3">
+                                {messages.length === 0 ? (
+                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">Nenhuma mensagem preparada para este canal.</p>
+                                ) : (
+                                  messages.slice(0, 3).map((message: any) => (
+                                    <div key={message.id} className="rounded-xl bg-white/70 p-3">
+                                      <p className="text-[11px] font-bold text-text-main leading-relaxed line-clamp-3" title={message.text}>{message.text}</p>
+                                      <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                                        <span className={`px-2 py-1 rounded-md text-[8px] font-black uppercase ${statusVisual(message.status)}`}>{safeStatusText(message.status)}</span>
+                                        <div className="flex gap-2">
+                                          <button type="button" onClick={() => handleCopyMessage(message.text || "")} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/40 text-[9px] font-black uppercase tracking-widest text-text-main hover:text-text-vibrant">
+                                            <Copy size={12} /> Copiar
+                                          </button>
+                                          {canUseInternalChannelTools && (
+                                            <button type="button" onClick={() => handleMarkMessageSent(message.id)} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Marcar enviada</button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                            <div className="pt-4 border-t border-border-subtle">
+                              <div className="mb-3">
+                                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Acesso e OTP</p>
+                                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                                  Use apenas quando o canal solicitar codigo temporario. O codigo nao aparece em logs nem fica visivel depois do envio.
+                                </p>
+                              </div>
+                              <div className="space-y-3">
+                                {challenges.length === 0 ? (
+                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">Nenhum OTP pendente para este canal.</p>
+                                ) : (
+                                  challenges.map((challenge: any) => (
+                                    <div key={challenge.id} className="rounded-xl bg-white/70 p-3">
+                                      <div className="flex items-center justify-between gap-3">
+                                        <p className="text-[11px] font-black uppercase text-text-main truncate">{safeStatusText(challenge.type || "OTP_REQUIRED")}</p>
+                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[8px] font-black uppercase">Acao necessaria</span>
+                                      </div>
+                                      <p className="text-[10px] font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o codigo recebido pelo cliente."}</p>
+                                      <div className="flex gap-2">
+                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Codigo recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-[11px] font-bold outline-none" />
+                                        <button type="button" onClick={() => handleSubmitOtp(challenge.id)} disabled={!otpDrafts[challenge.id]?.trim()} className="px-3 py-2 rounded-xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest disabled:opacity-45">Enviar OTP</button>
+                                      </div>
+                                    </div>
+                                  ))
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                {isInternal && channelWorkspaceView === "internal" && (
+                  <div className="rounded-[34px] border border-border-subtle bg-text-main text-white shadow-xl shadow-text-main/10 overflow-hidden">
+                    <div className="p-5 lg:p-6 border-b border-white/10 flex flex-col xl:flex-row xl:items-start xl:justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[9px] font-black uppercase tracking-[0.25em] text-white/55 mb-2">
+                          ROOMIX Agents
+                        </p>
+                        <p className="text-sm font-black uppercase tracking-widest text-white">
+                          Operacao interna da solicitacao
+                        </p>
+                        <p className="text-[10px] font-bold text-white/60 leading-relaxed mt-1 max-w-3xl">
+                          Acoes de diagnostico e reanalise continuam restritas ao superadmin e chamam os agentes do Channel Manager pelo backend do SaaS.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 w-full xl:w-auto">
+                        {[
+                          ["INTAKE_DIAGNOSTIC", "Diagnostico"],
+                          ["MAPPING_REANALYSIS", "Reanalisar"],
+                          ["PRICING_FEES_ANALYSIS", "Preco / taxas"],
+                          ["PREPARED_MESSAGES", "Mensagens"],
+                        ].map(([agentCode, label]) => (
+                          <button
+                            key={agentCode}
+                            type="button"
+                            onClick={() => handleRunIntakeAgent(agentCode)}
+                            disabled={agentActionLoading === agentCode}
+                            className="min-w-0 px-3 py-2.5 rounded-2xl bg-white/10 border border-white/15 text-white text-[8px] font-black uppercase tracking-widest hover:bg-text-vibrant hover:border-text-vibrant disabled:opacity-50 transition-all"
+                          >
+                            <span className="truncate block">
+                              {agentActionLoading === agentCode ? t("common.loading") : label}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 p-5 lg:p-6">
+                      <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Ultimas execucoes</p>
+                        <div className="space-y-3">
+                          {agentRuns.length === 0 ? (
+                            <p className="text-[10px] font-bold text-white/55">Nenhuma execucao recente.</p>
+                          ) : (
+                            agentRuns.slice(0, 3).map((run: any) => (
+                              <div key={run.id || `${run.agentCode}-${run.createdAt}`} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-[9px] font-black uppercase text-white truncate">{run.agentCode || run.agentName || "Agent"}</p>
+                                  <span className="shrink-0 text-[7px] font-black uppercase text-white/55">{safeStatusText(run.status || "pending")}</span>
+                                </div>
+                                <p className="text-[8px] font-bold text-white/45 mt-1 truncate" title={run.startedAt || run.createdAt || run.updatedAt || ""}>
+                                  {formatIntakeDate(run.startedAt || run.createdAt || run.updatedAt)}
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Tarefas abertas</p>
+                        <div className="space-y-3">
+                          {agentTasks.length === 0 ? (
+                            <p className="text-[10px] font-bold text-white/55">Nenhuma tarefa aberta.</p>
+                          ) : (
+                            agentTasks.slice(0, 3).map((task: any) => (
+                              <div key={task.id || task.title} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
+                                <p className="text-[9px] font-black uppercase text-white truncate" title={task.title || task.label || ""}>
+                                  {task.title || task.label || "Tarefa do agente"}
+                                </p>
+                                <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={task.description || task.reason || ""}>
+                                  {task.description || task.reason || "Aguardando revisao operacional."}
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                      <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Proximas acoes</p>
+                        <div className="space-y-3">
+                          {pendingAgentActions.length === 0 ? (
+                            <p className="text-[10px] font-bold text-white/55">Sem acao pendente.</p>
+                          ) : (
+                            pendingAgentActions.slice(0, 3).map((action: any) => (
+                              <div key={action.id || action.code || action.title} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-[9px] font-black uppercase text-white truncate" title={action.title || action.nextBestAction || ""}>
+                                    {action.title || action.nextBestAction || "Acao recomendada"}
+                                  </p>
+                                  {typeof action.score === "number" && (
+                                    <span className="shrink-0 px-2 py-1 rounded-lg bg-text-vibrant text-white text-[7px] font-black">
+                                      {Math.round(action.score)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={action.warning || action.blocker || action.description || ""}>
+                                  {action.warning || action.blocker || action.description || "Monitorar solicitacao."}
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      )}
+
+      {channelWorkspaceView === "checklist" && (
+      <div className="space-y-6">
+      <div className="bg-transparent rounded-none shadow-none p-0 space-y-7 overflow-visible">
+        <div className="grid grid-cols-1 xl:grid-cols-[1fr_280px] gap-8 items-start">
+          <div className="min-w-0">
+            <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant mb-2">
+              {t("romixChannel.nativeDistributionCenter")}
+            </p>
+            <h4 className="text-xl font-black uppercase tracking-tight text-text-main">
+              {t("romixChannel.preflightChecklist")}
+            </h4>
+            <p className="text-xs font-bold text-text-muted max-w-3xl leading-relaxed mt-2">
+              Checklist operacional agrupado por area para preparar a propriedade antes da distribuicao nos canais.
+            </p>
+          </div>
+          <div className="rounded-[18px] bg-text-main text-white p-5 shadow-sm">
+            <p className="text-[9px] font-black uppercase tracking-widest text-white/60">{t("romixChannel.readiness")}</p>
+            <div className="flex items-end gap-2 mt-2">
+              <span className="text-5xl font-black italic leading-none">{visualReadinessScore}</span>
+              <span className="text-sm font-black text-white/60 mb-1">/100</span>
+            </div>
+            <div className="h-2 bg-white/15 rounded-full overflow-hidden mt-5">
+              <div className="h-full bg-text-vibrant rounded-full transition-all duration-700" style={{ width: `${Math.min(100, Math.max(0, visualReadinessScore))}%` }} />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            ["Concluidos", readyPreflightCount, "bg-state-paid/10 text-state-paid border-state-paid/20"],
+            ["Com alerta", warningPreflightCount, "bg-state-pending/10 text-state-pending border-state-pending/20"],
+            ["Nao configurados", notConfiguredPreflightCount, "bg-surface-muted text-text-muted border-border-subtle"],
+            ["Bloqueadores", blockedPreflightCount, "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"],
+          ].map(([label, value, style]) => (
+            <div key={label as string} className={`p-4 rounded-xl ${style}`}>
+              <p className="text-[8px] font-black uppercase tracking-widest opacity-75">{label}</p>
+              <p className="text-2xl font-black mt-1">{value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          {preflightGroups.map((group) => {
+            const groupItems = actionablePreflightItems.filter((item) => group.itemIds.includes(item.id));
+            const groupReady = groupItems.filter((item) => item.status === "ready" || item.status === "not_applicable").length;
+            return (
+              <div key={group.id} className="rounded-[18px] bg-surface-muted/10 p-5 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black uppercase tracking-widest text-text-main">{group.title}</p>
+                    <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">{group.description}</p>
+                  </div>
+                  <span className="shrink-0 px-3 py-1.5 rounded-lg bg-white/70 text-[8px] font-black uppercase tracking-widest text-text-muted">
+                    {groupReady}/{groupItems.length}
+                  </span>
+                </div>
+                <div className="space-y-3">
+                  {groupItems.map((item) => {
+                    const statusLabel =
+                      item.status === "ready"
+                        ? t("romixChannel.readyForActivation")
+                        : item.status === "blocked"
+                          ? t("romixChannel.blocked")
+                          : item.status === "not_applicable"
+                            ? t("romixChannel.notApplicable")
+                            : item.status === "not_configured"
+                              ? t("romixChannel.notConfigured")
+                              : t("romixChannel.withWarnings");
+                    return (
+                      <div key={item.id} className="rounded-xl bg-white/70 p-4 flex flex-col lg:flex-row lg:items-center gap-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`w-1.5 h-6 rounded-full ${item.status === "ready" || item.status === "not_applicable" ? "bg-state-paid" : item.status === "blocked" ? "bg-state-unpaid" : "bg-state-pending"}`} />
+                            <p className="text-[10px] font-black uppercase tracking-widest text-text-main truncate">{item.label}</p>
+                          </div>
+                          <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1 line-clamp-2" title={item.explanation}>
+                            {item.explanation}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                          <span className={`px-3 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(item.status)}`}>
+                            {statusLabel}
+                          </span>
+                          <button type="button" onClick={() => setPreflightFocus(item)} className="px-4 py-2 rounded-xl bg-text-main text-white text-[8px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all">
+                            {item.status === "ready" || item.status === "not_applicable" ? t("common.viewDetails") : t("common.configure")}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="p-5 rounded-[18px] bg-surface-muted/20">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{t("romixChannel.virtualRooms")}</p>
+              <span className="text-sm font-black text-text-main">{virtualRoomRecommendations.length}</span>
+            </div>
+            <div className="space-y-2">
+              {virtualRoomRecommendations.length === 0 ? (
+                <p className="text-[10px] font-bold text-text-muted leading-relaxed">{t("romixChannel.privateRoomHelper")}</p>
+              ) : (
+                virtualRoomRecommendations.slice(0, 3).map((item) => (
+                  <div key={`${item.roomType.id}-${item.channel}`} className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] font-black uppercase text-text-main truncate">{item.roomType.name}</span>
+                    <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending text-[8px] font-black uppercase">{item.shortName}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+          <div className="p-5 rounded-[18px] bg-surface-muted/20">
+            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.pricingRulesPreview")}</p>
+            <div className="space-y-2 text-[10px] font-bold text-text-muted leading-relaxed">
+              <p>{t("romixChannel.channelSurcharge")}: {pricingRules.length}</p>
+              <p>{t("romixChannel.channelCommission")}: {t("romixChannel.manualConfigurationRequired")}</p>
+              <p>{t("romixChannel.bookingBreakfastWarning")}</p>
+            </div>
+          </div>
+          <div className="p-5 rounded-[18px] bg-surface-muted/20">
+            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.futureReservationsValidation")}</p>
+            <p className="text-[10px] font-bold text-text-muted leading-relaxed">
+              {property.futureReservationsChecked ? t("romixChannel.futureReservationsChecked") : t("romixChannel.futureReservationsWarning")}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      </div>
+      )}
+
+      {channelWorkspaceView === "checklist" && preflightFocus && (
+        <div className="fixed inset-0 z-[70] bg-black/35 backdrop-blur-sm flex items-end lg:items-center lg:justify-end p-4">
+          <div className="w-full lg:w-[520px] max-h-[88vh] overflow-y-auto bg-white rounded-[28px] border border-border-subtle shadow-2xl p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-vibrant mb-2">Configurar etapa</p>
+                <h4 className="text-lg font-black uppercase tracking-tight text-text-main">{preflightFocus.label}</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreflightFocus(null)}
+                className="shrink-0 w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main transition-all"
+              >
+                x
+              </button>
+            </div>
+            {(() => {
+              const guide = getPreflightGuide(preflightFocus);
+              return (
+                <div className="space-y-4">
+                  {[
+                    ["O que e", guide.what],
+                    ["Por que configurar", guide.why],
+                    ["Impacto na distribuicao", guide.impact],
+                    ["Dados necessarios", guide.data],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-2xl bg-surface-muted/20 p-4">
+                      <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                      <p className="text-[11px] font-bold text-text-main leading-relaxed mt-2">{value}</p>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+            <div className="flex flex-wrap gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPreflightFocus(null);
+                  if (onPreflightAction) {
+                    onPreflightAction(preflightFocus.target);
+                  } else {
+                    showToast(preflightFocus.explanation, "info");
+                  }
+                }}
+                className="flex-1 min-w-[180px] px-5 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+              >
+                Abrir configuracao
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreflightFocus(null)}
+                className="px-5 py-3 rounded-2xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-border-subtle transition-all"
+              >
+                Voltar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isInternal && channelWorkspaceView === "internal" && (
+        <div className="space-y-6">
+          <div className="bg-text-main text-white rounded-[28px] p-6 lg:p-8 shadow-sm">
+            <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-6">
+              <div className="min-w-0">
+                <p className="text-[9px] font-black uppercase tracking-[0.25em] text-white/55 mb-2">Superadmin ROOMIX</p>
+                <h4 className="text-xl font-black uppercase tracking-tight">Operacao interna</h4>
+                <p className="text-xs font-bold text-white/60 leading-relaxed max-w-3xl mt-2">
+                  Diagnostico, agentes, preflight tecnico e painel avancado ficam separados da experiencia do cliente.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={handleRunDiagnostic} disabled={runningDiagnostic} className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white text-[9px] font-black uppercase tracking-widest hover:bg-white/15 disabled:opacity-60">
+                  {runningDiagnostic ? t("common.loading") : t("romixChannel.runDiagnostic")}
+                </button>
+                <button type="button" onClick={handleRunPreflight} disabled={runningPreflight} className="px-4 py-2.5 rounded-xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-white hover:text-text-main disabled:opacity-60">
+                  {runningPreflight ? t("common.loading") : t("romixChannel.runPreflight")}
+                </button>
+                <button type="button" onClick={handleOpenAdvanced} className="px-4 py-2.5 rounded-xl bg-white text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted">
+                  {t("romixChannel.openAdvanced")}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-6">
+              {[
+                ["DIAGNOSTIC", "Diagnostico"],
+                ["MAPPING_ANALYZER", "Reanalisar mapeamento"],
+                ["PRICING_AUDITOR", "Preco e taxas"],
+                ["PREPARED_MESSAGES", "Mensagens"],
+              ].map(([agentCode, label]) => (
+                <button
+                  key={agentCode}
+                  type="button"
+                  onClick={() => handleRunIntakeAgent(agentCode)}
+                  disabled={agentActionLoading === agentCode}
+                  className="min-w-0 px-3 py-3 rounded-2xl bg-white/10 border border-white/15 text-white text-[8px] font-black uppercase tracking-widest hover:bg-text-vibrant hover:border-text-vibrant disabled:opacity-50 transition-all"
+                >
+                  <span className="truncate block">{agentActionLoading === agentCode ? t("common.loading") : label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+            {[
+              ["Ultimas execucoes", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],
+              ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisao"],
+              ["Acoes pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Acao recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitacao"],
+            ].map(([title, items, getTitle, getDetail]: any) => (
+              <div key={title} className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 space-y-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{title}</p>
+                {items.length === 0 ? (
+                  <p className="text-[10px] font-bold text-text-muted">Sem registros recentes.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {items.slice(0, 5).map((item: any, index: number) => (
+                      <div key={item.id || `${title}-${index}`} className="rounded-2xl bg-surface-muted/20 p-4 min-w-0">
+                        <p className="text-[9px] font-black uppercase text-text-main truncate" title={getTitle(item)}>{getTitle(item)}</p>
+                        <p className="text-[9px] font-bold text-text-muted mt-1 line-clamp-2" title={getDetail(item)}>{getDetail(item)}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Brain status</p>
+              <p className="text-xs font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Nao informado"}</p>
+            </div>
+            <div>
+              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Uso de IA</p>
+              <p className="text-xs font-black text-text-main mt-1">
+                {agentBrainUsage?.runs ?? 0} runs / BRL {agentBrainUsage?.costBrl ?? 0}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {channelWorkspaceView === "mapping" && (
+      <>
+
       {/* Channel Cards Section */}
       <div className="space-y-6">
         <h4 className="text-[11px] font-black uppercase tracking-[0.3em] text-text-main italic border-l-4 border-text-vibrant pl-4 leading-none">
           {t("romixChannel.contractedChannel")}
         </h4>
+        {visibleEntitlements.length === 0 && (
+          <div className="p-6 bg-surface-muted/20 border border-dashed border-border-subtle rounded-[32px] text-center">
+            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-1">
+              {t("integrations.roomixNotConfigured")}
+            </p>
+            <p className="text-[10px] font-bold text-text-muted">
+              {t("integrations.noIntegrationsConfigured")}
+            </p>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {visibleEntitlements.filter((e: any) => e.contracted).map((ent: any) => {
             const chan = channels.find(c => c.channelName === ent.channelName);
             return (
-              <div 
-                key={ent.channelId} 
+              <div
+                key={ent.channelId}
                 className="p-8 bg-white border border-border-subtle rounded-[40px] shadow-xl shadow-surface-muted/5 flex flex-col h-full group hover:border-text-vibrant/30 transition-all relative overflow-hidden"
               >
                 {ent.billingMode === 'internal' && (
@@ -12806,8 +18746,8 @@ const RomixChannel = ({
                         <span className="text-xs font-black">{chan.readinessScore}%</span>
                       </div>
                       <div className="h-1 w-full bg-surface-muted rounded-full overflow-hidden">
-                        <div 
-                          className={`h-full transition-all duration-1000 ${chan.readinessScore === 100 ? 'bg-state-paid' : 'bg-text-vibrant'}`} 
+                        <div
+                          className={`h-full transition-all duration-1000 ${chan.readinessScore === 100 ? 'bg-state-paid' : 'bg-text-vibrant'}`}
                           style={{ width: `${chan.readinessScore}%` }}
                         />
                       </div>
@@ -12843,19 +18783,21 @@ const RomixChannel = ({
                   )}
                 </div>
 
-                <button 
-                  onClick={() =>
-                    showToast(
-                      t("romixChannel.executingDiagnostic", {
-                        name: ent.channelName,
-                      }),
-                      "info",
-                    )
-                  }
-                  className="mt-8 w-full py-3 bg-surface-muted border border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-text-vibrant hover:text-white hover:border-text-vibrant transition-all active:scale-95 shadow-sm"
-                >
-                  {t("romixChannel.runDiagnostic")}
-                </button>
+                {isInternal && (
+                  <button
+                    onClick={() =>
+                      showToast(
+                        t("romixChannel.executingDiagnostic", {
+                          name: ent.channelName,
+                        }),
+                        "info",
+                      )
+                    }
+                    className="mt-8 w-full py-3 bg-surface-muted border border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-text-vibrant hover:text-white hover:border-text-vibrant transition-all active:scale-95 shadow-sm"
+                  >
+                    {t("romixChannel.runDiagnostic")}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -12870,7 +18812,7 @@ const RomixChannel = ({
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             {visibleEntitlements.filter((e: any) => !e.contracted).map((ent: any) => (
-              <div 
+              <div
                 key={ent.channelId}
                 className="p-8 bg-surface-muted/30 border border-border-subtle border-dashed rounded-[40px] flex flex-col group hover:bg-white hover:border-text-vibrant/20 transition-all"
               >
@@ -12929,7 +18871,7 @@ const RomixChannel = ({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <input 
+                <input
                   type="number"
                   defaultValue={rule.percentageValue}
                   onBlur={(e) => handleUpdateMarkup(rule.channelCode, Number(e.target.value))}
@@ -12969,16 +18911,25 @@ const RomixChannel = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle/30">
-              {mapping.map((item, idx) => (
+              {mapping.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={Math.max(3, 3 + visibleEntitlements.filter((e: any) => e.contracted).length)}
+                    className="px-8 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted"
+                  >
+                    {t("integrations.roomixNotConfigured")}
+                  </td>
+                </tr>
+              ) : mapping.map((item, idx) => (
                 <tr key={idx} className="hover:bg-surface-muted/5 transition-colors">
                   <td className="px-8 py-5 text-xs font-black text-text-main tracking-tight uppercase">{item.unitName}</td>
                   <td className="px-8 py-5 text-[10px] font-bold text-text-muted uppercase tracking-widest">{getRomixChannelDisplayValue(item.unitType)}</td>
                   <td className="px-8 py-5 text-[10px] font-black text-text-main">x{item.occupancy}</td>
                   {visibleEntitlements.filter((e: any) => e.contracted).map((ent: any) => (
                     <td key={ent.channelId} className="px-8 py-5 text-center">
-                      <ChannelStatusBadge 
-                        status={item.mappedChannels.includes(ent.channelName) ? "ok" : "not_configured"} 
-                        t={t} 
+                      <ChannelStatusBadge
+                        status={item.mappedChannels.includes(ent.channelName) ? "ok" : "not_configured"}
+                        t={t}
                       />
                     </td>
                   ))}
@@ -13001,7 +18952,7 @@ const RomixChannel = ({
         </div>
         <div className="space-y-3">
           {alerts.map((alert) => (
-            <div 
+            <div
               key={alert.id}
               className={`p-5 rounded-3xl border flex items-center justify-between ${
                 alert.severity === 'critical' ? 'bg-state-unpaid/5 border-state-unpaid/10' : 'bg-state-pending/5 border-state-pending/10'
@@ -13030,7 +18981,7 @@ const RomixChannel = ({
                   </p>
                 </div>
               </div>
-              <button 
+              <button
                 onClick={() =>
                   showToast(
                     t("romixChannel.fixStarted", { id: alert.id }),
@@ -13045,6 +18996,8 @@ const RomixChannel = ({
           ))}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };
@@ -13073,7 +19026,10 @@ const PropertySetup = ({
   setRooms,
   roomTypes,
   setRoomTypes,
+  ratePlans = [],
+  pricingBlocks = [],
   categories,
+  bookings = [],
   property,
   setProperty,
   staff,
@@ -13087,12 +19043,17 @@ const PropertySetup = ({
   handleSaveProperty = () => {},
   handleRestoreRule = () => {},
   currentUser,
+  openView,
+  ensurePropertyReady,
 }: {
   rooms: Room[];
   setRooms: React.Dispatch<React.SetStateAction<Room[]>>;
   roomTypes: RoomType[];
   setRoomTypes: React.Dispatch<React.SetStateAction<RoomType[]>>;
+  ratePlans?: RatePlan[];
+  pricingBlocks?: PricingBlock[];
   categories: RoomCategory[];
+  bookings?: Booking[];
   property: PropertyConfig;
   setProperty: React.Dispatch<React.SetStateAction<PropertyConfig>>;
   staff: StaffUser[];
@@ -13111,6 +19072,8 @@ const PropertySetup = ({
   handleSaveProperty?: () => void;
   handleRestoreRule?: (rule: any) => void;
   currentUser: StaffUser;
+  openView?: (view: View) => void;
+  ensurePropertyReady?: (property: PropertyConfig) => Promise<PropertyConfig>;
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
   const [pendingSystemLanguage, setPendingSystemLanguage] =
@@ -13120,13 +19083,33 @@ const PropertySetup = ({
     "wubook" | "roomix"
   >("wubook");
   const [activeInventoryTab, setActiveInventoryTab] = useState("rooms");
+  const [selectedOccupancyPricingTypeId, setSelectedOccupancyPricingTypeId] =
+    useState("");
+  const [openOccupancyDatePicker, setOpenOccupancyDatePicker] = useState<{
+    roomTypeId: string;
+    field: "start" | "end";
+  } | null>(null);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
   const [editingRoomType, setEditingRoomType] = useState<RoomType | null>(null);
+  const [roomTypeRoomDraft, setRoomTypeRoomDraft] = useState("");
+  const [unitDrafts, setUnitDrafts] = useState<{ name: string }[]>([]);
+  const [skipUnits, setSkipUnits] = useState(false);
+  const defaultPropertyFees = useMemo<PropertyFee[]>(() => [
+    { id: "cleaning", label: t("setup.fees.cleaning"), value: 120, type: "fixed", frequency: "per_reservation" },
+    { id: "service", label: t("setup.fees.service"), value: 5, type: "percentage", frequency: "per_reservation" },
+    { id: "tourism", label: t("setup.fees.tourism"), value: 2, type: "fixed", frequency: "per_night_per_guest" },
+  ], [t]);
+  const [propertyFees, setPropertyFees] = useState<PropertyFee[]>(() =>
+    loadPropertyFeesForProperty(property.id, defaultPropertyFees),
+  );
+  const [editingFee, setEditingFee] = useState<string | null>(null);
+  const [addingFee, setAddingFee] = useState(false);
   const [editingStaffAccess, setEditingStaffAccess] =
     useState<StaffUser | null>(null);
   const [invitingStaff, setInvitingStaff] = useState(false);
   const [inviteRole, setInviteRole] = useState("Concierge");
   const [selectedBrandColor, setSelectedBrandColor] = useState("#1877F2");
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const [creatingRoomId, setCreatingRoomId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     entity: "room" | "type" | "bed";
@@ -13134,11 +19117,80 @@ const PropertySetup = ({
     name: string;
     parentId?: string;
     warnings: string[];
+    blocked?: boolean;
+    deactivateOnly?: boolean;
+    linkedRoomIds?: string[];
   } | null>(null);
+
+  useEffect(() => {
+    setPropertyFees(loadPropertyFeesForProperty(property.id, defaultPropertyFees));
+    setEditingFee(null);
+    setAddingFee(false);
+  }, [defaultPropertyFees, property.id]);
+
+  const updatePropertyFees = useCallback(
+    (updater: React.SetStateAction<PropertyFee[]>) => {
+      setPropertyFees((previous) => {
+        const next =
+          typeof updater === "function"
+            ? (updater as (value: PropertyFee[]) => PropertyFee[])(previous)
+            : updater;
+        savePropertyFeesForProperty(property.id, next);
+        return next;
+      });
+    },
+    [property.id],
+  );
+
+  const explicitPropertyStaff = useMemo(
+    () =>
+      staff.filter(
+        (user) =>
+          !isRoomixInternalStaff(user) && staffCanAccessProperty(user, property),
+      ),
+    [staff, property.id, property.workspaceId],
+  );
+  const propertyOwnerStaff = useMemo(
+    () => buildOwnerSessionUser(property, [property]),
+    [property],
+  );
+  const propertyStaff = useMemo(() => {
+    if (
+      !propertyOwnerStaff ||
+      isRoomixInternalStaff(propertyOwnerStaff) ||
+      explicitPropertyStaff.some(
+        (user) =>
+          user.id === propertyOwnerStaff.id ||
+          (user.email || "").toLowerCase() ===
+            (propertyOwnerStaff.email || "").toLowerCase(),
+      )
+    ) {
+      return explicitPropertyStaff;
+    }
+
+    return [propertyOwnerStaff, ...explicitPropertyStaff];
+  }, [explicitPropertyStaff, propertyOwnerStaff]);
+  const roomixInternalStaff = useMemo(
+    () => {
+      const uniqueUsers = new Map<string, StaffUser>();
+      [currentUser, ...staff].forEach((user) => {
+        if (!user) return;
+        uniqueUsers.set(user.id || user.email, user);
+      });
+
+      return Array.from(uniqueUsers.values()).filter(
+        (user) =>
+          isRoomixInternalStaff(user) &&
+          (staffCanAccessProperty(user, property) || isPlatformRole(user.role)),
+      );
+    },
+    [currentUser, staff, property.id, property.workspaceId],
+  );
 
   const TABS = [
     { id: "general", label: t("setup.tabs.locationIdentity"), icon: Building2 },
     { id: "fees", label: t("setup.tabs.taxesServices"), icon: DollarSign },
+    { id: "payments", label: t("setup.tabs.payments") || "Pagamentos", icon: CreditCard },
     { id: "plan", label: t("setup.tabs.plan"), icon: Zap },
     { id: "branding", label: t("setup.tabs.brand"), icon: Palette },
     { id: "inventory", label: t("setup.tabs.inventory"), icon: Bed },
@@ -13241,6 +19293,22 @@ const PropertySetup = ({
     });
   };
 
+  const handlePropertyCategoryChange = (value: string) => {
+    const category = normalizePropertyCategoryValue(value);
+    const profile = buildPropertyCategoryProfile(category);
+    guardAction("Modify Property DNA: propertyType", "setup", "structural", () => {
+      setProperty((prev) =>
+        normalizePropertyProvisioning({
+          ...prev,
+          category,
+          propertyType: category,
+          propertyCategoryProfile: profile,
+          unitBillingMode: prev.unitBillingMode || profile.defaultBillingBasis,
+        }),
+      );
+    });
+  };
+
   const handleSaveAll = () => {
     guardAction("Commit Property Configuration", "setup", "structural", () => {
       showToast(t("common.saveSuccess"), "success");
@@ -13255,9 +19323,149 @@ const PropertySetup = ({
     property.preferences.systemLanguage,
   ]);
 
+  useEffect(() => {
+    setRoomTypeRoomDraft("");
+  }, [editingRoomType?.id]);
+
+  const occupancyPricingTargets = useMemo(
+    () => roomTypes.map(normalizeRoomTypeModel).filter((type) => type.active !== false),
+    [roomTypes],
+  );
+
+  const occupancyPricingTargetIds = useMemo(
+    () => occupancyPricingTargets.map((type) => type.id).join("|"),
+    [occupancyPricingTargets],
+  );
+
+  useEffect(() => {
+    if (occupancyPricingTargets.length === 0) {
+      if (selectedOccupancyPricingTypeId) setSelectedOccupancyPricingTypeId("");
+      setOpenOccupancyDatePicker(null);
+      return;
+    }
+    const selectedStillExists = occupancyPricingTargets.some(
+      (type) => type.id === selectedOccupancyPricingTypeId,
+    );
+    if (!selectedStillExists) {
+      setSelectedOccupancyPricingTypeId(occupancyPricingTargets[0].id);
+      setOpenOccupancyDatePicker(null);
+    }
+  }, [
+    occupancyPricingTargetIds,
+    occupancyPricingTargets,
+    selectedOccupancyPricingTypeId,
+  ]);
+
+  const selectedOccupancyPricingType =
+    occupancyPricingTargets.find((type) => type.id === selectedOccupancyPricingTypeId) ||
+    occupancyPricingTargets[0] ||
+    null;
+
+  const visibleOccupancyPricingTypes = selectedOccupancyPricingType
+    ? [selectedOccupancyPricingType]
+    : [];
+
+  const getRoomsLinkedToRoomType = useCallback(
+    (roomTypeId: string) =>
+      rooms.filter(
+        (room) => room.typeId === roomTypeId || room.roomTypeId === roomTypeId,
+      ),
+    [rooms],
+  );
+
+  const occupancyPricingTargetOptions = useMemo(
+    () =>
+      occupancyPricingTargets.map((type) => {
+        const linkedRooms = getRoomsLinkedToRoomType(type.id);
+        return {
+          value: type.id,
+          label: t("setup.roomType.pricingTargetOption", {
+            name: type.name,
+            base: type.defaultOccupancy,
+            max: type.maxOccupancy || type.defaultOccupancy,
+            rooms: linkedRooms.length,
+          }),
+        };
+      }),
+    [getRoomsLinkedToRoomType, occupancyPricingTargets, t],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const defaultCategoryId = categories[0]?.id || "cat-01";
+
+    setRoomTypes([]);
+    setRooms([]);
+    const loadInventory = async (targetProperty: PropertyConfig) => {
+      try {
+        const apiRoomTypes = await inventoryApiService.listRoomTypes(targetProperty.id);
+        const apiRooms = await inventoryApiService.listRooms(targetProperty.id);
+        if (cancelled) return;
+
+        setRoomTypes(
+          apiRoomTypes.map((roomType) =>
+            mapInventoryRoomTypeToApp(roomType, targetProperty, defaultCategoryId),
+          ),
+        );
+        setRooms(apiRooms.map((room) => mapInventoryRoomToApp(room, targetProperty)));
+      } catch (error) {
+        if (cancelled) return;
+        if (isInventoryMissingPropertyError(error) && ensurePropertyReady) {
+          const readyProperty = await ensurePropertyReady(property).catch(() => null);
+          if (cancelled || !readyProperty || readyProperty.id !== property.id) return;
+          await loadInventory(readyProperty);
+          return;
+        }
+        if (isInventoryAccessError(error)) {
+          setRoomTypes([]);
+          setRooms([]);
+        }
+      }
+    };
+
+    void loadInventory(property);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    categories,
+    ensurePropertyReady,
+    property,
+    property.id,
+    property.tenantId,
+    property.workspaceId,
+    setRoomTypes,
+    setRooms,
+  ]);
+
   const handleSavePmsSettings = () => {
     setProperty((prev) => withPropertyLanguage(prev, pendingSystemLanguage));
     handleSaveProperty();
+  };
+
+  const handleRomixPreflightAction = (target: RomixPreflightTarget) => {
+    if (target === "room-types") {
+      setActiveTab("inventory");
+      setActiveInventoryTab("types");
+      return;
+    }
+    if (target === "channel-mapping") {
+      setActiveTab("inventory");
+      setActiveInventoryTab("channels");
+      return;
+    }
+    if (target === "integrations" || target === "future-reservations") {
+      setActiveTab("integrations");
+      setActiveIntegrationTab("roomix");
+      return;
+    }
+    if (target === "rate-plans" || target === "availability") {
+      openView?.("rates");
+      showToast(t("common.viewDetails"), "info");
+      return;
+    }
+    showToast(t("romixChannel.actionRequired"), "info");
   };
 
   const toggleRoomActive = (id: string) => {
@@ -13267,15 +19475,40 @@ const PropertySetup = ({
       "structural",
       () => {
         const room = rooms.find((r) => r.id === id);
-        setRooms((prev) =>
-          prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)),
-        );
-        showToast(
-          room?.active
-            ? t("setup.dna.unitDeactivated", { id })
-            : t("setup.dna.unitActivated", { id }),
-          "info",
-        );
+        if (!room) return;
+        const nextRoom = { ...room, active: !room.active };
+        void (async () => {
+          try {
+            const apiRoom = await inventoryApiService.updateRoom(
+              property.id,
+              id,
+              mapAppRoomToInventoryPayload(nextRoom),
+            );
+            setRooms((prev) =>
+              prev.map((r) =>
+                r.id === id ? mapInventoryRoomToApp(apiRoom, property) : r,
+              ),
+            );
+          } catch (error) {
+            if (!shouldUseInventoryFallback(error)) {
+              showToast(
+                isInventoryAccessError(error)
+                  ? t("common.inventoryAccessDenied")
+                  : t("common.error"),
+                "warning",
+              );
+              return;
+            }
+            setRooms((prev) => prev.map((r) => (r.id === id ? nextRoom : r)));
+            showToast(t("common.inventoryFallback"), "warning");
+          }
+          showToast(
+            room.active
+              ? t("setup.dna.unitDeactivated", { id })
+              : t("setup.dna.unitActivated", { id }),
+            "info",
+          );
+        })();
       },
     );
   };
@@ -13313,9 +19546,11 @@ const PropertySetup = ({
         id: nextId,
         propertyId: property.id,
         workspaceId: getWorkspaceIdForProperty(property),
+        tenantId: property.tenantId,
         unitNumber: nextId,
         displayName: "",
         typeId: defaultRoomType.id,
+        roomTypeId: defaultRoomType.id,
         inventoryType: "physical",
         status: "clean",
         occupancy: "vacant",
@@ -13323,6 +19558,8 @@ const PropertySetup = ({
         notes: "",
         active: true,
         channelEnabled: false,
+        mappingStatus: "not_configured",
+        mappingWarnings: [],
       };
       setRooms((prev) => [...prev, newRoom]);
       const nextUnitCapacity = Math.max(property.unitCapacity || 0, rooms.length + 1);
@@ -13371,19 +19608,453 @@ const PropertySetup = ({
     });
   };
 
-  const confirmDelete = () => {
+  const hasFutureReservationForRooms = (roomIds: string[]) => {
+    const ids = new Set(roomIds);
+    const todayTime = getDateOnlyTime(new Date());
+    return bookings.some((booking) => {
+      if (!ids.has(booking.roomId)) return false;
+      if (booking.status === "cancelled") return false;
+      return getDateOnlyTime(booking.start) >= todayTime;
+    });
+  };
+
+  const isRoomChannelMapped = (room: Room) =>
+    room.channelEnabled ||
+    room.mappingStatus === "ready" ||
+    Boolean(room.externalChannelRoomIds && Object.keys(room.externalChannelRoomIds).length > 0);
+
+  const requestDeleteRoomType = (type: RoomType) => {
+    const linkedRooms = rooms.filter((room) => room.typeId === type.id || room.roomTypeId === type.id);
+    const linkedRoomIds = linkedRooms.map((room) => room.id);
+    const hasChannelMappedRooms =
+      Boolean(type.channelIds && Object.keys(type.channelIds).length > 0) ||
+      linkedRooms.some(isRoomChannelMapped);
+    const hasFutureReservations = hasFutureReservationForRooms(linkedRoomIds);
+
+    if (hasChannelMappedRooms) {
+      setPendingDelete({
+        entity: "type",
+        id: type.id,
+        name: type.name,
+        linkedRoomIds,
+        blocked: true,
+        warnings: [
+          t("setup.roomType.channelConnectedBlocking"),
+          t("setup.roomType.disconnectOrRemapBeforeDelete"),
+        ],
+      });
+      return;
+    }
+
+    setPendingDelete({
+      entity: "type",
+      id: type.id,
+      name: type.name,
+      linkedRoomIds,
+      deactivateOnly: hasFutureReservations,
+      warnings: [
+        linkedRooms.length > 0
+          ? t("setup.roomType.deleteLinkedRoomsWarning", { count: linkedRooms.length })
+          : t("setup.delete.destructiveWarning"),
+        ...(hasFutureReservations
+          ? [t("setup.roomType.futureReservationDeactivationWarning")]
+          : []),
+      ],
+    });
+  };
+
+  const parseRoomTypeRoomDraft = () =>
+    roomTypeRoomDraft
+      .split(/[\s,;]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .filter((item, index, list) => list.indexOf(item) === index);
+
+  const buildRoomFromRoomType = (
+    roomType: RoomType,
+    unitNumber: string,
+    scopeProperty: PropertyConfig = property,
+  ): Room => {
+    const slug = unitNumber.replace(/[^A-Za-z0-9_-]/g, "-") || Date.now().toString();
+    return {
+      id: `${scopeProperty.id}-${roomType.id}-${slug}`,
+      propertyId: scopeProperty.id,
+      workspaceId: getWorkspaceIdForProperty(scopeProperty),
+      tenantId: scopeProperty.tenantId,
+      unitNumber,
+      displayName: "",
+      typeId: roomType.id,
+      roomTypeId: roomType.id,
+      inventoryType: "physical",
+      status: "clean",
+      occupancy: "vacant",
+      priority: "normal",
+      notes: "",
+      active: true,
+      channelEnabled: false,
+      mappingStatus: "not_configured",
+      mappingWarnings: [],
+      beds: !isRoomTypePrivate(roomType)
+        ? Array.from({ length: Math.max(1, roomType.maxOccupancy || 1) }).map((_, index) => ({
+            id: `${scopeProperty.id}-${roomType.id}-${slug}-bed-${index + 1}`,
+            propertyId: scopeProperty.id,
+            workspaceId: getWorkspaceIdForProperty(scopeProperty),
+            tenantId: scopeProperty.tenantId,
+            label: t("setup.roomInventory.bedLabel", { count: index + 1 }),
+            name: t("setup.roomInventory.bedLabel", { count: index + 1 }),
+            status: "clean",
+            occupancy: "vacant",
+            active: true,
+            order: index + 1,
+          }))
+        : [],
+    };
+  };
+
+  const applyRoomTypeLocalChange = (
+    normalizedRoomType: RoomType,
+    requestedRoomNumbers: string[],
+  ) => {
+    if (roomTypes.find((rt) => rt.id === normalizedRoomType.id)) {
+      setRoomTypes((prev) =>
+        prev.map((rt) => (rt.id === normalizedRoomType.id ? normalizedRoomType : rt)),
+      );
+    } else {
+      setRoomTypes((prev) => [...prev, normalizedRoomType]);
+    }
+
+    if (requestedRoomNumbers.length > 0) {
+      setRooms((prev) => {
+        const linkedExistingNumbers = new Set<string>(
+          prev
+            .filter(
+              (room) =>
+                room.typeId === normalizedRoomType.id ||
+                room.roomTypeId === normalizedRoomType.id,
+            )
+            .map((room) => getRoomUnitNumber(room) || room.unitNumber || room.id),
+        );
+        const reservedRoomNumbers = new Set<string>(
+          prev.map((room) =>
+            (getRoomUnitNumber(room) || room.unitNumber || room.id).toLowerCase(),
+          ),
+        );
+        const nextRooms = requestedRoomNumbers
+          .filter((unitNumber) => !linkedExistingNumbers.has(unitNumber))
+          .map((unitNumber) =>
+            buildRoomFromRoomType(
+              normalizedRoomType,
+              reserveUniqueRoomUnitNumber(unitNumber, reservedRoomNumbers),
+            ),
+          );
+        return [...prev, ...nextRooms];
+      });
+    }
+  };
+
+  const saveEditingRoomType = async () => {
+    if (!editingRoomType) return;
+
+    const normalizedRoomType = normalizeRoomTypeModel(editingRoomType);
+    const draftUnitNumbers = skipUnits
+      ? []
+      : unitDrafts
+          .map((u, i) => u.name.trim() || t("setup.roomType.unitLabel", { index: i + 1 }))
+          .filter((name, idx, arr) => arr.indexOf(name) === idx);
+    const legacyNumbers = parseRoomTypeRoomDraft();
+    const requestedRoomNumbers = [...new Set([...draftUnitNumbers, ...legacyNumbers])];
+    const existingRoomType = roomTypes.find((rt) => rt.id === normalizedRoomType.id);
+    const defaultCategoryId = categories[0]?.id || "cat-01";
+
+    try {
+      const inventoryProperty = ensurePropertyReady
+        ? await ensurePropertyReady(property)
+        : property;
+      const isLocalDraftRoomType =
+        normalizedRoomType.id.startsWith(`rt-${property.id}-`) ||
+        normalizedRoomType.id.startsWith(`rt-${inventoryProperty.id}-`);
+      const apiRoomType = existingRoomType && !isLocalDraftRoomType
+        ? await inventoryApiService.updateRoomType(
+            inventoryProperty.id,
+            normalizedRoomType.id,
+            mapAppRoomTypeToInventoryPayload(normalizedRoomType),
+          )
+        : await inventoryApiService.createRoomType(
+            inventoryProperty.id,
+            mapAppRoomTypeToInventoryPayload(normalizedRoomType),
+          );
+      const savedRoomType = mapInventoryRoomTypeToApp(
+        apiRoomType,
+        inventoryProperty,
+        normalizedRoomType.categoryId || defaultCategoryId,
+      );
+      const isLinkedToCurrentType = (room: Room) =>
+        room.typeId === normalizedRoomType.id ||
+        room.roomTypeId === normalizedRoomType.id ||
+        room.typeId === savedRoomType.id ||
+        room.roomTypeId === savedRoomType.id;
+      const linkedExistingNumbers = new Set<string>(
+        rooms
+          .filter(isLinkedToCurrentType)
+          .map((room) => getRoomUnitNumber(room) || room.unitNumber || room.id),
+      );
+      const reservedRoomNumbers = new Set<string>(
+        rooms
+          .filter((room) => !isLinkedToCurrentType(room))
+          .map((room) =>
+            (getRoomUnitNumber(room) || room.unitNumber || room.id).toLowerCase(),
+          ),
+      );
+      const roomsToCreate = requestedRoomNumbers
+        .filter((unitNumber) => !linkedExistingNumbers.has(unitNumber))
+        .map((unitNumber) => reserveUniqueRoomUnitNumber(unitNumber, reservedRoomNumbers));
+      const apiRooms = await Promise.all(
+        roomsToCreate.map((unitNumber) =>
+          inventoryApiService.createRoom(
+            inventoryProperty.id,
+            mapAppRoomToInventoryPayload(
+              buildRoomFromRoomType(savedRoomType, unitNumber, inventoryProperty),
+            ),
+          ),
+        ),
+      );
+
+      setRoomTypes((prev) => {
+        const withoutDraft = prev.filter((rt) => rt.id !== normalizedRoomType.id);
+        const existingIndex = withoutDraft.findIndex((rt) => rt.id === savedRoomType.id);
+        if (existingIndex >= 0) {
+          return withoutDraft.map((rt) => (rt.id === savedRoomType.id ? savedRoomType : rt));
+        }
+        return [...withoutDraft, savedRoomType];
+      });
+      if (apiRooms.length > 0) {
+        setRooms((prev) => [
+          ...prev,
+          ...apiRooms.map((room) => mapInventoryRoomToApp(room, inventoryProperty)),
+        ]);
+      }
+      showToast(t("common.saveSuccess"), "success");
+      setEditingRoomType(null);
+    } catch (error) {
+      if (!shouldUseInventoryFallback(error)) {
+        showToast(
+          isInventoryAccessError(error)
+            ? t("common.inventoryAccessDenied")
+            : t("common.error"),
+          "warning",
+        );
+        return;
+      }
+      applyRoomTypeLocalChange(normalizedRoomType, requestedRoomNumbers);
+      showToast(t("common.inventoryFallback"), "warning");
+      setEditingRoomType(null);
+    }
+  };
+
+  const saveEditingRoom = async () => {
+    if (!editingRoom) return;
+
+    let normalizedRoom: Room = {
+      ...editingRoom,
+      roomTypeId: editingRoom.roomTypeId || editingRoom.typeId,
+      typeId: editingRoom.typeId || editingRoom.roomTypeId || roomTypes[0]?.id || "",
+    };
+    const isNewRoom = creatingRoomId === editingRoom.id || !rooms.some((room) => room.id === editingRoom.id);
+
+    try {
+      const inventoryProperty = ensurePropertyReady
+        ? await ensurePropertyReady(property)
+        : property;
+      const currentRoomType =
+        roomTypes.find(
+          (type) =>
+            type.id === normalizedRoom.roomTypeId || type.id === normalizedRoom.typeId,
+        ) || null;
+      const isLocalDraftRoomType =
+        !currentRoomType ||
+        currentRoomType.id.startsWith(`rt-${property.id}-`) ||
+        currentRoomType.id.startsWith(`rt-${inventoryProperty.id}-`);
+      if (isLocalDraftRoomType) {
+        const defaultRoomType = normalizeRoomTypeModel(
+          currentRoomType ||
+            withPropertyScope<RoomType>(
+              {
+                id: `rt-${inventoryProperty.id}-standard`,
+                name: t("setup.roomInventory.standardRoomType"),
+                categoryId: categories[0]?.id || "cat-01",
+                isShared: false,
+                isSuite: false,
+                genderRule: "mixed",
+                defaultSalesBase: "per-room",
+                defaultOccupancy: 2,
+                maxOccupancy: 2,
+                active: true,
+                channelIds: {},
+              },
+              inventoryProperty,
+            ),
+        );
+        const apiRoomType = await inventoryApiService.createRoomType(
+          inventoryProperty.id,
+          mapAppRoomTypeToInventoryPayload(defaultRoomType),
+        );
+        const savedRoomType = mapInventoryRoomTypeToApp(
+          apiRoomType,
+          inventoryProperty,
+          defaultRoomType.categoryId || categories[0]?.id || "cat-01",
+        );
+        setRoomTypes((prev) => [
+          ...prev.filter((type) => type.id !== defaultRoomType.id),
+          savedRoomType,
+        ]);
+        normalizedRoom = {
+          ...withPropertyScope(normalizedRoom, inventoryProperty),
+          roomTypeId: savedRoomType.id,
+          typeId: savedRoomType.id,
+        };
+      } else {
+        normalizedRoom = withPropertyScope(normalizedRoom, inventoryProperty);
+      }
+      const apiRoom = isNewRoom
+        ? await inventoryApiService.createRoom(
+            inventoryProperty.id,
+            mapAppRoomToInventoryPayload(normalizedRoom),
+          )
+        : await inventoryApiService.updateRoom(
+            inventoryProperty.id,
+            normalizedRoom.id,
+            mapAppRoomToInventoryPayload(normalizedRoom),
+          );
+      const savedRoom = mapInventoryRoomToApp(apiRoom, inventoryProperty);
+      setRooms((prev) => {
+        const withoutDraft = prev.filter((room) => room.id !== normalizedRoom.id);
+        const existingIndex = withoutDraft.findIndex((room) => room.id === savedRoom.id);
+        if (existingIndex >= 0) {
+          return withoutDraft.map((room) => (room.id === savedRoom.id ? savedRoom : room));
+        }
+        return [...withoutDraft, savedRoom];
+      });
+      showToast(
+        t("setup.roomInventory.unitUpdated", {
+          id: getRoomUnitNumber(savedRoom) || savedRoom.id,
+        }),
+        "success",
+      );
+      setEditingRoom(null);
+      setCreatingRoomId(null);
+    } catch (error) {
+      if (!shouldUseInventoryFallback(error)) {
+        showToast(
+          isInventoryAccessError(error)
+            ? t("common.inventoryAccessDenied")
+            : t("common.error"),
+          "warning",
+        );
+        return;
+      }
+      setRooms((prev) => {
+        const exists = prev.some((room) => room.id === normalizedRoom.id);
+        return exists
+          ? prev.map((room) => (room.id === normalizedRoom.id ? normalizedRoom : room))
+          : [...prev, normalizedRoom];
+      });
+      showToast(t("common.inventoryFallback"), "warning");
+      setEditingRoom(null);
+      setCreatingRoomId(null);
+    }
+  };
+
+  const confirmDelete = async () => {
     if (!pendingDelete) return;
 
     if (pendingDelete.entity === "room") {
+      try {
+        await inventoryApiService.deleteRoom(property.id, pendingDelete.id);
+      } catch (error) {
+        if (!shouldUseInventoryFallback(error)) {
+          showToast(
+            isInventoryAccessError(error)
+              ? t("common.inventoryAccessDenied")
+              : t("common.error"),
+            "warning",
+          );
+          return;
+        }
+        showToast(t("common.inventoryFallback"), "warning");
+      }
       setRooms((prev) => prev.filter((r) => r.id !== pendingDelete.id));
       if (creatingRoomId === pendingDelete.id) setCreatingRoomId(null);
       showToast(t("common.deleteSuccess"), "success");
     } else if (pendingDelete.entity === "type") {
-      setRoomTypes((prev) => prev.filter((rt) => rt.id !== pendingDelete.id));
-      showToast(
-        t("setup.dna.categoryRemoved", { name: pendingDelete.name }),
-        "success",
-      );
+      if (pendingDelete.blocked) {
+        showToast(t("setup.roomType.disconnectOrRemapBeforeDelete"), "warning");
+        return;
+      }
+      const linkedRoomIds = new Set(pendingDelete.linkedRoomIds || []);
+      if (pendingDelete.deactivateOnly) {
+        const roomType = roomTypes.find((item) => item.id === pendingDelete.id);
+        try {
+          if (roomType) {
+            await inventoryApiService.updateRoomType(
+              property.id,
+              pendingDelete.id,
+              mapAppRoomTypeToInventoryPayload({ ...roomType, active: false }),
+            );
+          }
+          await Promise.all(
+            rooms
+              .filter((room) => linkedRoomIds.has(room.id))
+              .map((room) =>
+                inventoryApiService.updateRoom(
+                  property.id,
+                  room.id,
+                  mapAppRoomToInventoryPayload({ ...room, active: false }),
+                ),
+              ),
+          );
+        } catch (error) {
+          if (!shouldUseInventoryFallback(error)) {
+            showToast(
+              isInventoryAccessError(error)
+                ? t("common.inventoryAccessDenied")
+                : t("common.error"),
+              "warning",
+            );
+            return;
+          }
+          showToast(t("common.inventoryFallback"), "warning");
+        }
+        setRoomTypes((prev) =>
+          prev.map((rt) => (rt.id === pendingDelete.id ? { ...rt, active: false } : rt)),
+        );
+        setRooms((prev) =>
+          prev.map((room) =>
+            linkedRoomIds.has(room.id) ? { ...room, active: false } : room,
+          ),
+        );
+        showToast(t("setup.roomType.deactivateRoomTypeAndRooms"), "success");
+      } else {
+        try {
+          await inventoryApiService.deleteRoomType(property.id, pendingDelete.id);
+        } catch (error) {
+          if (!shouldUseInventoryFallback(error)) {
+            showToast(
+              isInventoryAccessError(error)
+                ? t("common.inventoryAccessDenied")
+                : t("common.error"),
+              "warning",
+            );
+            return;
+          }
+          showToast(t("common.inventoryFallback"), "warning");
+        }
+        setRoomTypes((prev) => prev.filter((rt) => rt.id !== pendingDelete.id));
+        setRooms((prev) => prev.filter((room) => !linkedRoomIds.has(room.id)));
+        showToast(
+          t("setup.dna.categoryRemoved", { name: pendingDelete.name }),
+          "success",
+        );
+      }
     } else if (pendingDelete.entity === "bed" && pendingDelete.parentId) {
       setRooms((prev) =>
         prev.map((r) => {
@@ -13420,6 +20091,14 @@ const PropertySetup = ({
   const isEditingCreatedRoom =
     !!editingRoom && creatingRoomId === editingRoom.id;
   const propertyCurrency = getPropertyCurrency(property);
+  const currentPlanTier = property.planTier || "Starter";
+  const wubookConfigured = Boolean(
+    property.integrations?.username &&
+      property.integrations?.password &&
+      property.integrations?.lcode,
+  );
+  const propertySelectedChannels = property.channelEntitlements?.selectedChannels || [];
+  const propertyChannelCount = propertySelectedChannels.length || property.contractedChannelCount || 0;
   const formatPropertyCurrency = useCallback(
     (value: number) => formatCurrency(value, propertyCurrency),
     [formatCurrency, propertyCurrency],
@@ -13498,48 +20177,97 @@ const PropertySetup = ({
     );
   };
 
-  return (
-    <div className="h-full flex flex-col bg-surface-muted/30 overflow-hidden">
-      <div className="px-10 py-5 bg-surface-base border-b border-border-subtle flex flex-wrap gap-4 items-center justify-between z-10 sticky top-0">
-        <div className="flex items-center gap-8">
-          <div>
-            <h2 className="text-xl font-black uppercase tracking-tight text-text-main flex items-center gap-3">
-              <span className="w-1.5 h-6 bg-text-vibrant rounded-full" />
-              {t("setup.title")}
-            </h2>
-          </div>
-          <nav className="flex items-center gap-1 bg-surface-muted p-1 rounded-xl">
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ${
-                  activeTab === tab.id
-                    ? "bg-white text-text-main shadow-sm ring-1 ring-border-subtle"
-                    : "text-text-muted hover:text-text-main hover:bg-black/5"
-                }`}
-              >
-                <tab.icon size={14} />
-                {tab.label}
-              </button>
-            ))}
-          </nav>
+  const handleLogoFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast(t("setup.brandingUI.logoInvalidFile"), "error");
+      event.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const logo = typeof reader.result === "string" ? reader.result : "";
+      if (!logo) return;
+      setProperty((prev) => ({ ...prev, logo }));
+      showToast(t("setup.brandingUI.logoPreviewReady"), "success");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const setEditingRoomTypePrivacy = (isPrivateRoom: boolean) => {
+    if (!editingRoomType) return;
+    const currentBase = Math.max(1, Number(editingRoomType.defaultOccupancy) || 1);
+    const nextBase = isPrivateRoom ? currentBase : 1;
+    setEditingRoomType(
+      normalizeRoomTypeModel({
+        ...editingRoomType,
+        isPrivateRoom,
+        isShared: !isPrivateRoom,
+        defaultSalesBase: isPrivateRoom ? "per-room" : "per-bed",
+        defaultOccupancy: nextBase,
+        maxOccupancy: Math.max(nextBase, Number(editingRoomType.maxOccupancy) || nextBase),
+      }),
+    );
+  };
+
+  const editingRoomTypeIsPrivate = editingRoomType
+    ? isRoomTypePrivate(editingRoomType)
+    : true;
+  const setupHeaderContent = (
+    <div className="w-full px-5 lg:px-7 pt-1 pb-2 bg-surface-base/95 backdrop-blur border-b border-border-subtle z-30 sticky top-0 flex flex-wrap gap-2.5 items-center justify-between">
+      <div className="flex items-center gap-4 min-w-0">
+        <div className="shrink-0">
+          <h2 className="text-base font-black uppercase tracking-tight text-text-main flex items-center gap-3">
+            <span className="w-1.5 h-5 bg-text-vibrant rounded-full" />
+            {t("setup.title")}
+          </h2>
         </div>
-        <div className="flex items-center gap-3">
+        <nav className="flex items-center gap-1 bg-surface-muted p-1 rounded-xl min-w-0 overflow-x-auto no-scrollbar">
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
+                activeTab === tab.id
+                  ? "bg-white text-text-main shadow-sm ring-1 ring-border-subtle"
+                  : "text-text-muted hover:text-text-main hover:bg-black/5"
+              }`}
+            >
+              <tab.icon size={14} />
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      <div className="flex items-center gap-3">
+        {isReadOnly ? (
+          <span className="px-4 py-1.5 rounded-lg bg-state-pending/10 border border-state-pending/20 text-state-pending text-[10px] font-black uppercase tracking-widest">
+            {t("network.readOnly")}
+          </span>
+        ) : (
           <button
             onClick={handleSaveAll}
-            className="px-6 py-2 bg-text-main text-white text-xs font-black uppercase tracking-widest rounded-lg hover:bg-black transition-all shadow-sm active:scale-95"
+            className="px-5 py-1.5 bg-text-main text-white text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-black transition-all shadow-sm active:scale-95"
           >
             {t("setup.saveChanges")}
           </button>
-        </div>
+        )}
       </div>
+    </div>
+  );
 
-      <div className="flex-1 overflow-auto custom-scrollbar p-6">
+  return (
+    <div className="h-full flex flex-col bg-surface-base overflow-hidden">
+      {setupHeaderContent}
+
+      <div className={`flex-1 overflow-auto custom-scrollbar ${activeTab === "integrations" ? "px-4 pt-3 pb-5" : "px-6 pt-3 pb-6"}`}>
         <div
           className={`mx-auto w-full ${
             activeTab === "inventory"
               ? "max-w-[1600px]"
+              : activeTab === "integrations"
+                ? "max-w-[1800px]"
               : activeTab === "branding"
                 ? "max-w-[1280px]"
                 : "max-w-5xl"
@@ -13554,49 +20282,218 @@ const PropertySetup = ({
                  <p className="text-sm font-medium text-text-muted mb-10 max-w-2xl">
                     {t("setup.fees.description") || "Maintain consistent revenue logic across all distribution channels. Prices synchronize automatically."}
                  </p>
+                 <div className="mb-8 rounded-2xl border border-state-pending/20 bg-state-pending/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-state-pending">
+                    {t("setup.fees.localScopeNotice")}
+                 </div>
 
                  <div className="space-y-6">
-                    {[
-                      { id: "cleaning", label: t("setup.fees.cleaning"), value: 120, type: "fixed", frequency: "per_reservation" },
-                      { id: "service", label: t("setup.fees.service"), value: 5, type: "percentage", frequency: "per_reservation" },
-                      { id: "tourism", label: t("setup.fees.tourism"), value: 2, type: "fixed", frequency: "per_night_per_guest" },
-                    ].map(fee => (
-                      <div key={fee.id} className="p-6 bg-surface-muted/30 border border-border-subtle rounded-3xl flex items-center justify-between group hover:border-text-vibrant/30 transition-all">
-                        <div className="flex items-center gap-6">
-                           <div className="w-12 h-12 rounded-xl bg-white flex items-center justify-center text-text-muted border border-border-subtle group-hover:text-text-vibrant transition-all">
-                              <Settings size={20} />
-                           </div>
-                           <div>
-                              <h4 className="text-sm font-black text-text-main">{fee.label}</h4>
-                              <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest mt-0.5">
-                                 {fee.frequency === "per_reservation" ? t("setup.fees.perReservation") : t("setup.fees.perNightPerGuest")}
-                              </p>
-                           </div>
-                        </div>
-                        <div className="flex items-center gap-4">
-                           <div className="text-right">
-                              <p className="text-base font-black text-text-main">
-                                 {fee.type === "fixed" ? formatPropertyCurrency(fee.value) : `${fee.value}%`}
-                              </p>
-                              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-text-vibrant">
-                                 {fee.type === "fixed" ? t("setup.fees.fixed") : t("setup.fees.percentage")}
-                              </p>
-                           </div>
-                           <button className="p-2 text-text-muted hover:text-text-vibrant transition-all">
-                              <Edit2 size={16} />
-                           </button>
-                        </div>
+                    {propertyFees.map(fee => (
+                      <div key={fee.id} className="p-6 bg-surface-muted/30 border border-border-subtle rounded-3xl group hover:border-text-vibrant/30 transition-all">
+                        {editingFee === fee.id ? (
+                          <div className="space-y-4">
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-1.5">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("common.name")}</label>
+                                <input
+                                  id={`fee-label-${fee.id}`}
+                                  defaultValue={fee.label}
+                                  className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                                />
+                              </div>
+                              <div className="space-y-1.5">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("setup.fees.fixed")}/{t("setup.fees.percentage")}</label>
+                                <select
+                                  id={`fee-type-${fee.id}`}
+                                  defaultValue={fee.type}
+                                  className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                                >
+                                  <option value="fixed">{t("setup.fees.fixed")}</option>
+                                  <option value="percentage">{t("setup.fees.percentage")}</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-1.5">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("common.value") || "Value"}</label>
+                                <input
+                                  id={`fee-value-${fee.id}`}
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  defaultValue={fee.value}
+                                  className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                                />
+                              </div>
+                              <div className="space-y-1.5">
+                                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("setup.fees.perReservation")}</label>
+                                <select
+                                  id={`fee-freq-${fee.id}`}
+                                  defaultValue={fee.frequency}
+                                  className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                                >
+                                  <option value="per_reservation">{t("setup.fees.perReservation")}</option>
+                                  <option value="per_night_per_guest">{t("setup.fees.perNightPerGuest")}</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="flex gap-2 justify-end pt-2">
+                              <button
+                                onClick={() => setEditingFee(null)}
+                                className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted rounded-xl transition-all"
+                              >
+                                {t("common.cancel")}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  const label = (document.getElementById(`fee-label-${fee.id}`) as HTMLInputElement)?.value || fee.label;
+                                  const type = (document.getElementById(`fee-type-${fee.id}`) as HTMLSelectElement)?.value as "fixed" | "percentage";
+                                  const value = parseFloat((document.getElementById(`fee-value-${fee.id}`) as HTMLInputElement)?.value) || 0;
+                                  const frequency = (document.getElementById(`fee-freq-${fee.id}`) as HTMLSelectElement)?.value as "per_reservation" | "per_night_per_guest";
+                                  updatePropertyFees(prev => prev.map(f => f.id === fee.id ? { ...f, label, type, value, frequency } : f));
+                                  setEditingFee(null);
+                                  showToast(t("common.changesSaved"), "success");
+                                }}
+                                className="px-5 py-2 text-[10px] font-black uppercase tracking-widest bg-text-main text-white rounded-xl hover:bg-black transition-all"
+                              >
+                                {t("common.save")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-6">
+                               <div className="w-12 h-12 rounded-xl bg-white flex items-center justify-center text-text-muted border border-border-subtle group-hover:text-text-vibrant transition-all">
+                                  <Settings size={20} />
+                               </div>
+                               <div>
+                                  <h4 className="text-sm font-black text-text-main">{fee.label}</h4>
+                                  <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest mt-0.5">
+                                     {fee.frequency === "per_reservation" ? t("setup.fees.perReservation") : t("setup.fees.perNightPerGuest")}
+                                  </p>
+                               </div>
+                            </div>
+                            <div className="flex items-center gap-4">
+                               <div className="text-right">
+                                  <p className="text-base font-black text-text-main">
+                                     {fee.type === "fixed" ? formatPropertyCurrency(fee.value) : `${fee.value}%`}
+                                  </p>
+                                  <p className="text-[9px] font-black uppercase tracking-[0.2em] text-text-vibrant">
+                                     {fee.type === "fixed" ? t("setup.fees.fixed") : t("setup.fees.percentage")}
+                                  </p>
+                               </div>
+                               <button
+                                 onClick={() => guardAction("edit_fee", t("setup.fees.title"), "structural", () => setEditingFee(fee.id))}
+                                 className="p-2 text-text-muted hover:text-text-vibrant transition-all"
+                               >
+                                  <Edit2 size={16} />
+                               </button>
+                               <button
+                                 onClick={() => guardAction("delete_fee", t("setup.fees.title"), "structural", () => {
+                                    updatePropertyFees(prev => prev.filter(f => f.id !== fee.id));
+                                   showToast(t("common.deleted"), "success");
+                                 })}
+                                 className="p-2 text-text-muted hover:text-red-500 transition-all"
+                               >
+                                  <Trash2 size={16} />
+                               </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))}
 
-                    <button 
-                      onClick={() => showToast(t("setup.fees.addFeeSoon"), "info")}
-                      className="w-full py-6 border-2 border-dashed border-border-subtle rounded-[32px] text-[10px] font-black uppercase tracking-[0.3em] text-text-muted hover:border-text-vibrant hover:text-text-vibrant hover:bg-text-vibrant/5 transition-all flex items-center justify-center gap-3"
-                    >
-                       <Plus size={16} /> {t("setup.fees.addFee")}
-                    </button>
+                    {addingFee ? (
+                      <div className="p-6 bg-surface-muted/30 border-2 border-dashed border-text-vibrant/30 rounded-3xl space-y-4">
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("common.name")}</label>
+                            <input
+                              id="new-fee-label"
+                              className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                              placeholder={t("setup.fees.cleaning")}
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("setup.fees.fixed")}/{t("setup.fees.percentage")}</label>
+                            <select
+                              id="new-fee-type"
+                              className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                            >
+                              <option value="fixed">{t("setup.fees.fixed")}</option>
+                              <option value="percentage">{t("setup.fees.percentage")}</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("common.value") || "Value"}</label>
+                            <input
+                              id="new-fee-value"
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              defaultValue={0}
+                              className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">{t("setup.fees.perReservation")}</label>
+                            <select
+                              id="new-fee-freq"
+                              className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                            >
+                              <option value="per_reservation">{t("setup.fees.perReservation")}</option>
+                              <option value="per_night_per_guest">{t("setup.fees.perNightPerGuest")}</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex gap-2 justify-end pt-2">
+                          <button
+                            onClick={() => setAddingFee(false)}
+                            className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted rounded-xl transition-all"
+                          >
+                            {t("common.cancel")}
+                          </button>
+                          <button
+                            onClick={() => {
+                              const label = (document.getElementById("new-fee-label") as HTMLInputElement)?.value?.trim();
+                              const type = (document.getElementById("new-fee-type") as HTMLSelectElement)?.value as "fixed" | "percentage";
+                              const value = parseFloat((document.getElementById("new-fee-value") as HTMLInputElement)?.value) || 0;
+                              const frequency = (document.getElementById("new-fee-freq") as HTMLSelectElement)?.value as "per_reservation" | "per_night_per_guest";
+                              if (!label) { showToast(t("common.requiredField"), "error"); return; }
+                              updatePropertyFees(prev => [...prev, { id: `fee-${property.id}-${Date.now()}`, label, type, value, frequency }]);
+                              setAddingFee(false);
+                              showToast(t("common.changesSaved"), "success");
+                            }}
+                            className="px-5 py-2 text-[10px] font-black uppercase tracking-widest bg-text-main text-white rounded-xl hover:bg-black transition-all"
+                          >
+                            {t("common.save")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => guardAction("add_fee", t("setup.fees.title"), "structural", () => setAddingFee(true))}
+                        className="w-full py-6 border-2 border-dashed border-border-subtle rounded-[32px] text-[10px] font-black uppercase tracking-[0.3em] text-text-muted hover:border-text-vibrant hover:text-text-vibrant hover:bg-text-vibrant/5 transition-all flex items-center justify-center gap-3"
+                      >
+                         <Plus size={16} /> {t("setup.fees.addFee")}
+                      </button>
+                    )}
                  </div>
               </div>
+            </div>
+          )}
+          {activeTab === "payments" && (
+            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl">
+              <PaymentGatewaySettings
+                propertyId={property.id}
+                showToast={showToast}
+                isReadOnly={isReadOnly}
+                paymentGatewaysEnabled={
+                  isPlatformRole(currentUser.role) ||
+                  ["Evolution", "Enterprise", "Platform Sandbox"].includes(property.planTier || "Starter")
+                }
+              />
             </div>
           )}
           {activeTab === "general" && (
@@ -13685,19 +20582,8 @@ const PropertySetup = ({
                     />
                   <RoomixSelect
                     label={t("setup.dna.category")}
-                    value={(property.propertyType || property.category || "hotel") as string}
-                    onChange={(v) => {
-                      const category = v as PropertyCategory;
-                      setProperty((prev) => ({
-                        ...prev,
-                        category,
-                        propertyType: category,
-                        propertyCategoryProfile: buildPropertyCategoryProfile(category),
-                        unitBillingMode:
-                          prev.unitBillingMode ||
-                          buildPropertyCategoryProfile(category).defaultBillingBasis,
-                      }));
-                    }}
+                    value={normalizePropertyCategoryValue(property.propertyType || property.category)}
+                    onChange={handlePropertyCategoryChange}
                     options={[
                       { value: "hotel", label: t("platform.propertyTypes.hotel") },
                       { value: "hostel", label: t("platform.propertyTypes.hostel") },
@@ -13868,9 +20754,16 @@ const PropertySetup = ({
                   {t("setup.brandingUI.propertyBranding")}
                 </h3>
                 <div className="relative group">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleLogoFileChange}
+                  />
                   <div
                     className="w-32 h-32 rounded-[40px] bg-surface-muted border-2 border-dashed border-border-subtle flex flex-col items-center justify-center text-text-muted group-hover:bg-text-vibrant/5 group-hover:border-text-vibrant/50 transition-all cursor-pointer overflow-hidden"
-                    onClick={() => showToast(t("setup.brandingUI.logoUploadTriggered"), "info")}
+                    onClick={() => logoInputRef.current?.click()}
                   >
                     {property.logo ? (
                       <img
@@ -13888,7 +20781,8 @@ const PropertySetup = ({
                     )}
                   </div>
                   <button
-                    onClick={() => showToast(t("setup.brandingUI.logoUploadTriggered"), "info")}
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
                     className="absolute -bottom-2 -right-2 p-2 bg-text-main text-white rounded-xl shadow-lg hover:scale-110 transition-transform"
                   >
                     <Plus size={16} />
@@ -14056,19 +20950,25 @@ const PropertySetup = ({
                 <div className="flex gap-3">
                   {activeInventoryTab === "types" && (
                     <button
-                      onClick={() =>
+                      onClick={() => {
+                        setUnitDrafts([]);
+                        setSkipUnits(false);
+                        setRoomTypeRoomDraft("");
                         setEditingRoomType({
                           id: `rt-${Date.now()}`,
                           name: "",
                           categoryId: categories[0]?.id || "cat-01",
+                          isPrivateRoom: true,
                           isShared: false,
                           isSuite: false,
+                          defaultSalesBase: "per-room",
                           defaultOccupancy: 2,
+                          maxOccupancy: 2,
                           notes: "",
                           active: true,
                           channelIds: {},
-                        })
-                      }
+                        });
+                      }}
                       className="flex items-center gap-2 px-6 py-2.5 bg-text-vibrant text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-xl shadow-text-vibrant/20 transition-all hover:-translate-y-0.5 active:scale-95"
                     >
                       <Plus size={14} strokeWidth={3} />{" "}
@@ -14089,13 +20989,56 @@ const PropertySetup = ({
 
               {activeInventoryTab === "types" && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 xl:gap-8 relative z-10 w-full max-w-[1400px]">
+                  {roomTypes.length === 0 && (
+                    <div className="xl:col-span-3 lg:col-span-2 p-14 bg-white border border-dashed border-border-subtle rounded-[40px] text-center">
+                      <LayoutGrid size={32} className="mx-auto text-text-muted mb-4 opacity-40" />
+                      <p className="text-sm font-black uppercase tracking-widest text-text-main">
+                        {t("setup.roomType.emptyStateTitle")}
+                      </p>
+                      <p className="text-xs text-text-muted mt-2 max-w-md mx-auto">
+                        {t("setup.roomType.emptyStateDescription")}
+                      </p>
+                      <button
+                        onClick={() => {
+                          setUnitDrafts([]);
+                          setSkipUnits(false);
+                          setRoomTypeRoomDraft("");
+                          setEditingRoomType(
+                            normalizeRoomTypeModel({
+                              id: `rt-${Date.now()}`,
+                              name: "",
+                              categoryId: categories[0]?.id || "cat-01",
+                              isPrivateRoom: true,
+                              isShared: false,
+                              isSuite: false,
+                              genderRule: "mixed",
+                              defaultSalesBase: "per-room",
+                              defaultOccupancy: 2,
+                              maxOccupancy: 2,
+                              active: true,
+                              channelIds: {},
+                            }),
+                          );
+                        }}
+                        className="mt-5 px-6 py-3 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-text-vibrant/20"
+                      >
+                        {t("setup.roomType.emptyStateCta")}
+                      </button>
+                    </div>
+                  )}
                   {roomTypes.map((type) => {
                     const cat = categories.find(
                       (c) => c.id === type.categoryId,
                     );
-                    const unitsCount = rooms.filter(
-                      (r) => r.typeId === type.id,
-                    ).length;
+                    const linkedRooms = rooms.filter(
+                      (r) => r.typeId === type.id || r.roomTypeId === type.id,
+                    );
+                    const unitsCount = linkedRooms.length;
+                    const activeCount = linkedRooms.filter((room) => room.active !== false).length;
+                    const inactiveCount = Math.max(0, unitsCount - activeCount);
+                    const roomPreview = linkedRooms
+                      .slice(0, 4)
+                      .map((room) => getRoomUnitNumber(room) || getRoomDisplayReference(room) || room.id);
                     return (
                       <div
                         key={type.id}
@@ -14119,28 +21062,19 @@ const PropertySetup = ({
                           </div>
                           <div className="flex gap-2">
                             <button
-                              onClick={() => setEditingRoomType(type)}
+                              onClick={() => {
+                                const linked = rooms.filter((r) => r.typeId === type.id || r.roomTypeId === type.id);
+                                setUnitDrafts(linked.map((r) => ({ name: getRoomUnitNumber(r) || getRoomDisplayReference(r) || "" })));
+                                setSkipUnits(linked.length === 0);
+                                setRoomTypeRoomDraft("");
+                                setEditingRoomType(normalizeRoomTypeModel(type));
+                              }}
                               className="p-3 bg-surface-muted rounded-2xl text-text-muted hover:bg-text-vibrant/10 hover:text-text-vibrant transition-all"
                             >
                               <Sliders size={18} />
                             </button>
                             <button
-                              onClick={() => {
-                                setPendingDelete({
-                                  entity: "type",
-                                  id: type.id,
-                                  name: type.name,
-                                  warnings: [
-                                    t("setup.brandingUI.categoryUnitWarning", {
-                                      count: unitsCount,
-                                    }),
-                                    t(
-                                      "setup.brandingUI.categoryPricingWarning",
-                                    ),
-                                    t("setup.brandingUI.categoryOTAWarning"),
-                                  ],
-                                });
-                              }}
+                              onClick={() => requestDeleteRoomType(type)}
                               className="p-3 bg-surface-muted rounded-2xl text-text-muted hover:bg-red-50 hover:text-state-unpaid transition-all"
                             >
                               <Trash2 size={18} />
@@ -14177,16 +21111,70 @@ const PropertySetup = ({
                           </div>
                         </div>
 
+                        <div className="mb-6 p-4 bg-surface-muted/20 border border-border-subtle rounded-2xl">
+                          <div className="flex items-center justify-between gap-3 mb-3">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-text-main">
+                              {t("setup.roomType.roomsOfThisType")}
+                            </p>
+                            <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                              {t("setup.roomType.activeInactiveCount", {
+                                active: activeCount,
+                                inactive: inactiveCount,
+                              })}
+                            </span>
+                          </div>
+                          {linkedRooms.length === 0 ? (
+                            <div className="space-y-3">
+                              <p className="text-[10px] font-bold text-text-muted">
+                                {t("setup.roomType.noUnitsWarning")}
+                              </p>
+                              <button
+                                onClick={() => {
+                                  setUnitDrafts([]);
+                                  setSkipUnits(false);
+                                  setRoomTypeRoomDraft("");
+                                  setEditingRoomType(normalizeRoomTypeModel(type));
+                                }}
+                                className="text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:underline"
+                              >
+                                {t("setup.roomType.addUnitsNow")}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-2">
+                              {roomPreview.map((label) => (
+                                <span
+                                  key={label}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-border-subtle text-[9px] font-black uppercase text-text-main"
+                                >
+                                  {label}
+                                </span>
+                              ))}
+                              {linkedRooms.length > roomPreview.length && (
+                                <span className="px-2.5 py-1 rounded-lg bg-white border border-border-subtle text-[9px] font-black uppercase text-text-muted">
+                                  +{linkedRooms.length - roomPreview.length}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         {!type.isShared && (
                           <div className="flex flex-col gap-2 mb-6 p-4 bg-surface-muted/20 border border-border-subtle rounded-2xl">
                             <div className="flex items-center justify-between">
                               <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                                {t("setup.roomInventory.capacityLimits")}
+                                {t("setup.roomType.baseOcc")}
                               </span>
                               <span className="text-[10px] font-bold text-text-main">
-                              {t("setup.roomInventory.capacity")}{" "}
-                                {type.defaultOccupancy} / {t("common.max")}{" "}
-                                {type.maxOccupancy}
+                                {type.defaultOccupancy} {t("reservation.guests")}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                                {t("setup.roomType.maxCap")}
+                              </span>
+                              <span className="text-[10px] font-bold text-text-main">
+                                {type.maxOccupancy} {t("reservation.guests")}
                               </span>
                             </div>
                             <div className="flex items-center justify-between">
@@ -14302,6 +21290,16 @@ const PropertySetup = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle">
+                      {rooms.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-8 py-16 text-center">
+                            <Bed size={30} className="mx-auto text-text-muted opacity-30 mb-4" />
+                            <p className="text-sm font-black uppercase tracking-widest text-text-main">
+                              {t("setup.roomType.noPhysicalRooms")}
+                            </p>
+                          </td>
+                        </tr>
+                      )}
                       {rooms.map((room) => {
                         const type = roomTypes.find(
                           (t) => t.id === room.typeId,
@@ -14663,8 +21661,8 @@ const PropertySetup = ({
                             </button>
                           </div>
                         </div>
-                      ))}
-                  </div>
+                        ))}
+                      </div>
 
                   {rooms.filter((r) => {
                     const rt = roomTypes.find((t) => t.id === r.typeId);
@@ -14705,10 +21703,54 @@ const PropertySetup = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-8">
-                    {roomTypes
-                      .filter((rt) => !rt.isShared)
-                      .map((type) => (
+                  {occupancyPricingTargets.length === 0 ? (
+                    <div className="p-12 border-2 border-dashed border-border-subtle rounded-[40px] bg-white text-center flex flex-col items-center gap-4">
+                      <div className="w-12 h-12 bg-surface-muted rounded-2xl flex items-center justify-center text-text-muted/40 shadow-sm">
+                        <Info size={24} />
+                      </div>
+                      <p className="text-[11px] font-black text-text-muted uppercase tracking-widest max-w-[280px]">
+                        {t("setup.roomType.noPricingTargets")}
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto] gap-6 items-end">
+                        <RoomixSelect
+                          label={t("setup.roomType.pricingTarget")}
+                          value={
+                            selectedOccupancyPricingTypeId ||
+                            selectedOccupancyPricingType?.id ||
+                            ""
+                          }
+                          onChange={(value) => {
+                            setSelectedOccupancyPricingTypeId(value);
+                            setOpenOccupancyDatePicker(null);
+                          }}
+                          options={occupancyPricingTargetOptions}
+                          icon={Bed}
+                          lang={lang}
+                        />
+                        {selectedOccupancyPricingType && (
+                          <div className="p-4 bg-surface-muted/30 rounded-2xl border border-border-subtle min-w-[260px] text-left">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
+                              {t("setup.roomType.selectedPricingTarget")}
+                            </p>
+                            <p className="text-[11px] font-black uppercase tracking-tight text-text-main">
+                              {selectedOccupancyPricingType.name}
+                            </p>
+                            <p className="text-[10px] font-bold text-text-muted mt-1">
+                              {t("setup.roomType.linkedRoomsSummary", {
+                                count: getRoomsLinkedToRoomType(
+                                  selectedOccupancyPricingType.id,
+                                ).length,
+                              })}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-8">
+                        {visibleOccupancyPricingTypes.map((type) => (
                         <div
                           key={type.id}
                           className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-sm flex flex-col lg:flex-row gap-8 group hover:shadow-2xl transition-all border-l-4 border-l-transparent hover:border-l-text-vibrant"
@@ -14723,9 +21765,11 @@ const PropertySetup = ({
                                    {type.name}
                                  </h5>
                                 <p className="text-[10px] font-black text-text-muted mt-1.5 uppercase tracking-[0.2em] opacity-60">
-                                   {type.isSuite
-                                     ? t("setup.roomInventory.isSuite")
-                                     : t("setup.roomType.sharedInventory")}
+                                   {isRoomTypePrivate(type)
+                                     ? type.isSuite
+                                       ? t("setup.roomInventory.isSuite")
+                                       : t("reservation.privateUnit")
+                                     : t("setup.roomType.sharedRoom")}
                                  </p>
                               </div>
                             </div>
@@ -14756,33 +21800,58 @@ const PropertySetup = ({
                                 </div>
                               </div>
 
-                              <div className="p-5 bg-text-vibrant/5 border border-text-vibrant/10 rounded-[28px] space-y-4">
+                              <div className="p-5 bg-text-vibrant/5 border border-text-vibrant/10 rounded-[28px] space-y-4 relative overflow-visible">
                                 <h6 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant flex items-center gap-2">
                                   <Calendar size={14} />
                                   {t("setup.roomType.validityPeriod")}
                                 </h6>
                                 <div className="grid grid-cols-1 gap-4">
-                                  <RoomixDatePicker
+                                  <OccupancyPricingDateField
                                     label={t("setup.roomType.startDate")}
-                                    value={type.validFrom ? new Date(type.validFrom) : new Date()}
+                                    value={parseRoomixDateKey(type.validFrom, new Date())}
+                                    isOpen={
+                                      openOccupancyDatePicker?.roomTypeId === type.id &&
+                                      openOccupancyDatePicker.field === "start"
+                                    }
+                                    onOpen={() =>
+                                      setOpenOccupancyDatePicker({
+                                        roomTypeId: type.id,
+                                        field: "start",
+                                      })
+                                    }
+                                    onClose={() => setOpenOccupancyDatePicker(null)}
                                     onChange={(date) => {
-                                      setRoomTypes(prev => prev.map(rt => 
-                                        rt.id === type.id ? { ...rt, validFrom: date.toISOString().split('T')[0] } : rt
+                                      const dateKey = toRoomixDateKey(date);
+                                      setRoomTypes(prev => prev.map(rt =>
+                                        rt.id === type.id ? { ...rt, validFrom: dateKey } : rt
                                       ));
                                     }}
                                     lang={lang}
-                                    className="scale-90 origin-left"
                                   />
-                                  <RoomixDatePicker
+                                  <OccupancyPricingDateField
                                     label={t("setup.roomType.endDate")}
-                                    value={type.validUntil ? new Date(type.validUntil) : new Date(2024, 11, 31)}
+                                    value={parseRoomixDateKey(
+                                      type.validUntil,
+                                      ADD_DAYS(new Date(), 365),
+                                    )}
+                                    isOpen={
+                                      openOccupancyDatePicker?.roomTypeId === type.id &&
+                                      openOccupancyDatePicker.field === "end"
+                                    }
+                                    onOpen={() =>
+                                      setOpenOccupancyDatePicker({
+                                        roomTypeId: type.id,
+                                        field: "end",
+                                      })
+                                    }
+                                    onClose={() => setOpenOccupancyDatePicker(null)}
                                     onChange={(date) => {
-                                      setRoomTypes(prev => prev.map(rt => 
-                                        rt.id === type.id ? { ...rt, validUntil: date.toISOString().split('T')[0] } : rt
+                                      const dateKey = toRoomixDateKey(date);
+                                      setRoomTypes(prev => prev.map(rt =>
+                                        rt.id === type.id ? { ...rt, validUntil: dateKey } : rt
                                       ));
                                     }}
                                     lang={lang}
-                                    className="scale-90 origin-left"
                                   />
                                 </div>
                               </div>
@@ -14790,13 +21859,15 @@ const PropertySetup = ({
                           </div>
 
                           <div className="flex-1 flex flex-col gap-8">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
-                               {Array.from({
-                                length: Math.max(
-                                  0,
-                                  (type.maxOccupancy || 0) -
-                                    type.defaultOccupancy,
-                                ),
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
+                                {Array.from({
+                                length: isRoomTypePrivate(type)
+                                  ? Math.max(
+                                      0,
+                                      (type.maxOccupancy || 0) -
+                                        type.defaultOccupancy,
+                                    )
+                                  : 0,
                               }).map((_, i) => {
                                 const guestIndex = type.defaultOccupancy + i + 1;
                                 const pricing = type.extraGuestPricing?.find(
@@ -14938,14 +22009,17 @@ const PropertySetup = ({
                                   </div>
                                 );
                               })}
-                              {(!type.maxOccupancy ||
+                              {(!isRoomTypePrivate(type) ||
+                                !type.maxOccupancy ||
                                 type.maxOccupancy <= type.defaultOccupancy) && (
                                 <div className="col-span-2 p-12 border-2 border-dashed border-border-subtle rounded-[40px] bg-surface-muted/10 text-center flex flex-col items-center gap-4">
                                   <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-text-muted/30 shadow-sm">
                                     <Info size={24} />
                                   </div>
                                   <p className="text-[11px] font-black text-text-muted uppercase tracking-widest max-w-[200px]">
-                                    {t("setup.roomType.noDynamicSlots")}
+                                    {isRoomTypePrivate(type)
+                                      ? t("setup.roomType.noDynamicSlots")
+                                      : t("setup.roomType.sharedRoomPricingHelper")}
                                   </p>
                                 </div>
                               )}
@@ -15060,8 +22134,10 @@ const PropertySetup = ({
                             </div>
                           </div>
                         </div>
-                      ))}
-                  </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
 
                   {/* Saved Rules History */}
                   <div className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-sm overflow-hidden">
@@ -15289,7 +22365,7 @@ const PropertySetup = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {staff.map((user) => (
+                {propertyStaff.map((user) => (
                   <div
                     key={user.id}
                     className="bg-white p-7 rounded-[40px] border border-border-subtle shadow-sm flex flex-col group hover:shadow-xl transition-all h-full outline outline-2 outline-transparent hover:outline-text-vibrant/10"
@@ -15364,9 +22440,22 @@ const PropertySetup = ({
                       </button>
                       <button
                         onClick={() => {
-                          if (staff.length > 1) {
+                          if (propertyStaff.length > 1) {
                             setStaff((prev) =>
-                              prev.filter((s) => s.id !== user.id),
+                              prev.map((staffUser) =>
+                                staffUser.id === user.id
+                                  ? {
+                                      ...staffUser,
+                                      platformAccess: getStaffPropertyAccessIds(staffUser).filter(
+                                        (propertyId) => propertyId !== property.id,
+                                      ),
+                                      activePropertyId:
+                                        staffUser.activePropertyId === property.id
+                                          ? undefined
+                                          : staffUser.activePropertyId,
+                                    }
+                                  : staffUser,
+                              ),
                             );
                             showToast(
                               t("setup.users.removedFromWorkspace", {
@@ -15389,6 +22478,54 @@ const PropertySetup = ({
                   </div>
                 ))}
               </div>
+
+              {propertyStaff.length === 0 && (
+                <div className="bg-white border border-dashed border-border-subtle rounded-[32px] p-10 text-center">
+                  <Users size={28} className="mx-auto text-text-muted mb-4" />
+                  <h4 className="text-sm font-black uppercase tracking-widest text-text-main">
+                    {t("setup.users.emptyTitle")}
+                  </h4>
+                  <p className="text-xs font-bold text-text-muted mt-2 max-w-md mx-auto">
+                    {t("setup.users.emptyDesc")}
+                  </p>
+                </div>
+              )}
+
+              {roomixInternalStaff.length > 0 && (
+                <section className="bg-surface-muted/30 border border-border-subtle rounded-[32px] p-6">
+                  <div className="flex items-center justify-between gap-4 mb-5">
+                    <div>
+                      <h4 className="text-[11px] font-black uppercase tracking-[0.2em] text-text-main">
+                        {t("setup.users.internalAccess")}
+                      </h4>
+                      <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest mt-1">
+                        {t("setup.users.internalAccessDesc")}
+                      </p>
+                    </div>
+                    <ShieldCheck size={18} className="text-text-vibrant shrink-0" />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {roomixInternalStaff.map((user) => (
+                      <div
+                        key={user.id}
+                        className="bg-white border border-border-subtle rounded-2xl px-4 py-3 flex items-center gap-3"
+                      >
+                        <div className="w-9 h-9 rounded-xl bg-text-vibrant/10 text-text-vibrant flex items-center justify-center">
+                          <ShieldCheck size={15} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black uppercase tracking-tight truncate">
+                            {user.name}
+                          </p>
+                          <p className="text-[9px] font-bold uppercase tracking-widest text-text-muted truncate">
+                            {getStaffRoleLabel(user.role)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {/* Staff Access Modal */}
               {editingStaffAccess && (
@@ -15583,6 +22720,12 @@ const PropertySetup = ({
                             { module: "messages", actions: ["view"] },
                             { module: "map", actions: ["view"] },
                           ],
+                          platformAccess: [property.id],
+                          tenantId: property.tenantId,
+                          organizationId: property.organizationId,
+                          workspaceIds: property.workspaceId ? [property.workspaceId] : [],
+                          activeWorkspaceId: property.workspaceId,
+                          activePropertyId: property.id,
                         };
                         setStaff((prev) => [...prev, newUser]);
                         setInvitingStaff(false);
@@ -15665,12 +22808,12 @@ const PropertySetup = ({
 
                 <div className="relative z-10 w-full flex flex-col items-center">
                   <span className="px-5 py-2 bg-text-vibrant/10 rounded-full text-[10px] font-black uppercase tracking-[0.4em] mb-6 border border-text-vibrant/30">
-                    {t("setup.plan.activeTier", {
-                      tier: property.planTier || "Evolution",
+                    {t("setup.plan.currentPlan", {
+                      tier: currentPlanTier,
                     })}
                   </span>
                   <h2 className="text-6xl font-black uppercase tracking-tighter mb-4 leading-none">
-                    Growth{" "}
+                    Roomix{" "}
                     <span className="text-text-vibrant underline decoration-4 decoration-text-vibrant/30 underline-offset-8 text-white">
                       OS
                     </span>
@@ -15720,7 +22863,7 @@ const PropertySetup = ({
                     </div>
                     <div className="grid grid-cols-2 gap-4 border-t border-white/5 pt-4">
                       <p className="text-[9px] font-black text-white/20 uppercase tracking-widest text-left">
-                        {t("setup.plan.cycleReset", { date: "Jun 01, 2024" })}
+                        {t("setup.plan.cycleReset", { date: formatDate(ADD_DAYS(new Date(), 30)) })}
                       </p>
                       <p className="text-[9px] font-black text-white/20 uppercase tracking-widest text-right">
                         {t("setup.plan.quotaIntact")}
@@ -15974,16 +23117,30 @@ const PropertySetup = ({
                           </label>
                           <input
                             type="number"
-                            value={property.preferences.dailyBookingLimit}
+                            inputMode="numeric"
+                            placeholder="0"
+                            value={property.preferences.dailyBookingLimit || ""}
                             onChange={(e) =>
                               setProperty({
                                 ...property,
                                 preferences: {
                                   ...property.preferences,
-                                  dailyBookingLimit: Number(e.target.value),
+                                  dailyBookingLimit:
+                                    e.target.value === "" ? 0 : Number(e.target.value),
                                 },
                               })
                             }
+                            onBlur={(e) => {
+                              if (e.target.value === "") {
+                                setProperty({
+                                  ...property,
+                                  preferences: {
+                                    ...property.preferences,
+                                    dailyBookingLimit: 0,
+                                  },
+                                });
+                              }
+                            }}
                             className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none"
                           />
                         </div>
@@ -16090,16 +23247,30 @@ const PropertySetup = ({
                           </label>
                           <input
                             type="number"
-                            value={property.preferences.maxAllowedDebt}
+                            inputMode="decimal"
+                            placeholder="0"
+                            value={property.preferences.maxAllowedDebt || ""}
                             onChange={(e) =>
                               setProperty({
                                 ...property,
                                 preferences: {
                                   ...property.preferences,
-                                  maxAllowedDebt: Number(e.target.value),
+                                  maxAllowedDebt:
+                                    e.target.value === "" ? 0 : Number(e.target.value),
                                 },
                               })
                             }
+                            onBlur={(e) => {
+                              if (e.target.value === "") {
+                                setProperty({
+                                  ...property,
+                                  preferences: {
+                                    ...property.preferences,
+                                    maxAllowedDebt: 0,
+                                  },
+                                });
+                              }
+                            }}
                             className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none"
                           />
                         </div>
@@ -16309,9 +23480,9 @@ const PropertySetup = ({
           )}
 
           {activeTab === "integrations" && (
-            <div className="space-y-8 pb-10">
+            <div className="space-y-4 pb-8">
               {/* Integration Sub-tabs */}
-              <div className="flex bg-surface-muted/50 p-1.5 rounded-2xl border border-border-subtle shadow-inner w-fit">
+              <div className="flex bg-surface-muted/50 p-1 rounded-2xl border border-border-subtle shadow-inner w-fit">
                 {[
                   {
                     id: "wubook",
@@ -16327,7 +23498,7 @@ const PropertySetup = ({
                   <button
                     key={tab.id}
                     onClick={() => setActiveIntegrationTab(tab.id as any)}
-                    className={`flex items-center gap-3 px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                    className={`flex items-center gap-2.5 px-5 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
                       activeIntegrationTab === tab.id
                         ? "bg-white text-text-vibrant shadow-md border border-border-subtle"
                         : "text-text-muted hover:text-text-main hover:bg-white/50"
@@ -16357,8 +23528,7 @@ const PropertySetup = ({
                           </p>
                         </div>
                       </div>
-                      {property.integrations?.username &&
-                        property.integrations?.password && (
+                      {wubookConfigured && (
                           <div className="px-4 py-2 bg-state-inhouse/10 rounded-xl flex items-center gap-2 border border-state-inhouse/10">
                             <ShieldCheck
                               size={14}
@@ -16453,8 +23623,18 @@ const PropertySetup = ({
 
                       {/* Wubook Post-Auth Controls */}
                       <div
-                        className={`lg:col-span-8 transition-all duration-700 ${property.integrations?.username && property.integrations?.password ? "opacity-100" : "opacity-20 grayscale pointer-events-none"}`}
+                        className={`lg:col-span-8 transition-all duration-700 ${wubookConfigured ? "opacity-100" : "opacity-70"}`}
                       >
+                        {!wubookConfigured && (
+                          <div className="mb-6 p-5 rounded-3xl border border-dashed border-border-subtle bg-surface-muted/20 text-text-muted">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-1">
+                              {t("integrations.wubookNotConfigured")}
+                            </p>
+                            <p className="text-[10px] font-bold leading-relaxed">
+                              {t("integrations.noIntegrationsConfigured")}
+                            </p>
+                          </div>
+                        )}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                           {/* CC Access */}
                           <div className="space-y-4">
@@ -16513,11 +23693,12 @@ const PropertySetup = ({
                             <div className="p-6 bg-surface-muted/30 rounded-3xl border border-border-subtle">
                               <div className="flex items-center justify-between mb-4">
                                 <div className="flex -space-x-2">
-                                  {["airbnb", "expedia", "booking"].map(
+                                  {propertySelectedChannels.slice(0, 4).map(
                                     (ota) => (
                                       <div
                                         key={ota}
                                         className="w-8 h-8 rounded-full border-2 border-white bg-surface-muted flex items-center justify-center text-[10px] font-black shadow-sm uppercase"
+                                        title={getChannelDisplayName(ota)}
                                       >
                                         {ota[0]}
                                       </div>
@@ -16526,11 +23707,22 @@ const PropertySetup = ({
                                 </div>
                                 <span className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
                                   {t("integrations.wubook.activeCount", {
-                                    count: 12,
+                                    count: wubookConfigured ? propertyChannelCount : 0,
                                   })}
                                 </span>
                               </div>
-                              <button className="w-full py-3 bg-surface-muted border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-white transition-all shadow-sm">
+                              <button
+                                disabled={!wubookConfigured}
+                                onClick={() =>
+                                  showToast(
+                                    wubookConfigured
+                                      ? t("integrations.wubook.searchOtas")
+                                      : t("integrations.wubookNotConfigured"),
+                                    wubookConfigured ? "info" : "warning",
+                                  )
+                                }
+                                className="w-full py-3 bg-surface-muted border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-white transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
                                 {t("integrations.wubook.searchOtas")}
                               </button>
                             </div>
@@ -16548,9 +23740,17 @@ const PropertySetup = ({
                               {t("integrations.wubook.mapping")}
                             </h4>
                             <div className="flex items-center gap-3">
-                              <span className="text-[10px] font-black uppercase text-state-inhouse flex items-center gap-1.5 bg-state-inhouse/5 px-2 py-1 rounded-lg">
-                                <div className="w-1.5 h-1.5 rounded-full bg-state-inhouse animate-pulse" />
-                                {t("integrations.wubook.atomicSyncActive")}
+                              <span className={`text-[10px] font-black uppercase flex items-center gap-1.5 px-2 py-1 rounded-lg ${
+                                wubookConfigured
+                                  ? "text-state-inhouse bg-state-inhouse/5"
+                                  : "text-text-muted bg-surface-muted"
+                              }`}>
+                                <div className={`w-1.5 h-1.5 rounded-full ${
+                                  wubookConfigured ? "bg-state-inhouse animate-pulse" : "bg-text-muted/40"
+                                }`} />
+                                {wubookConfigured
+                                  ? t("integrations.wubook.atomicSyncActive")
+                                  : t("integrations.wubookNotConfigured")}
                               </span>
                             </div>
                           </div>
@@ -16573,7 +23773,13 @@ const PropertySetup = ({
                             <div className="max-h-48 overflow-auto custom-scrollbar">
                               <table className="w-full border-collapse">
                                 <tbody className="divide-y divide-border-subtle">
-                                  {roomTypes.map((rt) => (
+                                  {roomTypes.length === 0 ? (
+                                    <tr>
+                                      <td colSpan={2} className="px-6 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted">
+                                        {t("setup.roomType.noRoomTypes")}
+                                      </td>
+                                    </tr>
+                                  ) : roomTypes.map((rt) => (
                                     <tr
                                       key={rt.id}
                                       className="hover:bg-white transition-colors group"
@@ -16604,10 +23810,32 @@ const PropertySetup = ({
 
                           {/* Sync Controls */}
                           <div className="grid grid-cols-2 gap-4 flex-wrap">
-                            <button className="flex-1 py-4 bg-state-unpaid/5 border border-state-unpaid/10 text-state-unpaid rounded-2xl text-[9px] font-black uppercase tracking-[0.2em] hover:bg-state-unpaid/10 transition-all">
+                            <button
+                              disabled={!wubookConfigured}
+                              onClick={() =>
+                                showToast(
+                                  wubookConfigured
+                                    ? t("integrations.wubook.zeroAvailability")
+                                    : t("integrations.wubookNotConfigured"),
+                                  wubookConfigured ? "info" : "warning",
+                                )
+                              }
+                              className="flex-1 py-4 bg-state-unpaid/5 border border-state-unpaid/10 text-state-unpaid rounded-2xl text-[9px] font-black uppercase tracking-[0.2em] hover:bg-state-unpaid/10 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
                               {t("integrations.wubook.zeroAvailability")}
                             </button>
-                            <button className="flex-1 py-4 bg-surface-muted border border-border-subtle text-text-main rounded-2xl text-[9px] font-black uppercase tracking-[0.2em] hover:bg-white transition-all shadow-sm">
+                            <button
+                              disabled={!wubookConfigured}
+                              onClick={() =>
+                                showToast(
+                                  wubookConfigured
+                                    ? t("integrations.wubook.syncArea")
+                                    : t("integrations.wubookNotConfigured"),
+                                  wubookConfigured ? "info" : "warning",
+                                )
+                              }
+                              className="flex-1 py-4 bg-surface-muted border border-border-subtle text-text-main rounded-2xl text-[9px] font-black uppercase tracking-[0.2em] hover:bg-white transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
                               {t("integrations.wubook.syncArea")}
                             </button>
                           </div>
@@ -16619,11 +23847,16 @@ const PropertySetup = ({
               )}
 
               {activeIntegrationTab === "roomix" && (
-                <RomixChannel 
-                  property={property} 
-                  lang={lang} 
-                  showToast={showToast} 
+                <RomixChannel
+                  property={property}
+                  rooms={rooms}
+                  roomTypes={roomTypes}
+                  ratePlans={ratePlans}
+                  pricingBlocks={pricingBlocks}
+                  lang={lang}
+                  showToast={showToast}
                   currentUser={currentUser}
+                  onPreflightAction={handleRomixPreflightAction}
                 />
               )}
             </div>
@@ -16640,343 +23873,376 @@ const PropertySetup = ({
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="relative bg-white w-full max-w-[960px] rounded-[56px] shadow-3xl overflow-hidden border border-white/50"
+            className="relative bg-white w-full max-w-[780px] max-h-[90vh] rounded-[32px] shadow-3xl overflow-hidden border border-white/50 flex flex-col"
           >
-            <div className="px-8 py-6 bg-surface-muted/30 border-b border-border-subtle flex items-center justify-between">
-              <div className="flex items-center gap-4">
-                <div className="p-3 bg-white rounded-2xl border border-border-subtle text-text-vibrant shadow-sm">
-                  <LayoutGrid size={24} strokeWidth={2} />
+            <div className="px-6 py-4 bg-surface-muted/30 border-b border-border-subtle flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-white rounded-xl border border-border-subtle text-text-vibrant shadow-sm">
+                  <LayoutGrid size={20} strokeWidth={2} />
                 </div>
                 <div>
-                  <h3 className="text-xl font-black uppercase tracking-tight leading-none mb-1">
+                  <h3 className="text-lg font-black uppercase tracking-tight leading-none">
                     {t("setup.roomType.blueprint")}
                   </h3>
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
+                  <p className="text-[9px] font-bold uppercase tracking-widest text-text-muted mt-0.5">
                     {editingRoomType.id}
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setEditingRoomType(null)}
-                className="p-2.5 bg-white border border-border-subtle rounded-xl text-text-muted hover:shadow-md transition-all shadow-sm active:scale-90"
+                className="p-2 bg-white border border-border-subtle rounded-xl text-text-muted hover:shadow-md transition-all shadow-sm active:scale-90"
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
 
-            <div className="p-8 max-h-[75vh] overflow-y-auto custom-scrollbar relative z-10">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-10">
-                {/* Left Column: Architectural & Base Structure */}
-                <div className="space-y-10">
-                  <div className="space-y-6">
-                    <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant border-b border-border-subtle pb-2">
-                      {t("setup.roomType.architectural")}
-                    </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="space-y-1.5 text-left">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
-                          {t("setup.roomType.designation")}
-                        </label>
-                        <input
-                          placeholder={t("setup.roomType.designationPlaceholder")}
-                          value={editingRoomType.name}
-                          onChange={(e) =>
-                            setEditingRoomType({
-                              ...editingRoomType,
-                              name: e.target.value,
-                            })
-                          }
-                          className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold uppercase outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:bg-white transition-all"
-                        />
-                      </div>
-                      <RoomixSelect
-                        label={t("setup.roomType.category")}
-                        value={editingRoomType.categoryId}
-                        onChange={(v) =>
-                          setEditingRoomType({ ...editingRoomType, categoryId: v })
-                        }
-                        options={categories.map((c) => ({
-                          value: c.id,
-                          label: c.name,
-                        }))}
-                        lang={lang}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="flex items-center justify-between p-3 bg-surface-muted rounded-2xl border border-border-subtle">
-                        <div className="flex items-center gap-2">
-                          <Users size={16} className="text-text-muted" />
-                          <span className="text-[10px] font-black uppercase tracking-widest leading-none">
-                            {t("setup.roomType.sharedInventory")}
-                          </span>
-                        </div>
-                        <button
-                          onClick={() =>
-                            setEditingRoomType({
-                              ...editingRoomType,
-                              isShared: !editingRoomType.isShared,
-                            })
-                          }
-                          className={`w-10 h-5 rounded-full relative transition-colors ${editingRoomType.isShared ? "bg-text-vibrant" : "bg-text-muted/20"}`}
-                        >
-                          <div
-                            className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${editingRoomType.isShared ? "left-6" : "left-1"}`}
-                          />
-                        </button>
-                      </div>
-                      <RoomixSelect
-                        label={t("setup.roomType.genderRule")}
-                        value={editingRoomType.genderRule}
-                        onChange={(v) =>
-                          setEditingRoomType({
-                            ...editingRoomType,
-                            genderRule: v as any,
-                          })
-                        }
-                        options={[
-                          { value: "mixed", label: t("setup.roomType.mixedAll") },
-                          { value: "female", label: t("setup.roomType.femaleOnly") },
-                          { value: "male", label: t("setup.roomType.maleOnly") },
-                        ]}
-                        lang={lang}
-                      />
-                    </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar px-6 py-5 space-y-6">
+              {/* Section 1: Type information */}
+              <div className="space-y-4">
+                <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant border-b border-border-subtle pb-2">
+                  {t("setup.roomType.sectionInfo")}
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                      {t("setup.roomType.designation")}
+                    </label>
+                    <input
+                      placeholder={t("setup.roomType.designationPlaceholder")}
+                      value={editingRoomType.name}
+                      onChange={(e) =>
+                        setEditingRoomType({
+                          ...editingRoomType,
+                          name: e.target.value,
+                        })
+                      }
+                      className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-2.5 px-4 text-sm font-bold uppercase outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:bg-white transition-all"
+                    />
                   </div>
+                  <RoomixSelect
+                    label={t("setup.roomType.category")}
+                    value={editingRoomType.categoryId}
+                    onChange={(v) =>
+                      setEditingRoomType({ ...editingRoomType, categoryId: v })
+                    }
+                    options={categories.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                    }))}
+                    lang={lang}
+                  />
+                </div>
 
-                  <div className="space-y-6">
-                    <div className="flex items-center justify-between border-b border-border-subtle pb-2">
-                      <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
-                        {t("setup.roomType.occupancyPricing")}
-                      </h4>
-                      {!editingRoomType.isShared &&
-                        (editingRoomType.maxOccupancy || 0) >
-                          editingRoomType.defaultOccupancy && (
-                          <div className="px-2 py-0.5 bg-state-inhouse/10 text-state-inhouse rounded text-[8px] font-black uppercase tracking-widest border border-state-inhouse/20">
-                            {t("setup.roomType.activeGuestPricing")}
-                          </div>
-                        )}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-3 bg-surface-muted rounded-2xl border border-border-subtle space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Users size={14} className="text-text-muted" />
+                      <span className="text-[10px] font-black uppercase tracking-widest leading-none">
+                        {t("setup.roomType.isPrivateRoom")}
+                      </span>
                     </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { value: true, label: t("common.yes") },
+                        { value: false, label: t("common.no") },
+                      ].map((option) => (
+                        <button
+                          key={String(option.value)}
+                          type="button"
+                          onClick={() => setEditingRoomTypePrivacy(option.value)}
+                          className={`py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                            editingRoomTypeIsPrivate === option.value
+                              ? "bg-text-vibrant text-white shadow-sm"
+                              : "bg-surface-base text-text-muted border border-border-subtle hover:text-text-main"
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                    {!editingRoomTypeIsPrivate && (
+                      <p className="text-[9px] font-bold text-text-muted leading-relaxed">
+                        {t("setup.roomType.sharedRoomPricingHelper")}
+                      </p>
+                    )}
+                  </div>
+                  <RoomixSelect
+                    label={t("setup.roomType.genderRule")}
+                    value={editingRoomType.genderRule}
+                    onChange={(v) =>
+                      setEditingRoomType({
+                        ...editingRoomType,
+                        genderRule: v as any,
+                      })
+                    }
+                    options={[
+                      { value: "mixed", label: t("setup.roomType.mixedAll") },
+                      { value: "female", label: t("setup.roomType.femaleOnly") },
+                      { value: "male", label: t("setup.roomType.maleOnly") },
+                    ]}
+                    lang={lang}
+                  />
+                </div>
+              </div>
 
-                    <div className="grid grid-cols-2 gap-6">
-                      <RoomixSelect
-                        label={t("setup.roomType.salesBase")}
-                        value={editingRoomType.defaultSalesBase}
-                        onChange={(v) =>
-                          setEditingRoomType({
-                            ...editingRoomType,
-                            defaultSalesBase: v as any,
-                          })
-                        }
-                        options={[
-                          { value: "per-room", label: t("setup.roomType.perRoom") },
-                          { value: "per-bed", label: t("setup.roomType.perBed") },
-                        ]}
-                        lang={lang}
-                      />
-                      <div className="space-y-1.5 text-left">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
-                          {t("setup.roomType.baseOcc")}
-                        </label>
-                        <input
-                          type="number"
-                          value={editingRoomType.defaultOccupancy}
-                          onChange={(e) =>
-                            setEditingRoomType({
-                              ...editingRoomType,
-                              defaultOccupancy: Number(e.target.value),
-                            })
-                          }
-                          className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold outline-none h-[42px]"
-                        />
-                      </div>
-                    </div>
+              {/* Section 2: Capacity and sales */}
+              <div className="space-y-4">
+                <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant border-b border-border-subtle pb-2">
+                  {t("setup.roomType.sectionCapacity")}
+                </h4>
 
-                    <div className="space-y-1.5 text-left relative group/capacity">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1 flex items-center gap-1">
-                        {t("setup.roomType.maxCap")}{" "}
-                        <AlertTriangle size={10} className="text-amber-500" />
-                      </label>
-                      <input
-                        type="number"
-                        min={editingRoomType.defaultOccupancy}
-                        value={editingRoomType.maxOccupancy}
-                        onChange={(e) =>
-                          setEditingRoomType({
-                            ...editingRoomType,
-                            maxOccupancy: Number(e.target.value),
-                          })
-                        }
-                        className="w-full bg-amber-50/50 border border-amber-200 rounded-2xl py-3 px-4 text-sm font-bold outline-none h-[42px] focus:ring-2 focus:ring-amber-500/20"
-                        placeholder={t("setup.roomType.maxCapPlaceholder")}
-                      />
-                      <div className="absolute top-14 left-0 w-full bg-gray-900 text-white text-[9px] p-2 rounded-lg opacity-0 pointer-events-none group-hover/capacity:opacity-100 transition-opacity z-20">
-                        {t("setup.roomType.capacityWarning")}
-                      </div>
-                    </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <RoomixSelect
+                    label={t("setup.roomType.salesBase")}
+                    value={
+                      editingRoomTypeIsPrivate
+                        ? editingRoomType.defaultSalesBase || "per-room"
+                        : "per-bed"
+                    }
+                    onChange={(v) =>
+                      setEditingRoomType({
+                        ...editingRoomType,
+                        defaultSalesBase: v as any,
+                      })
+                    }
+                    disabled={!editingRoomTypeIsPrivate}
+                    options={[
+                      { value: "per-room", label: t("setup.roomType.perRoom") },
+                      { value: "per-bed", label: t("setup.roomType.perBed") },
+                    ]}
+                    lang={lang}
+                  />
+                  <div className="space-y-1.5 text-left">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                      {t("setup.roomType.baseOcc")}
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      placeholder="1"
+                      disabled={!editingRoomTypeIsPrivate}
+                      value={
+                        editingRoomTypeIsPrivate
+                          ? editingRoomType.defaultOccupancy || ""
+                          : 1
+                      }
+                      onChange={(e) =>
+                        editingRoomTypeIsPrivate &&
+                        setEditingRoomType({
+                          ...editingRoomType,
+                          defaultOccupancy:
+                            e.target.value === "" ? 0 : Number(e.target.value),
+                        })
+                      }
+                      onBlur={(e) =>
+                        editingRoomTypeIsPrivate &&
+                        setEditingRoomType({
+                          ...editingRoomType,
+                          defaultOccupancy: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-2.5 px-4 text-sm font-bold outline-none h-[42px] disabled:opacity-70 disabled:cursor-not-allowed"
+                    />
+                    <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest">
+                      {editingRoomTypeIsPrivate
+                        ? t("setup.roomType.baseRateGuests")
+                        : t("setup.roomType.sharedRoomPricingHelper")}
+                    </p>
                   </div>
                 </div>
 
-                {/* Right Column: Guest Supplements & Connectivity */}
-                <div className="space-y-10">
-                  {!editingRoomType.isShared &&
-                    (editingRoomType.maxOccupancy || 0) >
-                      editingRoomType.defaultOccupancy && (
-                      <div className="p-6 bg-surface-muted/30 border border-border-subtle rounded-3xl space-y-6">
-                        <div className="flex items-center justify-between">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
-                            {t("setup.roomType.extraSupplements")}
-                          </p>
-                          <p className="text-[8px] font-bold text-text-muted bg-white/50 px-2 py-0.5 rounded border border-border-subtle">
-                            {t("setup.roomType.childRateNote", { age: property.preferences.childRateMaxAge || 12 })}
-                          </p>
-                        </div>
+                <div className="space-y-1.5 text-left relative group/capacity">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1 flex items-center gap-1">
+                    {editingRoomTypeIsPrivate
+                      ? t("setup.roomType.maxCap")
+                      : t("setup.roomType.totalCapacity")}{" "}
+                    <AlertTriangle size={10} className="text-amber-500" />
+                  </label>
+                  <input
+                    type="number"
+                    min={editingRoomTypeIsPrivate ? editingRoomType.defaultOccupancy : 1}
+                    inputMode="numeric"
+                    value={editingRoomType.maxOccupancy || ""}
+                    onChange={(e) =>
+                      setEditingRoomType({
+                        ...editingRoomType,
+                        maxOccupancy:
+                          e.target.value === "" ? 0 : Number(e.target.value),
+                      })
+                    }
+                    onBlur={(e) =>
+                      setEditingRoomType({
+                        ...editingRoomType,
+                        maxOccupancy: Math.max(
+                          editingRoomTypeIsPrivate
+                            ? editingRoomType.defaultOccupancy || 1
+                            : 1,
+                          Number(e.target.value) ||
+                            (editingRoomTypeIsPrivate
+                              ? editingRoomType.defaultOccupancy || 1
+                              : 1),
+                        ),
+                      })
+                    }
+                    className="w-full bg-amber-50/50 border border-amber-200 rounded-2xl py-2.5 px-4 text-sm font-bold outline-none h-[42px] focus:ring-2 focus:ring-amber-500/20"
+                    placeholder={t("setup.roomType.maxCapPlaceholder")}
+                  />
+                  <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest">
+                    {t("setup.roomType.maximumGuestLimit")}
+                  </p>
+                  <div className="absolute top-14 left-0 w-full bg-gray-900 text-white text-[9px] p-2 rounded-lg opacity-0 pointer-events-none group-hover/capacity:opacity-100 transition-opacity z-20">
+                    {t("setup.roomType.capacityWarning")}
+                  </div>
+                </div>
+              </div>
 
-                        <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
-                          {Array.from({
-                            length:
-                              (editingRoomType.maxOccupancy || 0) -
-                              editingRoomType.defaultOccupancy,
-                          }).map((_, i) => {
-                            const guestNum =
-                              editingRoomType.defaultOccupancy + i + 1;
-                            const guestPricing =
-                              editingRoomType.extraGuestPricing?.find(
-                                (p) => p.guestIndex === guestNum,
-                              ) || {
-                                guestIndex: guestNum,
-                                adultRate: editingRoomType.adultExtraRate || 0,
-                                childRate: editingRoomType.childExtraRate || 0,
-                              };
+              {/* Section 3: Units of this type — guided builder */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between border-b border-border-subtle pb-2">
+                  <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                    {t("setup.roomType.sectionUnits")}
+                  </h4>
+                  <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                    {unitDrafts.length} {t("setup.roomInventory.rooms")}
+                  </span>
+                </div>
 
-                            return (
-                              <div
-                                key={guestNum}
-                                className="flex items-center gap-3 bg-white px-3 py-2.5 rounded-xl border border-border-subtle shadow-sm hover:border-text-vibrant/30 transition-all"
+                {/* Skip units toggle */}
+                <label className="flex items-center gap-3 p-3 bg-surface-muted/50 rounded-2xl border border-border-subtle cursor-pointer hover:bg-surface-muted transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={skipUnits}
+                    onChange={(e) => {
+                      setSkipUnits(e.target.checked);
+                      if (e.target.checked) setUnitDrafts([]);
+                    }}
+                    className="w-4 h-4 rounded accent-text-vibrant"
+                  />
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-text-main">
+                      {t("setup.roomType.createWithoutUnits")}
+                    </span>
+                    <p className="text-[9px] font-bold text-text-muted mt-0.5">
+                      {t("setup.roomType.createWithoutUnitsHelper")}
+                    </p>
+                  </div>
+                </label>
+
+                {!skipUnits && (
+                  <div className="space-y-4">
+                    {/* Stepper: how many units */}
+                    <div className="flex items-center gap-4">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">
+                        {t("setup.roomType.howManyUnits")}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (unitDrafts.length > 0) setUnitDrafts((prev) => prev.slice(0, -1));
+                          }}
+                          className="w-8 h-8 rounded-xl bg-surface-muted border border-border-subtle text-text-main font-black text-lg flex items-center justify-center hover:bg-surface-base active:scale-90 transition-all disabled:opacity-40"
+                          disabled={unitDrafts.length === 0}
+                        >
+                          −
+                        </button>
+                        <span className="w-10 text-center text-sm font-black text-text-main">
+                          {unitDrafts.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setUnitDrafts((prev) => [...prev, { name: "" }])}
+                          className="w-8 h-8 rounded-xl bg-surface-muted border border-border-subtle text-text-main font-black text-lg flex items-center justify-center hover:bg-surface-base active:scale-90 transition-all"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Editable unit list */}
+                    {unitDrafts.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest">
+                          {t("setup.roomType.unitNameOptional")}
+                        </p>
+                        <div className="space-y-2 max-h-[200px] overflow-y-auto custom-scrollbar pr-1">
+                          {unitDrafts.map((unit, idx) => (
+                            <div key={idx} className="flex items-center gap-2">
+                              <span className="text-[9px] font-black uppercase tracking-widest text-text-muted w-20 shrink-0">
+                                {t("setup.roomType.unitLabel", { index: idx + 1 })}
+                              </span>
+                              <input
+                                value={unit.name}
+                                onChange={(e) => {
+                                  const next = [...unitDrafts];
+                                  next[idx] = { name: e.target.value };
+                                  setUnitDrafts(next);
+                                }}
+                                placeholder={t("setup.roomType.unitNamePlaceholder")}
+                                className="flex-1 bg-surface-muted border border-border-subtle rounded-xl py-2 px-3 text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:bg-white transition-all"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setUnitDrafts((prev) => prev.filter((_, i) => i !== idx))}
+                                className="p-1.5 text-text-muted hover:text-state-unpaid transition-colors rounded-lg hover:bg-red-50"
                               >
-                                <div className="w-14">
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-text-main">
-                                    {t("setup.roomType.guestIndex", { count: guestNum })}
-                                  </span>
-                                </div>
-                                <div className="flex-1 grid grid-cols-2 gap-2">
-                                  <div className="relative">
-                                    <span className="absolute left-3 top-2.5 text-[10px] font-bold text-text-muted/50">
-                                      {getCurrencySymbol(getPropertyCurrency(property))}
-                                    </span>
-                                    <input
-                                      type="number"
-                                      value={guestPricing.adultRate || ""}
-                                      onChange={(e) => {
-                                        const newPricing = [
-                                          ...(editingRoomType.extraGuestPricing ||
-                                            []),
-                                        ];
-                                        const idx = newPricing.findIndex(
-                                          (p) => p.guestIndex === guestNum,
-                                        );
-                                        const newPr = {
-                                          ...guestPricing,
-                                          adultRate: Number(e.target.value),
-                                        };
-                                        if (idx >= 0) newPricing[idx] = newPr;
-                                        else newPricing.push(newPr);
-                                        setEditingRoomType({
-                                          ...editingRoomType,
-                                          extraGuestPricing: newPricing,
-                                        });
-                                      }}
-                                      className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-2 pl-6 pr-3 text-[11px] font-bold outline-none focus:border-text-vibrant focus:bg-white transition-all h-[36px]"
-                                      placeholder={t("setup.roomType.adultRatePlace")}
-                                    />
-                                  </div>
-                                  <div className="relative">
-                                    <span className="absolute left-3 top-2.5 text-[10px] font-bold text-text-muted/50">
-                                      {getCurrencySymbol(getPropertyCurrency(property))}
-                                    </span>
-                                    <input
-                                      type="number"
-                                      value={guestPricing.childRate || ""}
-                                      onChange={(e) => {
-                                        const newPricing = [
-                                          ...(editingRoomType.extraGuestPricing ||
-                                            []),
-                                        ];
-                                        const idx = newPricing.findIndex(
-                                          (p) => p.guestIndex === guestNum,
-                                        );
-                                        const newPr = {
-                                          ...guestPricing,
-                                          childRate: Number(e.target.value),
-                                        };
-                                        if (idx >= 0) newPricing[idx] = newPr;
-                                        else newPricing.push(newPr);
-                                        setEditingRoomType({
-                                          ...editingRoomType,
-                                          extraGuestPricing: newPricing,
-                                        });
-                                      }}
-                                      className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-2 pl-6 pr-3 text-[11px] font-bold outline-none focus:border-text-vibrant focus:bg-white transition-all h-[36px]"
-                                      placeholder={t("setup.roomType.childRatePlace")}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ))}
                         </div>
-
-                        <div className="space-y-3 pt-4 border-t border-dashed border-border-subtle">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant ml-1">
-                            {t("setup.roomType.channelConstraint")}
-                          </label>
-                          <RoomixSelect
-                            value={
-                              editingRoomType.channelPricingConstraint ||
-                              "fully-supported"
+                        <div className="flex gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setUnitDrafts((prev) => [...prev, { name: "" }])}
+                            className="text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:underline flex items-center gap-1"
+                          >
+                            <Plus size={12} /> {t("setup.roomType.addUnit")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUnitDrafts((prev) =>
+                                prev.map((u, i) => ({
+                                  name: u.name || t("setup.roomType.unitLabel", { index: i + 1 }),
+                                })),
+                              )
                             }
-                            onChange={(v) =>
-                              setEditingRoomType({
-                                ...editingRoomType,
-                                channelPricingConstraint: v as any,
-                              })
-                            }
-                            options={[
-                              {
-                                value: "fully-supported",
-                                label: t("setup.roomType.constraintFull"),
-                              },
-                              {
-                                value: "limited",
-                                label: t("setup.roomType.constraintLimited"),
-                              },
-                              {
-                                value: "fallback",
-                                label: t("setup.roomType.constraintFallback"),
-                              },
-                            ]}
-                            lang={lang}
-                          />
-                          <div className="p-3 bg-white border border-border-subtle rounded-2xl">
-                            <p className="text-[9px] font-bold text-text-muted leading-relaxed">
-                              {editingRoomType.channelPricingConstraint === "fully-supported"
-                                ? t("setup.roomType.constraintFullDesc")
-                                : editingRoomType.channelPricingConstraint === "limited"
-                                  ? t("setup.roomType.constraintLimitedDesc")
-                                  : t("setup.roomType.constraintFallbackDesc")}
-                            </p>
-                          </div>
+                            className="text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-text-main hover:underline"
+                          >
+                            {t("setup.roomType.autoGenerateNames")}
+                          </button>
                         </div>
                       </div>
                     )}
-                </div>
+                  </div>
+                )}
+
+                {/* Summary */}
+                {editingRoomType.name && (
+                  <div className="p-3 bg-surface-muted/30 rounded-2xl border border-border-subtle">
+                    <h5 className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">
+                      {t("setup.roomType.summaryTitle")}
+                    </h5>
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-[10px] font-bold text-text-main">
+                      <span>{t("setup.roomType.summaryType")}: <strong>{editingRoomType.name}</strong></span>
+                      <span>
+                        {skipUnits || unitDrafts.length === 0
+                          ? t("setup.roomType.summaryNoUnits")
+                          : t("setup.roomType.summaryUnits", { count: unitDrafts.length })}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="px-10 py-8 bg-surface-muted/30 border-t border-border-subtle flex gap-4">
+            {/* Sticky footer */}
+            <div className="px-6 py-4 bg-surface-muted/30 border-t border-border-subtle flex items-center gap-4 shrink-0">
               <button
                 onClick={() => setEditingRoomType(null)}
-                className="px-10 py-4 text-[10px] font-black uppercase tracking-[0.3em] text-text-muted hover:text-text-main transition-colors"
+                className="px-6 py-3 text-[10px] font-black uppercase tracking-[0.2em] text-text-muted hover:text-text-main transition-colors"
               >
                 {t("setup.roomType.cancelDraft")}
               </button>
@@ -16987,30 +24253,11 @@ const PropertySetup = ({
                     "setup",
                     "structural",
                     () => {
-                      if (
-                        roomTypes.find((rt) => rt.id === editingRoomType.id)
-                      ) {
-                        setRoomTypes((prev) =>
-                          prev.map((rt) =>
-                            rt.id === editingRoomType.id ? editingRoomType : rt,
-                          ),
-                        );
-                        showToast(
-                          t("common.saveSuccess"),
-                          "success",
-                        );
-                      } else {
-                        setRoomTypes((prev) => [...prev, editingRoomType]);
-                        showToast(
-                          t("common.saveSuccess"),
-                          "success",
-                        );
-                      }
-                      setEditingRoomType(null);
+                      void saveEditingRoomType();
                     },
                   );
                 }}
-                className="px-12 py-4 bg-text-vibrant text-white rounded-[24px] text-[10px] font-black uppercase tracking-[0.3em] shadow-2xl shadow-text-vibrant/30 hover:-translate-y-1 transition-all active:scale-95 shadow-lg shadow-text-vibrant/30"
+                className="px-8 py-3 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] shadow-lg shadow-text-vibrant/30 hover:-translate-y-0.5 transition-all active:scale-95"
               >
                 {t("setup.roomType.confirmBlueprint")}
               </button>
@@ -17102,7 +24349,7 @@ const PropertySetup = ({
                   label={t("setup.roomInventory.inheritBlueprint")}
                   value={editingRoom.typeId}
                   onChange={(v) =>
-                    setEditingRoom({ ...editingRoom, typeId: v })
+                    setEditingRoom({ ...editingRoom, typeId: v, roomTypeId: v })
                   }
                   options={roomTypes.map((t) => ({
                     value: t.id,
@@ -17283,19 +24530,7 @@ const PropertySetup = ({
                 </button>
                 <button
                   onClick={() => {
-                    setRooms((prev) =>
-                      prev.map((r) =>
-                        r.id === editingRoom.id ? editingRoom : r,
-                      ),
-                    );
-                    showToast(
-                      t("setup.roomInventory.unitUpdated", {
-                        id: editingRoom.id,
-                      }),
-                      "success",
-                    );
-                    setEditingRoom(null);
-                    setCreatingRoomId(null);
+                    void saveEditingRoom();
                   }}
                   className="px-10 py-3 bg-text-main text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-xl shadow-black/10 transition-all hover:bg-black active:scale-95"
                 >
@@ -17359,9 +24594,16 @@ const PropertySetup = ({
                 </button>
                 <button
                   onClick={confirmDelete}
-                  className="flex-1 px-6 py-4 bg-state-unpaid text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-state-unpaid/20 hover:scale-105 transition-all"
+                  disabled={pendingDelete.blocked}
+                  className="flex-1 px-6 py-4 bg-state-unpaid text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-state-unpaid/20 hover:scale-105 transition-all disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed"
                 >
-                  {t("setup.delete.confirmRemove")}
+                  {pendingDelete.blocked
+                    ? t("romixChannel.blocked")
+                    : pendingDelete.deactivateOnly
+                      ? t("setup.roomType.deactivateRoomTypeAndRooms")
+                      : pendingDelete.entity === "type"
+                        ? t("setup.roomType.deleteRoomTypeAndLinkedRooms")
+                        : t("setup.delete.confirmRemove")}
                 </button>
               </div>
             </div>
@@ -17371,6 +24613,40 @@ const PropertySetup = ({
     </div>
   );
 };
+
+const parseRateInputDate = (value?: string) => {
+  if (!value) return new Date();
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return new Date();
+  return new Date(year, month - 1, day);
+};
+
+const formatRateInputDate = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const parseRateDisplayPeriod = (period: string) => {
+  const [rawStart = "01/01", rawEnd = rawStart] = period
+    .replace(/\s+a\s+/i, " - ")
+    .split(" - ")
+    .map((item) => item.trim());
+  const [startDay = "01", startMonth = "01"] = rawStart.split("/");
+  const [endDay = startDay, endMonth = startMonth] = rawEnd.split("/");
+  const startMonthNumber = Number(startMonth);
+  const endMonthNumber = Number(endMonth);
+  const endYear = endMonthNumber < startMonthNumber ? 2027 : 2026;
+
+  return {
+    startDate: `2026-${startMonth.padStart(2, "0")}-${startDay.padStart(2, "0")}`,
+    endDate: `${endYear}-${endMonth.padStart(2, "0")}-${endDay.padStart(2, "0")}`,
+  };
+};
+
+const rateTextInputClass =
+  "w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all";
 
 const RoomixCalendar = ({
   selectedDate,
@@ -17441,10 +24717,11 @@ const RoomixCalendar = ({
 
   return (
     <div
-      className={`bg-surface-base border border-border-strong rounded-2xl p-4 shadow-2xl w-[300px] ${className}`}
+      className={`bg-white border border-border-subtle rounded-[28px] p-4 shadow-[0_26px_70px_-28px_rgba(15,23,42,0.42)] w-[316px] overflow-visible ${className}`}
     >
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 px-1">
         <button
+          type="button"
           onClick={() => {
             if (view === "days")
               setViewDate(new Date(currentYear, currentMonth - 1));
@@ -17452,18 +24729,19 @@ const RoomixCalendar = ({
               setViewDate(new Date(currentYear - 1, currentMonth));
             else setViewDate(new Date(currentYear - 12, currentMonth));
           }}
-          className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors text-text-muted hover:text-text-main"
+          className="w-9 h-9 flex items-center justify-center hover:bg-surface-muted rounded-xl transition-colors text-text-muted hover:text-text-main"
         >
           <ChevronLeft size={16} strokeWidth={2.5} />
         </button>
 
         <button
+          type="button"
           onClick={() =>
             setView(
               view === "days" ? "months" : view === "months" ? "years" : "days",
             )
           }
-          className="px-2 py-1 hover:bg-surface-muted rounded-lg text-xs font-black uppercase tracking-widest text-text-main transition-colors"
+          className="px-3 py-2 hover:bg-surface-muted rounded-xl text-[12px] font-black uppercase tracking-[0.18em] text-text-main transition-colors"
         >
           {view === "days" &&
             formatDate(viewDate, { month: "short", year: "numeric" })}
@@ -17472,6 +24750,7 @@ const RoomixCalendar = ({
         </button>
 
         <button
+          type="button"
           onClick={() => {
             if (view === "days")
               setViewDate(new Date(currentYear, currentMonth + 1));
@@ -17479,7 +24758,7 @@ const RoomixCalendar = ({
               setViewDate(new Date(currentYear + 1, currentMonth));
             else setViewDate(new Date(currentYear + 12, currentMonth));
           }}
-          className="p-1.5 hover:bg-surface-muted rounded-lg transition-colors text-text-muted hover:text-text-main"
+          className="w-9 h-9 flex items-center justify-center hover:bg-surface-muted rounded-xl transition-colors text-text-muted hover:text-text-main"
         >
           <ChevronRight size={16} strokeWidth={2.5} />
         </button>
@@ -17493,34 +24772,35 @@ const RoomixCalendar = ({
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -10 }}
           >
-            <div className="grid grid-cols-7 gap-0.5 mb-1">
+            <div className="grid grid-cols-7 gap-1 mb-2">
               {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
                 <div
                   key={`${d}-${i}`}
-                  className="text-[9px] font-black text-text-muted/40 uppercase text-center py-2"
+                  className="h-7 flex items-center justify-center text-[9px] font-black text-text-muted/45 uppercase"
                 >
                   {d}
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-0.5">
+            <div className="grid grid-cols-7 gap-1.5 pb-1">
               {padding.map((_, i) => (
                 <div key={`pad-${i}`} />
               ))}
               {days.map((day) => (
                 <button
                   key={day}
+                  type="button"
                   onClick={() =>
                     onSelect(new Date(currentYear, currentMonth, day))
                   }
                   className={`
-                    h-9 w-full rounded-xl text-[11px] font-black transition-all flex items-center justify-center
+                    h-10 w-full rounded-2xl text-[12px] font-black transition-all flex items-center justify-center outline-none focus:ring-2 focus:ring-text-vibrant/20
                     ${
                       isSelected(day)
-                        ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20 z-10"
+                        ? "bg-text-vibrant text-white shadow-[0_10px_22px_-12px_rgba(27,118,255,0.9)]"
                         : isToday(day)
-                          ? "bg-text-vibrant/5 text-text-vibrant border border-text-vibrant/20"
+                          ? "bg-text-vibrant/8 text-text-vibrant border border-text-vibrant/20"
                           : "text-text-main hover:bg-surface-muted hover:text-text-vibrant"
                     }
                   `}
@@ -17543,11 +24823,12 @@ const RoomixCalendar = ({
             {months.map((m, i) => (
               <button
                 key={m}
+                type="button"
                 onClick={() => {
                   setViewDate(new Date(currentYear, i));
                   setView("days");
                 }}
-                className={`py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${currentMonth === i ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
+                className={`py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${currentMonth === i ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
               >
                 {m}
               </button>
@@ -17566,16 +24847,2830 @@ const RoomixCalendar = ({
             {years.map((y) => (
               <button
                 key={y}
+                type="button"
                 onClick={() => {
                   setViewDate(new Date(y, currentMonth));
                   setView("months");
                 }}
-                className={`py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${currentYear === y ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
+                className={`py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${currentYear === y ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
               >
                 {y}
               </button>
             ))}
           </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+const RateModuleDateField = ({
+  label,
+  value,
+  onChange,
+  lang,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  lang: Language;
+}) => {
+  const { formatDate } = useRoomixTranslation(lang);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const selectedDate = parseRateInputDate(value);
+
+  useEffect(() => {
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!detailsRef.current?.contains(event.target as Node)) {
+        detailsRef.current?.removeAttribute("open");
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+    };
+  }, []);
+
+  return (
+    <div className="space-y-1.5 text-left relative group">
+      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+        {label}
+      </label>
+      <details className="relative" ref={detailsRef}>
+        <summary
+          className="list-none w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 cursor-pointer group hover:border-text-vibrant/30 transition-all focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 outline-none [&::-webkit-details-marker]:hidden"
+        >
+          <Calendar
+            size={16}
+            className="text-text-muted group-hover:text-text-vibrant transition-colors"
+          />
+          <span className="flex-1 text-left">{formatDate(selectedDate)}</span>
+        </summary>
+        <div className="absolute left-0 top-[calc(100%+0.5rem)] z-[100000] w-[330px] max-w-[calc(100vw-2rem)]">
+          <RoomixCalendar
+            selectedDate={selectedDate}
+            onSelect={(date) => {
+              onChange(formatRateInputDate(date));
+              detailsRef.current?.removeAttribute("open");
+              requestAnimationFrame(() => {
+                if (document.activeElement instanceof HTMLElement) {
+                  document.activeElement.blur();
+                }
+              });
+            }}
+            lang={lang}
+            className="w-full"
+          />
+        </div>
+      </details>
+    </div>
+  );
+};
+
+type InventoryDataState = {
+  propertyId: string;
+  status: "loading" | "backend" | "fallback" | "error" | "access-error";
+  message?: string;
+};
+
+type SecureModuleState = Pick<InventoryDataState, "propertyId" | "status" | "message">;
+
+const getSecureStateStatus = (state: SecureModuleState, propertyId: string) =>
+  state.propertyId === propertyId ? state.status : "loading";
+
+const SecureModuleLoader = ({
+  propertyId,
+  title,
+  states,
+  children,
+}: {
+  propertyId: string;
+  title: string;
+  states: SecureModuleState[];
+  children: React.ReactNode;
+}) => {
+  const blockingState = states.find((state) => {
+    const status = getSecureStateStatus(state, propertyId);
+    return status === "loading" || status === "error" || status === "access-error";
+  });
+  const status = blockingState ? getSecureStateStatus(blockingState, propertyId) : "backend";
+
+  if (status === "error" || status === "access-error") {
+    return (
+      <div className="flex-1 min-h-0 bg-surface-muted/20 p-6 overflow-auto">
+        <section className="max-w-3xl rounded-xl border border-state-unpaid/25 bg-white p-6 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="rounded-lg bg-state-unpaid/10 p-2 text-state-unpaid">
+              <ShieldAlert size={18} />
+            </div>
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">
+                Acesso ou carregamento bloqueado
+              </p>
+              <h3 className="mt-1 text-xl font-black uppercase tracking-tight text-text-main">
+                {title} indisponivel para esta propriedade
+              </h3>
+              <p className="mt-2 text-sm font-bold leading-relaxed text-text-muted">
+                {blockingState?.message ||
+                  "A resposta segura do backend impediu a renderizacao de dados locais para evitar vazamento entre propriedades."}
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (!propertyId || blockingState) {
+    return (
+      <div className="flex-1 min-h-0 bg-surface-muted/20 p-6 overflow-auto">
+        <section className="max-w-5xl rounded-xl border border-border-subtle bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
+                  Carregando propriedade ativa
+                </p>
+                <h3 className="mt-1 text-xl font-black uppercase tracking-tight text-text-main">
+                  {title}
+                </h3>
+              </div>
+              <span className="rounded-lg border border-border-subtle bg-surface-muted px-3 py-2 text-[9px] font-black uppercase tracking-widest text-text-muted">
+                Sem dados antigos
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {[0, 1, 2].map((item) => (
+                <div key={item} className="h-24 animate-pulse rounded-lg bg-surface-muted/70" />
+              ))}
+            </div>
+            <div className="h-48 animate-pulse rounded-lg bg-surface-muted/60" />
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+};
+
+const buildDefaultRatePeriod = () => {
+  const start = new Date();
+  const end = new Date(start);
+  end.setDate(start.getDate() + 30);
+  return {
+    startDate: formatRateInputDate(start),
+    endDate: formatRateInputDate(end),
+  };
+};
+
+const getRatePeriodDayCount = (startDate: string, endDate: string) => {
+  const start = parseRateInputDate(startDate);
+  const end = parseRateInputDate(endDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+  return Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
+};
+
+const buildMissingRateSummaries = (dateKeys: string[], lang: Language) => {
+  const grouped = dateKeys.reduce<Map<string, { count: number; sample: Date }>>((acc, dateKey) => {
+    const date = parseRateInputDate(dateKey);
+    if (Number.isNaN(date.getTime())) return acc;
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const current = acc.get(key);
+    acc.set(key, { count: (current?.count || 0) + 1, sample: current?.sample || date });
+    return acc;
+  }, new Map());
+  const formatter = new Intl.DateTimeFormat(lang, { month: "long", year: "numeric" });
+  return Array.from(grouped.values()).map(
+    ({ count, sample }) => `${count} datas sem tarifa em ${formatter.format(sample)}`,
+  );
+};
+
+const RateAutomationWorkspace = ({
+  roomTypes,
+  rooms,
+  ratePlans = [],
+  availabilityRules = [],
+  packages = [],
+  property,
+  currentUser,
+  onOpenInventory,
+  onReloadInventory,
+  inventoryDataState,
+  showToast,
+  lang,
+  isReadOnly,
+}: {
+  roomTypes: RoomType[];
+  rooms: Room[];
+  ratePlans?: RatePlan[];
+  availabilityRules?: AvailabilityRule[];
+  packages?: CommercialPackage[];
+  property: PropertyConfig;
+  currentUser: StaffUser;
+  onOpenInventory: () => void;
+  onReloadInventory: () => void;
+  inventoryDataState: InventoryDataState;
+  showToast: (m: string, t?: any) => void;
+  lang: Language;
+  isReadOnly?: boolean;
+}) => {
+  const { t, formatCurrency } = useRoomixTranslation(lang);
+  const formatPrice = (value: number) => formatCurrency(value, getPropertyCurrency(property));
+  const scopedRoomTypes = useMemo(
+    () => roomTypes.filter((roomType) => isItemForProperty(roomType, property)),
+    [roomTypes, property.id, property.workspaceId],
+  );
+  const scopedRooms = useMemo(
+    () => rooms.filter((room) => isItemForProperty(room, property)),
+    [rooms, property.id, property.workspaceId],
+  );
+  const rateTargets = useMemo(
+    () =>
+      scopedRoomTypes.slice(0, 5).map((roomType) => ({
+        id: roomType.id,
+        name: roomType.name,
+        kind: "Categoria",
+      })),
+    [scopedRoomTypes],
+  );
+  const hasRoomTypePrerequisite = scopedRoomTypes.length > 0;
+  const hasRoomsConfigured = scopedRooms.length > 0;
+  const canSeeTechnicalRatesState =
+    Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) &&
+    isPlatformRole(currentUser.role);
+  const inventoryStatus =
+    inventoryDataState.propertyId === property.id ? inventoryDataState.status : "loading";
+  const inventoryIsLoading = inventoryStatus === "loading";
+  const inventoryHasBlockingError = inventoryStatus === "error" || inventoryStatus === "access-error";
+  const inventoryUsesLocalFallback = inventoryStatus === "fallback";
+  const shouldHideLocalInventoryFromUser = inventoryUsesLocalFallback && !canSeeTechnicalRatesState;
+  const inventoryUnavailableForUser = inventoryHasBlockingError || shouldHideLocalInventoryFromUser;
+  const ratesCurrency = getPropertyCurrency(property);
+  const ratesActorName = property.ownerUser?.name || "Operador ROOMIX";
+  const [ratesWorkspace, setRatesWorkspace] = useState<RatesWorkspaceViewData>(() =>
+    ratesApiService.buildEmptyRatesWorkspace(property.id, { isLoading: true }),
+  );
+  const [ratesReloadKey, setRatesReloadKey] = useState(0);
+  const reloadRatesWorkspace = useCallback(() => {
+    setRatesReloadKey((current) => current + 1);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (inventoryIsLoading || inventoryHasBlockingError || shouldHideLocalInventoryFromUser) {
+      setRatesWorkspace(
+        ratesApiService.buildEmptyRatesWorkspace(property.id, {
+          isLoading: inventoryIsLoading,
+          accessError: inventoryHasBlockingError
+            ? "Nao foi possivel confirmar o inventario desta propriedade agora."
+            : undefined,
+        }),
+      );
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!hasRoomTypePrerequisite) {
+      setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id));
+      return () => {
+        cancelled = true;
+      };
+    }
+    setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id, { isLoading: true }));
+    ratesApiService
+      .loadRatesWorkspace(property.id, {
+        currency: ratesCurrency,
+        actorName: ratesActorName,
+        fallback: "none",
+        calendarFilters: {
+          startDate: "2026-04-30",
+          endDate: "2027-01-01",
+          scopeType: "room_type",
+          roomTypeIds: rateTargets.map((target) => target.id),
+        },
+      })
+      .then((workspace) => {
+        if (!cancelled) setRatesWorkspace(workspace);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const message =
+          error instanceof RatesApiError && error.status
+            ? `Acesso bloqueado ou rota indisponivel (${error.status}).`
+            : "Nao foi possivel carregar tarifas desta propriedade.";
+        setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id, { accessError: message }));
+        showToast(message, "warning");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    property.id,
+    ratesCurrency,
+    ratesActorName,
+    rateTargets,
+    ratesReloadKey,
+    showToast,
+    hasRoomTypePrerequisite,
+    inventoryIsLoading,
+    inventoryHasBlockingError,
+    shouldHideLocalInventoryFromUser,
+  ]);
+
+  const scopedRatesWorkspace = useMemo(
+    () =>
+      ratesWorkspace.propertyId === property.id
+        ? ratesWorkspace
+        : ratesApiService.buildEmptyRatesWorkspace(property.id, { isLoading: true }),
+    [property.id, ratesWorkspace],
+  );
+  const rateTemplates = scopedRatesWorkspace.rateTemplates;
+  const seasons = scopedRatesWorkspace.seasonCards;
+  const specialPeriods = scopedRatesWorkspace.specialPeriods;
+  const hasBackendRates = scopedRatesWorkspace.source === "backend";
+  const hasMockRatesFallback = scopedRatesWorkspace.source === "mock";
+  const hasRatesAccessError = Boolean(scopedRatesWorkspace.accessError);
+  const hasEmptyBackendRates =
+    hasBackendRates && scopedRatesWorkspace.isEmpty && !scopedRatesWorkspace.isLoading && !hasRatesAccessError;
+  const shouldHideLocalRatesFromUser = hasMockRatesFallback && !canSeeTechnicalRatesState;
+  const ratesUnavailableForUser = hasRatesAccessError || shouldHideLocalRatesFromUser;
+  const roomTypePrerequisiteMessage = "Cadastre ao menos um tipo de quarto para usar esta acao.";
+  const ratesUnavailableMessage = "Nao foi possivel carregar as tarifas agora. Tente novamente.";
+  const inventoryUnavailableMessage = "Nao foi possivel confirmar o inventario desta propriedade agora.";
+  const rateActionBlockMessage = inventoryIsLoading
+    ? "Aguarde o carregamento do inventario desta propriedade."
+    : inventoryUnavailableForUser
+      ? inventoryUnavailableMessage
+      : !hasRoomTypePrerequisite
+        ? roomTypePrerequisiteMessage
+        : scopedRatesWorkspace.isLoading
+          ? "Aguarde o carregamento das tarifas desta propriedade."
+          : ratesUnavailableForUser
+            ? ratesUnavailableMessage
+            : null;
+  const rateActionsBlocked = Boolean(rateActionBlockMessage) || Boolean(isReadOnly);
+  const rateActionTitle = rateActionBlockMessage || (isReadOnly ? t("platform.readOnlyMode") : undefined);
+  const runRateAction = (action: () => void) => {
+    if (rateActionBlockMessage) {
+      showToast(rateActionBlockMessage, "warning");
+      return;
+    }
+    if (isReadOnly) {
+      showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+      return;
+    }
+    action();
+  };
+  const primaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest transition-all ${
+    rateActionsBlocked ? "opacity-55 cursor-not-allowed" : "hover:bg-text-vibrant"
+  }`;
+  const secondaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest transition-all ${
+    rateActionsBlocked ? "opacity-55 cursor-not-allowed" : "hover:border-text-vibrant"
+  }`;
+  const legacyAvailabilityPreview = availabilityRules.slice(0, 3).map((rule) => ({
+    id: rule.id,
+    label: `Regra ${rule.id}`,
+    display: `${rule.startDate.toLocaleDateString("pt-BR")} a ${rule.endDate.toLocaleDateString("pt-BR")}`,
+    minStay: rule.minStay || 1,
+    restrictions: [
+      rule.closedToArrival ? "Fechado chegada" : null,
+      rule.closedToDeparture ? "Fechado saida" : null,
+      rule.closedToOTAs ? "OTAs fechadas" : null,
+      rule.closedToDirect ? "Direto fechado" : null,
+    ].filter(Boolean).join(", ") || "Disponivel",
+  }));
+  const calendarDates = scopedRatesWorkspace.calendarDates;
+  const missingCalendarCellsCount = scopedRatesWorkspace.calendarCells.filter(
+    (cell) => cell.isMissingRate || cell.sourceType === "missing",
+  ).length;
+  const exceptionCalendarCellsCount = scopedRatesWorkspace.calendarCells.filter(
+    (cell) => cell.hasException || cell.sourceType === "exception",
+  ).length;
+  const workspaceTabs = [
+    { id: "calendar", label: "Tarifas", helper: "Calendario operacional", icon: Calendar },
+    { id: "availability", label: "Disponibilidade", helper: "Periodos especiais", icon: CalendarCheck },
+    { id: "restrictions", label: "Minimos e restricoes", helper: "Noites e bloqueios", icon: ShieldCheck },
+    { id: "seasons", label: "Temporadas", helper: "Aplicacao calendarizada", icon: Tag },
+    { id: "library", label: "Biblioteca", helper: "Modelos reutilizaveis", icon: Star },
+    { id: "copy", label: "Copiar / Reaplicar", helper: "Evitar retrabalho", icon: Repeat },
+    { id: "history", label: "Historico", helper: "Auditoria operacional", icon: Clock },
+  ] as const;
+  const rateTemplateOptions = [
+    {
+      value: "",
+      label: rateTemplates.length ? "Selecionar tarifa salva" : "Nenhuma tarifa salva",
+    },
+    ...rateTemplates.map((template) => ({
+      value: template.id,
+      label: `${template.name} - ${formatPrice(template.value)}`,
+    })),
+  ];
+  const targetOptions = [
+    { value: "all", label: "Todas as categorias" },
+    ...rateTargets.map((target) => ({ value: target.id, label: target.name })),
+  ];
+  const behaviorOptions = [
+    { value: "preserve-exceptions", label: "Preservar excecoes" },
+    { value: "replace-all", label: "Substituir tarifas existentes" },
+    { value: "empty-only", label: "Aplicar somente datas vazias" },
+  ];
+  const availabilityTypeOptions = [
+    { value: "holiday-package", label: "Feriado / pacote" },
+    { value: "availability", label: "Disponibilidade" },
+    { value: "partial-block", label: "Bloqueio parcial" },
+    { value: "minimum-only", label: "Somente minimo de noites" },
+  ];
+  const minStayOptions = [1, 2, 3, 4, 5, 7].map((value) => ({
+    value: String(value),
+    label: `${value} noite(s)`,
+  }));
+  const linkedRuleOptions = [
+    { value: "christmas", label: "Natal - pacote" },
+    { value: "high", label: "Alta Temporada" },
+    { value: "holiday", label: "Feriado avulso" },
+    { value: "none", label: "Sem pacote" },
+  ];
+  const restrictionOptions = [
+    { value: "controlled", label: "Chegada liberada, saida controlada" },
+    { value: "closed-checkout", label: "Fechado para checkout em data critica" },
+    { value: "stop-sell", label: "Stop sell manual preservado" },
+    { value: "ota-hold", label: "Segurar OTAs e manter direto" },
+  ];
+  const launchWeekdays = scopedRatesWorkspace.launchWeekdays;
+  const launchSeasonOptions = [
+    { value: "none", label: "Sem temporada/evento" },
+    ...seasons.map((season) => ({ value: season.id, label: season.name })),
+  ];
+  const initialRatePeriod = buildDefaultRatePeriod();
+  const buildBlankWeekdayPrices = (value = "") =>
+    launchWeekdays.map((weekday) => ({
+      id: weekday.id,
+      index: weekday.index,
+      short: weekday.short,
+      label: weekday.label,
+      value,
+    }));
+  type WorkspaceView = (typeof workspaceTabs)[number]["id"] | "quick";
+  const [activeView, setActiveView] = useState<WorkspaceView>("calendar");
+  const [launchPanelOpen, setLaunchPanelOpen] = useState(false);
+  const [launchMode, setLaunchMode] = useState<"quick" | "complete">("quick");
+  const [quickDraft, setQuickDraft] = useState({
+    templateId: "",
+    customValue: "",
+    targetId: "all",
+    startDate: initialRatePeriod.startDate,
+    endDate: initialRatePeriod.endDate,
+    weekdays: [0, 1, 2, 3, 4, 5, 6],
+    behavior: "preserve-exceptions",
+  });
+  const [completeDraft, setCompleteDraft] = useState({
+    pricingSource: "manual",
+    templateId: "",
+    manualValue: "",
+    startDate: initialRatePeriod.startDate,
+    endDate: initialRatePeriod.endDate,
+    targetIds: ["all"],
+    targetSearch: "",
+    sameValue: true,
+    sameValueAmount: "",
+    minStay: "1",
+    includeMinStay: false,
+    includeRestrictions: false,
+    preserveExceptions: true,
+    restriction: "controlled",
+    seasonId: "none",
+    weekdayPrices: buildBlankWeekdayPrices(),
+  });
+  const [availabilityDraft, setAvailabilityDraft] = useState({
+    targetId: "all",
+    startDate: "2026-09-03",
+    endDate: "2026-09-07",
+    type: "holiday-package",
+  });
+  const [restrictionDraft, setRestrictionDraft] = useState({
+    startDate: "2026-12-19",
+    endDate: "2026-12-27",
+    minStay: "3",
+    linkedRule: "christmas",
+  });
+  const [copyDraft, setCopyDraft] = useState({
+    mode: "copy-period",
+    templateId: "standard",
+    sourceStart: "2026-04-30",
+    sourceEnd: "2026-06-30",
+    targetStart: "2026-09-01",
+    targetEnd: "2026-11-30",
+    targetId: "all",
+    behavior: "preserve-exceptions",
+  });
+  const [copyOptions, setCopyOptions] = useState({
+    rate: true,
+    minStay: true,
+    restrictions: true,
+    packageRule: false,
+  });
+  type ActiveRateDetail =
+    | { kind: "availability" | "restrictions"; period: (typeof specialPeriods)[number] }
+    | { kind: "season"; season: (typeof seasons)[number] };
+  const [activeDetail, setActiveDetail] = useState<ActiveRateDetail | null>(null);
+  const [detailDraft, setDetailDraft] = useState({
+    name: "",
+    startDate: "2026-09-03",
+    endDate: "2026-09-07",
+    minStay: "3",
+    packageName: "",
+    targetId: "all",
+    templateId: "holiday",
+    restriction: "controlled",
+    status: "Ativo",
+  });
+  const [pendingChanges, setPendingChanges] = useState<Array<{ id: string; summary: string }>>([]);
+  const [history, setHistory] = useState(scopedRatesWorkspace.historyRows);
+  useEffect(() => {
+    setHistory(scopedRatesWorkspace.historyRows);
+  }, [property.id, scopedRatesWorkspace.historyRows]);
+  const [preview, setPreview] = useState<null | {
+    title: string;
+    source: string;
+    currentValue: number;
+    newValue: number;
+    nights: number;
+    targets: number;
+    exceptionCount: number;
+    missingCount: number;
+    behavior: string;
+    period: string;
+    targetLabel: string;
+    copyRate: boolean;
+    copyMinStay: boolean;
+    copyRestrictions: boolean;
+    copyPackageRule: boolean;
+    minStayNights: number;
+    restrictionCount: number;
+    pricingMode?: string;
+    weeklyPrices?: Array<{ short: string; label: string; value: string }>;
+    conflictNotes?: string[];
+    missingSummaries?: string[];
+  }>(null);
+  const [pendingBackendAction, setPendingBackendAction] = useState<null | {
+    kind: "apply" | "copy";
+    previewId: string;
+    payload: GenerateRatePreviewPayload;
+  }>(null);
+  useEffect(() => {
+    if (hasRoomTypePrerequisite) return;
+    setLaunchPanelOpen(false);
+    setPreview(null);
+    setActiveDetail(null);
+    setPendingBackendAction(null);
+  }, [hasRoomTypePrerequisite, property.id]);
+  useEffect(() => {
+    const nextPeriod = buildDefaultRatePeriod();
+    setQuickDraft({
+      templateId: "",
+      customValue: "",
+      targetId: "all",
+      startDate: nextPeriod.startDate,
+      endDate: nextPeriod.endDate,
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      behavior: "preserve-exceptions",
+    });
+    setCompleteDraft({
+      pricingSource: "manual",
+      templateId: "",
+      manualValue: "",
+      startDate: nextPeriod.startDate,
+      endDate: nextPeriod.endDate,
+      targetIds: ["all"],
+      targetSearch: "",
+      sameValue: true,
+      sameValueAmount: "",
+      minStay: "1",
+      includeMinStay: false,
+      includeRestrictions: false,
+      preserveExceptions: true,
+      restriction: "controlled",
+      seasonId: "none",
+      weekdayPrices: launchWeekdays.map((weekday) => ({
+        id: weekday.id,
+        index: weekday.index,
+        short: weekday.short,
+        label: weekday.label,
+        value: "",
+      })),
+    });
+  }, [property.id, launchWeekdays]);
+  const emptyTemplate = useMemo(
+    () => ({
+      id: "",
+      name: "Sem tarifa cadastrada",
+      value: 0,
+      description: "Crie uma tarifa para aplicar modelos salvos.",
+      lastUsed: "Nunca",
+    }),
+    [],
+  );
+  const selectedQuickTemplate = rateTemplates.find((item) => item.id === quickDraft.templateId) || emptyTemplate;
+  const selectedCopyTemplate = rateTemplates.find((item) => item.id === copyDraft.templateId) || emptyTemplate;
+  const selectedCompleteTemplate = rateTemplates.find((item) => item.id === completeDraft.templateId) || emptyTemplate;
+  useEffect(() => {
+    const hasQuickTemplate = rateTemplates.some((template) => template.id === quickDraft.templateId);
+    const hasCopyTemplate = rateTemplates.some((template) => template.id === copyDraft.templateId);
+    const hasCompleteTemplate = rateTemplates.some((template) => template.id === completeDraft.templateId);
+    if (quickDraft.templateId && !hasQuickTemplate) {
+      setQuickDraft((current) => ({ ...current, templateId: "" }));
+    }
+    if (copyDraft.templateId && !hasCopyTemplate) {
+      setCopyDraft((current) => ({ ...current, templateId: "" }));
+    }
+    if (completeDraft.templateId && !hasCompleteTemplate) {
+      setCompleteDraft((current) => ({ ...current, templateId: "" }));
+    }
+  }, [property.id, rateTemplates, quickDraft.templateId, copyDraft.templateId, completeDraft.templateId]);
+  const selectedCompleteTargets = completeDraft.targetIds.includes("all")
+    ? rateTargets
+    : rateTargets.filter((target) => completeDraft.targetIds.includes(target.id));
+  const filteredCompleteTargets = rateTargets.filter((target) =>
+    target.name.toLowerCase().includes(completeDraft.targetSearch.toLowerCase()),
+  );
+  const getAvailabilityOverlay = (dateIso: string) => {
+    const period = specialPeriods.find((item) => dateIso >= item.start && dateIso <= item.end);
+    if (period) {
+      return {
+        minStay: period.minStay,
+        label: period.label,
+        kind: period.packageName || "Regra",
+      };
+    }
+    return hasMockRatesFallback ? getPropertyScopedMockAvailabilityOverlay(property.id, dateIso) : null;
+  };
+  const findBackendCell = (targetIndex: number, dateIso: string): RateCalendarCell | undefined => {
+    const target = rateTargets[targetIndex];
+    return scopedRatesWorkspace.calendarCells.find(
+      (cell) =>
+        cell.date === dateIso &&
+        (cell.roomTypeId === target?.id || cell.roomId === target?.id || (!cell.roomTypeId && !cell.roomId)),
+    );
+  };
+  const getCell = (targetIndex: number, dateIso: string) => {
+    const cell =
+      hasBackendRates
+        ? findBackendCell(targetIndex, dateIso) || {
+            date: dateIso,
+            propertyId: property.id,
+            finalAmount: null,
+            sourceType: "missing" as const,
+            sourceLabel: "Sem tarifa",
+            minNights: 1,
+            restrictions: { labels: [] },
+            hasException: false,
+            hasConflict: true,
+            isMissingRate: true,
+          }
+        : getMockCalendarCell(property.id, targetIndex, dateIso);
+    const source =
+      cell.sourceType === "missing"
+        ? "Sem tarifa"
+        : cell.sourceType === "exception"
+          ? "Excecao"
+          : cell.sourceType === "season"
+            ? "Temporada"
+            : "Base";
+    return {
+      value: cell.finalAmount || 0,
+      source,
+      detail: cell.isMissingRate ? "Precisa configurar" : cell.sourceLabel,
+      tone: getMockCellTone(cell),
+    };
+  };
+  const parseRateAmount = (value: string | number | undefined, fallback = 0) => {
+    const parsed = Number(String(value ?? "").replace(",", "."));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
+  const quickLaunchAmount = parseRateAmount(quickDraft.customValue, selectedQuickTemplate.value);
+  const quickLaunchAmountLabel = quickLaunchAmount ? formatPrice(quickLaunchAmount) : "Sem valor";
+  const completeSummaryAmount =
+    completeDraft.pricingSource === "library"
+      ? selectedCompleteTemplate.value
+      : parseRateAmount(completeDraft.sameValueAmount);
+  const completeLaunchAmountLabel = completeDraft.sameValue
+    ? completeSummaryAmount
+      ? formatPrice(completeSummaryAmount)
+      : "Sem valor"
+    : "Valores por dia";
+  const scopeFromTarget = (targetId: string): Pick<ApplyRatePayload, "scopeType" | "roomTypeIds" | "roomIds"> => {
+    if (!targetId || targetId === "all") {
+      return { scopeType: "property", roomTypeIds: [], roomIds: [] };
+    }
+    return { scopeType: "room_type", roomTypeIds: [targetId], roomIds: [] };
+  };
+  const scopeFromTargets = (targetIds: string[]): Pick<ApplyRatePayload, "scopeType" | "roomTypeIds" | "roomIds"> => {
+    if (!targetIds.length || targetIds.includes("all")) {
+      return { scopeType: "property", roomTypeIds: [], roomIds: [] };
+    }
+    return { scopeType: "room_type", roomTypeIds: targetIds, roomIds: [] };
+  };
+  const behaviorFlags = (behavior: string) => ({
+    preserveExceptions: behavior !== "replace-all",
+    replaceExisting: behavior === "replace-all",
+    applyOnlyEmptyDates: behavior === "empty-only",
+  });
+  const showRatesApiError = (error: unknown) => {
+    const message =
+      error instanceof RatesApiError && error.status && canSeeTechnicalRatesState
+        ? `Acao bloqueada pela API de tarifas (${error.status}).`
+        : "Nao foi possivel concluir a acao de tarifas.";
+    showToast(message, "warning");
+  };
+  const requestBackendPreview = async (
+    payload: GenerateRatePreviewPayload,
+    localPreview: () => void,
+    pendingKind: "apply" | "copy",
+  ) => {
+    if (!hasBackendRates) {
+      localPreview();
+      return;
+    }
+    try {
+      const serverPreview = await ratesApiService.generateRatePreview(payload, { fallback: "none" });
+      setPendingBackendAction({
+        kind: pendingKind,
+        previewId: serverPreview.id,
+        payload,
+      });
+      localPreview();
+      const previewValues = serverPreview.currentValues as Array<{ sourceType?: string; date?: string }>;
+      const missingWarningPattern = /^Data sem tarifa em (\d{4}-\d{2}-\d{2})\.?$/i;
+      const missingWarningDates = serverPreview.warnings
+        .map((warning) => warning.match(missingWarningPattern)?.[1])
+        .filter((dateKey): dateKey is string => Boolean(dateKey));
+      const missingConflictDates = serverPreview.conflicts
+        .map((conflict) => conflict.message.match(missingWarningPattern)?.[1] || conflict.date)
+        .filter((dateKey): dateKey is string => Boolean(dateKey));
+      const missingDates = Array.from(new Set([
+        ...previewValues
+        .filter((value) => value.sourceType === "missing" && value.date)
+        .map((value) => value.date as string),
+        ...missingWarningDates,
+        ...missingConflictDates,
+      ]));
+      const missingSummaries = buildMissingRateSummaries(missingDates, lang);
+      const serverWarnings = serverPreview.warnings.filter(
+        (warning) => !missingWarningPattern.test(warning),
+      );
+      const serverConflicts = serverPreview.conflicts.filter(
+        (conflict) => !missingWarningPattern.test(conflict.message),
+      );
+      setPreview((current) =>
+        current
+          ? {
+              ...current,
+              nights: serverPreview.affectedDatesCount || current.nights,
+              targets:
+                serverPreview.affectedRoomTypesCount ||
+                serverPreview.affectedRoomsCount ||
+                current.targets,
+              exceptionCount: previewValues.filter((value) => value.sourceType === "exception").length,
+              missingCount: missingDates.length,
+              missingSummaries,
+              conflictNotes: [
+                ...(current.conflictNotes || []),
+                ...serverWarnings,
+                ...serverConflicts.map((conflict) => conflict.message),
+              ],
+            }
+          : current,
+      );
+    } catch (error) {
+      setPendingBackendAction(null);
+      showRatesApiError(error);
+    }
+  };
+  const openPreview = (
+    title: string,
+    source: string,
+    value: number,
+    behavior = quickDraft.behavior,
+    period = `${quickDraft.startDate} - ${quickDraft.endDate}`,
+    targetId = quickDraft.targetId,
+    options = copyOptions,
+    extra?: {
+      targetLabel?: string;
+      targetCount?: number;
+      nights?: number;
+      pricingMode?: string;
+      weeklyPrices?: Array<{ short: string; label: string; value: string }>;
+      minStayNights?: number;
+      restrictionCount?: number;
+      conflictNotes?: string[];
+      missingSummaries?: string[];
+    },
+  ) => {
+    const targetLabel =
+      extra?.targetLabel ||
+      (targetId === "all"
+        ? "Todas as categorias"
+        : rateTargets.find((target) => target.id === targetId)?.name || "Categoria");
+    setPreview({
+      title,
+      source,
+      currentValue: 0,
+      newValue: value,
+      nights: extra?.nights ?? getRatePeriodDayCount(quickDraft.startDate, quickDraft.endDate),
+      targets: extra?.targetCount ?? (targetId === "all" ? Math.max(1, rateTargets.length) : 1),
+      exceptionCount: 0,
+      missingCount: extra?.missingSummaries?.length ? extra.missingSummaries.length : 0,
+      behavior,
+      period,
+      targetLabel,
+      copyRate: options.rate,
+      copyMinStay: options.minStay,
+      copyRestrictions: options.restrictions,
+      copyPackageRule: options.packageRule,
+      minStayNights: extra?.minStayNights ?? (options.minStay ? 3 : 1),
+      restrictionCount: extra?.restrictionCount ?? (options.restrictions ? 2 : 0),
+      pricingMode: extra?.pricingMode,
+      weeklyPrices: extra?.weeklyPrices,
+      conflictNotes: extra?.conflictNotes,
+      missingSummaries: extra?.missingSummaries,
+    });
+  };
+  const returnToEditPreview = () => {
+    if (!preview) return;
+    if (preview.title.toLowerCase().includes("completo")) {
+      setLaunchMode("complete");
+      setLaunchPanelOpen(true);
+    } else if (preview.title.toLowerCase().includes("rapido")) {
+      setLaunchMode("quick");
+      setLaunchPanelOpen(true);
+    } else if (preview.title.toLowerCase().includes("copiar") || preview.title.toLowerCase().includes("reaplicar")) {
+      setActiveView("copy");
+    }
+    setPreview(null);
+  };
+  const confirmPreview = async () => {
+    if (!preview || isReadOnly) return;
+    if (rateActionBlockMessage) {
+      showToast(rateActionBlockMessage, "warning");
+      return;
+    }
+    if (hasBackendRates && pendingBackendAction) {
+      try {
+        if (pendingBackendAction.kind === "copy" && pendingBackendAction.payload.actionType === "copy_period") {
+          const { actionType: _actionType, ...payload } = pendingBackendAction.payload;
+          await ratesApiService.copyRatePeriod(
+            { ...payload, previewId: pendingBackendAction.previewId },
+            { fallback: "none" },
+          );
+        } else if (pendingBackendAction.payload.actionType === "apply_rate") {
+          const { actionType: _actionType, ...payload } = pendingBackendAction.payload;
+          await ratesApiService.applyRate(
+            { ...payload, previewId: pendingBackendAction.previewId },
+            { fallback: "none" },
+          );
+        }
+        setPreview(null);
+        setPendingBackendAction(null);
+        setPendingChanges((current) =>
+          [
+            { id: `rate-backend-${Date.now()}`, summary: `${preview.title}: ${preview.nights} noites` },
+            ...current,
+          ].slice(0, 4),
+        );
+        reloadRatesWorkspace();
+        showToast("Aplicacao confirmada para esta propriedade.", "success");
+      } catch (error) {
+        showRatesApiError(error);
+      }
+      return;
+    }
+    const id = `mock-rate-${Date.now()}`;
+    setPendingChanges((current) => [{ id, summary: `${preview.title}: ${preview.nights} noites` }, ...current].slice(0, 4));
+    setHistory((current) => [
+      {
+        id,
+        actor: property.ownerUser?.name || "Operador ROOMIX",
+        when: "Agora",
+        action: preview.title,
+        period: preview.period,
+        target: preview.targetLabel,
+        origin: preview.source,
+      },
+      ...current,
+    ]);
+    setPreview(null);
+    setPendingBackendAction(null);
+    showToast("Dados locais de teste atualizados. Nenhuma tarifa real foi alterada.", "success");
+  };
+  const getTemplateIdByName = (name: string) => {
+    const normalized = name.toLowerCase();
+    return (
+      rateTemplates.find((template) => normalized.includes(template.name.toLowerCase()))?.id ||
+      rateTemplates.find((template) => template.name.toLowerCase().includes(normalized))?.id ||
+      "holiday"
+    );
+  };
+  const getRestrictionOptionFromLabel = (label: string) => {
+    const normalized = label.toLowerCase();
+    if (normalized.includes("checkout")) return "closed-checkout";
+    if (normalized.includes("stop sell")) return "stop-sell";
+    if (normalized.includes("ota")) return "ota-hold";
+    return "controlled";
+  };
+  const openPeriodDetail = (
+    period: (typeof specialPeriods)[number],
+    kind: "availability" | "restrictions",
+  ) => {
+    setDetailDraft({
+      name: period.label,
+      startDate: period.start,
+      endDate: period.end,
+      minStay: String(period.minStay),
+      packageName: period.packageName,
+      targetId: "all",
+      templateId: getTemplateIdByName(period.tariff),
+      restriction: getRestrictionOptionFromLabel(period.restrictions),
+      status: period.status,
+    });
+    setActiveDetail({ kind, period });
+  };
+  const openSeasonDetail = (season: (typeof seasons)[number]) => {
+    const range = parseRateDisplayPeriod(season.period);
+    setDetailDraft({
+      name: season.name,
+      startDate: range.startDate,
+      endDate: range.endDate,
+      minStay: "2",
+      packageName: season.rate,
+      targetId: "all",
+      templateId: getTemplateIdByName(season.rate),
+      restriction: season.status === "Inativa" ? "ota-hold" : "controlled",
+      status: season.status,
+    });
+    setActiveDetail({ kind: "season", season });
+  };
+  const closeDetail = () => setActiveDetail(null);
+  const saveDetail = () => {
+    if (isReadOnly) return;
+    showToast("Ajuste preparado para revisao.", "success");
+    closeDetail();
+  };
+  const duplicateDetail = () => {
+    setCopyOptions((current) => ({
+      ...current,
+      minStay: true,
+      restrictions: true,
+      packageRule: activeDetail?.kind !== "season",
+    }));
+    setActiveView("copy");
+    closeDetail();
+    showToast("Regra preparada para copiar ou reaplicar.", "info");
+  };
+  const openLaunchPanel = (mode: "quick" | "complete" = "quick") => {
+    setLaunchMode(mode);
+    setLaunchPanelOpen(true);
+  };
+  const closeLaunchPanel = () => setLaunchPanelOpen(false);
+  const toggleCompleteTarget = (targetId: string) => {
+    setCompleteDraft((current) => {
+      if (targetId === "all") {
+        return { ...current, targetIds: ["all"] };
+      }
+      const withoutAll = current.targetIds.filter((id) => id !== "all");
+      const targetIds = withoutAll.includes(targetId)
+        ? withoutAll.filter((id) => id !== targetId)
+        : [...withoutAll, targetId];
+      return { ...current, targetIds: targetIds.length ? targetIds : ["all"] };
+    });
+  };
+  const updateCompleteWeekdayPrice = (weekdayId: string, value: string) => {
+    setCompleteDraft((current) => ({
+      ...current,
+      sameValue: false,
+      weekdayPrices: current.weekdayPrices.map((weekday) =>
+        weekday.id === weekdayId ? { ...weekday, value } : weekday,
+      ),
+    }));
+  };
+  const replicateCompleteValue = (value = completeDraft.sameValueAmount) => {
+    const normalizedValue = String(value || "").trim();
+    if (!parseRateAmount(normalizedValue)) {
+      showToast("Informe um valor antes de usar em todos os dias.", "warning");
+      return;
+    }
+    setCompleteDraft((current) => ({
+      ...current,
+      sameValue: true,
+      sameValueAmount: normalizedValue,
+      weekdayPrices: current.weekdayPrices.map((weekday) => ({ ...weekday, value: normalizedValue })),
+    }));
+  };
+  const previewQuickLaunch = () => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    const value = parseRateAmount(quickDraft.customValue, selectedQuickTemplate.value);
+    if (!value) {
+      showToast("Informe um valor manual ou selecione uma tarifa cadastrada.", "warning");
+      return;
+    }
+    const weekdays = quickDraft.weekdays.filter((weekday): weekday is RateWeekday => weekday >= 0 && weekday <= 6);
+    const payload: GenerateRatePreviewPayload = {
+      actionType: "apply_rate",
+      propertyId: property.id,
+      rateTemplateId: quickDraft.customValue ? undefined : selectedQuickTemplate.id || undefined,
+      sourceType: quickDraft.customValue ? "manual" : "template",
+      startDate: quickDraft.startDate,
+      endDate: quickDraft.endDate,
+      ...scopeFromTarget(quickDraft.targetId),
+      weekdays,
+      weekdayPrices: weekdays.map((weekday) => ({ weekday, amount: value, enabled: true })),
+      defaultPrice: value,
+      ...behaviorFlags(quickDraft.behavior),
+      includeMinNights: false,
+      includeRestrictions: false,
+    };
+    requestBackendPreview(
+      payload,
+      () => {
+        openPreview(
+          "Lancamento rapido",
+          quickDraft.customValue ? "Valor manual" : selectedQuickTemplate.name,
+          value,
+          quickDraft.behavior,
+          `${quickDraft.startDate} - ${quickDraft.endDate}`,
+          quickDraft.targetId,
+          { rate: true, minStay: false, restrictions: false, packageRule: false },
+          { nights: getRatePeriodDayCount(quickDraft.startDate, quickDraft.endDate) },
+        );
+        closeLaunchPanel();
+      },
+      "apply",
+    );
+  };
+  const previewCompleteLaunch = () => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    if (completeDraft.pricingSource === "library" && !selectedCompleteTemplate.id) {
+      showToast("Selecione uma tarifa salva antes de pre-visualizar.", "warning");
+      return;
+    }
+    const templateAmount =
+      completeDraft.pricingSource === "library" ? selectedCompleteTemplate.value : 0;
+    const sameValueAmount = parseRateAmount(completeDraft.sameValueAmount);
+    if (completeDraft.pricingSource === "manual" && completeDraft.sameValue && !sameValueAmount) {
+      showToast("Informe o valor unico antes de pre-visualizar.", "warning");
+      return;
+    }
+    const weeklyPrices = completeDraft.weekdayPrices.map((weekday) => ({
+      short: weekday.short,
+      label: weekday.label,
+      value:
+        completeDraft.pricingSource === "library"
+          ? String(templateAmount)
+          : completeDraft.sameValue
+            ? completeDraft.sameValueAmount
+            : weekday.value,
+    }));
+    const missingWeekdays =
+      completeDraft.pricingSource === "manual" &&
+      weeklyPrices.filter((weekday) => !parseRateAmount(weekday.value));
+    if (missingWeekdays && missingWeekdays.length > 0) {
+      showToast("Preencha os valores dos dias da semana antes de pre-visualizar.", "warning");
+      return;
+    }
+    const numericValues = weeklyPrices
+      .map((weekday) => parseRateAmount(weekday.value))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    const newValue = numericValues.length
+      ? Math.round(numericValues.reduce((sum, value) => sum + value, 0) / numericValues.length)
+      : templateAmount;
+    const targetLabel = completeDraft.targetIds.includes("all")
+      ? "Todas as categorias"
+      : selectedCompleteTargets.map((target) => target.name).join(", ");
+    const weekdayPrices = completeDraft.weekdayPrices.map((weekday, index) => ({
+      weekday: weekday.index,
+      amount: parseRateAmount(weeklyPrices[index]?.value, newValue),
+      enabled: true,
+    }));
+    const payload: GenerateRatePreviewPayload = {
+      actionType: "apply_rate",
+      propertyId: property.id,
+      rateTemplateId: completeDraft.pricingSource === "library" ? selectedCompleteTemplate.id || undefined : undefined,
+      sourceType: completeDraft.pricingSource === "library" ? "template" : "manual",
+      startDate: completeDraft.startDate,
+      endDate: completeDraft.endDate,
+      ...scopeFromTargets(completeDraft.targetIds),
+      weekdays: weekdayPrices.map((weekday) => weekday.weekday),
+      weekdayPrices,
+      defaultPrice: newValue,
+      preserveExceptions: completeDraft.preserveExceptions,
+      replaceExisting: !completeDraft.preserveExceptions,
+      applyOnlyEmptyDates: false,
+      includeMinNights: completeDraft.includeMinStay,
+      includeRestrictions: completeDraft.includeRestrictions,
+    };
+    requestBackendPreview(
+      payload,
+      () => {
+        openPreview(
+          "Lancamento completo",
+          completeDraft.pricingSource === "library" ? selectedCompleteTemplate.name : "Preco manual por dia",
+          newValue,
+          completeDraft.preserveExceptions ? "preserve-exceptions" : "replace-all",
+          `${completeDraft.startDate} - ${completeDraft.endDate}`,
+          completeDraft.targetIds[0] || "all",
+          {
+            rate: true,
+            minStay: completeDraft.includeMinStay,
+            restrictions: completeDraft.includeRestrictions,
+            packageRule: completeDraft.seasonId !== "none",
+          },
+          {
+            targetLabel,
+            targetCount: completeDraft.targetIds.includes("all") ? Math.max(1, rateTargets.length) : Math.max(1, selectedCompleteTargets.length),
+            nights: getRatePeriodDayCount(completeDraft.startDate, completeDraft.endDate),
+            pricingMode: completeDraft.sameValue ? "Mesmo valor todos os dias" : "Valor por dia da semana",
+            weeklyPrices,
+            minStayNights: Number(completeDraft.minStay) || 1,
+            restrictionCount: completeDraft.includeRestrictions ? 2 : 0,
+            conflictNotes: [
+              completeDraft.preserveExceptions ? "Excecoes existentes serao preservadas." : "Excecoes existentes serao substituidas no preview.",
+              completeDraft.seasonId !== "none" ? "Periodo associado a temporada/evento." : "Sem associacao de temporada/evento.",
+            ],
+          },
+        );
+        closeLaunchPanel();
+      },
+      "apply",
+    );
+  };
+  const previewCopyReapply = () => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    if (!selectedCopyTemplate.id) {
+      showToast("Selecione uma tarifa salva antes de copiar ou reaplicar.", "warning");
+      return;
+    }
+    const behavior = behaviorFlags(copyDraft.behavior);
+    const localPreview = () =>
+      openPreview(
+        copyDraft.mode === "copy-period" ? "Copiar periodo" : "Reaplicar tarifa",
+        selectedCopyTemplate.name,
+        selectedCopyTemplate.value,
+        copyDraft.behavior,
+        `${copyDraft.sourceStart} - ${copyDraft.sourceEnd} para ${copyDraft.targetStart} - ${copyDraft.targetEnd}`,
+        copyDraft.targetId,
+      );
+
+    if (copyDraft.mode === "copy-period") {
+      const payload: GenerateRatePreviewPayload = {
+        actionType: "copy_period",
+        propertyId: property.id,
+        sourceStartDate: copyDraft.sourceStart,
+        sourceEndDate: copyDraft.sourceEnd,
+        targetStartDate: copyDraft.targetStart,
+        targetEndDate: copyDraft.targetEnd,
+        ...scopeFromTarget(copyDraft.targetId),
+        copyRate: copyOptions.rate,
+        copyMinNights: copyOptions.minStay,
+        copyRestrictions: copyOptions.restrictions,
+        copyPackageRules: copyOptions.packageRule,
+        ...behavior,
+      };
+      requestBackendPreview(payload, localPreview, "copy");
+      return;
+    }
+
+    const amount = selectedCopyTemplate.value;
+    const weekdays = [0, 1, 2, 3, 4, 5, 6] as RateWeekday[];
+    const payload: GenerateRatePreviewPayload = {
+      actionType: "apply_rate",
+      propertyId: property.id,
+      rateTemplateId: selectedCopyTemplate.id || undefined,
+      sourceType: "template",
+      startDate: copyDraft.targetStart,
+      endDate: copyDraft.targetEnd,
+      ...scopeFromTarget(copyDraft.targetId),
+      weekdays,
+      weekdayPrices: weekdays.map((weekday) => ({ weekday, amount, enabled: true })),
+      defaultPrice: amount,
+      ...behavior,
+      includeMinNights: copyOptions.minStay,
+      includeRestrictions: copyOptions.restrictions,
+    };
+    requestBackendPreview(payload, localPreview, "apply");
+  };
+  const toggleWeekday = (weekday: number) => {
+    setQuickDraft((current) => ({
+      ...current,
+      weekdays: current.weekdays.includes(weekday)
+        ? current.weekdays.filter((item) => item !== weekday)
+        : [...current.weekdays, weekday],
+    }));
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-surface-base overflow-hidden font-sans">
+      <div className="px-4 lg:px-6 py-3 bg-surface-base border-b border-border-subtle shrink-0">
+        <div className="max-w-[1900px] mx-auto">
+          <div className="xl:hidden mb-3 rounded-2xl border border-border-subtle bg-white p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-1.5 h-5 bg-text-vibrant rounded-full" />
+              <h2 className="text-base font-black uppercase tracking-tight text-text-main">{t("rates.title")}</h2>
+              {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
+                <span className="px-2.5 py-1 rounded-lg bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest">
+                  Dados locais de teste
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] font-bold text-text-muted mt-2">
+              Reutilize tarifas, copie periodos e visualize o impacto antes de alterar varias datas.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-3 text-[8px] font-black uppercase tracking-widest text-text-muted">
+              <span className="px-2.5 py-1 rounded-lg bg-surface-muted/40 border border-border-subtle">{scopedRoomTypes.length} categoria(s)</span>
+              <span className="px-2.5 py-1 rounded-lg bg-surface-muted/40 border border-border-subtle">{scopedRooms.length} unidade(s)</span>
+            </div>
+          </div>
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="hidden xl:flex min-w-0 flex-wrap items-center gap-2 text-[9px] font-black uppercase tracking-widest text-text-muted">
+              <span className="px-3 py-2 rounded-xl bg-white border border-border-subtle text-text-main">{scopedRoomTypes.length} categoria(s)</span>
+              <span className="px-3 py-2 rounded-xl bg-white border border-border-subtle">{scopedRooms.length} unidade(s)</span>
+              {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
+                <span className="px-3 py-2 rounded-xl bg-text-vibrant/10 border border-text-vibrant/20 text-text-vibrant">
+                  Dados locais de teste
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => runRateAction(() => openLaunchPanel("quick"))}
+                aria-disabled={rateActionsBlocked}
+                title={rateActionTitle}
+                className={primaryRateActionClass}
+              >
+                <Zap size={14} /> Lancar tarifa
+              </button>
+              <button
+                type="button"
+                onClick={() => runRateAction(() => setActiveView("copy"))}
+                aria-disabled={rateActionsBlocked}
+                title={rateActionTitle}
+                className={secondaryRateActionClass}
+              >
+                <Repeat size={14} /> Copiar / reaplicar
+              </button>
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-2">
+            {workspaceTabs.map((tab) => {
+              const active = activeView === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveView(tab.id)}
+                  className={`min-h-[54px] px-4 py-2.5 rounded-xl text-left border transition-all ${
+                    active ? "bg-text-main text-white border-text-main shadow-sm" : "bg-white text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">
+                    <tab.icon size={14} /> {tab.label}
+                  </span>
+                  <span className={`block text-[9px] font-bold mt-1 ${active ? "text-white/60" : "text-text-muted"}`}>{tab.helper}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-auto custom-scrollbar px-4 lg:px-6 py-4">
+        {hasRoomTypePrerequisite && !inventoryIsLoading && !inventoryUnavailableForUser && (scopedRatesWorkspace.isLoading || hasMockRatesFallback || hasRatesAccessError) && (
+          <div className="max-w-[1900px] mx-auto mb-4 rounded-2xl border border-border-subtle bg-white p-4 shadow-sm">
+            {scopedRatesWorkspace.isLoading && (
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Carregando tarifas</p>
+                  <p className="text-[11px] font-bold text-text-muted mt-1">Buscando dados da propriedade ativa antes de mostrar valores.</p>
+                </div>
+                <span className="px-3 py-2 rounded-xl bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">
+                  {property.name}
+                </span>
+              </div>
+            )}
+
+            {!scopedRatesWorkspace.isLoading && hasMockRatesFallback && (
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">
+                    {canSeeTechnicalRatesState ? "Dados locais de teste" : "Tarifas indisponiveis"}
+                  </p>
+                  <p className="text-[11px] font-bold text-text-muted mt-1">
+                    {canSeeTechnicalRatesState
+                      ? `Usando dados locais separados para ${property.name}.`
+                      : "Nao foi possivel carregar as tarifas agora. Tente novamente."}
+                  </p>
+                  {canSeeTechnicalRatesState && scopedRatesWorkspace.fallbackReason && (
+                    <p className="text-[9px] font-bold text-text-muted/70 mt-1 truncate">{scopedRatesWorkspace.fallbackReason}</p>
+                  )}
+                </div>
+                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
+                  Recarregar
+                </button>
+              </div>
+            )}
+
+            {!scopedRatesWorkspace.isLoading && hasRatesAccessError && (
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Tarifas indisponiveis</p>
+                  <p className="text-[11px] font-bold text-text-muted mt-1">
+                    {canSeeTechnicalRatesState
+                      ? scopedRatesWorkspace.accessError
+                      : "Nao foi possivel carregar as tarifas agora. Tente novamente."}
+                  </p>
+                </div>
+                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-white">
+                  Recarregar
+                </button>
+              </div>
+            )}
+
+          </div>
+        )}
+
+        {inventoryIsLoading ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Carregando inventario</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Confirmando categorias e unidades da propriedade
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                As acoes de tarifa ficam pausadas ate a estrutura da propriedade carregar.
+              </p>
+            </section>
+          </div>
+        ) : inventoryUnavailableForUser ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Inventario indisponivel</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Nao foi possivel confirmar a estrutura da propriedade
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                Tente novamente antes de lancar tarifas. Isso evita aplicar valores usando categorias ou unidades desatualizadas.
+              </p>
+              <button
+                type="button"
+                onClick={onReloadInventory}
+                className="mt-6 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+              >
+                Recarregar
+              </button>
+            </section>
+          </div>
+        ) : !hasRoomTypePrerequisite ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <div className="w-12 h-12 rounded-2xl bg-text-vibrant/10 text-text-vibrant flex items-center justify-center mb-5">
+                <Bed size={22} />
+              </div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Configuracao inicial</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Configure seus tipos de quarto antes de lancar tarifas
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                As tarifas precisam estar vinculadas a uma categoria ou unidade da propriedade. Cadastre seus tipos de quarto para comecar.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenInventory}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                >
+                  <Bed size={15} /> Ir para Inventario
+                </button>
+                <button
+                  type="button"
+                  onClick={() => showToast(roomTypePrerequisiteMessage, "warning")}
+                  className="px-5 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-widest hover:border-text-vibrant transition-all"
+                >
+                  Lancar tarifa
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : ratesUnavailableForUser ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Tarifas indisponiveis</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Nao foi possivel carregar as tarifas agora
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                Tente novamente em instantes. Os valores nao serao exibidos enquanto nao houver dados confiaveis da propriedade ativa.
+              </p>
+              <button
+                type="button"
+                onClick={reloadRatesWorkspace}
+                className="mt-6 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+              >
+                Recarregar
+              </button>
+            </section>
+          </div>
+        ) : hasEmptyBackendRates ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Primeira configuracao de tarifas</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Nenhuma tarifa cadastrada para esta propriedade
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                Crie uma tarifa base ou use um modelo inicial para comecar a preencher o calendario.
+              </p>
+              {!hasRoomsConfigured && (
+                <p className="mt-3 text-[11px] font-bold text-state-pending">
+                  Nenhuma unidade cadastrada. Voce ainda pode preparar tarifas por categoria.
+                </p>
+              )}
+              <div className="mt-6 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => runRateAction(() => openLaunchPanel("quick"))}
+                  className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                >
+                  Criar primeira tarifa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runRateAction(() => openLaunchPanel("complete"))}
+                  className="px-5 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-widest hover:border-text-vibrant transition-all"
+                >
+                  Configurar por periodo
+                </button>
+                {canSeeTechnicalRatesState && (
+                  <button
+                    type="button"
+                    onClick={() => setRatesWorkspace(ratesApiService.buildMockRatesWorkspace(property.id, ratesCurrency, ratesActorName, "Dados locais de teste acionados manualmente."))}
+                    className="px-5 py-3 rounded-2xl bg-text-vibrant/10 text-text-vibrant text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant/15 transition-all"
+                  >
+                    Usar dados locais de teste
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : (
+          <>
+            {!hasRoomsConfigured && (
+              <div className="max-w-[1900px] mx-auto mb-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-state-pending">Nenhuma unidade cadastrada</p>
+                <p className="text-[11px] font-bold text-text-muted mt-1">
+                  Voce ainda pode preparar tarifas por categoria, mas recomendamos cadastrar unidades antes de operar reservas.
+                </p>
+              </div>
+            )}
+
+        {activeView === "calendar" && (
+          <div className="space-y-5 max-w-[1900px] mx-auto">
+            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5">
+              <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm overflow-hidden">
+                <div className="px-5 py-4 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Calendario operacional</p>
+                    <p className="text-[10px] font-bold text-text-muted mt-1">Cada celula mostra preco e origem: base, temporada, excecao ou sem tarifa.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[9px] font-black uppercase">
+                    {[
+                      ["Base", "bg-white border-border-subtle text-text-main"],
+                      ["Temporada", "bg-text-vibrant/5 border-text-vibrant/20 text-text-vibrant"],
+                      ["Excecao", "bg-state-pending/10 border-state-pending/20 text-state-pending"],
+                      ["Sem tarifa", "bg-state-unpaid/5 border-state-unpaid/20 text-state-unpaid"],
+                      ["Min/Pacote", "bg-surface-muted/50 border-border-subtle text-text-muted"],
+                    ].map(([label, style]) => (
+                      <span key={label} className={`px-2.5 py-1 rounded-lg border ${style}`}>{label}</span>
+                    ))}
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <div className="min-w-[1280px]">
+                    <div className="grid border-b border-border-subtle bg-surface-muted/20" style={{ gridTemplateColumns: `220px repeat(${calendarDates.length}, minmax(112px, 1fr))` }}>
+                      <div className="px-5 py-3 text-[9px] font-black uppercase tracking-widest text-text-muted">Quarto / categoria</div>
+                      {calendarDates.map((date) => (
+                        <div key={date.iso} className="px-3 py-3 text-center border-l border-border-subtle/60">
+                          <p className="text-[10px] font-black uppercase text-text-main">{date.label}</p>
+                          <p className="text-[8px] font-bold uppercase text-text-muted mt-0.5">{date.dow}</p>
+                        </div>
+                      ))}
+                    </div>
+                    {rateTargets.map((target, targetIndex) => (
+                      <div key={target.id} className="grid border-b border-border-subtle/50 last:border-b-0" style={{ gridTemplateColumns: `220px repeat(${calendarDates.length}, minmax(112px, 1fr))` }}>
+                        <div className="px-5 py-4 bg-white sticky left-0 z-10 border-r border-border-subtle">
+                          <p className="text-[11px] font-black uppercase text-text-main truncate">{target.name}</p>
+                          <p className="text-[9px] font-bold uppercase text-text-muted mt-1">{target.kind}</p>
+                        </div>
+                        {calendarDates.map((date) => {
+                          const cell = getCell(targetIndex, date.iso);
+                          const availabilityOverlay = getAvailabilityOverlay(date.iso);
+                          return (
+                            <button
+                              key={`${target.id}-${date.iso}`}
+                              type="button"
+                              onClick={() =>
+                                cell.source === "Excecao"
+                                  ? showToast("Excecao: voce pode remover, restaurar base ou transformar em modelo reutilizavel.", "info")
+                                  : showToast(`Origem da tarifa: ${cell.detail}.`, "info")
+                              }
+                              className={`min-h-[86px] p-3 border-l border-border-subtle/60 text-left hover:ring-2 hover:ring-text-vibrant/20 transition-all ${cell.tone}`}
+                            >
+                              <p className="text-sm font-black tabular-nums">{cell.value ? formatPrice(cell.value) : "Sem tarifa"}</p>
+                              <p className="text-[9px] font-black uppercase tracking-widest mt-1">{cell.source}</p>
+                              <p className="text-[9px] font-bold opacity-75 mt-1 truncate">{cell.detail}</p>
+                              {availabilityOverlay && (
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[8px] font-black uppercase tracking-wide">
+                                    Min {availabilityOverlay.minStay}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[8px] font-black uppercase tracking-wide truncate max-w-[92px]">
+                                    {availabilityOverlay.kind}
+                                  </span>
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <aside className="space-y-4">
+                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Automacao sugerida</p>
+                  <p className="text-[11px] font-bold text-text-muted leading-relaxed mt-2">
+                    {rateTemplates[0]
+                      ? `Voce ja usou ${formatPrice(rateTemplates[0].value)} nesta propriedade. Reaplique ${rateTemplates[0].name} sem preencher tudo de novo.`
+                      : "Crie uma tarifa para liberar sugestoes de reaplicacao nesta propriedade."}
+                  </p>
+                  <button type="button" onClick={() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: rateTemplates[0]?.id || "" })); }} className="mt-4 w-full py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
+                    {rateTemplates[0] ? `Reaplicar ${formatPrice(rateTemplates[0].value)}` : "Criar tarifa"}
+                  </button>
+                </div>
+                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Pendencias da propriedade</p>
+                  <div className="mt-3 space-y-2">
+                    {missingCalendarCellsCount > 0 && (
+                      <div className="p-3 rounded-2xl bg-state-unpaid/5 text-state-unpaid text-[10px] font-bold">
+                        {missingCalendarCellsCount} data(s) sem tarifa nesta propriedade.
+                      </div>
+                    )}
+                    {exceptionCalendarCellsCount > 0 && (
+                      <div className="p-3 rounded-2xl bg-state-pending/10 text-state-pending text-[10px] font-bold">
+                        {exceptionCalendarCellsCount} excecao(oes) preservadas.
+                      </div>
+                    )}
+                    {missingCalendarCellsCount === 0 && exceptionCalendarCellsCount === 0 && pendingChanges.length === 0 && (
+                      <div className="p-3 rounded-2xl bg-surface-muted/30 text-text-muted text-[10px] font-bold">
+                        Nenhuma pendencia operacional carregada para esta propriedade.
+                      </div>
+                    )}
+                    {pendingChanges.map((change) => (
+                      <div key={change.id} className="p-3 rounded-2xl bg-text-vibrant/5 text-text-vibrant text-[10px] font-bold">{change.summary}</div>
+                    ))}
+                  </div>
+                </div>
+                {exceptionCalendarCellsCount > 0 && (
+                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Excecao selecionavel</p>
+                  <p className="text-[11px] font-bold text-text-muted leading-relaxed mt-2">
+                    Feriado especifico fica acima da tarifa base. Voce pode revisar a origem sem apagar a configuracao original.
+                  </p>
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    {[
+                      ["Ver origem", "Origem: excecao manual de feriado."],
+                      ["Remover", "A remocao pedira confirmacao antes de aplicar."],
+                      ["Restaurar base", "Base preparada para restauracao no preview."],
+                      ["Virar modelo", "Excecao preparada como modelo reutilizavel."],
+                    ].map(([label, message]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => showToast(message, "info")}
+                        className="px-3 py-2.5 rounded-xl bg-surface-muted/40 text-text-main text-[8px] font-black uppercase tracking-widest hover:bg-surface-muted"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                )}
+              </aside>
+            </div>
+          </div>
+        )}
+
+        {activeView === "quick" && (
+          <div className="max-w-[1320px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,0.95fr)_minmax(360px,0.55fr)] gap-5">
+            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Lancamento rapido</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Aplique uma tarifa em massa por periodo. A confirmacao so aparece depois do preview.</p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <RoomixSelect
+                  label="Tarifa salva"
+                  value={quickDraft.templateId}
+                  onChange={(value) => setQuickDraft((current) => ({ ...current, templateId: value }))}
+                  options={rateTemplateOptions}
+                  icon={Tag}
+                  lang={lang}
+                />
+                <label className="space-y-1.5">
+                  <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">Ou novo valor</span>
+                  <input value={quickDraft.customValue} onChange={(event) => setQuickDraft((current) => ({ ...current, customValue: event.target.value }))} placeholder="Ex: 320" inputMode="decimal" className={rateTextInputClass} />
+                </label>
+                <RoomixSelect
+                  label="Quarto / categoria"
+                  value={quickDraft.targetId}
+                  onChange={(value) => setQuickDraft((current) => ({ ...current, targetId: value }))}
+                  options={targetOptions}
+                  icon={Bed}
+                  lang={lang}
+                />
+                <RoomixSelect
+                  label="Comportamento"
+                  value={quickDraft.behavior}
+                  onChange={(value) => setQuickDraft((current) => ({ ...current, behavior: value }))}
+                  options={behaviorOptions}
+                  icon={ShieldCheck}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Inicio"
+                  value={quickDraft.startDate}
+                  onChange={(value) => setQuickDraft((current) => ({ ...current, startDate: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Fim"
+                  value={quickDraft.endDate}
+                  onChange={(value) => setQuickDraft((current) => ({ ...current, endDate: value }))}
+                  lang={lang}
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Dias da semana</p>
+                <div className="flex flex-wrap gap-2">
+                  {["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"].map((label, weekday) => {
+                    const active = quickDraft.weekdays.includes(weekday);
+                    return (
+                      <button key={label} type="button" onClick={() => toggleWeekday(weekday)} className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest ${active ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle hover:text-text-main"}`}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={previewQuickLaunch}
+                className="w-full py-4 rounded-2xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-main transition-all"
+              >
+                Pre-visualizar alteracoes
+              </button>
+            </section>
+            <aside className="bg-text-main text-white rounded-[28px] p-6 h-fit">
+              <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Como funciona</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight mt-2">{quickLaunchAmountLabel}</h3>
+              <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
+                Excecoes ficam acima da tarifa base e nao apagam sua configuracao original. O preview mostra conflitos antes de confirmar.
+              </p>
+            </aside>
+          </div>
+        )}
+
+        {activeView === "availability" && (
+          <div className="max-w-[1600px] mx-auto space-y-5">
+            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6">
+              <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Disponibilidade e periodos especiais</p>
+                  <p className="text-xs font-bold text-text-muted mt-1">
+                    Regras de disponibilidade, feriados e pacotes ficam ligadas ao periodo e podem acompanhar a tarifa no preview.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {["Nova restricao", "Novo periodo especial", "Copiar regra", "Aplicar em outros quartos"].map((label) => (
+                    <button key={label} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-5 grid grid-cols-1 md:grid-cols-4 gap-3">
+                <RoomixSelect
+                  label="Categoria"
+                  value={availabilityDraft.targetId}
+                  onChange={(value) => setAvailabilityDraft((current) => ({ ...current, targetId: value }))}
+                  options={targetOptions}
+                  icon={Bed}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Inicio"
+                  value={availabilityDraft.startDate}
+                  onChange={(value) => setAvailabilityDraft((current) => ({ ...current, startDate: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Fim"
+                  value={availabilityDraft.endDate}
+                  onChange={(value) => setAvailabilityDraft((current) => ({ ...current, endDate: value }))}
+                  lang={lang}
+                />
+                <RoomixSelect
+                  label="Tipo"
+                  value={availabilityDraft.type}
+                  onChange={(value) => setAvailabilityDraft((current) => ({ ...current, type: value }))}
+                  options={availabilityTypeOptions}
+                  icon={Filter}
+                  lang={lang}
+                />
+              </div>
+            </section>
+
+            <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5">
+              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
+                <div className="grid grid-cols-1 lg:grid-cols-[170px_120px_180px_1fr_170px_190px] gap-3 px-5 py-3 bg-surface-muted/20 border-b border-border-subtle text-[9px] font-black uppercase tracking-widest text-text-muted">
+                  <span>Periodo</span>
+                  <span>Minimo</span>
+                  <span>Feriado / pacote</span>
+                  <span>Tarifa vinculada</span>
+                  <span>Status</span>
+                  <span className="lg:text-right">Acoes</span>
+                </div>
+                {specialPeriods.length === 0 && (
+                  <div className="p-6 text-center">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhum periodo especial nesta propriedade</p>
+                    <p className="text-[11px] font-bold text-text-muted mt-2">Nenhum feriado, pacote ou regra de disponibilidade foi cadastrado para esta propriedade.</p>
+                  </div>
+                )}
+                {specialPeriods.map((period) => (
+                  <div
+                    key={period.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openPeriodDetail(period, "availability")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") openPeriodDetail(period, "availability");
+                    }}
+                    className="grid grid-cols-1 lg:grid-cols-[170px_120px_180px_1fr_170px_190px] gap-3 items-center px-5 py-4 border-b border-border-subtle last:border-b-0 cursor-pointer transition-all hover:bg-surface-muted/30 focus:bg-text-vibrant/5 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-text-vibrant/20"
+                  >
+                    <div>
+                      <p className="text-[11px] font-black uppercase text-text-main">{period.display}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.scope}</p>
+                    </div>
+                    <span className="inline-flex w-fit px-3 py-1.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Min {period.minStay}</span>
+                    <div>
+                      <p className="text-[11px] font-black text-text-main">{period.label}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.packageName}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-black text-text-main">{period.tariff} - {formatPrice(period.value)}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.restrictions}</p>
+                    </div>
+                    <span className={`inline-flex w-fit px-2.5 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${period.status === "Ativo" ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
+                      {period.status}
+                    </span>
+                    <div className="flex flex-wrap gap-2 lg:justify-end">
+                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "availability"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[8px] font-black uppercase tracking-widest">Detalhes</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); setActiveView("copy"); setCopyOptions((current) => ({ ...current, minStay: true, restrictions: true, packageRule: true })); }} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-[8px] font-black uppercase tracking-widest">Copiar regra</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <aside className="space-y-4">
+                <div className="bg-text-main text-white rounded-[28px] p-6">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Leitura operacional</p>
+                  <p className="text-2xl font-black uppercase tracking-tight mt-2">{specialPeriods.length} periodos</p>
+                  <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
+                    O calendario mostra badges sutis de minimo e pacote sem esconder o preco aplicado.
+                  </p>
+                </div>
+                <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Planos tarifarios existentes</p>
+                  <div className="mt-3 space-y-2">
+                    {(ratePlans.length ? ratePlans.slice(0, 3) : [{ id: "empty-rate-plan", name: "Nenhum plano cadastrado", active: false }]).map((plan) => (
+                      <div key={plan.id} className="p-3 rounded-2xl bg-surface-muted/20">
+                        <p className="text-[10px] font-black uppercase text-text-main">{plan.name}</p>
+                        <p className="text-[9px] font-bold text-text-muted mt-1">{plan.active ? "Ativo" : "Rascunho"}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </aside>
+            </section>
+          </div>
+        )}
+
+        {activeView === "restrictions" && (
+          <div className="max-w-[1500px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
+            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Minimos de noites e restricoes</p>
+                  <p className="text-xs font-bold text-text-muted mt-1">
+                    Configure minimo de noites, fechado para chegada/saida e regras por canal sem misturar com modelos de preco.
+                  </p>
+                </div>
+                <button type="button" onClick={() => runRateAction(() => showToast("Nova regra preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+                  Nova regra
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <RateModuleDateField
+                  label="Periodo inicial"
+                  value={restrictionDraft.startDate}
+                  onChange={(value) => setRestrictionDraft((current) => ({ ...current, startDate: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Periodo final"
+                  value={restrictionDraft.endDate}
+                  onChange={(value) => setRestrictionDraft((current) => ({ ...current, endDate: value }))}
+                  lang={lang}
+                />
+                <RoomixSelect
+                  label="Minimo"
+                  value={restrictionDraft.minStay}
+                  onChange={(value) => setRestrictionDraft((current) => ({ ...current, minStay: value }))}
+                  options={minStayOptions}
+                  icon={Clock}
+                  lang={lang}
+                />
+                <RoomixSelect
+                  label="Regra vinculada"
+                  value={restrictionDraft.linkedRule}
+                  onChange={(value) => setRestrictionDraft((current) => ({ ...current, linkedRule: value }))}
+                  options={linkedRuleOptions}
+                  icon={Package}
+                  lang={lang}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {[
+                  ["closedArrival", "Fechado para chegada", "Bloqueia check-in em datas criticas."],
+                  ["closedDeparture", "Fechado para saida", "Evita checkout em feriado/pacote."],
+                  ["otaHold", "Segurar OTAs", "Mantem venda direta enquanto revisa canais."],
+                  ["directHold", "Segurar canal direto", "Uso raro, para manutencao ou pacote privado."],
+                ].map(([id, label, helper]) => (
+                  <button key={id} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="p-4 rounded-2xl border border-border-subtle bg-surface-muted/10 text-left hover:border-text-vibrant transition-all">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{label}</p>
+                    <p className="text-[10px] font-bold text-text-muted mt-1">{helper}</p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="rounded-[24px] border border-border-subtle overflow-hidden">
+                {specialPeriods.length === 0 && (
+                  <div className="p-6 text-center">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhuma regra nesta propriedade</p>
+                    <p className="text-[11px] font-bold text-text-muted mt-2">Os minimos e restricoes ainda nao foram cadastrados para esta propriedade.</p>
+                  </div>
+                )}
+                {specialPeriods.map((period) => (
+                  <div
+                    key={`restriction-${period.id}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openPeriodDetail(period, "restrictions")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") openPeriodDetail(period, "restrictions");
+                    }}
+                    className="grid grid-cols-1 lg:grid-cols-[1fr_110px_180px_200px] gap-3 items-center p-4 border-b border-border-subtle last:border-b-0 cursor-pointer transition-all hover:bg-surface-muted/30 focus:bg-text-vibrant/5 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-text-vibrant/20"
+                  >
+                    <div>
+                      <p className="text-[11px] font-black uppercase text-text-main">{period.label}</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">{period.display} - {period.scope}</p>
+                    </div>
+                    <span className="text-lg font-black text-text-main">Min {period.minStay}</span>
+                    <p className="text-[10px] font-bold text-text-muted">{period.restrictions}</p>
+                    <div className="flex gap-2 lg:justify-end">
+                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "restrictions"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[8px] font-black uppercase tracking-widest">Editar</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); runRateAction(() => showToast("Remocao exigira confirmacao antes de aplicar.", "warning")); }} className="px-3 py-2 rounded-lg bg-state-unpaid/10 text-state-unpaid text-[8px] font-black uppercase tracking-widest">Remover</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <aside className="space-y-4">
+              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Regras antigas detectadas</p>
+                <p className="text-[10px] font-bold text-text-muted mt-1">Dados existentes de disponibilidade continuam reconhecidos pelo novo fluxo.</p>
+                <div className="mt-3 space-y-2">
+                  {(legacyAvailabilityPreview.length ? legacyAvailabilityPreview : [{ id: "empty", label: "Nenhuma regra antiga", display: "Use Nova regra para criar", minStay: 1, restrictions: "Disponivel" }]).map((rule) => (
+                    <div key={rule.id} className="p-3 rounded-2xl bg-surface-muted/20">
+                      <p className="text-[10px] font-black uppercase text-text-main">{rule.label}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">{rule.display}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">Min {rule.minStay} - {rule.restrictions}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Pacotes vinculaveis</p>
+                <div className="mt-3 space-y-2">
+                  {packages.length === 0 && (
+                    <div className="p-3 rounded-2xl bg-surface-muted/20">
+                      <p className="text-[10px] font-black uppercase text-text-main">Nenhum pacote cadastrado</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">A propriedade ainda nao possui pacotes reais para vincular.</p>
+                    </div>
+                  )}
+                  {packages.slice(0, 3).map((pkg) => (
+                    <div key={pkg.id} className="p-3 rounded-2xl bg-surface-muted/20">
+                      <p className="text-[10px] font-black uppercase text-text-main">{pkg.name}</p>
+                      <p className="text-[9px] font-bold text-text-muted mt-1">{pkg.validFrom} a {pkg.validUntil}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {activeView === "library" && (
+          <div className="max-w-[1500px] mx-auto space-y-5">
+            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Biblioteca de tarifas reutilizaveis</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Biblioteca guarda modelos de preco. Temporadas aplicam esses modelos em datas do calendario.</p>
+              </div>
+              <button type="button" onClick={() => runRateAction(() => showToast("Edicao de modelos preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+                Nova tarifa
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-border-subtle bg-white p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Biblioteca = modelo</p>
+                <p className="text-[10px] font-bold text-text-muted mt-1">Crie modelos reais da propriedade para reutilizar em periodos futuros.</p>
+              </div>
+              <div className="rounded-2xl border border-border-subtle bg-surface-muted/20 p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Temporada = aplicacao</p>
+                <p className="text-[10px] font-bold text-text-muted mt-1">Exemplo: um periodo usando {rateTemplates[1]?.name || rateTemplates[0]?.name || "um modelo salvo"}.</p>
+              </div>
+            </div>
+            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
+              {rateTemplates.length === 0 && (
+                <div className="p-6 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhum modelo nesta propriedade</p>
+                  <p className="text-[11px] font-bold text-text-muted mt-2">Crie uma tarifa base para iniciar esta propriedade sem puxar dados de outra propriedade.</p>
+                </div>
+              )}
+              {rateTemplates.map((template) => (
+                <div key={template.id} className="grid grid-cols-1 lg:grid-cols-[1fr_140px_180px_360px] gap-4 items-center p-5 border-b border-border-subtle last:border-b-0">
+                  <div className="min-w-0">
+                    <p className="text-sm font-black uppercase text-text-main truncate">{template.name}</p>
+                    <p className="text-[11px] font-bold text-text-muted mt-1">{template.description}</p>
+                  </div>
+                  <p className="text-xl font-black text-text-main tabular-nums">{formatPrice(template.value)}</p>
+                  <p className="text-[10px] font-bold text-text-muted">Ultimo uso: {template.lastUsed}</p>
+                  <div className="flex flex-wrap gap-2 lg:justify-end">
+                    <button type="button" onClick={() => runRateAction(() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: template.id })); })} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Usar novamente</button>
+                    <button type="button" onClick={() => runRateAction(() => showToast("Modelo preparado para edicao.", "info"))} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Editar modelo</button>
+                    <button type="button" onClick={() => runRateAction(() => { setActiveView("quick"); setQuickDraft((current) => ({ ...current, templateId: template.id, customValue: "" })); })} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest">Aplicar em periodo</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeView === "copy" && (
+          <div className="max-w-[1500px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
+            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Copiar / Reaplicar tarifas</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Copie precos de um periodo anterior ou reative uma tarifa antiga em poucos passos.</p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {[
+                  ["copy-period", "Copiar periodo", "Origem e destino"],
+                  ["reapply-template", "Reaplicar tarifa", "Modelo salvo"],
+                  ["reactivate-old", "Reativar antiga", "Usadas recentemente"],
+                ].map(([mode, label, helper]) => (
+                  <button key={mode} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode }))} className={`text-left p-4 rounded-2xl border ${copyDraft.mode === mode ? "bg-text-main text-white border-text-main" : "bg-surface-muted/20 text-text-main border-border-subtle"}`}>
+                    <span className="block text-[10px] font-black uppercase tracking-widest">{label}</span>
+                    <span className={`block text-[10px] font-bold mt-1 ${copyDraft.mode === mode ? "text-white/60" : "text-text-muted"}`}>{helper}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <RoomixSelect
+                  label="Tarifa / referencia"
+                  value={copyDraft.templateId}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, templateId: value }))}
+                  options={rateTemplateOptions}
+                  icon={Tag}
+                  lang={lang}
+                />
+                <RoomixSelect
+                  label="Categorias"
+                  value={copyDraft.targetId}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, targetId: value }))}
+                  options={targetOptions}
+                  icon={Bed}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Origem inicio"
+                  value={copyDraft.sourceStart}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, sourceStart: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Origem fim"
+                  value={copyDraft.sourceEnd}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, sourceEnd: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Destino inicio"
+                  value={copyDraft.targetStart}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, targetStart: value }))}
+                  lang={lang}
+                />
+                <RateModuleDateField
+                  label="Destino fim"
+                  value={copyDraft.targetEnd}
+                  onChange={(value) => setCopyDraft((current) => ({ ...current, targetEnd: value }))}
+                  lang={lang}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  ["preserve-exceptions", "Preservar excecoes"],
+                  ["replace-all", "Substituir tudo"],
+                  ["empty-only", "Somente datas vazias"],
+                ].map(([value, label]) => (
+                  <button key={value} type="button" onClick={() => setCopyDraft((current) => ({ ...current, behavior: value }))} className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest ${copyDraft.behavior === value ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}>{label}</button>
+                ))}
+              </div>
+              <div className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-4">
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-3">O que copiar junto</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    ["rate", "Copiar tarifa", "Preco e origem do modelo"],
+                    ["minStay", "Copiar minimo de noites", "Ex.: minimo 3 noites"],
+                    ["restrictions", "Copiar restricoes", "Chegada, saida, canal"],
+                    ["packageRule", "Copiar pacote/feriado", "Nome e regra especial"],
+                  ].map(([key, label, helper]) => {
+                    const enabled = copyOptions[key as keyof typeof copyOptions];
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setCopyOptions((current) => ({ ...current, [key]: !current[key as keyof typeof current] }))}
+                        className={`p-3 rounded-2xl border text-left transition-all ${enabled ? "bg-text-main text-white border-text-main" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant"}`}
+                      >
+                        <span className="block text-[10px] font-black uppercase tracking-widest">{enabled ? "[x]" : "[ ]"} {label}</span>
+                        <span className={`block text-[9px] font-bold mt-1 ${enabled ? "text-white/60" : "text-text-muted"}`}>{helper}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={previewCopyReapply}
+                className="w-full py-4 rounded-2xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-main"
+              >
+                Pre-visualizar copia / reaplicacao
+              </button>
+            </section>
+            <aside className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 h-fit">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Tarifas usadas recentemente</p>
+              <div className="mt-3 space-y-2">
+                {rateTemplates.slice(0, 4).map((template) => (
+                  <button key={template.id} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode: "reactivate-old", templateId: template.id }))} className="w-full p-3 rounded-2xl bg-surface-muted/20 text-left hover:bg-surface-muted/40">
+                    <p className="text-[10px] font-black uppercase text-text-main">{template.name} - {formatPrice(template.value)}</p>
+                    <p className="text-[9px] font-bold text-text-muted mt-1">Ultimo uso: {template.lastUsed}</p>
+                  </button>
+                ))}
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {activeView === "seasons" && (
+          <div className="max-w-[1500px] mx-auto space-y-5">
+            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Temporadas e eventos</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Temporada aplica um modelo da Biblioteca em um periodo, com escopo e status.</p>
+              </div>
+              <button type="button" onClick={() => runRateAction(() => showToast("Nova temporada preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+                Nova temporada
+              </button>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
+              {seasons.length === 0 && (
+                <div className="lg:col-span-2 xl:col-span-3 rounded-[24px] border border-border-subtle bg-white p-6 text-center">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhuma temporada nesta propriedade</p>
+                  <p className="text-[11px] font-bold text-text-muted mt-2">Crie uma temporada quando quiser aplicar um modelo em um periodo calendarizado.</p>
+                </div>
+              )}
+              {seasons.map((season) => (
+                <div
+                  key={season.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openSeasonDetail(season)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") openSeasonDetail(season);
+                  }}
+                  className="bg-white rounded-[24px] border border-border-subtle shadow-sm p-5 space-y-4 cursor-pointer transition-all hover:-translate-y-0.5 hover:border-text-vibrant/30 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-3 h-3 rounded-full ${season.color}`} />
+                        <p className="text-sm font-black uppercase text-text-main truncate">{season.name}</p>
+                      </div>
+                      <p className="text-[10px] font-bold text-text-muted mt-2">{season.period}</p>
+                    </div>
+                    <span className="px-2 py-1 rounded-lg bg-surface-muted text-[8px] font-black uppercase tracking-widest text-text-muted">{season.status}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 text-[10px] font-bold">
+                    <div className="rounded-2xl bg-surface-muted/20 p-3">
+                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Tarifa</p>
+                      <p className="text-text-main mt-1">{season.rate}</p>
+                    </div>
+                    <div className="rounded-2xl bg-surface-muted/20 p-3">
+                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Valor</p>
+                      <p className="text-text-main mt-1">{formatPrice(season.value)}</p>
+                    </div>
+                    <div className="rounded-2xl bg-surface-muted/20 p-3 col-span-2">
+                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Aplicacao</p>
+                      <p className="text-text-main mt-1">{season.target}</p>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        runRateAction(() =>
+                          openPreview("Aplicar temporada", season.name, season.value, "preserve-exceptions", season.period, "Todas as categorias", { rate: true, minStay: true, restrictions: false, packageRule: true }),
+                        );
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest"
+                    >
+                      Aplicar temporada
+                    </button>
+                    <button type="button" onClick={(event) => { event.stopPropagation(); openSeasonDetail(season); }} className="px-4 py-2.5 rounded-xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Editar</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeView === "history" && (
+          <div className="max-w-[1200px] mx-auto bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
+            <div className="p-6 border-b border-border-subtle">
+              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Historico de alteracoes</p>
+              <p className="text-xs font-bold text-text-muted mt-1">{hasMockRatesFallback ? "Historico local de teste desta propriedade." : "Historico desta propriedade."}</p>
+            </div>
+            {history.length === 0 && (
+              <div className="p-6 text-center">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Sem historico nesta propriedade</p>
+                <p className="text-[11px] font-bold text-text-muted mt-2">Nenhuma alteracao de tarifas foi encontrada para esta propriedade.</p>
+              </div>
+            )}
+            {history.map((entry) => (
+              <div key={entry.id} className="grid grid-cols-1 lg:grid-cols-[180px_1fr_180px_180px] gap-3 p-5 border-b border-border-subtle last:border-b-0">
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Quem</p>
+                  <p className="text-[11px] font-black text-text-main mt-1">{entry.actor}</p>
+                </div>
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Acao</p>
+                  <p className="text-[11px] font-black text-text-main mt-1">{entry.action}</p>
+                  <p className="text-[10px] font-bold text-text-muted mt-1">{entry.period} - {entry.target}</p>
+                </div>
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Origem</p>
+                  <p className="text-[11px] font-black text-text-main mt-1">{entry.origin}</p>
+                </div>
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Quando</p>
+                  <p className="text-[11px] font-black text-text-main mt-1">{entry.when}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+          </>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {launchPanelOpen && (
+          <div className="fixed inset-0 z-[660] bg-black/30 backdrop-blur-[2px] flex items-end lg:items-center lg:justify-center p-3 lg:p-5">
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="w-full max-w-[1180px] max-h-[calc(100vh-2rem)] bg-surface-base rounded-[30px] border border-border-subtle shadow-2xl overflow-y-auto custom-scrollbar"
+            >
+              <div className="sticky top-0 z-20 bg-surface-base/95 backdrop-blur border-b border-border-subtle p-5">
+                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+                  <div>
+                    <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">Lancamento de tarifa</p>
+                    <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">Aplicar preco por periodo</h3>
+                    <p className="text-xs font-bold text-text-muted mt-1 max-w-2xl">
+                      Use o modo rapido para uma acao simples ou o completo para detalhar preco por dia da semana antes do preview.
+                    </p>
+                  </div>
+                  <button type="button" onClick={closeLaunchPanel} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main lg:ml-auto">
+                    <X size={16} className="mx-auto" />
+                  </button>
+                </div>
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-2xl bg-surface-muted/50 p-1">
+                  {[
+                    ["quick", "Lancamento rapido", "Modelo ou valor unico"],
+                    ["complete", "Lancamento completo", "Preco por dia da semana"],
+                  ].map(([mode, label, helper]) => {
+                    const active = launchMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setLaunchMode(mode as "quick" | "complete")}
+                        className={`text-left px-4 py-3 rounded-xl transition-all ${
+                          active ? "bg-white text-text-main shadow-sm" : "text-text-muted hover:text-text-main"
+                        }`}
+                      >
+                        <span className="block text-[10px] font-black uppercase tracking-widest">{label}</span>
+                        <span className="block text-[10px] font-bold mt-1">{helper}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-5 lg:p-6">
+                {launchMode === "quick" && (
+                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-5">
+                    <section className="space-y-5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <RoomixSelect
+                          label="Tarifa salva"
+                          value={quickDraft.templateId}
+                          onChange={(value) => setQuickDraft((current) => ({ ...current, templateId: value }))}
+                          options={rateTemplateOptions}
+                          icon={Tag}
+                          lang={lang}
+                        />
+                        <label className="space-y-1.5">
+                          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Ou novo valor</span>
+                          <input
+                            value={quickDraft.customValue}
+                            onChange={(event) => setQuickDraft((current) => ({ ...current, customValue: event.target.value }))}
+                            placeholder="Ex: 320"
+                            inputMode="decimal"
+                            className={rateTextInputClass}
+                          />
+                        </label>
+                        <RoomixSelect
+                          label="Quarto / categoria"
+                          value={quickDraft.targetId}
+                          onChange={(value) => setQuickDraft((current) => ({ ...current, targetId: value }))}
+                          options={targetOptions}
+                          icon={Bed}
+                          lang={lang}
+                        />
+                        <RoomixSelect
+                          label="Comportamento"
+                          value={quickDraft.behavior}
+                          onChange={(value) => setQuickDraft((current) => ({ ...current, behavior: value }))}
+                          options={behaviorOptions}
+                          icon={ShieldCheck}
+                          lang={lang}
+                        />
+                        <RateModuleDateField
+                          label="Inicio"
+                          value={quickDraft.startDate}
+                          onChange={(value) => setQuickDraft((current) => ({ ...current, startDate: value }))}
+                          lang={lang}
+                        />
+                        <RateModuleDateField
+                          label="Fim"
+                          value={quickDraft.endDate}
+                          onChange={(value) => setQuickDraft((current) => ({ ...current, endDate: value }))}
+                          lang={lang}
+                        />
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted mb-2 ml-1">Dias ativos</p>
+                        <div className="flex flex-wrap gap-2">
+                          {launchWeekdays.map((weekday) => {
+                            const active = quickDraft.weekdays.includes(weekday.index);
+                            return (
+                              <button
+                                key={weekday.id}
+                                type="button"
+                                onClick={() => toggleWeekday(weekday.index)}
+                                className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest transition-all ${
+                                  active ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
+                                }`}
+                              >
+                                {weekday.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </section>
+                    <aside className="rounded-[26px] bg-text-main text-white p-5 h-fit">
+                      <p className="text-[9px] font-black uppercase tracking-[0.22em] text-white/55">Resumo rapido</p>
+                      <p className="text-3xl font-black tracking-tight mt-3">{quickLaunchAmountLabel}</p>
+                      <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
+                        Aplica uma tarifa ou valor simples no periodo selecionado. O preview continua obrigatorio.
+                      </p>
+                    </aside>
+                  </div>
+                )}
+
+                {launchMode === "complete" && (
+                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-5">
+                    <section className="space-y-5">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <RateModuleDateField
+                          label="Periodo inicial"
+                          value={completeDraft.startDate}
+                          onChange={(value) => setCompleteDraft((current) => ({ ...current, startDate: value }))}
+                          lang={lang}
+                        />
+                        <RateModuleDateField
+                          label="Periodo final"
+                          value={completeDraft.endDate}
+                          onChange={(value) => setCompleteDraft((current) => ({ ...current, endDate: value }))}
+                          lang={lang}
+                        />
+                        <RoomixSelect
+                          label="Origem do preco"
+                          value={completeDraft.pricingSource}
+                          onChange={(value) =>
+                            setCompleteDraft((current) => ({
+                              ...current,
+                              pricingSource: value,
+                              templateId: value === "library" ? current.templateId : "",
+                              sameValueAmount: value === "library" ? current.sameValueAmount : "",
+                              weekdayPrices:
+                                value === "library"
+                                  ? current.weekdayPrices
+                                  : current.weekdayPrices.map((weekday) => ({ ...weekday, value: "" })),
+                            }))
+                          }
+                          options={[
+                            { value: "library", label: "Usar tarifa da Biblioteca" },
+                            { value: "manual", label: "Preco manual por dia" },
+                          ]}
+                          icon={Sliders}
+                          lang={lang}
+                        />
+                        {completeDraft.pricingSource === "library" && (
+                          <RoomixSelect
+                            label="Modelo base"
+                            value={completeDraft.templateId}
+                            onChange={(value) => {
+                              const template = rateTemplates.find((item) => item.id === value);
+                              setCompleteDraft((current) => ({
+                                ...current,
+                                templateId: value,
+                                sameValueAmount:
+                                  current.pricingSource === "library" && template
+                                    ? String(template.value)
+                                    : current.sameValueAmount,
+                                weekdayPrices:
+                                  current.pricingSource === "library" && template
+                                    ? current.weekdayPrices.map((weekday) => ({ ...weekday, value: String(template.value) }))
+                                    : current.weekdayPrices,
+                              }));
+                            }}
+                            options={rateTemplateOptions}
+                            icon={Tag}
+                            lang={lang}
+                          />
+                        )}
+                        <RoomixSelect
+                          label="Minimo de noites"
+                          value={completeDraft.minStay}
+                          onChange={(value) => setCompleteDraft((current) => ({ ...current, minStay: value }))}
+                          options={minStayOptions}
+                          icon={Clock}
+                          lang={lang}
+                        />
+                        <RoomixSelect
+                          label="Temporada / evento"
+                          value={completeDraft.seasonId}
+                          onChange={(value) => setCompleteDraft((current) => ({ ...current, seasonId: value }))}
+                          options={launchSeasonOptions}
+                          icon={CalendarCheck}
+                          lang={lang}
+                        />
+                      </div>
+
+                      <div className="rounded-[24px] border border-border-subtle bg-surface-muted/10 p-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div>
+                            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-main">Quartos / categorias</p>
+                            <p className="text-[10px] font-bold text-text-muted mt-1">{selectedCompleteTargets.length} alvo(s) selecionado(s)</p>
+                          </div>
+                          <input
+                            value={completeDraft.targetSearch}
+                            onChange={(event) => setCompleteDraft((current) => ({ ...current, targetSearch: event.target.value }))}
+                            placeholder="Buscar categoria"
+                            className="w-full sm:w-64 bg-white border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
+                          />
+                        </div>
+                        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleCompleteTarget("all")}
+                            className={`p-3 rounded-2xl border text-left transition-all ${
+                              completeDraft.targetIds.includes("all") ? "bg-text-main text-white border-text-main" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/30"
+                            }`}
+                          >
+                            <span className="block text-[10px] font-black uppercase tracking-widest">Todas as categorias</span>
+                            <span className={`block text-[9px] font-bold mt-1 ${completeDraft.targetIds.includes("all") ? "text-white/60" : "text-text-muted"}`}>Aplicar em tudo</span>
+                          </button>
+                          {filteredCompleteTargets.map((target) => {
+                            const active = completeDraft.targetIds.includes(target.id);
+                            return (
+                              <button
+                                key={target.id}
+                                type="button"
+                                onClick={() => toggleCompleteTarget(target.id)}
+                                className={`p-3 rounded-2xl border text-left transition-all ${
+                                  active ? "bg-text-vibrant text-white border-text-vibrant" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/30"
+                                }`}
+                              >
+                                <span className="block text-[10px] font-black uppercase tracking-widest truncate">{target.name}</span>
+                                <span className={`block text-[9px] font-bold mt-1 ${active ? "text-white/60" : "text-text-muted"}`}>{target.kind}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="rounded-[24px] border border-border-subtle bg-white p-4">
+                        <div className="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
+                          <div>
+                            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-main">Preco por dia da semana</p>
+                            <p className="text-[10px] font-bold text-text-muted mt-1">Edite todos juntos ou ajuste dias especificos.</p>
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              value={completeDraft.sameValueAmount}
+                              onChange={(event) => setCompleteDraft((current) => ({ ...current, sameValueAmount: event.target.value }))}
+                              placeholder="Valor unico"
+                              inputMode="decimal"
+                              className="w-full sm:w-36 bg-surface-muted border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => replicateCompleteValue()}
+                              className="px-4 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant"
+                            >
+                              Usar em todos
+                            </button>
+                          </div>
+                        </div>
+                        <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-7 gap-2">
+                          {completeDraft.weekdayPrices.map((weekday) => (
+                            <label key={weekday.id} className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-3 focus-within:border-text-vibrant focus-within:bg-white transition-all">
+                              <span className="block text-[9px] font-black uppercase tracking-widest text-text-muted">{weekday.short}</span>
+                              <span className="block text-[10px] font-bold text-text-main mt-0.5">{weekday.label}</span>
+                              <input
+                                value={weekday.value}
+                                onChange={(event) => updateCompleteWeekdayPrice(weekday.id, event.target.value)}
+                                inputMode="decimal"
+                                className="mt-3 w-full bg-white border border-border-subtle rounded-xl py-2.5 px-3 text-sm font-black outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </section>
+
+                    <aside className="space-y-4">
+                      <div className="rounded-[26px] bg-text-main text-white p-5">
+                        <p className="text-[9px] font-black uppercase tracking-[0.22em] text-white/55">Resumo completo</p>
+                        <p className="text-3xl font-black tracking-tight mt-3">{completeLaunchAmountLabel}</p>
+                        <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
+                          O preview mostrara periodo, alvos, dias da semana, minimos, restricoes e conflitos antes de confirmar.
+                        </p>
+                      </div>
+                      <div className="rounded-[26px] border border-border-subtle bg-white p-5 space-y-2">
+                        {[
+                          ["includeMinStay", "Aplicar minimo de noites"],
+                          ["includeRestrictions", "Copiar restricoes"],
+                          ["preserveExceptions", "Preservar excecoes"],
+                        ].map(([key, label]) => {
+                          const checked = Boolean(completeDraft[key as "includeMinStay" | "includeRestrictions" | "preserveExceptions"]);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => setCompleteDraft((current) => ({ ...current, [key]: !checked }))}
+                              className={`w-full flex items-center justify-between gap-3 p-3 rounded-2xl border text-left transition-all ${
+                                checked ? "bg-text-vibrant/5 border-text-vibrant/20 text-text-main" : "bg-surface-muted/20 border-border-subtle text-text-muted"
+                              }`}
+                            >
+                              <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
+                              <span className={`w-9 h-5 rounded-full p-0.5 transition-all ${checked ? "bg-text-vibrant" : "bg-border-subtle"}`}>
+                                <span className={`block w-4 h-4 rounded-full bg-white transition-all ${checked ? "translate-x-4" : ""}`} />
+                              </span>
+                            </button>
+                          );
+                        })}
+                        <RoomixSelect
+                          label="Restricao"
+                          value={completeDraft.restriction}
+                          onChange={(value) => setCompleteDraft((current) => ({ ...current, restriction: value }))}
+                          options={restrictionOptions}
+                          icon={ShieldCheck}
+                          lang={lang}
+                        />
+                      </div>
+                    </aside>
+                  </div>
+                )}
+              </div>
+              <div className="border-t border-border-subtle bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <p className="text-[10px] font-bold text-text-muted">
+                  Pre-visualize antes de aplicar. A tarifa so e lancada depois da confirmacao no preview.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={closeLaunchPanel}
+                    className="px-4 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest hover:border-text-vibrant"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={launchMode === "quick" ? previewQuickLaunch : previewCompleteLaunch}
+                    className="px-5 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main"
+                  >
+                    Pre-visualizar
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {activeDetail &&
+          ((detail: ActiveRateDetail) => {
+            const detailTypeLabel =
+              detail.kind === "season"
+                ? "Temporada"
+                : detail.kind === "availability"
+                  ? "Periodo especial"
+                  : "Minimo e restricao";
+            const sourceSummary =
+              detail.kind === "season"
+                ? `${detail.season.period} - ${detail.season.target}`
+                : `${detail.period.display} - ${detail.period.scope}`;
+
+            return (
+              <div className="fixed inset-0 z-[680] bg-black/25 backdrop-blur-[2px] flex justify-end p-3 lg:p-4">
+                <motion.aside
+                  initial={{ opacity: 0, x: 36 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 36 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  className="w-full max-w-[520px] bg-white rounded-[28px] border border-border-subtle shadow-2xl overflow-hidden flex flex-col"
+                >
+                  <div className="p-5 border-b border-border-subtle flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">{detailTypeLabel}</p>
+                      <h3 className="text-xl font-black uppercase tracking-tight text-text-main mt-2 truncate">{detailDraft.name}</h3>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">{sourceSummary}</p>
+                    </div>
+                    <button type="button" onClick={closeDetail} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main shrink-0">
+                      <X size={16} className="mx-auto" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-5">
+                    <div className="rounded-2xl border border-border-subtle bg-surface-muted/20 p-4">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Resumo operacional</p>
+                      <div className="grid grid-cols-2 gap-2 mt-3 text-[10px] font-bold">
+                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2">Status: {detailDraft.status}</span>
+                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2">Min {detailDraft.minStay} noite(s)</span>
+                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatorio antes de aplicar em massa.</span>
+                      </div>
+                    </div>
+
+                    <label className="space-y-1.5 block">
+                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Nome</span>
+                      <input
+                        value={detailDraft.name}
+                        onChange={(event) => setDetailDraft((current) => ({ ...current, name: event.target.value }))}
+                        className={rateTextInputClass}
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <RateModuleDateField
+                        label="Inicio"
+                        value={detailDraft.startDate}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, startDate: value }))}
+                        lang={lang}
+                      />
+                      <RateModuleDateField
+                        label="Fim"
+                        value={detailDraft.endDate}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, endDate: value }))}
+                        lang={lang}
+                      />
+                      <RoomixSelect
+                        label="Minimo"
+                        value={detailDraft.minStay}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, minStay: value }))}
+                        options={minStayOptions}
+                        icon={Clock}
+                        lang={lang}
+                      />
+                      <RoomixSelect
+                        label="Quarto / categoria"
+                        value={detailDraft.targetId}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, targetId: value }))}
+                        options={targetOptions}
+                        icon={Bed}
+                        lang={lang}
+                      />
+                      <RoomixSelect
+                        label={detail.kind === "season" ? "Modelo da temporada" : "Tarifa vinculada"}
+                        value={detailDraft.templateId}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, templateId: value }))}
+                        options={rateTemplateOptions}
+                        icon={Tag}
+                        lang={lang}
+                      />
+                      <RoomixSelect
+                        label="Restricao"
+                        value={detailDraft.restriction}
+                        onChange={(value) => setDetailDraft((current) => ({ ...current, restriction: value }))}
+                        options={restrictionOptions}
+                        icon={ShieldCheck}
+                        lang={lang}
+                      />
+                    </div>
+
+                    <label className="space-y-1.5 block">
+                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Feriado / pacote</span>
+                      <input
+                        value={detailDraft.packageName}
+                        onChange={(event) => setDetailDraft((current) => ({ ...current, packageName: event.target.value }))}
+                        className={rateTextInputClass}
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        ["closedArrival", "Fechado chegada"],
+                        ["closedDeparture", "Fechado saida"],
+                        ["otaHold", "Segurar OTAs"],
+                        ["directHold", "Segurar direto"],
+                      ].map(([id, label]) => (
+                        <button key={id} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="px-3 py-2.5 rounded-xl border border-border-subtle bg-surface-muted/20 text-text-main text-[9px] font-black uppercase tracking-widest text-left hover:border-text-vibrant">
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-5 border-t border-border-subtle bg-surface-base flex flex-col sm:flex-row gap-2">
+                    <button type="button" onClick={() => runRateAction(() => showToast("Remocao pedira confirmacao antes de aplicar.", "warning"))} className="px-4 py-3 rounded-2xl bg-state-unpaid/10 text-state-unpaid text-[9px] font-black uppercase tracking-widest">
+                      Remover
+                    </button>
+                    <button type="button" onClick={duplicateDetail} className="px-4 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest">
+                      Duplicar / copiar
+                    </button>
+                    <button type="button" onClick={saveDetail} disabled={isReadOnly} className="sm:ml-auto px-4 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-45">
+                      Salvar ajuste
+                    </button>
+                  </div>
+                </motion.aside>
+              </div>
+            );
+          })(activeDetail)}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {preview && (
+          <div className="fixed inset-0 z-[700] bg-black/35 backdrop-blur-sm flex items-end lg:items-center lg:justify-center p-4">
+            <motion.div initial={{ opacity: 0, y: 20, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20, scale: 0.98 }} className="w-full max-w-3xl max-h-[88vh] overflow-y-auto custom-scrollbar bg-white rounded-[28px] border border-border-subtle shadow-2xl p-6 space-y-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">Revisao antes de aplicar</p>
+                  <h3 className="text-xl font-black uppercase tracking-tight text-text-main mt-2">{preview.title}</h3>
+                  <p className="text-xs font-bold text-text-muted mt-1">Voce esta prestes a alterar {preview.nights} noites em {preview.targets} categoria(s).</p>
+                  <p className="text-[10px] font-bold text-text-muted mt-1">
+                    {preview.period} - {preview.targetLabel}
+                  </p>
+                </div>
+                <button type="button" onClick={() => setPreview(null)} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main">x</button>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+                {[
+                  ["Valor atual", preview.currentValue ? formatPrice(preview.currentValue) : "Sem tarifa"],
+                  ["Novo valor", formatPrice(preview.newValue)],
+                  ["Minimo", preview.copyMinStay ? `${preview.minStayNights} noites` : "Nao copiar"],
+                  ["Restricoes", preview.copyRestrictions ? `${preview.restrictionCount} regra(s)` : "Nao copiar"],
+                  ["Excecoes", `${preview.exceptionCount} data(s)`],
+                  ["Sem tarifa", `${preview.missingCount} data(s)`],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-2xl bg-surface-muted/20 p-4">
+                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                    <p className="text-lg font-black text-text-main mt-1">{value}</p>
+                  </div>
+                ))}
+              </div>
+              {preview.weeklyPrices && (
+                <div className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Precos por dia da semana</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">{preview.pricingMode || "Valor por dia"}</p>
+                    </div>
+                    <span className="px-3 py-1.5 rounded-xl bg-white border border-border-subtle text-[9px] font-black uppercase tracking-widest text-text-muted">
+                      {preview.source}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                    {preview.weeklyPrices.map((weekday) => (
+                      <div key={weekday.short} className="rounded-2xl bg-white border border-border-subtle p-3">
+                        <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{weekday.short}</p>
+                        <p className="text-[10px] font-bold text-text-main mt-0.5">{weekday.label}</p>
+                        <p className="text-sm font-black text-text-main mt-2">{formatPrice(Number(String(weekday.value).replace(",", ".")) || 0)}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="rounded-2xl border border-dashed border-border-subtle p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Alertas antes de aplicar</p>
+                <div className="mt-3 space-y-2">
+                  {[
+                    preview.missingCount > 0 ? `${preview.missingCount} datas sem tarifa no periodo selecionado.` : null,
+                    ...(preview.missingSummaries || []),
+                    `Comportamento selecionado: ${preview.behavior}.`,
+                    preview.copyPackageRule ? "Pacote/feriado sera copiado junto." : null,
+                    ...(preview.conflictNotes || []),
+                  ].filter((note): note is string => Boolean(note)).map((note, index) => (
+                    <p key={`${note}-${index}`} className="text-[11px] font-bold text-text-muted leading-relaxed">- {note}</p>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[
+                  preview.copyRate ? "Copiar tarifa" : "Nao copiar tarifa",
+                  preview.copyMinStay ? "Copiar minimo" : "Nao copiar minimo",
+                  preview.copyRestrictions ? "Copiar restricoes" : "Nao copiar restricoes",
+                ].map((label) => (
+                  <button key={label} type="button" className="px-3 py-2 rounded-xl bg-surface-muted/40 text-text-main text-[9px] font-black uppercase tracking-widest">{label}</button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2 justify-end">
+                <button type="button" onClick={returnToEditPreview} className="px-5 py-3 rounded-2xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Voltar e editar</button>
+                <button type="button" onClick={confirmPreview} disabled={isReadOnly} className="px-5 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-45">
+                  Aplicar tarifa
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>
@@ -17600,6 +27695,10 @@ const RatesAvailabilityView = ({
   adjustmentPresets,
   setAdjustmentPresets,
   property,
+  currentUser,
+  onOpenInventory,
+  onReloadInventory,
+  inventoryDataState,
   auditLog,
   rateChangeHistory,
   setRateChangeHistory,
@@ -17630,6 +27729,10 @@ const RatesAvailabilityView = ({
   adjustmentPresets: AdjustmentPreset[];
   setAdjustmentPresets: React.Dispatch<React.SetStateAction<AdjustmentPreset[]>>;
   property: PropertyConfig;
+  currentUser: StaffUser;
+  onOpenInventory: () => void;
+  onReloadInventory: () => void;
+  inventoryDataState: InventoryDataState;
   auditLog: AuditRecord[];
   rateChangeHistory: RateChangeHistoryEntry[];
   setRateChangeHistory: React.Dispatch<React.SetStateAction<RateChangeHistoryEntry[]>>;
@@ -17707,6 +27810,11 @@ const RatesAvailabilityView = ({
     if (status === "FAILED") return t("rates.syncFailed");
     return t("rates.pendingSync");
   };
+  const getRateHistoryOperationLabel = (operation: RateChangeHistoryEntry["operation"]) => {
+    if (operation === "create") return t("rates.historyCreate");
+    if (operation === "delete") return t("rates.historyDelete");
+    return t("rates.historyUpdate");
+  };
 
   const selectedChannels = property.channelEntitlements?.selectedChannels || [];
   const currentUserName = property.ownerUser?.name || "Muniz Marina";
@@ -17746,6 +27854,26 @@ const RatesAvailabilityView = ({
       kind: t("rates.physicalUnitTarget"),
     })).filter((target) => roomNameById.has(target.id)),
   ];
+
+  if (property.id !== "__legacy_rates_view__") {
+    return (
+      <RateAutomationWorkspace
+        rooms={scopedRooms}
+        roomTypes={scopedRoomTypes}
+        ratePlans={ratePlans}
+        availabilityRules={availabilityRules}
+        packages={packages}
+        property={property}
+        currentUser={currentUser}
+        onOpenInventory={onOpenInventory}
+        onReloadInventory={onReloadInventory}
+        inventoryDataState={inventoryDataState}
+        showToast={showToast}
+        lang={lang}
+        isReadOnly={isReadOnly}
+      />
+    );
+  }
 
   return (
     <div className="h-full flex flex-col bg-surface-muted/30 overflow-hidden font-sans">
@@ -17996,9 +28124,49 @@ const RatesAvailabilityView = ({
                                   <button
                                     onClick={() => {
                                       if (confirm(t("rates.archiveConfirm"))) {
+                                        const affectedDates = `${formatDate(block.startDate, { dateStyle: "short" })} - ${formatDate(block.endDate, { dateStyle: "short" })}`;
+                                        const affectedRoomTypes = getPricingBlockTargets(block).map((target) => target.label);
+                                        const shouldCreateSync =
+                                          block.channelSyncBehavior === "auto" && selectedChannels.length > 0;
+                                        const historyEntry = withPropertyScope<RateChangeHistoryEntry>(
+                                          {
+                                            id: `rch-${Math.random().toString(36).slice(2, 9)}`,
+                                            pricingBlockId: block.id,
+                                            changedAt: new Date(),
+                                            changedBy: currentUserName,
+                                            operation: "delete",
+                                            oldValue: formatPropertyCurrency(getPriceAverage(block)),
+                                            newValue: undefined,
+                                            affectedDates,
+                                            affectedRoomTypes,
+                                            currency: getPropertyCurrency(property),
+                                            reason: t("rates.archive"),
+                                            syncStatus: shouldCreateSync ? "PENDING_SYNC" : "SYNCED",
+                                          },
+                                          property,
+                                        );
                                         setPricingBlocks((prev) =>
                                           prev.filter((p) => p.id !== block.id),
                                         );
+                                        setRateChangeHistory((prev) => [historyEntry, ...prev]);
+                                        if (shouldCreateSync) {
+                                          setRateSyncOutbox((prev) => [
+                                            ...selectedChannels.map((channel) =>
+                                              withPropertyScope<RateSyncOutboxEntry>(
+                                                {
+                                                  id: `rso-${Math.random().toString(36).slice(2, 9)}`,
+                                                  channel,
+                                                  eventType: "RATE_CHANGED" as const,
+                                                  status: "PENDING" as const,
+                                                  createdAt: new Date(),
+                                                  payloadSummary: `${affectedDates} - ${t("rates.archive")}`,
+                                                },
+                                                property,
+                                              ),
+                                            ),
+                                            ...prev,
+                                          ]);
+                                        }
                                         logAudit(
                                           "delete",
                                           "pricing",
@@ -18056,7 +28224,7 @@ const RatesAvailabilityView = ({
                           >
                             <div className="min-w-0">
                               <p className="text-[10px] font-black uppercase text-text-main truncate">
-                                {entry.affectedDates}
+                                {getRateHistoryOperationLabel(entry.operation)} · {entry.affectedDates}
                               </p>
                               <p className="text-[9px] font-bold text-text-muted truncate mt-0.5">
                                 {entry.affectedRoomTypes.join(", ") || t("rates.unmapped")} - {entry.changedBy}
@@ -18077,7 +28245,11 @@ const RatesAvailabilityView = ({
                                 })}
                               </p>
                               <p className="text-[10px] font-black text-text-main tabular-nums">
-                                {entry.newValue}
+                                {entry.operation === "delete"
+                                  ? `${t("rates.previousValue")}: ${entry.oldValue || "-"}`
+                                  : entry.oldValue
+                                    ? `${t("rates.previousValue")}: ${entry.oldValue} · ${t("rates.newValue")}: ${entry.newValue}`
+                                    : `${t("rates.newValue")}: ${entry.newValue}`}
                               </p>
                               <p className="text-[8px] font-black uppercase tracking-widest text-state-pending">
                                 {getRateHistoryStatusLabel(entry.syncStatus)}
@@ -18688,9 +28860,11 @@ const RatesAvailabilityView = ({
                     </span>
                     <input
                       type="number"
-                      value={getPriceAverage(editingPricing)}
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={getPriceAverage(editingPricing) || ""}
                       onChange={(e) => {
-                        const value = Number(e.target.value);
+                        const value = e.target.value === "" ? 0 : Number(e.target.value);
                         setEditingPricing({
                           ...editingPricing,
                           prices: { 0: value, 1: value, 2: value, 3: value, 4: value, 5: value, 6: value },
@@ -18706,8 +28880,15 @@ const RatesAvailabilityView = ({
                   </label>
                   <input
                     type="number"
-                    value={editingPricing.priority || 0}
-                    onChange={(e) => setEditingPricing({ ...editingPricing, priority: Number(e.target.value) })}
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={editingPricing.priority || ""}
+                    onChange={(e) =>
+                      setEditingPricing({
+                        ...editingPricing,
+                        priority: e.target.value === "" ? 0 : Number(e.target.value),
+                      })
+                    }
                     className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-4 text-sm font-black italic outline-none focus:bg-white focus:ring-4 ring-text-vibrant/5 transition-all"
                   />
                   <p className="text-[9px] font-bold text-text-muted leading-relaxed">
@@ -18847,11 +29028,13 @@ const RatesAvailabilityView = ({
                         </span>
                         <input
                           type="number"
-                          value={(editingPricing.prices || {})[day] || 0}
+                          inputMode="decimal"
+                          placeholder="0"
+                          value={(editingPricing.prices || {})[day] || ""}
                           onChange={(e) => {
                             const prices = {
                               ...(editingPricing.prices || {}),
-                              [day]: Number(e.target.value),
+                              [day]: e.target.value === "" ? 0 : Number(e.target.value),
                             };
                             setEditingPricing({ ...editingPricing, prices });
                           }}
@@ -19197,11 +29380,19 @@ const RatesAvailabilityView = ({
                     <input
                       type="number"
                       min="1"
-                      value={editingRule.minStay || 1}
+                      inputMode="numeric"
+                      placeholder="1"
+                      value={editingRule.minStay || ""}
                       onChange={(e) =>
                         setEditingRule({
                           ...editingRule,
-                          minStay: Number(e.target.value),
+                          minStay: e.target.value === "" ? 0 : Number(e.target.value),
+                        })
+                      }
+                      onBlur={(e) =>
+                        setEditingRule({
+                          ...editingRule,
+                          minStay: Math.max(1, Number(e.target.value) || 1),
                         })
                       }
                       className="w-full bg-surface-muted border border-border-subtle rounded-3xl py-4 px-6 text-sm font-black italic outline-none focus:bg-white transition-all shadow-inner"
@@ -19427,11 +29618,13 @@ const RatesAvailabilityView = ({
                   </label>
                   <input
                     type="number"
-                    value={editingPlan.variationValue}
+                    inputMode="decimal"
+                    placeholder="0"
+                    value={editingPlan.variationValue || ""}
                     onChange={(e) =>
                       setEditingPlan({
                         ...editingPlan,
-                        variationValue: Number(e.target.value),
+                        variationValue: e.target.value === "" ? 0 : Number(e.target.value),
                       })
                     }
                     className="w-full bg-surface-muted border border-border-subtle rounded-3xl py-4 px-6 text-sm font-black italic outline-none focus:ring-4 focus:ring-text-vibrant/10 focus:bg-white transition-all shadow-inner"
@@ -19571,6 +29764,12 @@ const ReservationModal: React.FC<{
   property: PropertyConfig;
   onClose: () => void;
   onViewFull?: (b: Booking) => void;
+  onCollectPayment?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckIn?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckOut?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  isCollectingPayment?: boolean;
+  isCheckingIn?: boolean;
+  isCheckingOut?: boolean;
   showToast: (m: string, t?: any) => void;
   lang: Language;
   isReadOnly?: boolean;
@@ -19585,6 +29784,12 @@ const ReservationModal: React.FC<{
   property,
   onClose,
   onViewFull,
+  onCollectPayment,
+  onCheckIn,
+  onCheckOut,
+  isCollectingPayment,
+  isCheckingIn,
+  isCheckingOut,
   showToast,
   lang,
   isReadOnly,
@@ -19599,6 +29804,10 @@ const ReservationModal: React.FC<{
     booking.start.getTime() + booking.duration * 86400000,
   );
   const totalAmount = booking.totalPrice ?? (booking.price ? booking.price * booking.duration : 0);
+  const paymentStatusKey = getPaymentStatusKey(booking);
+  const paymentIsPaid = isBookingPaid(booking);
+  const checkedIn = isBookingCheckedIn(booking);
+  const checkedOut = isBookingCheckedOut(booking);
 
   // Fake mock logic for payment method based on channel
   const paymentMethod =
@@ -19619,12 +29828,15 @@ const ReservationModal: React.FC<{
         severity: "operational",
       },
       "collect-payment": {
-        label: t("reservation.collect"),
+        label: isManualPaymentPending(booking)
+          ? t("reservation.confirmManualPayment")
+          : t("reservation.collect"),
         severity: "financial",
       },
       "check-in-out": {
-        label:
-          booking.status === "in-house"
+        label: checkedOut
+          ? t("reservation.checkedOut")
+          : checkedIn
             ? t("reservation.checkout")
             : t("reservation.checkin"),
         severity: "operational",
@@ -19636,6 +29848,32 @@ const ReservationModal: React.FC<{
       if (action === "view-full" && onViewFull) {
         onViewFull(booking);
         onClose();
+        return;
+      }
+      if (action === "collect-payment") {
+        if (paymentIsPaid) {
+          showToast(t("reservation.alreadyPaid"), "info");
+          return;
+        }
+        void (async () => {
+          await onCollectPayment?.(booking);
+        })();
+        return;
+      }
+      if (action === "check-in-out") {
+        if (checkedOut) {
+          showToast(t("reservation.checkoutAlreadyDone"), "info");
+          return;
+        }
+        if (checkedIn) {
+          void (async () => {
+            await onCheckOut?.(booking);
+          })();
+          return;
+        }
+        void (async () => {
+          await onCheckIn?.(booking);
+        })();
         return;
       }
       showToast(
@@ -19757,7 +29995,16 @@ const ReservationModal: React.FC<{
                   <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
                     {t("reservation.paymentStatus")}
                   </p>
-                  <StatusBadge status={booking.paymentStatus} lang={lang} />
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${getPaymentStatusBadgeClass(booking)}`}
+                  >
+                    {t(`reservation.${paymentStatusKey}`)}
+                  </span>
+                  {booking.paymentDueAt && isManualPaymentPending(booking) && (
+                    <p className="text-[10px] font-bold text-text-muted mt-1">
+                      {t("reservation.paymentDueAt")}: {formatDate(booking.paymentDueAt)}
+                    </p>
+                  )}
                 </div>
                 <div className="text-right">
                   <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
@@ -19839,12 +30086,11 @@ const ReservationModal: React.FC<{
           </button>
           <button
             onClick={() => handleAction("collect-payment")}
-            disabled={booking.paymentStatus === "fully-paid"}
+            disabled={isReadOnly || paymentIsPaid || isCollectingPayment}
             className={`flex items-center justify-center gap-2 py-3 border rounded-xl text-[9px] font-black uppercase tracking-widest transition-all shadow-sm active:scale-95 ${
-              booking.paymentStatus === "unpaid" ||
-              booking.paymentStatus === "partial"
-                ? isReadOnly
-                  ? "bg-surface-muted text-text-muted border-border-subtle grayscale"
+              isBookingPaymentPending(booking) || normalizePaymentStatus(booking) === "partial"
+                ? isReadOnly || isCollectingPayment
+                  ? "bg-surface-muted text-text-muted border-border-subtle grayscale cursor-not-allowed"
                   : "bg-text-vibrant text-white border-text-vibrant hover:opacity-90"
                 : "bg-white border-border-subtle text-text-muted cursor-not-allowed"
             }`}
@@ -19852,12 +30098,27 @@ const ReservationModal: React.FC<{
             <CreditCard size={14} />{" "}
             {isReadOnly
               ? t("platform.readOnlyMode") || "Read Only"
-              : t("reservation.collectShort")}
+              : isCollectingPayment
+                  ? t("common.saving")
+                : paymentIsPaid
+                  ? t("reservation.alreadyPaidShort")
+                  : normalizePaymentStatus(booking) === "overdue"
+                    ? t("reservation.collectOverdue")
+                  : normalizePaymentStatus(booking) === "partial"
+                    ? t("reservation.collectBalance")
+                  : isManualPaymentPending(booking)
+                    ? t("reservation.confirmManualPayment")
+                    : t("reservation.collectShort")}
           </button>
           <button
             onClick={() => handleAction("check-in-out")}
+            disabled={checkedOut || (!checkedIn && (isReadOnly || isCheckingIn)) || (checkedIn && (isReadOnly || isCheckingOut))}
             className={`flex items-center justify-center gap-2 py-3 border rounded-xl text-[9px] font-black uppercase tracking-widest transition-all shadow-sm active:scale-95 ${
-              booking.status === "pending" || booking.status === "paid"
+              checkedOut
+                ? "bg-surface-muted text-text-muted border-border-subtle cursor-not-allowed"
+              : checkedIn
+                ? "bg-white border-state-inhouse/40 text-state-inhouse hover:border-state-inhouse"
+                : booking.status === "pending" || booking.status === "paid"
                 ? isReadOnly
                   ? "bg-surface-muted text-text-muted border-border-subtle grayscale"
                   : "bg-state-inhouse text-white border-state-inhouse hover:opacity-90"
@@ -19869,13 +30130,19 @@ const ReservationModal: React.FC<{
             <LogOut
               size={14}
               className={
-                booking.status === "in-house" || isReadOnly ? "" : "rotate-180"
+                checkedIn || checkedOut || isReadOnly ? "" : "rotate-180"
               }
             />
-            {isReadOnly
-              ? t("platform.readOnlyMode") || "Read Only"
-              : booking.status === "in-house"
-                ? t("reservation.checkout")
+            {checkedOut
+              ? t("reservation.checkedOut")
+              : checkedIn
+              ? isCheckingOut
+                ? t("common.saving")
+                : t("reservation.checkout")
+              : isReadOnly
+                ? t("platform.readOnlyMode") || "Read Only"
+                : isCheckingIn
+                ? t("common.saving")
                 : t("reservation.checkin")}
           </button>
         </div>
@@ -19892,8 +30159,11 @@ const NewReservationFlow: React.FC<{
   pricingBlocks: PricingBlock[];
   bed?: Bed;
   date: Date;
+  initialNights?: number;
+  mapRateCells?: RateCalendarCell[];
+  mapRateSource?: "backend" | "mock" | "empty" | "error" | "loading";
   onClose: () => void;
-  onSave: (booking: any) => void;
+  onSave: (booking: Booking) => void | Promise<void>;
   lang: Language;
   showToast: (m: string, t?: any) => void;
   isReadOnly?: boolean;
@@ -19911,6 +30181,9 @@ const NewReservationFlow: React.FC<{
   pricingBlocks,
   bed,
   date,
+  initialNights,
+  mapRateCells = [],
+  mapRateSource = "empty",
   onClose,
   onSave,
   lang,
@@ -19940,25 +30213,32 @@ const NewReservationFlow: React.FC<{
   const [documentId, setDocumentId] = useState("");
   const [selectedRoomId, setSelectedRoomId] = useState(() => fallbackRoom?.id || "");
   const [selectedBedId, setSelectedBedId] = useState(bed?.id || "");
-  const [guestCount, setGuestCount] = useState(1);
-  const [childCount, setChildCount] = useState(0);
+  const [guestCount, setGuestCount] = useState<number | "">(1);
+  const [childCount, setChildCount] = useState<number | "">(0);
   const [additionalGuests, setAdditionalGuests] = useState<ReservationAdditionalGuest[]>([]);
-  const [duration, setDuration] = useState(1);
+  const [duration, setDuration] = useState<number | "">(Math.max(1, Number(initialNights || 1)));
   const [source, setSource] = useState(t("reservation.directWalkin"));
   const [paymentStatus, setPaymentStatus] = useState<
     "fully-paid" | "partial" | "unpaid"
   >("unpaid");
   const [notes, setNotes] = useState("");
+  const [isSavingReservation, setIsSavingReservation] = useState(false);
 
   const [adjustmentType, setAdjustmentType] = useState<"discount" | "surcharge" | "none">("none");
   const [adjustmentMethod, setAdjustmentMethod] = useState<"percentage" | "fixed">("percentage");
-  const [adjustmentValue, setAdjustmentValue] = useState(0);
+  const [adjustmentValue, setAdjustmentValue] = useState<number | "">(0);
   const [adjustmentReason, setAdjustmentReason] = useState("");
 
   const selectedRoom = safeRooms.find((r) => r.id === selectedRoomId) || fallbackRoom;
   const selectedRoomType = safeRoomTypes.find((type) => type.id === selectedRoom?.typeId);
   const adultCount = Math.max(1, Number(guestCount) || 1);
   const safeChildCount = Math.max(0, Number(childCount) || 0);
+  const safeDuration = Math.max(1, Number(duration) || 1);
+  const checkOutDate = ADD_DAYS(safeDate, safeDuration);
+  const hasPastDateInStay =
+    getDateOnlyTime(safeDate) < getDateOnlyTime(new Date()) ||
+    getDateOnlyTime(checkOutDate) <= getDateOnlyTime(new Date());
+  const safeAdjustmentValue = Math.max(0, Number(adjustmentValue) || 0);
   const totalOccupancy = adultCount + safeChildCount;
   const additionalGuestSlots = useMemo(
     () =>
@@ -19971,43 +30251,56 @@ const NewReservationFlow: React.FC<{
       })),
     [adultCount, totalOccupancy],
   );
+  const mapRateLookup = useMemo(() => buildRateCellLookup(mapRateCells), [mapRateCells]);
   const nightlyPricing = useMemo(() => {
     if (!selectedRoom) return [];
-    return Array.from({ length: Math.max(1, duration) }, (_, index) => {
+    return Array.from({ length: safeDuration }, (_, index) => {
       const stayDate = ADD_DAYS(safeDate, index);
+      const rateCell = getRateCellForRoom(mapRateLookup, selectedRoom, stayDate);
+      const legacyRate = resolveNightlyRateForRoom({
+        room: selectedRoom,
+        date: stayDate,
+        pricingBlocks,
+      });
+      const hasRateCalendarAmount = rateCell && !rateCell.isMissingRate && rateCell.finalAmount !== null;
       return {
         date: stayDate,
-        ...resolveNightlyRateForRoom({
-          room: selectedRoom,
-          date: stayDate,
-          pricingBlocks,
-        }),
+        rate: rateCell ? (hasRateCalendarAmount ? Number(rateCell.finalAmount) : 0) : legacyRate.rate,
+        block: hasRateCalendarAmount ? legacyRate.block || ({ id: rateCell.sourceLabel } as PricingBlock) : rateCell ? null : legacyRate.block,
+        rateCell,
       };
     });
-  }, [duration, pricingBlocks, safeDate, selectedRoom]);
-  const missingRateDates = nightlyPricing.filter((item) => !item.block);
+  }, [mapRateLookup, pricingBlocks, safeDate, safeDuration, selectedRoom]);
+  const missingRateDates = nightlyPricing.filter((item) =>
+    item.rateCell ? item.rateCell.isMissingRate || item.rateCell.finalAmount === null : !item.block,
+  );
+  const minNightsRequirement = nightlyPricing.reduce(
+    (max, item) => Math.max(max, Number(item.rateCell?.minNights || 1)),
+    1,
+  );
+  const minNightsViolation = safeDuration < minNightsRequirement;
   const basePrice = nightlyPricing.reduce((sum, item) => sum + item.rate, 0);
   const occupancyPricing = useMemo(
     () =>
       resolveOccupancyPricingForStay({
         roomType: selectedRoomType,
         startDate: safeDate,
-        nights: duration,
+        nights: safeDuration,
         adultCount,
         childCount: safeChildCount,
       }),
-    [adultCount, duration, safeChildCount, safeDate, selectedRoomType],
+    [adultCount, safeChildCount, safeDate, safeDuration, selectedRoomType],
   );
   const subtotalBeforeAdjustment = basePrice + occupancyPricing.totalSupplement;
   
   const adjustmentAmount = adjustmentType === "none" ? 0 : 
-    adjustmentMethod === "percentage" ? (subtotalBeforeAdjustment * (adjustmentValue / 100)) : adjustmentValue;
+    adjustmentMethod === "percentage" ? (subtotalBeforeAdjustment * (safeAdjustmentValue / 100)) : safeAdjustmentValue;
   
   const totalPrice = adjustmentType === "discount" 
     ? subtotalBeforeAdjustment - adjustmentAmount 
     : subtotalBeforeAdjustment + adjustmentAmount;
-  const averageNightlyPrice = Math.max(0, totalPrice) / Math.max(1, duration);
-  const canCreateReservation = Boolean(guest) && !occupancyPricing.maxExceeded;
+  const averageNightlyPrice = Math.max(0, totalPrice) / safeDuration;
+  const canCreateReservation = Boolean(guest) && !occupancyPricing.maxExceeded && !minNightsViolation;
 
   React.useEffect(() => {
     setAdditionalGuests((previous) =>
@@ -20037,14 +30330,19 @@ const NewReservationFlow: React.FC<{
     }
   }, [fallbackRoom?.id, selectedRoom, selectedBedId, selectedRoomId]);
 
-  const handleSave = (bookingData: any) => {
+  const handleSave = async (bookingData: Booking) => {
     if (isReadOnly) {
       // Toast is typically handled by onSave caller if needed,
       // but here we can block directly for safety
       // showToast('Read-only mode active', 'warning');
       return;
     }
-    onSave(bookingData);
+    setIsSavingReservation(true);
+    try {
+      await onSave(bookingData);
+    } finally {
+      setIsSavingReservation(false);
+    }
   };
 
   const documentTypeOptions = [
@@ -20176,8 +30474,13 @@ const NewReservationFlow: React.FC<{
                 <input
                   type="number"
                   min="1"
+                  inputMode="numeric"
+                  placeholder="1"
                   value={guestCount}
-                  onChange={(e) => setGuestCount(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) =>
+                    setGuestCount(e.target.value === "" ? "" : Math.max(1, Number(e.target.value)))
+                  }
+                  onBlur={(e) => setGuestCount(Math.max(1, Number(e.target.value) || 1))}
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -20188,8 +30491,13 @@ const NewReservationFlow: React.FC<{
                 <input
                   type="number"
                   min="0"
+                  inputMode="numeric"
+                  placeholder="0"
                   value={childCount}
-                  onChange={(e) => setChildCount(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) =>
+                    setChildCount(e.target.value === "" ? "" : Math.max(0, Number(e.target.value)))
+                  }
+                  onBlur={(e) => setChildCount(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -20375,6 +30683,17 @@ const NewReservationFlow: React.FC<{
             <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
               3. {t("reservation.stayDetails")}
             </h4>
+            {initialNights && initialNights > 1 && (
+              <div className="rounded-2xl border border-text-vibrant/15 bg-text-vibrant/5 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                {t("reservation.mapSelectedNights", { count: initialNights })}
+              </div>
+            )}
+            {hasPastDateInStay && (
+              <div className="flex items-center gap-3 rounded-2xl border border-state-pending/30 bg-state-pending/10 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-state-pending">
+                <AlertTriangle size={14} />
+                <span>{t("reservation.pastDateWarning")}</span>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-6">
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
@@ -20391,10 +30710,13 @@ const NewReservationFlow: React.FC<{
                 <input
                   type="number"
                   min="1"
+                  inputMode="numeric"
+                  placeholder="1"
                   value={duration}
                   onChange={(e) =>
-                    setDuration(Math.max(1, Number(e.target.value)))
+                    setDuration(e.target.value === "" ? "" : Math.max(1, Number(e.target.value)))
                   }
+                  onBlur={(e) => setDuration(Math.max(1, Number(e.target.value) || 1))}
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                 />
               </div>
@@ -20424,6 +30746,20 @@ const NewReservationFlow: React.FC<{
                 />
               </div>
             </div>
+            {minNightsViolation && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-state-pending/30 bg-state-pending/10 px-4 py-3">
+                <p className="text-[10px] font-black uppercase tracking-widest text-state-pending">
+                  {t("reservation.mapMinNightsWarning", { count: minNightsRequirement })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDuration(minNightsRequirement)}
+                  className="px-3 py-2 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-black transition-colors"
+                >
+                  {t("reservation.mapAdjustToMinimum")}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Payment & Notes */}
@@ -20494,8 +30830,13 @@ const NewReservationFlow: React.FC<{
                   <div className="flex gap-2">
                     <input
                       type="number"
+                      inputMode="decimal"
+                      placeholder="0"
                       value={adjustmentValue}
-                      onChange={(e) => setAdjustmentValue(Number(e.target.value))}
+                      onChange={(e) =>
+                        setAdjustmentValue(e.target.value === "" ? "" : Math.max(0, Number(e.target.value)))
+                      }
+                      onBlur={(e) => setAdjustmentValue(Math.max(0, Number(e.target.value) || 0))}
                       className="flex-1 bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                     />
                      <div className="flex bg-white border border-border-subtle rounded-xl p-0.5">
@@ -20537,7 +30878,12 @@ const NewReservationFlow: React.FC<{
              <div className="space-y-3 mb-6">
                 {missingRateDates.length > 0 && (
                   <div className="p-3 rounded-2xl bg-state-pending/10 border border-state-pending/20 text-state-pending text-[10px] font-black uppercase tracking-widest leading-relaxed">
-                    {t("reservation.noRateConfiguredForDateUnit")}
+                    {t("reservation.mapMissingRateDates", { count: missingRateDates.length })}
+                  </div>
+                )}
+                {mapRateSource === "mock" && (
+                  <div className="p-3 rounded-2xl bg-white/5 border border-white/10 text-white/50 text-[10px] font-bold uppercase tracking-widest leading-relaxed">
+                    {t("reservation.mapRateSourceMock")}
                   </div>
                 )}
                 {nightlyPricing.length > 0 && (
@@ -20574,7 +30920,7 @@ const NewReservationFlow: React.FC<{
                 )}
                 {adjustmentType !== "none" && (
                    <div className="flex justify-between text-sm font-medium text-white/60">
-                      <span>{t(`reservation.${adjustmentType}`)} ({adjustmentReason || (adjustmentMethod === "percentage" ? `${adjustmentValue}%` : t("rates.fixed"))})</span>
+                      <span>{t(`reservation.${adjustmentType}`)} ({adjustmentReason || (adjustmentMethod === "percentage" ? `${safeAdjustmentValue}%` : t("rates.fixed"))})</span>
                       <span className={adjustmentType === "discount" ? "text-state-pending" : "text-state-paid"}>
                         {adjustmentType === "discount" ? "-" : "+"}{formatPropertyCurrency(adjustmentAmount)}
                       </span>
@@ -20607,7 +30953,7 @@ const NewReservationFlow: React.FC<{
             {t("common.cancel")}
           </button>
           <button
-            disabled={!canCreateReservation || isReadOnly}
+            disabled={!canCreateReservation || isReadOnly || isSavingReservation}
             onClick={() => {
               if (!guest) {
                 showToast(t("reservation.guestNameRequired"), "error");
@@ -20617,8 +30963,12 @@ const NewReservationFlow: React.FC<{
                 showToast(t("reservation.maxCapacityExceeded"), "error");
                 return;
               }
+              if (minNightsViolation) {
+                showToast(t("reservation.mapMinNightsWarning", { count: minNightsRequirement }), "warning");
+                return;
+              }
               guardAction("Create Reservation", "map", "operational", () => {
-                handleSave({
+                void handleSave({
                   id: "RES-" + Math.floor(Math.random() * 9000 + 1000),
                   roomId: selectedRoomId,
                   bedId: selectedBedId || undefined,
@@ -20631,7 +30981,7 @@ const NewReservationFlow: React.FC<{
                   childCount: safeChildCount,
                   guests: additionalGuests,
                   start: safeDate,
-                  duration,
+                  duration: safeDuration,
                   status: "pending",
                   paymentStatus,
                   channel: source,
@@ -20650,11 +31000,13 @@ const NewReservationFlow: React.FC<{
                 });
               });
             }}
-            className={`flex-[2] py-4 rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] transition-all shadow-2xl active:scale-95 ${!canCreateReservation || isReadOnly ? "bg-text-muted/20 text-text-muted cursor-not-allowed" : "bg-text-main text-white hover:bg-black shadow-black/20"}`}
+            className={`flex-[2] py-4 rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] transition-all shadow-2xl active:scale-95 ${!canCreateReservation || isReadOnly || isSavingReservation ? "bg-text-muted/20 text-text-muted cursor-not-allowed" : "bg-text-main text-white hover:bg-black shadow-black/20"}`}
           >
             {isReadOnly
               ? t("platform.readOnlyMode") || "Read Only"
-              : t("reservation.createReservation")}
+              : isSavingReservation
+                ? t("common.saving")
+                : t("reservation.createReservation")}
           </button>
         </div>
       </motion.div>
@@ -20668,9 +31020,15 @@ const FullReservationView: React.FC<{
   property: PropertyConfig;
   rooms: Room[];
   onClose: () => void;
+  onCollectPayment?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckIn?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckOut?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  isCheckingIn?: boolean;
+  isCheckingOut?: boolean;
   showToast: (m: string, t?: any) => void;
   lang: Language;
   isReadOnly?: boolean;
+  paymentGatewaysEnabled?: boolean;
   guardAction: (
     name: string,
     mod: View,
@@ -20682,9 +31040,15 @@ const FullReservationView: React.FC<{
   property,
   rooms,
   onClose,
+  onCollectPayment,
+  onCheckIn,
+  onCheckOut,
+  isCheckingIn,
+  isCheckingOut,
   showToast,
   lang,
   isReadOnly,
+  paymentGatewaysEnabled = true,
   guardAction,
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
@@ -20696,6 +31060,8 @@ const FullReservationView: React.FC<{
   const [modalData, setModalData] = useState<any>(null);
   const [showInvoice, setShowInvoice] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
+  const [isCollectingPayment, setIsCollectingPayment] = useState(false);
+  const [isOperationalActionRunning, setIsOperationalActionRunning] = useState(false);
   const checkOutDate = new Date(
     booking.start.getTime() + booking.duration * 86400000,
   );
@@ -20714,11 +31080,8 @@ const FullReservationView: React.FC<{
     }),
   });
   const totalAccommodation = booking.totalPrice ?? (booking.price ? booking.price * booking.duration : 0);
-  const balance =
-    booking.paymentStatus === "fully-paid"
-      ? 0
-      : totalAccommodation * (booking.paymentStatus === "unpaid" ? 1 : 0.4);
-  const paidAmount = totalAccommodation - balance;
+  const paidAmount = getBookingPaidAmount(booking, totalAccommodation);
+  const balance = Math.max(0, totalAccommodation - paidAmount);
 
   const room = rooms.find((r) => r.id === booking.roomId);
 
@@ -20738,7 +31101,12 @@ const FullReservationView: React.FC<{
     > = {
       "check-in": { label: t("reservation.checkin"), severity: "operational" },
       "check-out": { label: t("reservation.checkout"), severity: "operational" },
-      collect: { label: t("reservation.collect"), severity: "financial" },
+      collect: {
+        label: isManualPaymentPending(booking)
+          ? t("reservation.confirmManualPayment")
+          : t("reservation.collect"),
+        severity: "financial",
+      },
       "add-payment": { label: t("reservation.addPayment"), severity: "financial" },
       refund: { label: t("reservation.refund"), severity: "financial" },
       "add-doc": { label: t("reservation.addDoc"), severity: "operational" },
@@ -20763,12 +31131,58 @@ const FullReservationView: React.FC<{
           setShowInvoice(true);
         } else if (action === "send-email") {
           setShowEmailModal(true);
+        } else if (action === "collect") {
+          if (isBookingPaid(booking)) {
+            showToast(t("reservation.alreadyPaid"), "info");
+            return;
+          }
+          if (isCollectingPayment) {
+            showToast(t("reservation.pendingChargeExists"), "warning");
+            return;
+          }
+          setIsCollectingPayment(true);
+          void (async () => {
+            try {
+              await onCollectPayment?.(booking);
+            } finally {
+              setIsCollectingPayment(false);
+            }
+          })();
+        } else if (action === "checkout" && isBookingCheckedOut(booking)) {
+          showToast(t("reservation.checkoutAlreadyDone"), "info");
         } else {
           setActiveModal(action);
           setModalData(data || null);
         }
       },
     );
+  };
+
+  const runCheckInOutAction = async () => {
+    if (isReadOnly) {
+      showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+      return;
+    }
+    if (isBookingCheckedOut(booking)) {
+      showToast(t("reservation.checkoutAlreadyDone"), "info");
+      closeModal();
+      return;
+    }
+    if (isOperationalActionRunning || isCheckingIn || isCheckingOut) {
+      showToast(t("reservation.pendingChargeExists"), "warning");
+      return;
+    }
+    setIsOperationalActionRunning(true);
+    try {
+      if (isBookingCheckedIn(booking)) {
+        await onCheckOut?.(booking);
+      } else {
+        await onCheckIn?.(booking);
+      }
+      closeModal();
+    } finally {
+      setIsOperationalActionRunning(false);
+    }
   };
 
   const handleSendEmail = () => {
@@ -21366,14 +31780,7 @@ const FullReservationView: React.FC<{
             }
             maxWidth="max-w-2xl"
             onConfirm={() => {
-              showToast(
-                booking.status === "in-house"
-                  ? t("reservation.checkoutSuccess")
-                  : t("reservation.checkinSuccess"),
-                "success",
-              );
-              closeModal();
-              onClose();
+              void runCheckInOutAction();
             }}
           >
             <div className="space-y-5">
@@ -21429,6 +31836,18 @@ const FullReservationView: React.FC<{
                     </p>
                   )}
                 </div>
+              </div>
+
+              <div className="p-5 bg-white rounded-[24px] border border-border-subtle shadow-sm">
+                <ReservationPaymentBlock
+                  propertyId={property.id}
+                  reservationId={booking.id}
+                  totalAmount={totalAccommodation}
+                  currency={getPropertyCurrency(property)}
+                  showToast={showToast}
+                  isReadOnly={isReadOnly}
+                  paymentGatewaysEnabled={paymentGatewaysEnabled}
+                />
               </div>
 
               {room?.isShared && !booking.bedId && (
@@ -21601,6 +32020,11 @@ const FullReservationView: React.FC<{
           nights={nights}
           room={room}
           lang={lang}
+          isCollectingPayment={isCollectingPayment}
+          isReadOnly={isReadOnly}
+          isOperationalActionRunning={isOperationalActionRunning}
+          isCheckingIn={isCheckingIn}
+          isCheckingOut={isCheckingOut}
         />
       )}
     </div>
@@ -21612,6 +32036,7 @@ const Dashboard = ({
   bookings,
   property,
   setView,
+  onOpenBooking,
   lang,
   currentUser,
   showToast,
@@ -21620,6 +32045,7 @@ const Dashboard = ({
   bookings: Booking[];
   property: PropertyConfig;
   setView: (v: View) => void;
+  onOpenBooking?: (booking: Booking) => void;
   lang: Language;
   currentUser: StaffUser;
   showToast: (m: string, t?: any) => void;
@@ -21631,46 +32057,81 @@ const Dashboard = ({
   );
   const [dateRange, setDateRange] = useState("today");
 
-  // Derive stats (simulated reference date for demographic data)
-  const today = new Date(2024, 4, 1); // Using May 1st 2024 to match seed data
+  const today = useMemo(() => new Date(), []);
+  const periodRange = useMemo(() => {
+    const start = new Date(today);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setHours(23, 59, 59, 999);
+    if (dateRange === "yesterday") {
+      start.setDate(start.getDate() - 1);
+      end.setDate(end.getDate() - 1);
+    }
+    if (dateRange === "week") {
+      start.setDate(start.getDate() - 6);
+    }
+    return { start, end };
+  }, [dateRange, today]);
+
+  const isDateInPeriod = useCallback(
+    (date: Date) =>
+      date.getTime() >= periodRange.start.getTime() &&
+      date.getTime() <= periodRange.end.getTime(),
+    [periodRange],
+  );
+
+  const overlapsPeriod = useCallback(
+    (booking: Booking) => {
+      const bookingStart = toSafeDate(booking.start, today);
+      const bookingEnd = ADD_DAYS(bookingStart, Math.max(1, Number(booking.duration) || 1));
+      return (
+        bookingStart.getTime() <= periodRange.end.getTime() &&
+        bookingEnd.getTime() > periodRange.start.getTime()
+      );
+    },
+    [periodRange, today],
+  );
+
+  const periodBookings = useMemo(
+    () => bookings.filter((booking) => booking.status !== "cancelled" && overlapsPeriod(booking)),
+    [bookings, overlapsPeriod],
+  );
 
   const occupiedCount = rooms.filter((r) =>
-    bookings.some(
+    periodBookings.some(
       (b) =>
-        b.roomId === r.id &&
-        b.status !== "cancelled" &&
-        new Date(b.start).getTime() <= today.getTime() &&
-        new Date(b.start).getTime() + b.duration * 86400000 > today.getTime(),
+        b.roomId === r.id,
     ),
   ).length;
 
-  const totalCapacity = rooms.length || 1;
-  const occupancyRate = (occupiedCount / totalCapacity) * 100;
+  const totalCapacity = rooms.length;
+  const occupancyRate = totalCapacity > 0 ? (occupiedCount / totalCapacity) * 100 : 0;
 
   const arrivalsToday = bookings.filter(
     (b) =>
-      new Date(b.start).toDateString() === today.toDateString() &&
+      isDateInPeriod(toSafeDate(b.start, today)) &&
       b.status !== "cancelled",
   );
 
   const departuresToday = bookings.filter((b) => {
-    const end = new Date(new Date(b.start).getTime() + b.duration * 86400000);
-    return end.toDateString() === today.toDateString() && b.status !== "cancelled";
+    const end = ADD_DAYS(toSafeDate(b.start, today), Math.max(1, Number(b.duration) || 1));
+    return isDateInPeriod(end) && b.status !== "cancelled";
   });
 
   const readyForCheckinCount = rooms.filter((r) => r.status === "clean").length;
 
   const revenueToday = bookings.reduce((acc, b) => {
-    const isToday = new Date(b.start).toDateString() === today.toDateString();
-    if (b.status !== "cancelled" && isToday) {
-      return acc + (b.price || 0);
+    if (b.status !== "cancelled" && overlapsPeriod(b)) {
+      return acc + (b.totalPrice ?? b.price ?? 0);
     }
     return acc;
   }, 0);
+  const hasDashboardTrendData = totalCapacity > 0 && periodBookings.length > 0;
+  const hasRevenueTrendData = revenueToday > 0;
 
   const dirtyRooms = rooms.filter((r) => r.status === "dirty").length;
-  const paymentPending = bookings.filter(
-    (b) => b.paymentStatus === "unpaid" && b.status !== "cancelled",
+  const paymentPending = periodBookings.filter(
+    (b) => isBookingPaymentPending(b) && b.status !== "cancelled",
   ).length;
 
   const recentBookings = [...bookings]
@@ -21686,6 +32147,8 @@ const Dashboard = ({
     isPlatformRole(currentUser.role) ||
     currentUser.role === "ACCOUNT_OWNER" ||
     currentUser.role === "Property Admin";
+  const allowedViews = getAllowedViewsForUser(property, currentUser);
+  const canOpenIntegrations = allowedViews.includes("integrations");
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/10 selection:bg-text-vibrant/10">
@@ -21723,12 +32186,6 @@ const Dashboard = ({
                 </button>
               ))}
             </div>
-            <button 
-              onClick={() => showToast(t("dashboard.filtersSoon"), "info")}
-              className="p-3 bg-white border border-border-subtle rounded-2xl text-text-muted hover:text-text-vibrant transition-all shadow-sm active:scale-95"
-            >
-              <Filter size={18} />
-            </button>
           </div>
         </div>
 
@@ -21738,15 +32195,15 @@ const Dashboard = ({
             label={t("dashboard.occupancyRate")}
             value={`${occupancyRate.toFixed(1)}%`}
             icon={<TrendingUp size={20} />}
-            trend="+2.4%"
-            isPositive={true}
+            trend={hasDashboardTrendData ? "+2.4%" : undefined}
+            isPositive={hasDashboardTrendData}
             onClick={() => setView("analytics")}
           />
           <StatCard
             label={t("dashboard.reservationsToday")}
             value={arrivalsToday.length.toString()}
             icon={<CalendarPlus size={20} />}
-            subtext={t("dashboard.newBookingsCount", { count: Math.floor(Math.random() * 3) })}
+            subtext={t("dashboard.newBookingsCount", { count: arrivalsToday.length })}
             onClick={() => setView("map")}
           />
           <StatCard
@@ -21760,8 +32217,8 @@ const Dashboard = ({
             label={t("dashboard.revenue")}
             value={canSeeRevenue ? formatPropertyCurrency(revenueToday) : "****"}
             icon={<DollarSign size={20} />}
-            trend="+12%"
-            isPositive={true}
+            trend={hasRevenueTrendData ? "+12%" : undefined}
+            isPositive={hasRevenueTrendData}
             onClick={() => setView("analytics")}
           />
           <StatCard
@@ -21827,15 +32284,21 @@ const Dashboard = ({
                         return (
                           <div
                             key={i}
-                            onClick={() => setView("map")}
+                            onClick={() => {
+                              if (booking) {
+                                onOpenBooking?.(booking);
+                                return;
+                              }
+                              setView("map");
+                            }}
                             className={`h-10 rounded-lg border border-border-subtle transition-all cursor-pointer hover:border-text-vibrant/50 flex items-center justify-center ${
                               booking
-                                ? "bg-text-vibrant/10 text-text-vibrant shadow-sm"
+                                ? `${getPaymentStatusBadgeClass(booking)} shadow-sm`
                                 : "bg-white hover:bg-white"
                             }`}
                           >
                             {booking && (
-                              <div className="w-1.5 h-1.5 rounded-full bg-text-vibrant animate-pulse" />
+                              <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                             )}
                           </div>
                         );
@@ -21879,20 +32342,22 @@ const Dashboard = ({
                     <div
                       key={b.id}
                       onClick={() => {
-                        // In a real app we'd open the booking modal
-                        setView("map");
+                        onOpenBooking?.(b);
                       }}
                       className="p-4 rounded-3xl hover:bg-surface-muted/50 transition-all flex items-center justify-between group cursor-pointer"
                     >
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-2xl bg-surface-muted border border-border-subtle flex items-center justify-center font-black text-text-vibrant group-hover:bg-white group-hover:shadow-md transition-all">
-                          {b.guest.charAt(0)}
+                          <CalendarCheck size={16} />
                         </div>
                         <div>
                           <p className="text-xs font-black text-text-main">
                             {b.guest}
                           </p>
                           <p className="text-[10px] text-text-muted font-bold">
+                            {(b.reservationCode || b.id)} · {formatDate(b.start, "short")}
+                          </p>
+                          <p className="text-[9px] text-text-muted/70 font-black uppercase tracking-widest mt-1">
                             {t("dashboard.roomNights", {
                               roomId: b.roomId,
                               count: b.duration,
@@ -21902,15 +32367,9 @@ const Dashboard = ({
                       </div>
                       <div className="text-right">
                         <span
-                          className={`text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-lg ${
-                            b.status === "paid" || b.status === "in-house"
-                              ? "bg-state-paid/10 text-state-paid"
-                              : "bg-surface-muted text-text-muted"
-                          }`}
+                          className={`text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-lg ${getPaymentStatusBadgeClass(b)}`}
                         >
-                          {t(
-                            `reservation.${b.status === "in-house" ? "inHouse" : b.status}`,
-                          )}
+                          {t(`reservation.${getPaymentStatusKey(b)}`)}
                         </span>
                       </div>
                     </div>
@@ -21965,6 +32424,7 @@ const Dashboard = ({
           </div>
 
           {/* Roomix Channel Summary */}
+          {canOpenIntegrations && (
           <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-8 space-y-6 h-full flex flex-col hover:border-text-vibrant/20 transition-all">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-3">
@@ -22032,6 +32492,7 @@ const Dashboard = ({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         <div className="flex items-center justify-center gap-2 p-4 border border-border-subtle/50 rounded-3xl bg-surface-muted/5">
@@ -22175,8 +32636,10 @@ const OperationalPulse = ({
             </nav>
           </div>
           <button
-            onClick={() => window.print()}
-            className="px-4 py-2 bg-surface-muted text-text-main rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-border-subtle transition-all flex items-center gap-2"
+            type="button"
+            disabled
+            title={t("analytics.exportPreparing")}
+            className="px-4 py-2 bg-surface-muted text-text-muted rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 opacity-60 cursor-not-allowed"
           >
             <Printer size={14} />
             {t("common.export")}
@@ -22288,6 +32751,313 @@ const OperationalPulse = ({
   );
 };
 
+const ReportsView = ({
+  rooms,
+  bookings,
+  property,
+  lang,
+}: {
+  rooms: Room[];
+  bookings: Booking[];
+  property: PropertyConfig;
+  lang: Language;
+}) => {
+  const { t, formatCurrency } = useRoomixTranslation(lang);
+  const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
+  const [activeReport, setActiveReport] = useState("reservations");
+  const currency = getPropertyCurrency(property);
+  const enabledModules = getEnabledModulesForProperty(property);
+  const today = useMemo(() => new Date(), []);
+
+  const periodRange = useMemo(() => {
+    const startOfDay = (date: Date) =>
+      new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const endOfDay = (date: Date) => {
+      const end = startOfDay(date);
+      end.setDate(end.getDate() + 1);
+      end.setMilliseconds(end.getMilliseconds() - 1);
+      return end;
+    };
+    if (activePeriod === "today") {
+      return { start: startOfDay(today), end: endOfDay(today), days: 1 };
+    }
+    if (activePeriod === "7d") {
+      return { start: ADD_DAYS(startOfDay(today), -6), end: endOfDay(today), days: 7 };
+    }
+    if (activePeriod === "month") {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1);
+      return { start, end: endOfDay(today), days: Math.max(1, today.getDate()) };
+    }
+    return { start: ADD_DAYS(startOfDay(today), -29), end: endOfDay(today), days: 30 };
+  }, [activePeriod, today]);
+
+  const scopedRooms = useMemo(
+    () => (Array.isArray(rooms) ? rooms.filter((room) => isItemForProperty(room, property)) : []),
+    [rooms, property.id, property.workspaceId],
+  );
+  const scopedBookings = useMemo(
+    () =>
+      (Array.isArray(bookings) ? bookings : []).filter((booking) =>
+        isItemForProperty(booking, property),
+      ),
+    [bookings, property.id, property.workspaceId],
+  );
+
+  const overlapsPeriod = useCallback(
+    (booking: Booking) => {
+      const start = toSafeDate(booking.start, periodRange.start);
+      const end = ADD_DAYS(start, Math.max(1, Number(booking.duration) || 1));
+      return start.getTime() <= periodRange.end.getTime() && end.getTime() > periodRange.start.getTime();
+    },
+    [periodRange.end, periodRange.start],
+  );
+
+  const periodBookings = useMemo(
+    () => scopedBookings.filter((booking) => overlapsPeriod(booking)),
+    [overlapsPeriod, scopedBookings],
+  );
+
+  const isDateInPeriod = useCallback(
+    (date: Date) =>
+      date.getTime() >= periodRange.start.getTime() &&
+      date.getTime() <= periodRange.end.getTime(),
+    [periodRange.end, periodRange.start],
+  );
+
+  const metrics = useMemo(() => {
+    const activeBookings = periodBookings.filter((booking) => booking.status !== "cancelled");
+    const bookedRoomNights = activeBookings.reduce((total, booking) => {
+      const bookingStart = Math.max(
+        getDateOnlyTime(toSafeDate(booking.start, periodRange.start)),
+        getDateOnlyTime(periodRange.start),
+      );
+      const bookingEnd = Math.min(
+        getDateOnlyTime(ADD_DAYS(toSafeDate(booking.start, periodRange.start), Math.max(1, booking.duration || 1))),
+        getDateOnlyTime(ADD_DAYS(periodRange.end, 1)),
+      );
+      return total + Math.max(0, Math.round((bookingEnd - bookingStart) / 86400000));
+    }, 0);
+    const availableRoomNights = Math.max(1, scopedRooms.filter((room) => room.active !== false).length * periodRange.days);
+    return {
+      totalReservations: periodBookings.length,
+      occupancy: Math.round((bookedRoomNights / availableRoomNights) * 100),
+      revenue: activeBookings.reduce(
+        (sum, booking) =>
+          sum + (Number(booking.totalPrice) || Number(booking.price) * Math.max(1, booking.duration || 1) || 0),
+        0,
+      ),
+      checkIns: periodBookings.filter((booking) => isDateInPeriod(toSafeDate(booking.start))).length,
+      checkOuts: periodBookings.filter((booking) =>
+        isDateInPeriod(ADD_DAYS(toSafeDate(booking.start), Math.max(1, booking.duration || 1))),
+      ).length,
+      cancellations: periodBookings.filter((booking) => booking.status === "cancelled").length,
+      noShows: periodBookings.filter((booking) =>
+        `${booking.status} ${booking.notes || ""}`.toLowerCase().includes("no-show"),
+      ).length,
+    };
+  }, [isDateInPeriod, periodBookings, periodRange.days, periodRange.end, periodRange.start, scopedRooms]);
+
+  const reportSections = useMemo(() => {
+    const core = [
+      { id: "reservations", label: t("reports.reservationReports"), icon: ClipboardList },
+      { id: "guests", label: t("reports.guestReports"), icon: Users },
+      { id: "checkin", label: t("reports.checkInOutReports"), icon: Key },
+      { id: "occupancy", label: t("reports.occupancyReports"), icon: Home },
+      { id: "financial", label: t("reports.financialReport"), icon: DollarSign },
+      { id: "cancellations", label: t("reports.cancellationsNoShow"), icon: XCircle },
+    ];
+    const optional = [
+      enabledModules.includes("housekeeping") && {
+        id: "governance",
+        label: t("reports.governanceReports"),
+        icon: Home,
+      },
+      enabledModules.includes("inventory") && {
+        id: "inventory",
+        label: t("reports.inventoryReports"),
+        icon: Package,
+      },
+      enabledModules.includes("integrations") && {
+        id: "channels",
+        label: t("reports.channelReports"),
+        icon: Globe,
+      },
+      enabledModules.includes("analytics") && {
+        id: "pulse",
+        label: t("reports.pulseReports"),
+        icon: Activity,
+      },
+    ].filter(Boolean) as { id: string; label: string; icon: any }[];
+    return [...core, ...optional];
+  }, [enabledModules, t]);
+
+  useEffect(() => {
+    if (!reportSections.some((section) => section.id === activeReport)) {
+      setActiveReport(reportSections[0]?.id || "reservations");
+    }
+  }, [activeReport, reportSections]);
+
+  const summaryCards = [
+    {
+      label: t("reports.totalReservations"),
+      value: metrics.totalReservations,
+      icon: ClipboardList,
+      accent: "text-text-vibrant",
+    },
+    {
+      label: t("reports.averageOccupancy"),
+      value: `${metrics.occupancy}%`,
+      icon: Home,
+      accent: "text-state-inhouse",
+    },
+    {
+      label: t("reports.estimatedRevenue"),
+      value: formatCurrency(metrics.revenue, currency),
+      icon: DollarSign,
+      accent: "text-state-paid",
+    },
+    { label: t("reports.checkIns"), value: metrics.checkIns, icon: LogOut, accent: "text-text-main" },
+    { label: t("reports.checkOuts"), value: metrics.checkOuts, icon: DoorOpen, accent: "text-text-muted" },
+    { label: t("reports.cancellations"), value: metrics.cancellations, icon: XCircle, accent: "text-state-unpaid" },
+    { label: t("reports.noShows"), value: metrics.noShows, icon: AlertTriangle, accent: "text-amber-500" },
+  ];
+
+  const periodOptions = [
+    { id: "today", label: t("reports.today") },
+    { id: "7d", label: t("reports.sevenDays") },
+    { id: "30d", label: t("reports.thirtyDays") },
+    { id: "month", label: t("reports.thisMonth") },
+  ] as const;
+  const activeSection = reportSections.find((section) => section.id === activeReport);
+
+  return (
+    <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/30 p-8 space-y-8">
+      <div className="flex flex-wrap items-start justify-between gap-6">
+        <div>
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-10 h-10 rounded-2xl bg-text-main text-white flex items-center justify-center shadow-lg">
+              <ClipboardList size={20} />
+            </div>
+            <div>
+              <h2 className="text-2xl font-black uppercase tracking-tight text-text-main">
+                {t("reports.title")}
+              </h2>
+              <p className="text-xs font-bold text-text-muted">
+                {t("reports.subtitle")}
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">
+            {t("reports.period")}
+          </span>
+          {periodOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setActivePeriod(option.id)}
+              className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border transition-all ${
+                activePeriod === option.id
+                  ? "bg-text-main text-white border-text-main shadow-sm"
+                  : "bg-white text-text-muted border-border-subtle hover:text-text-main"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled
+            title={t("reports.exportPreparing")}
+            className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border border-border-subtle bg-surface-muted text-text-muted opacity-60 cursor-not-allowed flex items-center gap-2"
+          >
+            <Download size={14} />
+            {t("reports.exportPreparing")}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
+        {summaryCards.map((card) => (
+          <div key={card.label} className="bg-white rounded-[24px] border border-border-subtle p-5 shadow-sm">
+            <div className={`w-9 h-9 rounded-2xl bg-surface-muted flex items-center justify-center mb-4 ${card.accent}`}>
+              <card.icon size={18} />
+            </div>
+            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-text-muted mb-1">
+              {card.label}
+            </p>
+            <p className="text-xl font-black text-text-main tabular-nums">{card.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="bg-white rounded-[32px] border border-border-subtle shadow-sm overflow-hidden">
+        <div className="p-5 border-b border-border-subtle flex flex-wrap gap-2">
+          {reportSections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              onClick={() => setActiveReport(section.id)}
+              className={`px-4 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
+                activeReport === section.id
+                  ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20"
+                  : "bg-surface-muted/70 text-text-muted hover:text-text-main"
+              }`}
+            >
+              <section.icon size={14} />
+              {section.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="p-8">
+          <div className="flex items-center justify-between gap-4 mb-6">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-vibrant mb-1">
+                {periodBookings.length > 0 ? t("reports.reportReady") : t("reports.noDataForPeriod")}
+              </p>
+              <h3 className="text-xl font-black uppercase tracking-tight text-text-main">
+                {activeSection?.label || t("reports.reservationReports")}
+              </h3>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">
+              {property.name}
+            </span>
+          </div>
+
+          {periodBookings.length === 0 ? (
+            <div className="p-10 border border-dashed border-border-subtle rounded-[28px] bg-surface-muted/30 text-center">
+              <Database size={28} className="mx-auto mb-3 text-text-muted opacity-50" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">
+                {t("reports.noDataForPeriod")}
+              </p>
+              <p className="text-xs font-bold text-text-muted mt-2">
+                {t("reports.insufficientData")}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[
+                [t("reports.totalReservations"), metrics.totalReservations],
+                [t("reports.estimatedRevenue"), formatCurrency(metrics.revenue, currency)],
+                [t("reports.averageOccupancy"), `${metrics.occupancy}%`],
+              ].map(([label, value]) => (
+                <div key={label} className="p-5 bg-surface-muted/40 rounded-3xl border border-border-subtle">
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
+                    {label}
+                  </p>
+                  <p className="text-2xl font-black text-text-main">{value}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const CheckinQueueView = ({
   rooms,
   bookings,
@@ -22304,8 +33074,7 @@ const CheckinQueueView = ({
   );
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Real dates for demo
-  const todayDate = new Date(2024, 4, 1);
+  const todayDate = new Date();
   const arrivals = bookings.filter(
     (b) =>
       new Date(b.start).toDateString() === todayDate.toDateString() &&
@@ -22369,14 +33138,14 @@ const CheckinQueueView = ({
             {[
               {
                 label: t("checkin.paid"),
-                value: arrivals.filter((a) => a.paymentStatus === "paid").length,
+                value: arrivals.filter((a) => isBookingPaid(a)).length,
                 icon: CheckCircle2,
                 color: "text-state-paid",
                 bg: "bg-state-paid/5",
               },
               {
                 label: t("checkin.unpaid"),
-                value: arrivals.filter((a) => a.paymentStatus === "unpaid").length,
+                value: arrivals.filter((a) => isBookingPaymentPending(a)).length,
                 icon: AlertTriangle,
                 color: "text-state-unpaid",
                 bg: "bg-state-unpaid/5",
@@ -22435,7 +33204,7 @@ const CheckinQueueView = ({
                     className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-lg flex items-center justify-between group hover:border-text-vibrant transition-all relative overflow-hidden"
                   >
                     <div
-                      className={`absolute left-0 top-0 bottom-0 w-1.5 ${booking.paymentStatus === "paid" ? "bg-state-paid" : "bg-state-unpaid"}`}
+                            className={`absolute left-0 top-0 bottom-0 w-1.5 ${isBookingPaid(booking) ? "bg-state-paid" : "bg-state-unpaid"}`}
                     />
 
                     <div className="flex items-center gap-6">
@@ -22468,9 +33237,9 @@ const CheckinQueueView = ({
                     <div className="flex items-center gap-10">
                       <div className="text-right flex flex-col items-end">
                         <span
-                          className={`text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-widest ${booking.paymentStatus === "paid" ? "bg-state-paid/10 text-state-paid" : "bg-state-unpaid/10 text-state-unpaid"}`}
+                          className={`text-[9px] font-black px-3 py-1 rounded-full uppercase tracking-widest ${isBookingPaid(booking) ? "bg-state-paid/10 text-state-paid" : "bg-state-unpaid/10 text-state-unpaid"}`}
                         >
-                          {booking.paymentStatus === "paid" ? t("checkin.fullCheck") : t("checkin.chargePending")}
+                          {isBookingPaid(booking) ? t("checkin.fullCheck") : t("checkin.chargePending")}
                         </span>
                         <p className="text-[10px] font-black text-text-main mt-1.5 tabular-nums">
                           {formatPropertyCurrency(booking.totalPrice)}
@@ -22871,11 +33640,24 @@ const InventoryView = ({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 20 }}
                 disabled={isReadOnly}
-                onClick={() => showToast(t("inventory.stockControl"), "info")}
+                onClick={() =>
+                  guardAction("Create Product", "inventory", "operational", () =>
+                    setEditingProduct({
+                      id: `prod-${Math.random().toString(36).slice(2, 8)}`,
+                      propertyId: property?.id,
+                      workspaceId: getWorkspaceIdForProperty(property),
+                      name: "",
+                      price: 0,
+                      category: t("inventory.categories.consumption"),
+                      stock: 0,
+                      active: true,
+                    }),
+                  )
+                }
                 className="px-6 py-3 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:shadow-xl shadow-text-vibrant/20 transition-all active:scale-95 flex items-center gap-2"
               >
-                <Layers size={14} strokeWidth={3} />
-                {t("inventory.stockControl")}
+                <Plus size={14} strokeWidth={3} />
+                {t("inventory.newProduct")}
               </motion.button>
             ) : activeTab === "cashier" && cart.length > 0 ? (
               <motion.button
@@ -23441,8 +34223,21 @@ const InventoryView = ({
                   </label>
                   <input
                     type="number"
-                    value={editingProduct.price || 0}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, price: Number(e.target.value) })}
+                    inputMode="decimal"
+                    placeholder="0"
+                    value={editingProduct.price ?? ""}
+                    onChange={(e) =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        price: e.target.value === "" ? "" : Number(e.target.value),
+                      })
+                    }
+                    onBlur={() =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        price: Number(editingProduct.price) || 0,
+                      })
+                    }
                     className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-5 text-sm font-bold outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                   />
                 </div>
@@ -23452,8 +34247,24 @@ const InventoryView = ({
                   </label>
                   <input
                     type="number"
-                    value={editingProduct.stock ?? 0}
-                    onChange={(e) => setEditingProduct({ ...editingProduct, stock: Number(e.target.value) })}
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={editingProduct.stock ?? ""}
+                    onChange={(e) =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        stock: e.target.value === "" ? "" : Number(e.target.value),
+                      })
+                    }
+                    onBlur={() =>
+                      setEditingProduct({
+                        ...editingProduct,
+                        stock:
+                          editingProduct.stock === "" || editingProduct.stock === undefined
+                            ? 0
+                            : Number(editingProduct.stock),
+                      })
+                    }
                     className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-5 text-sm font-bold outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                   />
                   <p className="text-[9px] font-bold text-text-muted">
@@ -23561,10 +34372,17 @@ const ReservationMap = ({
   roomTypes,
   bookings,
   setBookings,
+  setRooms,
   pricingBlocks,
   property,
   showToast,
   onViewFull,
+  onCollectPayment,
+  onCheckIn,
+  onCheckOut,
+  checkingInIds: externalCheckingInIds,
+  checkingOutIds: externalCheckingOutIds,
+  onLogAudit,
   lang,
   isReadOnly,
   guardAction,
@@ -23573,10 +34391,21 @@ const ReservationMap = ({
   roomTypes: RoomType[];
   bookings: Booking[];
   setBookings: React.Dispatch<React.SetStateAction<Booking[]>>;
+  setRooms: React.Dispatch<React.SetStateAction<Room[]>>;
   pricingBlocks: PricingBlock[];
   property: PropertyConfig;
   showToast: (m: string, t?: any) => void;
   onViewFull?: (b: Booking) => void;
+  onCollectPayment?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckIn?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCheckOut?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  checkingInIds?: string[];
+  checkingOutIds?: string[];
+  onLogAudit?: (
+    operation: AuditRecord["operation"],
+    type: AuditRecord["entityType"],
+    summary: string,
+  ) => void;
   lang: Language;
   isReadOnly?: boolean;
   guardAction: (
@@ -23611,16 +34440,79 @@ const ReservationMap = ({
     room: Room;
     bed?: Bed;
     date: Date;
+    initialNights?: number;
   } | null>(null);
+  const [pendingMapSelection, setPendingMapSelection] = useState<{
+    roomId: string;
+    bedId?: string;
+    startDateKey: string;
+  } | null>(null);
+  const [mapRateCells, setMapRateCells] = useState<RateCalendarCell[]>([]);
+  const [mapRateSource, setMapRateSource] = useState<"backend" | "mock" | "empty" | "error" | "loading">("loading");
+  const [mapRateError, setMapRateError] = useState<string | null>(null);
+  const [mapRatePropertyId, setMapRatePropertyId] = useState(property.id);
 
   const [transferPending, setTransferPending] = useState<{
     booking: Booking;
     newRoomId: string;
     newBedId?: string;
   } | null>(null);
+  const [collectingPaymentIds, setCollectingPaymentIds] = useState<string[]>([]);
+  const [checkingInIds, setCheckingInIds] = useState<string[]>([]);
+  const [checkingOutIds, setCheckingOutIds] = useState<string[]>([]);
+  const activeCheckingInIds = externalCheckingInIds || checkingInIds;
+  const activeCheckingOutIds = externalCheckingOutIds || checkingOutIds;
+
+  const collectPaymentForBooking = useCallback(
+    async (booking: Booking) => {
+      if (isBookingPaid(booking)) {
+        showToast(t("reservation.alreadyPaid"), "info");
+        recordReservationMapAgentEvent("reservation_map_duplicate_charge_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+        });
+        return;
+      }
+      if (collectingPaymentIds.includes(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        recordReservationMapAgentEvent("reservation_map_duplicate_charge_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          reason: "in_flight",
+        });
+        return;
+      }
+      setCollectingPaymentIds((previous) => [...previous, booking.id]);
+      try {
+        const maybeSavedBooking = onCollectPayment
+          ? await onCollectPayment(booking)
+          : undefined;
+        const savedBooking =
+          maybeSavedBooking || withBookingPaymentAmounts(booking, getBookingTotalAmount(booking));
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        recordReservationMapAgentEvent("reservation_map_payment_confirmed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          status: getPaymentStatusKey(savedBooking),
+        });
+      } finally {
+        setCollectingPaymentIds((previous) => previous.filter((id) => id !== booking.id));
+      }
+    },
+    [collectingPaymentIds, onCollectPayment, property.id, setBookings, showToast, t],
+  );
 
   useEffect(() => {
     setStartDate(getDefaultReservationMapStartDate());
+    setPendingMapSelection(null);
+    setNewBookingData(null);
+    setMapRateCells([]);
+    setMapRateError(null);
+    setMapRateSource("loading");
+    setMapRatePropertyId(property.id);
   }, [property.id]);
 
   const safeRooms = useMemo(
@@ -23630,6 +34522,79 @@ const ReservationMap = ({
       ),
     [rooms],
   );
+  const mapEndDate = useMemo(() => ADD_DAYS(startDate, Math.max(1, daysCount) - 1), [daysCount, startDate]);
+  const activeMapRateCells = mapRatePropertyId === property.id ? mapRateCells : [];
+  const activeMapRateSource = mapRatePropertyId === property.id ? mapRateSource : "loading";
+  const activeMapRateError = mapRatePropertyId === property.id ? mapRateError : null;
+  const mapRateLookup = useMemo(() => buildRateCellLookup(activeMapRateCells), [activeMapRateCells]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadMapRates = async () => {
+      if (!property?.id || safeRooms.length === 0) {
+        setMapRateCells([]);
+        setMapRateSource("empty");
+        setMapRateError(null);
+        return;
+      }
+
+      const filters = {
+        startDate: toRoomixDateKey(startDate),
+        endDate: toRoomixDateKey(mapEndDate),
+        scopeType: "room" as const,
+        roomIds: safeRooms.map((room) => room.id),
+      };
+      setMapRatePropertyId(property.id);
+      setMapRateSource("loading");
+      setMapRateError(null);
+      try {
+        const cells = await ratesApiService.getRateCalendar(property.id, filters, { fallback: "none" });
+        if (cancelled) return;
+        setMapRateCells(cells);
+        setMapRateSource(cells.length > 0 ? "backend" : "empty");
+        recordReservationMapAgentEvent("reservation_map_rate_loaded", {
+          propertyId: property.id,
+          source: "backend",
+          cellCount: cells.length,
+          startDate: filters.startDate,
+          endDate: filters.endDate,
+        });
+      } catch (error) {
+        if (cancelled) return;
+        const canUseLocalMock =
+          ratesApiService.shouldUseMockFallback(error) &&
+          (typeof window === "undefined" || /^(localhost|127\.0\.0\.1)$|qa/i.test(window.location.hostname));
+        if (canUseLocalMock) {
+          const cells = await ratesApiService.getRateCalendar(property.id, filters, { fallback: "mock" });
+          if (cancelled) return;
+          setMapRateCells(cells);
+          setMapRateSource("mock");
+          setMapRateError(error instanceof Error ? error.message : null);
+          recordReservationMapAgentEvent("reservation_map_rate_load_failed", {
+            propertyId: property.id,
+            fallback: "mock",
+            startDate: filters.startDate,
+            endDate: filters.endDate,
+          });
+          return;
+        }
+        setMapRateCells([]);
+        setMapRateSource("error");
+        setMapRateError(error instanceof RatesApiError ? error.code : error instanceof Error ? error.message : "RATE_LOAD_ERROR");
+        recordReservationMapAgentEvent("reservation_map_rate_load_failed", {
+          propertyId: property.id,
+          fallback: "blocked",
+          status: error instanceof RatesApiError ? error.status : undefined,
+          code: error instanceof RatesApiError ? error.code : undefined,
+        });
+      }
+    };
+
+    void loadMapRates();
+    return () => {
+      cancelled = true;
+    };
+  }, [mapEndDate, property.id, safeRooms, startDate]);
 
   const safeBookings = useMemo(
     () =>
@@ -23647,9 +34612,20 @@ const ReservationMap = ({
     [bookings, safeRooms, startDate, t],
   );
 
+  useEffect(() => {
+    if (!selectedBooking?.id) return;
+    const updatedBooking = safeBookings.find((booking) => booking.id === selectedBooking.id);
+    if (!updatedBooking || updatedBooking.status === selectedBooking.status) return;
+    setSelectedBooking(updatedBooking);
+  }, [safeBookings, selectedBooking?.id, selectedBooking?.status]);
+
   const openNewReservation = useCallback(
-    (targetRoom?: Room, targetDate?: Date, targetBed?: Bed) => {
+    (targetRoom?: Room, targetDate?: Date, targetBed?: Bed, initialNights = 1) => {
       try {
+        if (isReadOnly) {
+          showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+          return;
+        }
         if (!property?.id) {
           showToast(t("reservation.missingPropertyContext"), "error");
           return;
@@ -23660,6 +34636,9 @@ const ReservationMap = ({
           showToast(t("reservation.noRoomsAvailable"), "warning");
           return;
         }
+        if (resolvedRoom.status === "dirty") {
+          showToast(t("reservation.recentlyCheckedOutWarning"), "warning");
+        }
 
         setSelectedBooking(null);
         setContextMenu(null);
@@ -23667,6 +34646,7 @@ const ReservationMap = ({
           room: resolvedRoom,
           bed: targetBed,
           date: toSafeDate(targetDate, startDate),
+          initialNights: Math.max(1, Number(initialNights) || 1),
         });
       } catch (error) {
         setNewBookingData(null);
@@ -23674,7 +34654,64 @@ const ReservationMap = ({
         console.error("[ReservationMap] Failed to open new reservation", error);
       }
     },
-    [property?.id, safeRooms, showToast, startDate, t],
+    [isReadOnly, property?.id, safeRooms, showToast, startDate, t],
+  );
+
+  const handleMapCellClick = useCallback(
+    (targetRoom: Room, targetDate: Date, targetBed?: Bed) => {
+      const dateKey = toRoomixDateKey(targetDate, startDate);
+      const bedId = targetBed?.id;
+      const sameAllocation =
+        pendingMapSelection?.roomId === targetRoom.id && pendingMapSelection?.bedId === bedId;
+
+      if (!pendingMapSelection || !sameAllocation) {
+        setPendingMapSelection({ roomId: targetRoom.id, bedId, startDateKey: dateKey });
+        showToast(t("reservation.mapSelectCheckout"), "info");
+        return;
+      }
+
+      const selectionStart = parseRoomixDateKey(pendingMapSelection.startDateKey, targetDate);
+      const nights = Math.max(
+        1,
+        Math.round((getDateOnlyTime(targetDate) - getDateOnlyTime(selectionStart)) / 86400000),
+      );
+      const summary = getStayRateSummary({
+        lookup: mapRateLookup,
+        room: targetRoom,
+        startDate: selectionStart,
+        nights,
+      });
+
+      recordReservationMapAgentEvent("reservation_map_period_selected", {
+        propertyId: property.id,
+        roomId: targetRoom.id,
+        startDate: pendingMapSelection.startDateKey,
+        checkOutDate: toRoomixDateKey(ADD_DAYS(selectionStart, nights)),
+        nights,
+        estimatedTotal: summary.estimatedTotal,
+      });
+      if (summary.missingDates.length > 0) {
+        recordReservationMapAgentEvent("reservation_map_missing_rate_selected", {
+          propertyId: property.id,
+          roomId: targetRoom.id,
+          missingDatesCount: summary.missingDates.length,
+        });
+        showToast(t("reservation.mapMissingRateDates", { count: summary.missingDates.length }), "warning");
+      }
+      if (summary.minNights > nights) {
+        recordReservationMapAgentEvent("reservation_map_min_nights_warning", {
+          propertyId: property.id,
+          roomId: targetRoom.id,
+          requestedNights: nights,
+          minNights: summary.minNights,
+        });
+        showToast(t("reservation.mapMinNightsWarning", { count: summary.minNights }), "warning");
+      }
+
+      setPendingMapSelection(null);
+      openNewReservation(targetRoom, selectionStart, targetBed, nights);
+    },
+    [mapRateLookup, openNewReservation, pendingMapSelection, property.id, showToast, startDate, t],
   );
 
   const openReservationDetails = useCallback(
@@ -23744,13 +34781,299 @@ const ReservationMap = ({
 
   const filteredBookings = useMemo(() => {
     return safeBookings.filter((b) => {
-      const matchesStatus = statusFilter === "all" || b.status === statusFilter;
+      const paymentStatus = getPaymentStatusKey(b);
+      const matchesStatus = statusFilter === "all" || paymentStatus === statusFilter;
       const matchesQuery =
         (b.guest || "").toLowerCase().includes(filterQuery.toLowerCase()) ||
         (b.roomId || "").includes(filterQuery);
       return matchesStatus && matchesQuery;
+    }).sort((a, b) => {
+      const startDiff = toSafeDate(b.start, new Date()).getTime() - toSafeDate(a.start, new Date()).getTime();
+      if (startDiff !== 0) return startDiff;
+      return toSafeDate(b.createdAt, b.start).getTime() - toSafeDate(a.createdAt, a.start).getTime();
     });
   }, [safeBookings, statusFilter, filterQuery]);
+
+  const persistNewBooking = useCallback(
+    async (booking: Booking) => {
+      const scopedBooking = normalizeBookingScope(withPropertyScope(booking, property));
+      let createdGuest: GuestApiGuest | null = null;
+      try {
+        const apiGuest = await guestApiService.createGuest(
+          property.id,
+          mapBookingToGuestApiPayload(scopedBooking),
+        );
+        createdGuest = apiGuest;
+        const apiReservation = await reservationApiService.createReservation(
+          property.id,
+          mapBookingToReservationApiPayload(scopedBooking, apiGuest.id, safeRooms),
+        );
+        return mapReservationApiToBooking(apiReservation, [apiGuest], property);
+      } catch (error) {
+        if (createdGuest && !shouldUseReservationFallback(error)) {
+          await guestApiService.deleteGuest(property.id, createdGuest.id).catch(() => undefined);
+        }
+        if (error instanceof ReservationApiError && error.code === "RESERVATION_DATE_CONFLICT") {
+          recordReservationMapAgentEvent("reservation_map_overbooking_attempt", {
+            propertyId: property.id,
+            roomId: scopedBooking.roomId,
+            checkInDate: toRoomixDateKey(scopedBooking.start),
+            nights: scopedBooking.duration,
+          });
+        }
+        if (isGuestAccessError(error) || isReservationAccessError(error)) {
+          showToast(t("reservation.backendAccessDenied"), "error");
+          throw error;
+        }
+        if (!shouldUseGuestFallback(error) || !shouldUseReservationFallback(error)) {
+          showToast(getReservationApiErrorMessage(error, t), "error");
+          throw error;
+        }
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return scopedBooking;
+      }
+    },
+    [property, safeRooms, showToast, t],
+  );
+
+  const persistReservationUpdate = useCallback(
+    async (booking: Booking, payloadExtras: Partial<ReservationApiPayload> = {}) => {
+      const scopedBooking = normalizeBookingScope(withPropertyScope(booking, property));
+      if (!scopedBooking.guestId) {
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return scopedBooking;
+      }
+
+      try {
+        const apiReservation = await reservationApiService.updateReservation(
+          property.id,
+          scopedBooking.id,
+          {
+            ...mapBookingToReservationApiPayload(scopedBooking, scopedBooking.guestId, safeRooms),
+            ...payloadExtras,
+          },
+        );
+        const guest = await guestApiService.getGuest(property.id, apiReservation.guestId);
+        return mapReservationApiToBooking(apiReservation, [guest], property);
+      } catch (error) {
+        if (isGuestAccessError(error) || isReservationAccessError(error)) {
+          showToast(t("reservation.backendAccessDenied"), "error");
+          throw error;
+        }
+        if (!shouldUseGuestFallback(error) || !shouldUseReservationFallback(error)) {
+          showToast(getReservationApiErrorMessage(error, t), "error");
+          throw error;
+        }
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return scopedBooking;
+      }
+    },
+    [property, safeRooms, showToast, t],
+  );
+
+  const persistReservationDelete = useCallback(
+    async (booking: Booking) => {
+      if (!booking.guestId) {
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return true;
+      }
+
+      try {
+        await reservationApiService.deleteReservation(property.id, booking.id);
+        return true;
+      } catch (error) {
+        if (isReservationAccessError(error)) {
+          showToast(t("reservation.backendAccessDenied"), "error");
+          throw error;
+        }
+        if (!shouldUseReservationFallback(error)) {
+          showToast(getReservationApiErrorMessage(error, t), "error");
+          throw error;
+        }
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return true;
+      }
+    },
+    [property.id, showToast, t],
+  );
+
+  const finalizeCheckInForBooking = useCallback(
+    async (booking: Booking) => {
+      if (isBookingCheckedIn(booking)) {
+        showToast(t("reservation.checkinAlreadyDone"), "info");
+        recordReservationMapAgentEvent("reservation_map_checkin_duplicate_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+        });
+        return booking;
+      }
+      if (checkingInIds.includes(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        return booking;
+      }
+      setCheckingInIds((previous) => [...previous, booking.id]);
+      const checkedInBooking: Booking = {
+        ...booking,
+        status: "in-house",
+      };
+      try {
+        const savedBooking = await persistReservationUpdate(checkedInBooking, {
+          operationalAction: "check_in",
+        });
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        recordReservationMapAgentEvent("reservation_map_checkin_completed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          roomId: booking.roomId,
+        });
+        showToast(t("reservation.checkinConfirmed"), "success");
+        return savedBooking;
+      } catch (error) {
+        if (error instanceof ReservationApiError && error.code === "RESERVATION_CHECKIN_DUPLICATE") {
+          recordReservationMapAgentEvent("reservation_map_checkin_duplicate_blocked", {
+            propertyId: property.id,
+            reservationId: booking.id,
+          });
+          showToast(t("reservation.checkinAlreadyDone"), "warning");
+          return booking;
+        }
+        return booking;
+      } finally {
+        setCheckingInIds((previous) => previous.filter((id) => id !== booking.id));
+      }
+    },
+    [checkingInIds, persistReservationUpdate, property.id, setBookings, showToast, t],
+  );
+
+  const markCheckoutRoomForCleaning = useCallback(
+    async (booking: Booking) => {
+      const room = safeRooms.find((item) => item.id === booking.roomId);
+      if (!room) return;
+      const dirtyRoom: Room = {
+        ...room,
+        status: "dirty",
+        notes: room.notes || t("reservation.recentlyCheckedOutWarning"),
+        priority: room.priority === "high" ? room.priority : "high",
+      };
+      setRooms((previous) =>
+        previous.map((item) => (item.id === room.id ? dirtyRoom : item)),
+      );
+      try {
+        const apiRoom = await inventoryApiService.updateRoom(
+          property.id,
+          room.id,
+          mapAppRoomToInventoryPayload(dirtyRoom),
+        );
+        const savedRoom = mapInventoryRoomToApp(apiRoom, property);
+        setRooms((previous) =>
+          previous.map((item) => (item.id === room.id ? { ...item, ...savedRoom, status: "dirty" } : item)),
+        );
+      } catch (error) {
+        if (isInventoryAccessError(error)) {
+          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          throw error;
+        }
+        if (isHousekeepingAccessError(error)) {
+          showToast("Acesso negado ao persistir tarefa de governanca.", "error");
+          throw error;
+        }
+        showToast("Unidade marcada para limpeza. Sincronizacao de governanca pendente.", "warning");
+      }
+      onLogAudit?.("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
+        propertyId: property.id,
+        reservationId: booking.id,
+        roomId: room.id,
+        housekeepingEnabled: getEnabledModulesForProperty(property).includes("housekeeping"),
+      });
+    },
+    [onLogAudit, property, safeRooms, setRooms, showToast, t],
+  );
+
+  const finalizeCheckOutForBooking = useCallback(
+    async (booking: Booking) => {
+      if (isBookingCheckedOut(booking)) {
+        showToast(t("reservation.checkoutAlreadyDone"), "info");
+        recordReservationMapAgentEvent("reservation_map_checkout_duplicate_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+        });
+        return booking;
+      }
+      if (!isBookingCheckedIn(booking)) {
+        showToast(t("reservation.checkoutRequiresCheckin"), "warning");
+        recordReservationMapAgentEvent("reservation_map_checkout_without_checkin_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          status: booking.status,
+        });
+        return booking;
+      }
+      if (checkingOutIds.includes(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        return booking;
+      }
+      setCheckingOutIds((previous) => [...previous, booking.id]);
+      const checkedOutBooking: Booking = {
+        ...booking,
+        status: "checked_out",
+      };
+      try {
+        const savedBooking = await persistReservationUpdate(checkedOutBooking);
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        await markCheckoutRoomForCleaning(savedBooking);
+        onLogAudit?.("update", "reservation", `Check-out operacional realizado para ${booking.id}.`);
+        recordReservationMapAgentEvent("reservation_map_checkout_completed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          roomId: booking.roomId,
+        });
+        showToast(t("reservation.checkoutConfirmed"), "success");
+        return savedBooking;
+      } catch {
+        return booking;
+      } finally {
+        setCheckingOutIds((previous) => previous.filter((id) => id !== booking.id));
+      }
+    },
+    [
+      checkingOutIds,
+      markCheckoutRoomForCleaning,
+      onLogAudit,
+      persistReservationUpdate,
+      property.id,
+      setBookings,
+      showToast,
+      t,
+    ],
+  );
+  const runCheckInForBooking = useCallback(
+    async (booking: Booking) => {
+      const updatedBooking = await (onCheckIn ? onCheckIn(booking) : finalizeCheckInForBooking(booking));
+      if (updatedBooking) {
+        setSelectedBooking((current) => (current?.id === booking.id ? updatedBooking : current));
+      }
+      return updatedBooking;
+    },
+    [finalizeCheckInForBooking, onCheckIn],
+  );
+
+  const runCheckOutForBooking = useCallback(
+    async (booking: Booking) => {
+      const updatedBooking = await (onCheckOut ? onCheckOut(booking) : finalizeCheckOutForBooking(booking));
+      if (updatedBooking) {
+        setSelectedBooking((current) => (current?.id === booking.id ? updatedBooking : current));
+      }
+      return updatedBooking;
+    },
+    [finalizeCheckOutForBooking, onCheckOut],
+  );
 
   const shiftDays = (count: number) => {
     setStartDate((prev) => ADD_DAYS(prev, count));
@@ -23853,19 +35176,22 @@ const ReservationMap = ({
     const { booking, newRoomId, newBedId } = transferPending;
 
     guardAction(t("map.confirmRelocation"), "map", "structural", () => {
-      setBookings((prev) =>
-        prev.map((b) =>
-          b.id === booking.id
-            ? { ...b, roomId: newRoomId, bedId: newBedId, status: "pending" }
-            : b,
-        ),
-      );
-
-      setTransferPending(null);
-      showToast(
-        `${t("reservation.details")} ${t("reservation.relocate")}: ${newRoomId}${newBedId ? ` - ${t("reservation.bed")} ${newBedId.toUpperCase()}` : ""}.`,
-        "success",
-      );
+      void (async () => {
+        const nextBooking = { ...booking, roomId: newRoomId, bedId: newBedId, status: "pending" as const };
+        try {
+          const savedBooking = await persistReservationUpdate(nextBooking);
+          setBookings((prev) =>
+            prev.map((b) => (b.id === booking.id ? savedBooking : b)),
+          );
+          setTransferPending(null);
+          showToast(
+            `${t("reservation.details")} ${t("reservation.relocate")}: ${newRoomId}${newBedId ? ` - ${t("reservation.bed")} ${newBedId.toUpperCase()}` : ""}.`,
+            "success",
+          );
+        } catch {
+          // Error feedback is handled by persistReservationUpdate.
+        }
+      })();
     });
   };
 
@@ -24021,8 +35347,8 @@ const ReservationMap = ({
                 {t("reservation.paid")}
               </div>
               <div className="flex items-center gap-1.5">
-                <div className="w-2.5 h-2.5 rounded-full bg-state-inhouse" />{" "}
-                {t("reservation.inHouse")}
+                <div className="w-2.5 h-2.5 rounded-full bg-amber-500" />{" "}
+                {t("reservation.partial")}
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-state-pending" />{" "}
@@ -24030,7 +35356,21 @@ const ReservationMap = ({
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2 h-2 rounded-full bg-state-unpaid shadow-[0_0_8px_rgba(239,68,68,0.5)]" />{" "}
-                {t("reservation.unpaid")}
+                {t("reservation.overdue")}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div className="w-3 h-3 rounded-md border-2 border-state-inhouse bg-white shadow-[0_0_0_2px_rgba(16,185,129,0.08)]" />{" "}
+                {t("reservation.inStay")}
+              </div>
+              <div className="flex items-center gap-1.5" title={activeMapRateError || undefined}>
+                <Tag size={12} className="text-text-vibrant" />{" "}
+                {activeMapRateSource === "backend"
+                  ? t("reservation.mapRateSourceBackend")
+                  : activeMapRateSource === "mock"
+                    ? t("reservation.mapRateSourceMock")
+                    : activeMapRateSource === "error"
+                      ? t("reservation.mapRateSourceError")
+                      : t("reservation.mapRateSourceEmpty")}
               </div>
             </div>
             <button
@@ -24078,10 +35418,10 @@ const ReservationMap = ({
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-black uppercase tracking-widest text-text-muted">
-                    {t("reservation.bookingStatus")}
+                    {t("reservation.paymentStatus")}
                   </label>
                   <div className="flex gap-2">
-                    {["all", "paid", "pending", "unpaid"].map((s) => (
+                    {["all", "paid", "partial", "pending", "manualPending", "overdue", "paymentExpired"].map((s) => (
                       <button
                         key={s}
                         onClick={() => setStatusFilter(s)}
@@ -24098,7 +35438,7 @@ const ReservationMap = ({
                       setFilterQuery("");
                       setStatusFilter("all");
                     }}
-                    className="text-xs font-bold text-text-muted hover:text-state-unpaid transition-all"
+                    className="w-full py-2 px-3 rounded-lg border border-state-unpaid/20 bg-state-unpaid/5 text-xs font-black uppercase tracking-widest text-state-unpaid hover:bg-state-unpaid hover:text-white transition-all"
                   >
                     {t("common.clearFilters")}
                   </button>
@@ -24189,6 +35529,11 @@ const ReservationMap = ({
                                         ? t("housekeeping.shared")
                                         : getLocalizedRoomLabel(room.type, t))}
                                   </p>
+                                  {room.status === "dirty" && (
+                                    <p className="mt-1 inline-flex rounded-md bg-state-unpaid/10 px-2 py-0.5 text-[8px] font-black uppercase tracking-widest text-state-unpaid">
+                                      {t("reservation.needsCleaning")}
+                                    </p>
+                                  )}
                                 </div>
                               </>
                             ) : (
@@ -24215,15 +35560,46 @@ const ReservationMap = ({
                             (!room.isShared || b.bedId === bed?.id) &&
                             IS_SAME_DAY(b.start, d.date),
                         );
+                        const rateCell = getRateCellForRoom(mapRateLookup, room, d.date);
+                        const isMissingRate = !rateCell || rateCell.isMissingRate || rateCell.finalAmount === null;
+                        const selectedStartDate = pendingMapSelection?.startDateKey
+                          ? parseRoomixDateKey(pendingMapSelection.startDateKey, d.date)
+                          : null;
+                        const isPendingSelectionStart =
+                          pendingMapSelection?.roomId === room.id &&
+                          pendingMapSelection?.bedId === bed?.id &&
+                          pendingMapSelection.startDateKey === d.iso;
+                        const isPendingSelectionRange =
+                          pendingMapSelection?.roomId === room.id &&
+                          pendingMapSelection?.bedId === bed?.id &&
+                          selectedStartDate &&
+                          getDateOnlyTime(d.date) >= getDateOnlyTime(selectedStartDate);
 
                         return (
                           <td
                             key={i}
-                            onClick={() =>
-                              openNewReservation(room, d.date, bed || undefined)
-                            }
-                            className={`relative p-0 border-r border-b border-border-subtle transition-colors cursor-pointer hover:bg-surface-muted/30 ${d.isToday ? "bg-state-inhouse/2" : ""} ${bed ? "bg-surface-muted/5" : ""}`}
+                            onClick={() => handleMapCellClick(room, d.date, bed || undefined)}
+                            className={`relative p-0 border-r border-b border-border-subtle transition-colors cursor-pointer hover:bg-surface-muted/30 ${d.isToday ? "bg-state-inhouse/2" : ""} ${bed ? "bg-surface-muted/5" : ""} ${isPendingSelectionRange ? "bg-text-vibrant/5" : ""} ${isPendingSelectionStart ? "ring-2 ring-inset ring-text-vibrant/35" : ""}`}
                           >
+                            <div className="absolute left-2 bottom-2 z-[1] pointer-events-none flex items-center gap-1.5">
+                              <span
+                                className={`max-w-[88px] truncate rounded-lg border px-2 py-1 text-[8px] font-black uppercase tracking-tight shadow-sm ${
+                                  isMissingRate
+                                    ? "border-state-pending/25 bg-state-pending/10 text-state-pending"
+                                    : "border-text-vibrant/15 bg-white/90 text-text-vibrant"
+                                }`}
+                                title={rateCell?.sourceLabel || t("reservation.mapNoRateShort")}
+                              >
+                                {isMissingRate
+                                  ? t("reservation.mapNoRateShort")
+                                  : formatPropertyCurrency(Number(rateCell?.finalAmount || 0))}
+                              </span>
+                              {rateCell && rateCell.minNights > 1 && (
+                                <span className="rounded-lg border border-border-subtle bg-white/90 px-1.5 py-1 text-[7px] font-black uppercase tracking-tight text-text-muted shadow-sm">
+                                  Min {rateCell.minNights}
+                                </span>
+                              )}
+                            </div>
                             {dayBookings.map((booking) => (
                               <motion.div
                                 key={booking.id}
@@ -24246,18 +35622,23 @@ const ReservationMap = ({
                                 style={{
                                   width: `calc(${booking.duration}00% + ${booking.duration}px - 16px)`,
                                 }}
-                                className={`absolute top-2 left-2 ${bed ? "h-11 shadow-sm" : "h-14 shadow-md"} rounded-xl p-3 z-10 flex items-center justify-between hover:shadow-2xl hover:scale-[1.01] transition-all group/booking cursor-grab active:cursor-grabbing border border-white/10 ${
-                                  booking.status === "paid"
+                                className={`absolute top-2 left-2 ${bed ? "h-11 shadow-sm" : "h-14 shadow-md"} rounded-xl p-3 z-10 flex items-center justify-between hover:shadow-2xl hover:scale-[1.01] transition-all group/booking cursor-grab active:cursor-grabbing border border-white/10 ${isBookingCheckedIn(booking) ? "ring-2 ring-state-inhouse/80 ring-offset-2 ring-offset-white" : ""} ${
+                                  normalizePaymentStatus(booking) === "paid"
                                     ? "bg-state-paid"
-                                    : booking.status === "in-house"
-                                      ? "bg-state-inhouse"
-                                      : booking.status === "pending"
-                                        ? "bg-state-pending"
-                                        : booking.status === "unpaid"
-                                          ? "bg-state-unpaid"
-                                          : "bg-state-cancelled"
+                                    : normalizePaymentStatus(booking) === "partial"
+                                      ? "bg-amber-500"
+                                      : normalizePaymentStatus(booking) === "overdue"
+                                        ? "bg-state-unpaid"
+                                        : normalizePaymentStatus(booking) === "refunded"
+                                          ? "bg-text-muted"
+                                          : "bg-state-pending"
                                 }`}
                               >
+                                {isBookingCheckedIn(booking) && (
+                                  <span className="absolute -top-2 -right-2 w-5 h-5 rounded-lg bg-white text-state-inhouse border border-state-inhouse/30 shadow-sm flex items-center justify-center">
+                                    <DoorOpen size={11} strokeWidth={3} />
+                                  </span>
+                                )}
                                 <div className="overflow-hidden flex items-center gap-2">
                                   <div className="min-w-0">
                                     <p className="text-xs font-black text-white truncate leading-tight flex items-center gap-1.5 drop-shadow-sm uppercase italic tracking-tight">
@@ -24445,11 +35826,17 @@ const ReservationMap = ({
                               {formatPropertyCurrency(b.totalPrice ?? b.price ?? 0)}
                             </p>
                             <p
-                              className={`text-[9px] font-black uppercase tracking-tight ${b.paymentStatus === "fully-paid" ? "text-state-paid" : "text-state-unpaid"}`}
+                              className={`text-[9px] font-black uppercase tracking-tight ${
+                                normalizePaymentStatus(b) === "paid"
+                                  ? "text-state-paid"
+                                  : normalizePaymentStatus(b) === "partial"
+                                    ? "text-amber-500"
+                                    : normalizePaymentStatus(b) === "overdue"
+                                      ? "text-state-unpaid"
+                                      : "text-state-pending"
+                              }`}
                             >
-                              {t(
-                                `reservation.${b.paymentStatus === "fully-paid" ? "paid" : b.paymentStatus === "partial" ? "partial" : "unpaid"}`,
-                              )}
+                              {t(`reservation.${getPaymentStatusKey(b)}`)}
                             </p>
                           </div>
                         </div>
@@ -24465,7 +35852,19 @@ const ReservationMap = ({
                           >
                             <Eye size={14} />
                           </button>
-                          <button className="p-2 hover:bg-surface-base rounded-lg border border-border-subtle shadow-sm transition-all text-text-muted hover:text-text-vibrant hover:scale-110">
+                          <button
+                            onClick={() =>
+                              guardAction(t("reservation.collect"), "map", "financial", () => {
+                                void collectPaymentForBooking(b);
+                              })
+                            }
+                            disabled={isReadOnly || isBookingPaid(b) || collectingPaymentIds.includes(b.id)}
+                            className={`p-2 rounded-lg border border-border-subtle shadow-sm transition-all ${
+                              isReadOnly || isBookingPaid(b)
+                                ? "text-text-muted/50 cursor-not-allowed bg-surface-muted"
+                                : "text-text-muted hover:bg-surface-base hover:text-text-vibrant hover:scale-110"
+                            }`}
+                          >
                             <CreditCard size={14} />
                           </button>
                           <button className="p-2 hover:bg-surface-base rounded-lg border border-border-subtle shadow-sm transition-all text-text-muted hover:text-state-unpaid hover:scale-110">
@@ -24495,31 +35894,68 @@ const ReservationMap = ({
               onClick: () => openReservationDetails(contextMenu.booking),
             },
             {
-              label: t("reservation.checkin"),
-              icon: Key,
+              label: isBookingCheckedOut(contextMenu.booking)
+                ? t("reservation.checkedOut")
+                : isBookingCheckedIn(contextMenu.booking)
+                  ? t("reservation.checkout")
+                  : t("reservation.checkin"),
+              icon: isBookingCheckedOut(contextMenu.booking)
+                ? CheckCircle2
+                : isBookingCheckedIn(contextMenu.booking)
+                  ? LogOut
+                  : Key,
               onClick: () =>
                 guardAction(
-                  t("reservation.checkin"),
+                  isBookingCheckedOut(contextMenu.booking)
+                    ? t("reservation.checkedOut")
+                    : isBookingCheckedIn(contextMenu.booking)
+                      ? t("reservation.checkout")
+                      : t("reservation.checkin"),
                   "map",
                   "operational",
-                  () => showToast("Check-in confirmed (Simulated)"),
+                  () => {
+                    if (isBookingCheckedOut(contextMenu.booking)) {
+                      openReservationDetails(contextMenu.booking);
+                      setContextMenu(null);
+                      return;
+                    }
+                    if (isBookingCheckedIn(contextMenu.booking)) {
+                      void runCheckOutForBooking(contextMenu.booking);
+                      setContextMenu(null);
+                      return;
+                    }
+                    void runCheckInForBooking(contextMenu.booking);
+                    setContextMenu(null);
+                  },
                 ),
             },
             {
               label: t("reservation.collect"),
               icon: CreditCard,
               onClick: () =>
-                guardAction(t("reservation.collect"), "map", "financial", () =>
-                  showToast("Payment collector launched"),
-                ),
+                guardAction(t("reservation.collect"), "map", "financial", () => {
+                  void collectPaymentForBooking(contextMenu.booking);
+                  setContextMenu(null);
+                }),
             },
             {
               label: t("reservation.cancel"),
               icon: XCircle,
               onClick: () =>
-                guardAction(t("reservation.cancel"), "map", "operational", () =>
-                  showToast("Cancellation processed"),
-                ),
+                guardAction(t("reservation.cancel"), "map", "operational", () => {
+                  void (async () => {
+                    try {
+                      await persistReservationDelete(contextMenu.booking);
+                      setBookings((prev) =>
+                        prev.filter((booking) => booking.id !== contextMenu.booking.id),
+                      );
+                      setContextMenu(null);
+                      showToast(t("reservation.reservationCancelled"), "success");
+                    } catch {
+                      // Error feedback is handled by persistReservationDelete.
+                    }
+                  })();
+                }),
               critical: true,
             },
           ]}
@@ -24534,6 +35970,12 @@ const ReservationMap = ({
             property={property}
             onClose={() => setSelectedBooking(null)}
             onViewFull={onViewFull}
+            onCollectPayment={collectPaymentForBooking}
+            onCheckIn={runCheckInForBooking}
+            onCheckOut={runCheckOutForBooking}
+            isCollectingPayment={collectingPaymentIds.includes(selectedBooking.id)}
+            isCheckingIn={activeCheckingInIds.includes(selectedBooking.id)}
+            isCheckingOut={activeCheckingOutIds.includes(selectedBooking.id)}
             showToast={showToast}
             lang={lang}
             isReadOnly={isReadOnly}
@@ -24549,10 +35991,21 @@ const ReservationMap = ({
             pricingBlocks={pricingBlocks}
             bed={newBookingData.bed}
             date={newBookingData.date}
+            initialNights={newBookingData.initialNights}
+            mapRateCells={activeMapRateCells}
+            mapRateSource={activeMapRateSource}
             onClose={() => setNewBookingData(null)}
-            onSave={(b) => {
-              setBookings((prev) => [...(Array.isArray(prev) ? prev : []), b]);
+            onSave={async (b) => {
+              const savedBooking = await persistNewBooking(b);
+              setBookings((prev) => [...(Array.isArray(prev) ? prev : []), savedBooking]);
               setNewBookingData(null);
+              recordReservationMapAgentEvent("reservation_map_reservation_created", {
+                propertyId: property.id,
+                reservationId: savedBooking.id,
+                roomId: savedBooking.roomId,
+                checkInDate: toRoomixDateKey(savedBooking.start),
+                nights: savedBooking.duration,
+              });
               showToast(t("reservation.confirmed"), "success");
             }}
             lang={lang}
@@ -26058,15 +37511,21 @@ const HOUSEKEEPING_NOTE_KEYS: Record<string, string> = {
 };
 
 const HousekeepingView = ({
+  property,
   rooms,
   setRooms,
+  housekeepingTasks,
+  setHousekeepingTasks,
   showToast,
   lang,
   isReadOnly,
   guardAction,
 }: {
+  property: PropertyConfig;
   rooms: Room[];
   setRooms: React.Dispatch<React.SetStateAction<Room[]>>;
+  housekeepingTasks: HousekeepingTask[];
+  setHousekeepingTasks: React.Dispatch<React.SetStateAction<HousekeepingTask[]>>;
   showToast: (m: string, t?: any) => void;
   lang: Language;
   isReadOnly?: boolean;
@@ -26103,6 +37562,17 @@ const HousekeepingView = ({
     [rooms],
   );
 
+  const pendingCleaningTasks = useMemo(
+    () =>
+      housekeepingTasks.filter(
+        (task) =>
+          task.propertyId === property.id &&
+          task.type === "housekeeping_cleaning" &&
+          task.status !== "completed",
+      ),
+    [housekeepingTasks, property.id],
+  );
+
   const filteredRooms = rooms.filter((r) => {
     const matchesFilter = filter === "all" || r.status === filter;
     const searchTarget =
@@ -26111,19 +37581,90 @@ const HousekeepingView = ({
     return matchesFilter && matchesSearch;
   });
 
-  const updateStatus = (id: string, status: any) => {
+  const updateStatus = (id: string, status: Room["status"]) => {
+    if (isReadOnly) {
+      showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+      return;
+    }
     guardAction(
       `Update Status - Unit ${id}`,
       "housekeeping",
       "operational",
       () => {
-        setRooms((prev) =>
-          prev.map((r) => (r.id === id ? { ...r, status } : r)),
-        );
-        showToast(
-          `${t("reservation.unit")} ${id}: ${t("housekeeping.updateStatus")} -> ${t(`housekeeping.${status}`)}.`,
-          "success",
-        );
+        void (async () => {
+          const room = rooms.find((item) => item.id === id);
+          if (!room) return;
+          const nextRoom = { ...room, status };
+          try {
+            const apiRoom = await inventoryApiService.updateRoom(
+              property.id,
+              id,
+              mapAppRoomToInventoryPayload(nextRoom),
+            );
+            const savedRoom = mapInventoryRoomToApp(apiRoom, property);
+            setRooms((prev) =>
+              prev.map((r) => (r.id === id ? { ...r, ...savedRoom, status } : r)),
+            );
+
+            const openTasks = housekeepingTasks.filter(
+              (task) =>
+                task.propertyId === property.id &&
+                task.roomId === id &&
+                task.status !== "completed" &&
+                task.status !== "cancelled",
+            );
+            if (status === "clean" || status === "inspected") {
+              const completedTasks = await Promise.all(
+                openTasks.map((task) => housekeepingApiService.completeTask(property.id, task.id)),
+              );
+              const completedById = new Set(completedTasks.map(({ task }) => task.id));
+              setHousekeepingTasks((prev) =>
+                prev.map((task) =>
+                  completedById.has(task.id)
+                    ? {
+                        ...task,
+                        status: "completed",
+                        completedAt: new Date(),
+                      }
+                    : task,
+                ),
+              );
+              if (openTasks.length > 0) {
+                showToast(t("housekeeping.cleaningTaskCompleted"), "success");
+              }
+            } else if (status === "in-progress") {
+              const updatedTasks = await Promise.all(
+                openTasks
+                  .filter((task) => task.status === "pending")
+                  .map((task) =>
+                    housekeepingApiService.updateTask(property.id, task.id, {
+                      roomId: task.roomId,
+                      reservationId: task.reservationId || null,
+                      status: "in_progress",
+                      priority: task.priority,
+                      type: task.type,
+                    }),
+                  ),
+              );
+              const updatedById = new Map(
+                updatedTasks.map((task) => [task.id, mapHousekeepingApiTaskToApp(task, property)]),
+              );
+              setHousekeepingTasks((prev) =>
+                prev.map((task) => updatedById.get(task.id) || task),
+              );
+            }
+            showToast(
+              `${t("reservation.unit")} ${id}: ${t("housekeeping.updateStatus")} -> ${t(`housekeeping.${status}`)}.`,
+              "success",
+            );
+          } catch (error) {
+            if (isInventoryAccessError(error) || isHousekeepingAccessError(error)) {
+              showToast("Acesso negado ao atualizar governanca desta unidade.", "error");
+              return;
+            }
+            showToast("Nao foi possivel atualizar governanca desta unidade.", "error");
+          }
+        })();
       },
     );
   };
@@ -26229,6 +37770,53 @@ const HousekeepingView = ({
           </button>
         </div>
       </div>
+
+      {pendingCleaningTasks.length > 0 && (
+        <div className="px-6 md:px-8 lg:px-10 py-4 bg-white border-b border-border-subtle">
+          <div className="max-w-[1700px] mx-auto">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck size={14} className="text-text-vibrant" />
+                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">
+                  {t("housekeeping.pendingTasks")}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-state-unpaid/10 text-state-unpaid text-[8px] font-black uppercase tracking-widest">
+                {pendingCleaningTasks.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {pendingCleaningTasks.slice(0, 6).map((task) => (
+                <div
+                  key={task.id}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border-subtle bg-surface-muted/30"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-black uppercase tracking-tight text-text-main truncate">
+                      {task.roomName || task.roomId}
+                    </p>
+                    <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest truncate">
+                      {t("housekeeping.taskFromCheckout")} - {task.reservationId}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() => updateStatus(task.roomId, "clean")}
+                    className={`px-3 py-2 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all ${
+                      isReadOnly
+                        ? "bg-surface-muted text-text-muted cursor-not-allowed"
+                        : "bg-text-main text-white hover:bg-text-vibrant"
+                    }`}
+                  >
+                    {t("housekeeping.markClean")}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Room Grid - Better width usage */}
       <div className="flex-1 overflow-auto p-6 md:p-8 custom-scrollbar">
@@ -26348,7 +37936,7 @@ const HousekeepingView = ({
                 <div className="flex-1 min-w-0">
                   <RoomixSelect
                     value={room.status}
-                    onChange={(v) => updateStatus(room.id, v)}
+                    onChange={(v) => updateStatus(room.id, v as Room["status"])}
                     options={ROOM_STATUSES.map((s) => ({
                       value: s,
                       label: t(`housekeeping.${s}`),
@@ -26815,10 +38403,12 @@ const AddPropertyModal = ({
   properties = [],
   organizations = [],
   defaultOrganizationId = "",
+  defaultProvisioningMode,
 }: any) => {
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [formData, setFormData] = useState({
-    provisioningMode: defaultOrganizationId ? "existing-account" : "new-account",
+    provisioningMode:
+      defaultProvisioningMode || (defaultOrganizationId ? "existing-account" : "new-account"),
     organizationId: defaultOrganizationId,
     organizationName: "",
     name: "",
@@ -26852,24 +38442,6 @@ const AddPropertyModal = ({
     status: "trial" as PropertyStatus,
     internalNotes: "",
   });
-
-  const organizationOptions = organizations.map((organization: NetworkAccount) => ({
-    value: organization.organizationId,
-    label: `${organization.organizationName} / ${organization.plan}`,
-  }));
-  const selectedOrganization =
-    organizations.find(
-      (organization: NetworkAccount) => organization.organizationId === formData.organizationId,
-    ) || null;
-  const selectedOrganizationProperties = selectedOrganization
-    ? getPropertiesForOrganization(properties, selectedOrganization.organizationId)
-    : [];
-  const canAddToSelectedOrganization =
-    !selectedOrganization ||
-    canAddPropertyToNetworkAccount(selectedOrganization, properties);
-  const selectedOrganizationLimit = selectedOrganization
-    ? formatFeatureLimit(selectedOrganization.propertyLimit, t)
-    : "-";
 
   const propertyTypes = [
     { value: "hotel", label: t("platform.propertyTypes.hotel") },
@@ -26932,8 +38504,6 @@ const AddPropertyModal = ({
   );
   const isReady = Boolean(
     formData.name.trim() &&
-    (formData.provisioningMode === "new-account" ||
-      (formData.organizationId && canAddToSelectedOrganization)) &&
     formData.responsibleName.trim() &&
     formData.responsibleEmail.trim() &&
     formData.city.trim() &&
@@ -27008,78 +38578,6 @@ const AddPropertyModal = ({
         </div>
 
         <div className="p-10 space-y-8 overflow-y-auto custom-scrollbar flex-1">
-          <div className="space-y-4">
-            <h3 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant pb-2 border-b border-text-vibrant/10 text-left">
-              {t("network.accountGroup")}
-            </h3>
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { id: "new-account", label: t("network.createNewAccount") },
-                { id: "existing-account", label: t("network.linkExistingAccount") },
-              ].map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  onClick={() =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      provisioningMode: option.id,
-                      organizationId: option.id === "new-account" ? "" : prev.organizationId,
-                    }))
-                  }
-                  className={`p-4 rounded-2xl border text-left text-[10px] font-black uppercase tracking-widest transition-all ${
-                    formData.provisioningMode === option.id
-                      ? "bg-text-vibrant/10 border-text-vibrant text-text-vibrant"
-                      : "bg-surface-muted/30 border-border-subtle text-text-muted hover:text-text-main"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            {formData.provisioningMode === "existing-account" ? (
-              <div className="grid grid-cols-2 gap-4">
-                <RoomixSelect
-                  label={t("network.organization")}
-                  lang={lang}
-                  value={formData.organizationId}
-                  onChange={(value) =>
-                    setFormData((prev) => ({ ...prev, organizationId: value }))
-                  }
-                  options={organizationOptions}
-                />
-                <div className="p-4 rounded-2xl bg-surface-muted/30 border border-border-subtle text-left">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-2">
-                    {t("network.propertyLimit")}
-                  </p>
-                  <p className="text-[11px] font-black uppercase tracking-tight text-text-main">
-                    {selectedOrganization
-                      ? `${selectedOrganizationProperties.length} / ${selectedOrganizationLimit}`
-                      : "-"}
-                  </p>
-                  {selectedOrganization && !canAddToSelectedOrganization && (
-                    <p className="text-[9px] font-bold text-state-unpaid mt-2 leading-snug">
-                      {t("network.planAllowsSingleProperty")} {t("network.upgradeToActivate")}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5 text-left">
-                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
-                  {t("network.organizationName")}
-                </label>
-                <input
-                  type="text"
-                  value={formData.organizationName}
-                  onChange={(e) => setFormData({ ...formData, organizationName: e.target.value })}
-                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
-                  placeholder={t("network.organizationName")}
-                />
-              </div>
-            )}
-          </div>
-
           {/* Section 1: Identity */}
           <div className="space-y-4">
             <h3 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant pb-2 border-b border-text-vibrant/10 text-left">
@@ -27345,8 +38843,21 @@ const AddPropertyModal = ({
                 <input
                   type="number"
                   min={1}
-                  value={formData.unitCapacity}
-                  onChange={(e) => setFormData({ ...formData, unitCapacity: parseInt(e.target.value) || 1 })}
+                  inputMode="numeric"
+                  placeholder="1"
+                  value={formData.unitCapacity ?? ""}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      unitCapacity: e.target.value === "" ? ("" as any) : parseInt(e.target.value, 10),
+                    })
+                  }
+                  onBlur={() =>
+                    setFormData({
+                      ...formData,
+                      unitCapacity: Math.max(1, Number(formData.unitCapacity) || 1),
+                    })
+                  }
                   className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
                 />
               </div>
@@ -27357,8 +38868,21 @@ const AddPropertyModal = ({
                 <input
                   type="number"
                   min={0}
-                  value={formData.sharedBedCount}
-                  onChange={(e) => setFormData({ ...formData, sharedBedCount: parseInt(e.target.value) || 0 })}
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={formData.sharedBedCount ?? ""}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      sharedBedCount: e.target.value === "" ? ("" as any) : parseInt(e.target.value, 10),
+                    })
+                  }
+                  onBlur={() =>
+                    setFormData({
+                      ...formData,
+                      sharedBedCount: Math.max(0, Number(formData.sharedBedCount) || 0),
+                    })
+                  }
                   className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
                 />
               </div>
@@ -28185,9 +39709,9 @@ const OwnerAccessModal = ({
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white rounded-[40px] border border-border-subtle shadow-2xl w-full max-w-2xl relative z-10 overflow-hidden"
+        className="bg-white rounded-[40px] border border-border-subtle shadow-2xl w-full max-w-2xl max-h-[92vh] relative z-10 overflow-hidden flex flex-col"
       >
-        <div className="p-8 border-b border-border-subtle bg-surface-muted/10 flex items-center justify-between">
+        <div className="p-8 border-b border-border-subtle bg-surface-muted/10 flex items-center justify-between shrink-0 sticky top-0 z-10">
           <div>
             <h2 className="text-xl font-black uppercase tracking-tighter italic">
               {t("platform.ownerAccess")}
@@ -28204,7 +39728,7 @@ const OwnerAccessModal = ({
           </button>
         </div>
 
-        <div className="p-8 space-y-6">
+        <div className="p-8 space-y-6 overflow-y-auto custom-scrollbar flex-1">
           <div className="grid grid-cols-2 gap-3">
             {ownerDetails.map(([label, value]) => (
               <div
@@ -28432,6 +39956,8 @@ const PlatformAdminView = ({
   const [invitingStaff, setInvitingStaff] = useState(false);
   const [addingProperty, setAddingProperty] = useState(false);
   const [prefillOrganizationId, setPrefillOrganizationId] = useState("");
+  const [prefillProvisioningMode, setPrefillProvisioningMode] =
+    useState<"new-account" | "new-network" | "existing-account">("new-account");
   const [editingEntitlements, setEditingEntitlements] = useState<{
     property: PropertyConfig;
     initialTab: "plan" | "modules" | "capacity" | "channels";
@@ -28853,12 +40379,13 @@ const PlatformAdminView = ({
                   <button
                     onClick={() => {
                       setPrefillOrganizationId("");
+                      setPrefillProvisioningMode("new-account");
                       setAddingProperty(true);
                     }}
                     className="px-6 py-3 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:shadow-xl shadow-text-vibrant/20 transition-all active:scale-95 flex items-center gap-2"
                   >
                     <Plus size={14} strokeWidth={3} />
-                    {t("platform.addProperty")}
+                    {t("network.createNewAccount")}
                   </button>
                 </div>
               </div>
@@ -28900,20 +40427,7 @@ const PlatformAdminView = ({
                   const ownerName = p.ownerUser?.name || p.responsibleName || p.ownerName || "-";
                   const ownerEmail = p.ownerUser?.email || p.responsibleEmail || p.email || "-";
                   const subscription = p.subscription || buildPropertySubscription(p);
-                  const organization = getNetworkAccountForProperty(organizations, p);
-                  const organizationProperties = getPropertiesForOrganization(
-                    properties,
-                    organization.organizationId,
-                  );
-                  const networkRules = getPlanNetworkRules(organization.plan);
-                  const canToggleNetwork = canToggleNetworkModeForPlan(organization.plan);
-                  const canAddNetworkProperty = canAddPropertyToNetworkAccount(
-                    organization,
-                    properties,
-                  );
                   const propertyDetails = [
-                    [t("network.organization"), organization.organizationName],
-                    [t("network.propertyTag"), p.propertyTagLabel || p.propertyCode || "-"],
                     [t("platform.ownerUser"), ownerName],
                     [t("common.email"), ownerEmail],
                     [t("platform.propertyEmail"), p.propertyEmail || p.email || "-"],
@@ -28964,17 +40478,11 @@ const PlatformAdminView = ({
                   return (
                   <div
                     key={p.id}
-                    className="p-5 bg-white border border-border-subtle rounded-3xl shadow-sm hover:shadow-xl hover:border-text-vibrant/30 transition-all flex flex-col group relative overflow-hidden"
+                    className="p-5 bg-surface-base border border-border-subtle rounded-3xl shadow-sm hover:shadow-xl hover:border-text-vibrant/30 transition-all flex flex-col group relative overflow-hidden"
                   >
                     <div className="absolute top-0 right-0 w-24 h-24 bg-text-vibrant/5 rounded-full blur-2xl -mr-12 -mt-12 group-hover:bg-text-vibrant/10 transition-all" />
                     <div className="flex items-start justify-between mb-4 relative z-10">
-                      <div
-                        className="w-10 h-10 rounded-xl border border-border-subtle flex items-center justify-center text-white text-[11px] font-black shadow-inner group-hover:scale-105 transition-transform"
-                        style={{ backgroundColor: p.propertyColor || "#1877F2" }}
-                        title={p.propertyTagLabel || p.propertyCode}
-                      >
-                        {p.propertyCode || buildPropertyCode(p.name)}
-                      </div>
+                      <PropertyTagBadge property={p} lang={lang} compact />
                       <div
                         className={`px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-widest border ${
                           p.status === "active"
@@ -29015,79 +40523,6 @@ const PlatformAdminView = ({
                           <p className="text-[9px] font-black text-text-main uppercase tracking-tight truncate">
                             {selectedChannelLabels || t("common.none")}
                           </p>
-                        </div>
-                        <div className="col-span-2 p-3 bg-surface-muted/25 rounded-2xl border border-border-subtle/50 min-w-0 space-y-2">
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-[7px] font-black uppercase tracking-widest text-text-muted mb-1">
-                                {t("network.mode")}
-                              </p>
-                              <p className="text-[9px] font-black text-text-main uppercase tracking-tight truncate">
-                                {organization.plan} / {organization.networkModeEnabled
-                                  ? t("network.enabled")
-                                  : t("network.disabled")}{" "}
-                                / {t(`network.entitlement.${networkRules.entitlementStatus}`)}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={!canToggleNetwork}
-                              onClick={() =>
-                                onUpdateOrganization(organization.organizationId, {
-                                  networkModeEnabled: !organization.networkModeEnabled,
-                                })
-                              }
-                              className={`px-3 py-2 rounded-xl text-[8px] font-black uppercase tracking-widest border transition-all ${
-                                organization.networkModeEnabled
-                                  ? "bg-text-vibrant text-white border-text-vibrant"
-                                  : "bg-white text-text-muted border-border-subtle hover:text-text-main"
-                              } ${!canToggleNetwork ? "opacity-40 cursor-not-allowed" : ""}`}
-                              title={
-                                canToggleNetwork
-                                  ? t("network.mode")
-                                  : t("network.notIncluded")
-                              }
-                            >
-                              {organization.networkModeEnabled
-                                ? t("network.enabled")
-                                : t("network.disabled")}
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="p-2 rounded-xl bg-surface-muted/30 border border-border-subtle/50">
-                              <p className="text-[7px] font-black uppercase tracking-widest text-text-muted">
-                                {t("network.accountProperties")}
-                              </p>
-                              <p className="text-[9px] font-black text-text-main uppercase tracking-tight">
-                                {organizationProperties.length} / {formatFeatureLimit(organization.propertyLimit, t)}
-                              </p>
-                            </div>
-                            <div className="p-2 rounded-xl bg-surface-muted/30 border border-border-subtle/50">
-                              <p className="text-[7px] font-black uppercase tracking-widest text-text-muted">
-                                {t("network.primaryProperty")}
-                              </p>
-                              <p className="text-[9px] font-black text-text-main uppercase tracking-tight">
-                                {p.isPrimaryProperty ? t("common.yes") : t("common.no")}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={!canAddNetworkProperty}
-                            onClick={() => {
-                              setPrefillOrganizationId(organization.organizationId);
-                              setAddingProperty(true);
-                            }}
-                            className={`w-full py-2 rounded-xl text-[8px] font-black uppercase tracking-widest border transition-all ${
-                              canAddNetworkProperty
-                                ? "bg-white text-text-main border-border-subtle hover:border-text-vibrant hover:text-text-vibrant"
-                                : "bg-surface-muted text-text-muted border-border-subtle opacity-50 cursor-not-allowed"
-                            }`}
-                          >
-                            {canAddNetworkProperty
-                              ? t("network.addPropertyToAccount")
-                              : t("network.planAllowsSingleProperty")}
-                          </button>
                         </div>
                       </div>
 
@@ -29173,6 +40608,7 @@ const PlatformAdminView = ({
                 <button
                   onClick={() => {
                     setPrefillOrganizationId("");
+                    setPrefillProvisioningMode("new-account");
                     setAddingProperty(true);
                   }}
                   className="p-5 bg-surface-muted/30 border-2 border-dashed border-border-subtle rounded-[32px] flex flex-col items-center justify-center text-center group hover:bg-white hover:border-text-vibrant/40 transition-all min-h-[260px]"
@@ -29318,9 +40754,11 @@ const PlatformAdminView = ({
               properties={properties}
               organizations={organizations}
               defaultOrganizationId={prefillOrganizationId}
+              defaultProvisioningMode={prefillProvisioningMode}
               onCancel={() => {
                 setAddingProperty(false);
                 setPrefillOrganizationId("");
+                setPrefillProvisioningMode("new-account");
               }}
               onConfirm={(data) => {
                 const created = onCreateProperty(data);
@@ -29334,6 +40772,7 @@ const PlatformAdminView = ({
                 );
                 setAddingProperty(false);
                 setPrefillOrganizationId("");
+                setPrefillProvisioningMode("new-account");
               }}
             />
           )}
@@ -29465,7 +40904,7 @@ const Sidebar = ({
   const { t } = useRoomixTranslation(lang);
 
   const allowedViews = getAllowedViewsForUser(property, currentUser);
-  const isPlatformOwner = isPlatformRole(currentUser.role);
+  const canOpenInternalModules = canUseInternalRoomixModules(currentUser);
 
   const translatedNavGroups = [
     {
@@ -29487,7 +40926,9 @@ const Sidebar = ({
       label: t("sidebar.business"),
       items: [
         { id: "rates", label: t("sidebar.rates"), icon: Calendar },
+        { id: "booking-engine", label: t("sidebar.bookingEngine"), icon: Rocket },
         { id: "inventory", label: t("sidebar.inventory"), icon: Layers },
+        { id: "reports", label: t("sidebar.reports"), icon: ClipboardList },
         { id: "analytics", label: t("sidebar.analytics"), icon: BarChart3 },
       ],
     },
@@ -29495,7 +40936,7 @@ const Sidebar = ({
       id: "platform",
       label: t("sidebar.system"),
       items: [
-        ...(isPlatformRole(currentUser.role)
+        ...(canOpenInternalModules
           ? [
               {
                 id: "platform-admin",
@@ -29505,18 +40946,17 @@ const Sidebar = ({
             ]
           : []),
         { id: "integrations", label: t("sidebar.integrations"), icon: Globe },
+        { id: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
         { id: "setup", label: t("sidebar.setup"), icon: Settings },
       ],
     },
   ];
-  const visibleNavGroups = isPlatformOwner
-    ? translatedNavGroups
-    : translatedNavGroups
-        .map((group) => ({
-          ...group,
-          items: group.items.filter((item) => allowedViews.includes(item.id as View)),
-        }))
-        .filter((group) => group.items.length > 0);
+  const visibleNavGroups = translatedNavGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => allowedViews.includes(item.id as View)),
+    }))
+    .filter((group) => group.items.length > 0);
 
   return (
     <aside
@@ -29553,12 +40993,14 @@ const Sidebar = ({
             )}
             {group.items.map((item) => {
               const viewId = item.id as View;
-              const isBlocked = !allowedViews.includes(viewId) && !isPlatformOwner;
+              const isBlocked = !allowedViews.includes(viewId);
 
               return (
                 <button
                   key={item.id}
-                  onClick={() => setView(viewId)}
+                  onClick={() => {
+                    if (!isBlocked) setView(viewId);
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all group relative ${
                     activeView === item.id
                       ? "bg-text-main text-white shadow-xl shadow-black/10 translate-x-1"
@@ -29630,18 +41072,753 @@ const Sidebar = ({
   );
 };
 
-const NetworkOverviewPlaceholder = ({
+const PropertyTagBadge = ({
+  property,
+  lang,
+  compact = false,
+}: {
+  property: PropertyConfig;
+  lang: Language;
+  compact?: boolean;
+}) => {
+  const { t } = useRoomixTranslation(lang);
+  const propertyCode = property.propertyCode || buildPropertyCode(property.name);
+  const tagLabel =
+    property.propertyTagLabel ||
+    property.city ||
+    property.planTier ||
+    t("network.property");
+
+  return (
+    <span
+      className="flex items-center gap-2 min-w-0"
+      title={`${property.name} | ${t("network.code")}: ${propertyCode} | ${t("network.tag")}: ${tagLabel}`}
+    >
+      <span
+        className="w-9 h-9 rounded-xl border border-border-subtle flex items-center justify-center text-[8px] font-black text-white shadow-sm shrink-0"
+        style={{ backgroundColor: property.propertyColor || "#1877F2" }}
+      >
+        {propertyCode}
+      </span>
+      {!compact && (
+        <span className="min-w-0">
+          <span className="block text-xs font-black uppercase text-text-main truncate">
+            {property.name}
+          </span>
+          <span className="block text-[8px] font-black uppercase tracking-widest text-text-muted truncate">
+            {tagLabel}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+};
+
+const PropertyContextFilter = ({
+  activeScope,
   organization,
   properties,
   currentUser,
   lang,
-  onSelectProperty,
+  selectedNetworkPropertyIds,
+  onChange,
+  allowAll = true,
+}: {
+  activeScope: ActiveScope;
+  organization: NetworkAccount | null;
+  properties: PropertyConfig[];
+  currentUser: StaffUser;
+  lang: Language;
+  selectedNetworkPropertyIds: string[];
+  onChange: (propertyIds: string[]) => void;
+  allowAll?: boolean;
+}) => {
+  const { t } = useRoomixTranslation(lang);
+  const [isOpen, setIsOpen] = useState(false);
+  const [searchValue, setSearchValue] = useState("");
+  const filterRef = useRef<HTMLDivElement | null>(null);
+  const isPlatformUser = isPlatformRole(currentUser.role);
+
+  const scopedProperties = useMemo(() => {
+    if (!organization) return [];
+    const organizationProperties = getPropertiesForOrganization(
+      properties,
+      organization.organizationId,
+    ).filter((item) => item.networkVisibilityEnabled !== false);
+    if (isPlatformUser) return organizationProperties;
+    const allowedIds =
+      currentUser.platformAccess ||
+      (currentUser.activePropertyId ? [currentUser.activePropertyId] : []);
+    return organizationProperties.filter((item) => allowedIds.includes(item.id));
+  }, [
+    currentUser.activePropertyId,
+    currentUser.platformAccess,
+    isPlatformUser,
+    organization,
+    properties,
+  ]);
+
+  const filteredProperties = useMemo(() => {
+    const query = searchValue.trim().toLowerCase();
+    if (!query) return scopedProperties;
+    return scopedProperties.filter((item) =>
+      [
+        item.name,
+        item.propertyCode,
+        item.propertyTagLabel,
+        item.city,
+        item.country,
+        item.planTier,
+        item.status,
+        item.ownerUser?.email,
+        item.responsibleEmail,
+        organization?.organizationName,
+      ]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(query)),
+    );
+  }, [organization?.organizationName, scopedProperties, searchValue]);
+
+  const selectedProperties = scopedProperties.filter((item) =>
+    selectedNetworkPropertyIds.includes(item.id),
+  );
+  const allPropertyIds = scopedProperties.map((item) => item.id);
+  const isAllSelected =
+    allPropertyIds.length > 0 &&
+    selectedProperties.length === allPropertyIds.length;
+  const selectedLabel = isAllSelected
+    ? t("network.allProperties")
+    : selectedProperties[0]?.name || t("network.selectProperty");
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const closeOnOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (filterRef.current && !filterRef.current.contains(target)) {
+        setIsOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", closeOnOutside, true);
+    document.addEventListener("touchstart", closeOnOutside, true);
+    document.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutside, true);
+      document.removeEventListener("touchstart", closeOnOutside, true);
+      document.removeEventListener("keydown", closeOnEscape, true);
+    };
+  }, [isOpen]);
+
+  if (activeScope === "PROPERTY") {
+    return (
+      <div className="rounded-2xl border border-border-subtle bg-surface-base px-3 py-2">
+        <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1">
+          {t("network.propertyScope")}
+        </p>
+        {scopedProperties[0] ? (
+          <PropertyTagBadge property={scopedProperties[0]} lang={lang} />
+        ) : (
+          <p className="text-xs font-bold text-text-muted">
+            {t("network.currentProperty")}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative" ref={filterRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen((current) => !current)}
+        className="w-full rounded-2xl border border-border-subtle bg-surface-base px-3 py-2 text-left shadow-sm hover:border-text-vibrant/30 transition-all"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[7px] font-black uppercase tracking-widest text-text-muted leading-none mb-1">
+              {allowAll ? t("network.advancedFilter") : t("network.propertySelector")}
+            </p>
+            <p className="text-[11px] font-black uppercase text-text-main truncate leading-tight">
+              {selectedLabel}
+            </p>
+            <p className="text-[7px] font-bold uppercase tracking-widest text-text-muted truncate leading-tight">
+              {organization?.organizationName || t("network.organization")}
+            </p>
+          </div>
+          <Filter size={14} className="text-text-vibrant shrink-0" />
+        </div>
+      </button>
+
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            className="absolute right-0 top-full mt-2 z-[240] w-[min(360px,calc(100vw-2rem))] rounded-[24px] border border-border-subtle bg-surface-base shadow-2xl p-3"
+          >
+            <div className="relative mb-3">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
+              <input
+                value={searchValue}
+                onChange={(event) => setSearchValue(event.target.value)}
+                placeholder={t("network.searchProperties")}
+                className="w-full bg-surface-muted/40 border border-border-subtle rounded-2xl py-3 pl-9 pr-3 text-[11px] font-bold outline-none focus:bg-surface-base focus:border-text-vibrant transition-all text-text-main"
+              />
+            </div>
+            {allowAll && allPropertyIds.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(allPropertyIds);
+                  setIsOpen(false);
+                }}
+                className={`w-full mb-2 px-4 py-3 rounded-2xl border text-[9px] font-black uppercase tracking-widest transition-all ${
+                  isAllSelected
+                    ? "border-text-vibrant bg-text-vibrant/10 text-text-vibrant"
+                    : "border-border-subtle bg-surface-muted/30 text-text-muted hover:text-text-main"
+                }`}
+              >
+                {t("network.allProperties")}
+              </button>
+            )}
+            <div className="max-h-72 overflow-y-auto custom-scrollbar space-y-2">
+              {filteredProperties.length === 0 ? (
+                <div className="px-4 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted border border-dashed border-border-subtle rounded-2xl bg-surface-muted/20">
+                  {t("topNav.noPropertyFound")}
+                </div>
+              ) : (
+                filteredProperties.map((item) => {
+                  const isSelected =
+                    !isAllSelected && selectedNetworkPropertyIds.includes(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onChange([item.id]);
+                        setIsOpen(false);
+                      }}
+                      className={`w-full p-3 rounded-2xl border text-left transition-all flex items-center gap-3 ${
+                        isSelected
+                          ? "border-text-vibrant bg-text-vibrant/10"
+                          : "border-border-subtle bg-surface-muted/20 hover:bg-surface-base"
+                      }`}
+                    >
+                      <PropertyTagBadge property={item} lang={lang} />
+                      {isSelected && (
+                        <CheckCircle2 size={14} className="ml-auto text-text-vibrant shrink-0" />
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+const NETWORK_MAP_PERIOD_OPTIONS = [
+  { id: "today", days: 3, labelKey: "network.period.today" },
+  { id: "7", days: 7, labelKey: "network.period.7" },
+  { id: "14", days: 14, labelKey: "network.period.14" },
+  { id: "30", days: 30, labelKey: "network.period.30" },
+] as const;
+
+const NetworkModuleContextBar = ({
+  organization,
+  properties,
+  currentUser,
+  lang,
+  selectedNetworkPropertyIds,
+  onChange,
+  allowAll = false,
 }: {
   organization: NetworkAccount | null;
   properties: PropertyConfig[];
   currentUser: StaffUser;
   lang: Language;
+  selectedNetworkPropertyIds: string[];
+  onChange: (propertyIds: string[]) => void;
+  allowAll?: boolean;
+}) => {
+  const { t } = useRoomixTranslation(lang);
+  return (
+    <div className="px-5 py-2 bg-surface-base/95 border-b border-border-subtle flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="min-w-0 flex items-center gap-2">
+        <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl border border-border-subtle bg-surface-muted/30 text-text-vibrant">
+          <Building2 size={14} />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[8px] font-black uppercase tracking-widest text-text-muted leading-none">
+            {allowAll ? t("network.map") : t("network.propertyScope")}
+          </p>
+          <p className="text-[9px] font-bold text-text-muted truncate max-w-[460px]">
+            {allowAll
+              ? t("network.readOnlyPreview")
+              : t("network.selectPropertyForConfiguration")}
+          </p>
+        </div>
+      </div>
+      <div className="w-[280px] max-w-full">
+        <PropertyContextFilter
+          activeScope="NETWORK"
+          organization={organization}
+          properties={properties}
+          currentUser={currentUser}
+          lang={lang}
+          selectedNetworkPropertyIds={selectedNetworkPropertyIds}
+          onChange={onChange}
+          allowAll={allowAll}
+        />
+      </div>
+    </div>
+  );
+};
+
+const getLocalizedBookingStatus = (booking: Booking, t: (key: string, params?: any) => string) => {
+  if (booking.status === "in-house") return t("reservation.inHouse");
+  if (booking.status === "paid") return t("reservation.confirmed");
+  if (booking.status === "pending") return t("reservation.pending");
+  if (booking.status === "unpaid") return t("reservation.unpaid");
+  if (booking.status === "cancelled") return t("reservation.cancelled");
+  return booking.status;
+};
+
+const getLocalizedBookingPaymentStatus = (
+  booking: Booking,
+  t: (key: string, params?: any) => string,
+) => {
+  return t(`reservation.${getPaymentStatusKey(booking)}`);
+};
+
+const NetworkMapPreview = ({
+  properties,
+  allRooms,
+  allBookings,
+  selectedNetworkPropertyIds,
+  lang,
+  onOpenProperty,
+}: {
+  properties: PropertyConfig[];
+  allRooms: Room[];
+  allBookings: Booking[];
+  selectedNetworkPropertyIds: string[];
+  lang: Language;
+  onOpenProperty: (propertyId: string) => void;
+}) => {
+  const { t, formatDate } = useRoomixTranslation(lang);
+  const [periodId, setPeriodId] = useState<(typeof NETWORK_MAP_PERIOD_OPTIONS)[number]["id"]>("7");
+  const [selectedReservation, setSelectedReservation] = useState<{
+    property: PropertyConfig;
+    room: Room;
+    booking: Booking;
+  } | null>(null);
+  const selectedIds = new Set(selectedNetworkPropertyIds);
+  const visibleProperties =
+    selectedIds.size > 0
+      ? properties.filter((item) => selectedIds.has(item.id))
+      : properties;
+  const periodConfig =
+    NETWORK_MAP_PERIOD_OPTIONS.find((option) => option.id === periodId) ||
+    NETWORK_MAP_PERIOD_OPTIONS[1];
+  const startDate = useMemo(() => getDefaultReservationMapStartDate(), []);
+  const dateColumns = useMemo(
+    () => Array.from({ length: periodConfig.days }, (_, index) => ADD_DAYS(startDate, index)),
+    [periodConfig.days, startDate],
+  );
+  const endDate = dateColumns[dateColumns.length - 1] || startDate;
+  const gridTemplateColumns = `190px repeat(${dateColumns.length}, minmax(118px, 1fr))`;
+
+  const overlapsPeriod = useCallback(
+    (booking: Booking) => {
+      const bookingStart = toSafeDate(booking.start, startDate);
+      const bookingEnd = ADD_DAYS(bookingStart, Math.max(1, booking.duration || 1) - 1);
+      return (
+        getDateOnlyTime(bookingStart) <= getDateOnlyTime(endDate) &&
+        getDateOnlyTime(bookingEnd) >= getDateOnlyTime(startDate)
+      );
+    },
+    [endDate, startDate],
+  );
+
+  const getBookingPlacement = useCallback(
+    (booking: Booking) => {
+      const bookingStart = toSafeDate(booking.start, startDate);
+      const bookingEnd = ADD_DAYS(bookingStart, Math.max(1, booking.duration || 1) - 1);
+      const startIndex = Math.max(
+        0,
+        Math.round((getDateOnlyTime(bookingStart) - getDateOnlyTime(startDate)) / 86400000),
+      );
+      const endIndex = Math.min(
+        dateColumns.length - 1,
+        Math.round((getDateOnlyTime(bookingEnd) - getDateOnlyTime(startDate)) / 86400000),
+      );
+      if (endIndex < 0 || startIndex >= dateColumns.length) return null;
+      return {
+        startIndex,
+        span: Math.max(1, endIndex - startIndex + 1),
+      };
+    },
+    [dateColumns.length, startDate],
+  );
+
+  const openSelectedProperty = useCallback(() => {
+    if (!selectedReservation) return;
+    const targetPropertyId = selectedReservation.property.id;
+    setSelectedReservation(null);
+    onOpenProperty(targetPropertyId);
+  }, [onOpenProperty, selectedReservation]);
+
+  return (
+    <section className="rounded-[32px] bg-surface-base border border-border-subtle shadow-sm overflow-hidden">
+      <div className="px-6 py-5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest mb-3">
+            <Eye size={12} />
+            {t("network.readOnlyPreview")}
+          </div>
+          <h2 className="text-xl font-black uppercase tracking-tight text-text-main">
+            {t("network.map")}
+          </h2>
+          <p className="mt-1 text-[11px] font-bold text-text-muted">
+            {t("network.mapHelper")}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[9px] font-black uppercase tracking-widest text-text-muted mr-1">
+            {t("network.period")}
+          </span>
+          {NETWORK_MAP_PERIOD_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setPeriodId(option.id)}
+              className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest transition-all ${
+                periodId === option.id
+                  ? "bg-text-main text-white border-text-main shadow-sm"
+                  : "bg-surface-muted/30 text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
+              }`}
+            >
+              {t(option.labelKey)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="px-6 py-4 border-b border-border-subtle bg-surface-muted/20 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
+          {t("network.selectedProperties")}: {visibleProperties.length}
+        </p>
+        <p className="text-[10px] font-bold text-text-muted">
+          {formatDate(startDate, { day: "2-digit", month: "short" })} - {" "}
+          {formatDate(endDate, { day: "2-digit", month: "short", year: "numeric" })}
+        </p>
+      </div>
+
+      <div className="p-4">
+        {visibleProperties.length === 0 ? (
+          <div className="px-6 py-10 text-center text-[10px] font-black uppercase tracking-widest text-text-muted border border-dashed border-border-subtle rounded-2xl bg-surface-muted/20">
+            {t("topNav.noPropertyFound")}
+          </div>
+        ) : (
+          <div className="overflow-x-auto custom-scrollbar rounded-[28px] border border-border-subtle bg-surface-muted/10">
+            <div className="min-w-[980px]">
+              <div
+                className="grid sticky top-0 z-10 bg-surface-base border-b border-border-subtle"
+                style={{ gridTemplateColumns }}
+              >
+                <div className="px-4 py-3 text-[8px] font-black uppercase tracking-widest text-text-muted border-r border-border-subtle">
+                  {t("network.grid")}
+                </div>
+                {dateColumns.map((date) => (
+                  <div
+                    key={date.toISOString()}
+                    className="px-3 py-3 text-center border-r border-border-subtle last:border-r-0"
+                  >
+                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                      {formatDate(date, { weekday: "short" })}
+                    </p>
+                    <p className="text-sm font-black text-text-main">
+                      {formatDate(date, { day: "2-digit", month: "short" })}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {visibleProperties.map((item) => {
+                const propertyRooms = getRoomsForProperty(allRooms, item).filter(
+                  (room) => room.propertyId === item.id,
+                );
+                const propertyBookings = getBookingsForProperty(allBookings, item)
+                  .filter((booking) => booking.propertyId === item.id && overlapsPeriod(booking))
+                  .sort((a, b) => toSafeDate(a.start).getTime() - toSafeDate(b.start).getTime());
+                const bookingsByRoom = propertyBookings.reduce<Record<string, Booking[]>>((acc, booking) => {
+                  acc[booking.roomId] = [...(acc[booking.roomId] || []), booking];
+                  return acc;
+                }, {});
+
+                return (
+                  <div key={item.id} className="border-b border-border-subtle last:border-b-0">
+                    <div
+                      className="px-4 py-3 bg-surface-base border-b border-border-subtle flex flex-wrap items-center justify-between gap-3"
+                      style={{ boxShadow: `inset 4px 0 0 ${item.propertyColor || "#1877F2"}` }}
+                    >
+                      <PropertyTagBadge property={item} lang={lang} />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-3 py-1 rounded-full bg-surface-muted/50 border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-muted">
+                          {t("network.roomsCount", { count: propertyRooms.length })}
+                        </span>
+                        <span className="px-3 py-1 rounded-full bg-surface-muted/50 border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-muted">
+                          {t("network.reservationsCount", { count: propertyBookings.length })}
+                        </span>
+                        <span className="px-3 py-1 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest">
+                          {t("network.readOnly")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {propertyRooms.length === 0 ? (
+                      <div className="px-5 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted bg-surface-muted/20">
+                        {t("network.noRoomsConfigured")}
+                      </div>
+                    ) : (
+                      propertyRooms.map((room) => {
+                        const roomBookings = bookingsByRoom[room.id] || [];
+                        const roomLabel =
+                          getRoomUnitNumber(room) || getRoomDisplayReference(room) || room.id;
+                        const roomReference =
+                          getRoomDisplayReference(room) || room.type || room.typeId || t("reservation.unit");
+                        return (
+                          <div
+                            key={`${item.id}-${room.id}`}
+                            className="grid min-h-[74px] border-b border-border-subtle last:border-b-0 bg-surface-base/70 relative"
+                            style={{ gridTemplateColumns }}
+                          >
+                            <div className="px-4 py-3 border-r border-border-subtle bg-surface-base sticky left-0 z-[2] flex flex-col justify-center">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-7 h-7 rounded-lg border border-border-subtle flex items-center justify-center text-[7px] font-black text-white shrink-0"
+                                  style={{ backgroundColor: item.propertyColor || "#1877F2" }}
+                                  title={item.name}
+                                >
+                                  {item.propertyCode || buildPropertyCode(item.name)}
+                                </span>
+                                <p className="text-lg font-black uppercase tracking-tight text-text-main truncate">
+                                  {roomLabel}
+                                </p>
+                              </div>
+                              <p className="text-[8px] font-black uppercase tracking-widest text-text-muted truncate">
+                                {item.propertyTagLabel || item.name} / {roomReference}
+                              </p>
+                            </div>
+                            {dateColumns.map((date) => (
+                              <div
+                                key={`${room.id}-${date.toISOString()}`}
+                                className="border-r border-border-subtle last:border-r-0 bg-surface-muted/10"
+                              />
+                            ))}
+                            {roomBookings.length === 0 && (
+                              <div
+                                className="self-center px-4 text-[9px] font-bold text-text-muted pointer-events-none"
+                                style={{ gridColumn: `2 / span ${dateColumns.length}`, gridRow: 1 }}
+                              >
+                                {t("network.noReservationsInPeriod")}
+                              </div>
+                            )}
+                            {roomBookings.map((booking) => {
+                              const placement = getBookingPlacement(booking);
+                              if (!placement) return null;
+                              const bookingEnd = ADD_DAYS(
+                                toSafeDate(booking.start),
+                                Math.max(1, booking.duration || 1) - 1,
+                              );
+                              return (
+                                <button
+                                  key={booking.id}
+                                  type="button"
+                                  onClick={() => setSelectedReservation({ property: item, room, booking })}
+                                  className="m-2 min-w-0 rounded-2xl border border-text-vibrant/20 bg-text-vibrant/10 hover:bg-text-vibrant/15 hover:border-text-vibrant/40 transition-all text-left p-3 shadow-sm z-[3]"
+                                  style={{
+                                    gridColumn: `${placement.startIndex + 2} / span ${placement.span}`,
+                                    gridRow: 1,
+                                    boxShadow: `inset 4px 0 0 ${item.propertyColor || "#1877F2"}`,
+                                  }}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="text-[11px] font-black uppercase text-text-main truncate">
+                                        {booking.guest || booking.id}
+                                      </p>
+                                      <p className="mt-1 text-[8px] font-bold text-text-muted truncate">
+                                        {formatDate(booking.start, { day: "2-digit", month: "short" })} - {" "}
+                                        {formatDate(bookingEnd, { day: "2-digit", month: "short" })}
+                                      </p>
+                                    </div>
+                                    <span className="px-2 py-1 rounded-lg bg-surface-base/80 text-[7px] font-black uppercase tracking-widest text-text-muted shrink-0">
+                                      {t("network.readOnly")}
+                                    </span>
+                                  </div>
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-md text-[7px] font-black uppercase tracking-widest text-white shrink-0"
+                                      style={{ backgroundColor: item.propertyColor || "#1877F2" }}
+                                    >
+                                      {item.propertyCode || buildPropertyCode(item.name)}
+                                    </span>
+                                    <span className="text-[8px] font-black uppercase tracking-widest text-text-vibrant truncate">
+                                      {booking.channel || t("channels.direct")}
+                                    </span>
+                                    <span className="w-1 h-1 rounded-full bg-text-muted/40" />
+                                    <span className="text-[8px] font-black uppercase tracking-widest text-text-muted truncate">
+                                      {getLocalizedBookingStatus(booking, t)}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <AnimatePresence>
+        {selectedReservation && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[1300] flex items-center justify-center p-4 bg-text-main/40 backdrop-blur-xl"
+            onClick={() => setSelectedReservation(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 20 }}
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-2xl rounded-[32px] border border-border-subtle bg-surface-base shadow-2xl overflow-hidden"
+            >
+              <div className="px-6 py-5 border-b border-border-subtle flex items-start justify-between gap-4">
+                <div>
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest mb-3">
+                    <Eye size={12} />
+                    {t("network.readOnly")}
+                  </div>
+                  <h3 className="text-2xl font-black uppercase tracking-tight text-text-main italic">
+                    {t("network.reservationDetails")}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedReservation(null)}
+                  className="w-10 h-10 rounded-2xl border border-border-subtle bg-surface-muted/40 text-text-muted hover:text-text-main transition-colors flex items-center justify-center"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="p-6 space-y-5">
+                <PropertyTagBadge property={selectedReservation.property} lang={lang} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    [t("reservation.guest"), selectedReservation.booking.guest || selectedReservation.booking.id],
+                    [t("reservation.unit"), getRoomUnitNumber(selectedReservation.room) || getRoomDisplayReference(selectedReservation.room) || selectedReservation.room.id],
+                    [t("reservation.status"), getLocalizedBookingStatus(selectedReservation.booking, t)],
+                    [t("reservation.paymentStatus"), getLocalizedBookingPaymentStatus(selectedReservation.booking, t)],
+                    [t("reservation.source"), selectedReservation.booking.channel || t("channels.direct")],
+                    [
+                      t("network.period"),
+                      `${formatDate(selectedReservation.booking.start, { day: "2-digit", month: "short" })} - ${formatDate(
+                        ADD_DAYS(
+                          toSafeDate(selectedReservation.booking.start),
+                          Math.max(1, selectedReservation.booking.duration || 1) - 1,
+                        ),
+                        { day: "2-digit", month: "short", year: "numeric" },
+                      )}`,
+                    ],
+                  ].map(([label, value]) => (
+                    <div
+                      key={`${label}-${value}`}
+                      className="rounded-2xl border border-border-subtle bg-surface-muted/25 p-4 min-w-0"
+                    >
+                      <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1">
+                        {label}
+                      </p>
+                      <p className="text-sm font-black uppercase tracking-tight text-text-main truncate">
+                        {value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                {selectedReservation.booking.notes && (
+                  <div className="rounded-2xl border border-border-subtle bg-surface-muted/25 p-4">
+                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-2">
+                      {t("reservation.notes")}
+                    </p>
+                    <p className="text-sm font-bold text-text-main">
+                      {getLocalizedBookingNote(selectedReservation.booking.notes, t)}
+                    </p>
+                  </div>
+                )}
+              </div>
+              <div className="px-6 py-5 border-t border-border-subtle bg-surface-muted/20 flex flex-wrap items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={openSelectedProperty}
+                  className="px-5 py-3 rounded-2xl border border-border-subtle bg-surface-base text-[9px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant/40 transition-all"
+                >
+                  {t("network.openProperty")}
+                </button>
+                <button
+                  type="button"
+                  onClick={openSelectedProperty}
+                  className="px-5 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-black transition-all"
+                >
+                  {t("network.editInPropertyContext")}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+};
+const NetworkOverviewPlaceholder = ({
+  organization,
+  properties,
+  allRooms,
+  allBookings,
+  currentUser,
+  lang,
+  onSelectProperty,
+  selectedNetworkPropertyIds,
+  onSelectedNetworkPropertyIdsChange,
+  blockedNetworkView,
+}: {
+  organization: NetworkAccount | null;
+  properties: PropertyConfig[];
+  allRooms: Room[];
+  allBookings: Booking[];
+  currentUser: StaffUser;
+  lang: Language;
   onSelectProperty: (propertyId: string) => void;
+  selectedNetworkPropertyIds: string[];
+  onSelectedNetworkPropertyIdsChange: (propertyIds: string[]) => void;
+  blockedNetworkView?: View | null;
 }) => {
   const { t } = useRoomixTranslation(lang);
   const isPlatformUser = isPlatformRole(currentUser.role);
@@ -29663,6 +41840,17 @@ const NetworkOverviewPlaceholder = ({
     organization,
     properties,
   ]);
+  const selectedProperties = scopedProperties.filter((item) =>
+    selectedNetworkPropertyIds.includes(item.id),
+  );
+  const isAllSelected =
+    scopedProperties.length > 0 && selectedProperties.length === scopedProperties.length;
+  const selectedScopeLabel = isAllSelected
+    ? t("network.allProperties")
+    : selectedProperties[0]?.name || t("network.selectProperty");
+  const networkBilling = organization
+    ? buildNetworkBillingEstimate(organization, scopedProperties.length)
+    : null;
 
   const cards = [
     {
@@ -29733,10 +41921,90 @@ const NetworkOverviewPlaceholder = ({
                 {organization.organizationName}
               </p>
               <p className="mt-1 text-[10px] font-bold text-text-muted">
-                {t("network.propertyLimit")}: {formatFeatureLimit(organization.propertyLimit, t)}
+                {t("network.propertyLimit")}:{" "}
+                {formatNetworkPropertyLimit(getNetworkMaxProperties(organization), t)}
               </p>
             </div>
           )}
+        </div>
+
+        {blockedNetworkView && (
+          <div className="rounded-3xl border border-text-vibrant/20 bg-text-vibrant/10 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <Lock size={18} className="text-text-vibrant mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs font-black uppercase tracking-tight text-text-main">
+                  {t("network.selectPropertyForModule")}
+                </p>
+                <p className="mt-1 text-[11px] font-bold text-text-muted">
+                  {t("network.allPropertiesStillPreparing")}
+                </p>
+              </div>
+            </div>
+            <span className="text-[9px] font-black uppercase tracking-widest text-text-vibrant">
+              {t("network.networkScope")}
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(320px,0.8fr)_1.2fr] gap-4">
+          <PropertyContextFilter
+            activeScope="NETWORK"
+            organization={organization}
+            properties={properties}
+            currentUser={currentUser}
+            lang={lang}
+            selectedNetworkPropertyIds={selectedNetworkPropertyIds}
+            onChange={onSelectedNetworkPropertyIdsChange}
+          />
+          <div className="rounded-3xl border border-border-subtle bg-surface-base p-5 shadow-sm">
+            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">
+              {t("network.selectedScope")}
+            </p>
+            <h2 className="text-xl font-black uppercase tracking-tight text-text-main">
+              {selectedScopeLabel}
+            </h2>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-surface-muted/30 border border-border-subtle px-4 py-3">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                  {t("network.currentPropertyConfiguration")}
+                </p>
+                <p className="mt-1 text-[10px] font-bold text-text-main">
+                  {t("network.integrationsPropertyScoped")}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-muted/30 border border-border-subtle px-4 py-3">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                  {t("network.propertyFilter")}
+                </p>
+                <p className="mt-1 text-[10px] font-bold text-text-main">
+                  {isAllSelected
+                    ? `${scopedProperties.length} ${t("network.accountProperties").toLowerCase()}`
+                    : selectedProperties[0]?.propertyTagLabel ||
+                      selectedProperties[0]?.propertyCode ||
+                      t("network.currentProperty")}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-muted/30 border border-border-subtle px-4 py-3">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                  {t("network.includedProperties")}
+                </p>
+                <p className="mt-1 text-[10px] font-bold text-text-main">
+                  {networkBilling?.includedProperties ?? "-"}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-muted/30 border border-border-subtle px-4 py-3">
+                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">
+                  {t("network.networkMonthlyImpact")}
+                </p>
+                <p className="mt-1 text-[10px] font-bold text-text-main">
+                  {networkBilling
+                    ? `${networkBilling.additionalPropertyCount} ${t("network.additionalProperties").toLowerCase()}`
+                    : t("network.preparing")}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -29759,6 +42027,41 @@ const NetworkOverviewPlaceholder = ({
             </div>
           ))}
         </div>
+
+        <div className="rounded-[32px] bg-surface-base border border-border-subtle shadow-sm p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">
+            {t("network.networkScope")}
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            {[
+              t("network.consolidatedMap"),
+              t("network.consolidatedReports"),
+              t("network.consolidatedRevenue"),
+              t("network.networkAlerts"),
+            ].map((label) => (
+              <div
+                key={label}
+                className="rounded-2xl border border-dashed border-border-subtle bg-surface-muted/20 px-4 py-3"
+              >
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-main">
+                  {label}
+                </p>
+                <p className="mt-2 text-[9px] font-black uppercase tracking-widest text-text-muted">
+                  {t("network.preparing")}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <NetworkMapPreview
+          properties={scopedProperties}
+          allRooms={allRooms}
+          allBookings={allBookings}
+          selectedNetworkPropertyIds={selectedNetworkPropertyIds}
+          lang={lang}
+          onOpenProperty={onSelectProperty}
+        />
 
         <div className="rounded-[32px] bg-surface-base border border-border-subtle shadow-sm overflow-hidden">
           <div className="px-6 py-5 border-b border-border-subtle flex flex-wrap items-center justify-between gap-4">
@@ -29787,20 +42090,7 @@ const NetworkOverviewPlaceholder = ({
                   onClick={() => onSelectProperty(item.id)}
                   className="p-4 rounded-2xl border border-border-subtle bg-surface-muted/20 hover:bg-surface-base hover:border-text-vibrant/40 transition-all text-left flex items-center gap-3"
                 >
-                  <span
-                    className="w-10 h-10 rounded-xl border border-border-subtle flex items-center justify-center text-[9px] font-black text-white shrink-0"
-                    style={{ backgroundColor: item.propertyColor || "#1877F2" }}
-                  >
-                    {item.propertyCode || buildPropertyCode(item.name)}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-xs font-black uppercase text-text-main truncate">
-                      {item.name}
-                    </span>
-                    <span className="block text-[9px] font-bold uppercase tracking-widest text-text-muted truncate">
-                      {item.propertyTagLabel || item.city || item.planTier}
-                    </span>
-                  </span>
+                  <PropertyTagBadge property={item} lang={lang} />
                   <ChevronRight size={14} className="ml-auto text-text-muted" />
                 </button>
               ))
@@ -29816,11 +42106,8 @@ const TopNav = ({
   property,
   properties,
   organizations,
-  activeScope,
-  activeOrganizationId,
   onPropertySwitch,
   onPreviewAsOwner,
-  onOpenNetworkScope,
   lang,
   currentUser,
   supportMode,
@@ -29832,15 +42119,13 @@ const TopNav = ({
   setView,
   showToast,
   onLogout,
+  ratesModuleSummary,
 }: {
   property: PropertyConfig;
   properties: PropertyConfig[];
   organizations: NetworkAccount[];
-  activeScope: ActiveScope;
-  activeOrganizationId: string | null;
   onPropertySwitch: (propertyId: string) => void;
   onPreviewAsOwner: (propertyId: string) => void;
-  onOpenNetworkScope: (organizationId?: string) => void;
   lang: Language;
   currentUser: StaffUser;
   supportMode: any;
@@ -29852,6 +42137,10 @@ const TopNav = ({
   setView: (v: View) => void;
   showToast: (m: string, t?: any) => void;
   onLogout: () => void;
+  ratesModuleSummary?: {
+    categoryCount: number;
+    unitCount: number;
+  };
 }) => {
   const [showPropertySelect, setShowPropertySelect] = useState(false);
   const [propertySearch, setPropertySearch] = useState("");
@@ -29861,17 +42150,6 @@ const TopNav = ({
   const { t } = useRoomixTranslation(lang);
 
   const isPlatformUser = isPlatformRole(currentUser.role);
-  const allowedViews = getAllowedViewsForUser(property, currentUser);
-  const activeNetworkAccount = getNetworkAccountForProperty(organizations, property);
-  const activeOrganization =
-    (activeOrganizationId
-      ? organizations.find((account) => account.organizationId === activeOrganizationId)
-      : null) || activeNetworkAccount;
-  const activeOrganizationProperties = activeOrganization
-    ? getPropertiesForOrganization(properties, activeOrganization.organizationId).filter(
-        (item) => item.networkVisibilityEnabled !== false,
-      )
-    : [];
   const accessibleProperties = useMemo(() => {
     if (isPlatformUser) return properties;
     const allowedIds =
@@ -29893,42 +42171,12 @@ const TopNav = ({
     isPlatformUser,
     properties,
   ]);
-  const accessibleNetworkProperties = isPlatformUser
-    ? activeOrganizationProperties
-    : activeOrganizationProperties.filter((item) => accessibleProperties.some((p) => p.id === item.id));
-  const canOpenNetworkOverview = Boolean(
-    activeOrganization?.networkModeEnabled &&
-      (isPlatformUser
-        ? activeOrganizationProperties.length > 1
-        : accessibleNetworkProperties.length > 1),
-  );
   const canUsePropertySwitcher =
-    activeScope === "NETWORK" || isPlatformUser || accessibleProperties.length > 1 || canOpenNetworkOverview;
-  const displayedPropertyName =
-    activeScope === "NETWORK" ? t("network.allProperties") : property.name;
-  const displayedPropertyCode =
-    activeScope === "NETWORK"
-      ? t("network.allPropertiesShort")
-      : property.propertyCode || buildPropertyCode(property.name);
-  const displayedPropertyColor =
-    activeScope === "NETWORK"
-      ? activeOrganizationProperties[0]?.propertyColor || "#1877F2"
-      : property.propertyColor || "#1877F2";
-  const displayedPropertyTitle =
-    activeScope === "NETWORK"
-      ? activeOrganization?.organizationName || t("network.organization")
-      : property.propertyTagLabel || property.propertyCode;
-
-  const navItems = [
-    { id: "dashboard", label: t("dashboard.title"), icon: LayoutDashboard },
-    { id: "map", label: t("sidebar.map"), icon: MapIcon },
-    { id: "housekeeping", label: t("sidebar.housekeeping"), icon: Home },
-    { id: "analytics", label: t("sidebar.analytics"), icon: BarChart3 },
-    { id: "setup", label: t("sidebar.setup"), icon: Settings },
-  ];
-  const visibleNavItems = isPlatformUser
-    ? navItems
-    : navItems.filter((item) => allowedViews.includes(item.id as View));
+    isPlatformUser || accessibleProperties.length > 1;
+  const displayedPropertyName = property.name;
+  const displayedPropertyCode = property.propertyCode || buildPropertyCode(property.name);
+  const displayedPropertyColor = property.propertyColor || "#1877F2";
+  const displayedPropertyTitle = property.propertyTagLabel || property.propertyCode;
 
   const filteredAccessibleProperties = useMemo(() => {
     const query = propertySearch.trim().toLowerCase();
@@ -30010,8 +42258,8 @@ const TopNav = ({
   }, [showProfileMenu]);
 
   return (
-    <header className="h-20 glass-header px-8 flex items-center justify-between z-50">
-      <div className="flex items-center gap-8">
+    <header className={`${view === "rates" ? "min-h-14 py-2" : "h-14"} bg-surface-base/95 px-8 flex items-center justify-between gap-6 z-50`}>
+      <div className="flex items-center gap-6 min-w-0">
         <div className="relative" ref={propertySwitcherRef}>
           <div
             onClick={() => {
@@ -30044,7 +42292,7 @@ const TopNav = ({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 10 }}
-                className="absolute top-full left-0 mt-2 w-[360px] bg-white rounded-[24px] shadow-2xl border border-border-subtle p-3 overflow-hidden"
+                className="absolute top-full left-0 mt-2 w-[360px] bg-surface-base rounded-[24px] shadow-2xl border border-border-subtle p-3 overflow-hidden"
               >
                 <div className="px-3 py-2 mb-2 border-b border-border-subtle">
                   <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">
@@ -30057,33 +42305,19 @@ const TopNav = ({
                     value={propertySearch}
                     onChange={(event) => setPropertySearch(event.target.value)}
                     placeholder={t("topNav.searchProperty")}
-                    className="w-full bg-surface-muted/40 border border-border-subtle rounded-2xl py-3 pl-9 pr-3 text-[11px] font-bold outline-none focus:bg-white focus:border-text-vibrant transition-all"
+                    className="w-full bg-surface-muted/40 border border-border-subtle rounded-2xl py-3 pl-9 pr-3 text-[11px] font-bold outline-none focus:bg-surface-base focus:border-text-vibrant transition-all text-text-main"
                   />
                 </div>
-                {canOpenNetworkOverview && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenNetworkScope(activeOrganization.organizationId);
-                      setShowPropertySelect(false);
-                    }}
-                    className="w-full mb-3 px-4 py-3 bg-surface-muted/30 border border-dashed border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-text-main transition-all"
-                  >
-                    {t("network.allProperties")}
-                  </button>
-                )}
                 <div className="max-h-[360px] overflow-y-auto custom-scrollbar space-y-2">
                   {filteredAccessibleProperties.length === 0 ? (
                     <div className="px-4 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted italic bg-surface-muted/30 rounded-xl border border-dashed border-border-subtle">
                       {t("topNav.noPropertyFound")}
                     </div>
                   ) : (
-                    filteredAccessibleProperties.map((p) => {
-                      const account = getNetworkAccountForProperty(organizations, p);
-                      return (
+                    filteredAccessibleProperties.map((p) => (
                       <div
                         key={p.id}
-                        className={`p-3 rounded-2xl border transition-all ${property.id === p.id ? "bg-text-vibrant/5 border-text-vibrant/20" : "bg-surface-muted/20 border-border-subtle hover:bg-white"}`}
+                        className={`p-3 rounded-2xl border transition-all ${property.id === p.id ? "bg-text-vibrant/5 border-text-vibrant/20" : "bg-surface-muted/20 border-border-subtle hover:bg-surface-base"}`}
                       >
                         <button
                           onClick={() => {
@@ -30098,21 +42332,10 @@ const TopNav = ({
                           }}
                           className="w-full text-left text-xs font-bold transition-all flex items-start justify-between gap-3 group"
                         >
-                          <span
-                            className="w-8 h-8 rounded-xl border border-border-subtle flex items-center justify-center text-[8px] font-black text-white shrink-0"
-                            style={{ backgroundColor: p.propertyColor || "#1877F2" }}
-                          >
-                            {p.propertyCode || buildPropertyCode(p.name)}
-                          </span>
-                          <span className="flex flex-col min-w-0">
-                            <span className="text-text-main font-black uppercase tracking-tight truncate">
-                              {p.name}
-                            </span>
-                            <span className="text-[8px] opacity-60 uppercase tracking-widest truncate">
-                              {p.propertyTagLabel || p.city} / {p.planTier || "Starter"} / {getPropertyLanguage(p)}
-                            </span>
-                            <span className="text-[8px] opacity-50 uppercase tracking-widest truncate">
-                              {account.organizationName} / {p.ownerUser?.email || p.responsibleEmail || p.email}
+                          <span className="min-w-0 flex-1">
+                            <PropertyTagBadge property={p} lang={lang} />
+                            <span className="mt-1 block text-[8px] opacity-50 uppercase tracking-widest truncate pl-11">
+                              {p.planTier || "Starter"} / {getPropertyLanguage(p)}
                             </span>
                           </span>
                           {property.id === p.id && (
@@ -30152,8 +42375,7 @@ const TopNav = ({
                           </button>
                         )}
                       </div>
-                    );
-                    })
+                    ))
                   )}
                 </div>
               </motion.div>
@@ -30161,28 +42383,26 @@ const TopNav = ({
           </AnimatePresence>
         </div>
 
-        <nav className="hidden xl:flex items-center gap-1">
-          {visibleNavItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => {
-                setView(item.id as View);
-                logAction(`Navegou para ${item.label}`, item.id as View);
-              }}
-              className={`px-4 py-2 text-[11px] font-black uppercase tracking-widest transition-all rounded-lg group flex items-center gap-2 ${
-                view === item.id
-                  ? "text-text-vibrant bg-text-vibrant/5 shadow-sm"
-                  : "text-text-muted hover:text-text-main hover:bg-surface-muted"
-              }`}
-            >
-              <item.icon size={12} className={view === item.id ? "text-text-vibrant" : "text-text-muted group-hover:text-text-main"} />
-              {item.label}
-            </button>
-          ))}
-        </nav>
+        {view === "rates" && ratesModuleSummary && (
+          <div className="hidden xl:flex items-center gap-4 min-w-0 border-l border-border-subtle pl-5">
+            <span className="w-1.5 h-8 bg-text-vibrant rounded-full shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-sm font-black uppercase tracking-tight text-text-main truncate">{t("rates.title")}</h1>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[8px] font-black uppercase tracking-widest text-text-muted">
+                <span className="hidden 2xl:inline text-[10px] normal-case tracking-normal font-bold truncate max-w-[360px]">
+                  Reutilize tarifas, copie periodos e visualize o impacto antes de alterar varias datas.
+                </span>
+                <span className="px-2 py-1 rounded-lg bg-white border border-border-subtle">{ratesModuleSummary.categoryCount} categoria(s)</span>
+                <span className="px-2 py-1 rounded-lg bg-white border border-border-subtle">{ratesModuleSummary.unitCount} unidade(s)</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-5 shrink-0">
         {supportMode.active && (
           <div className="flex items-center gap-2 px-4 py-2 bg-state-unpaid/10 border border-state-unpaid/20 rounded-xl">
             <ShieldAlert size={14} className="text-state-unpaid" />
@@ -30191,18 +42411,6 @@ const TopNav = ({
             </span>
           </div>
         )}
-
-        <div className="relative hidden md:block">
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted/50"
-            size={16}
-          />
-          <input
-            type="text"
-            placeholder={t("topNav.globalSearchPlaceholder")}
-            className="bg-surface-muted/50 border border-border-subtle rounded-xl py-2 pl-10 pr-4 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-text-vibrant/50 w-72 transition-all"
-          />
-        </div>
 
         <div className="flex items-center gap-3">
           <button
@@ -31690,8 +43898,8 @@ const LoginScreen = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitLogin = async () => {
+    if (isSubmitting) return;
     setLocalError(null);
     if (!email.trim() || !password) {
       setLocalError(t("auth.validationRequired"));
@@ -31705,6 +43913,11 @@ const LoginScreen = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    void submitLogin();
   };
 
   return (
@@ -31778,6 +43991,10 @@ const LoginScreen = ({
           <button
             type="submit"
             disabled={isSubmitting}
+            onClick={(event) => {
+              event.preventDefault();
+              void submitLogin();
+            }}
             className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
           >
             {isSubmitting ? t("auth.loading") : t("auth.login")}
@@ -31799,8 +44016,8 @@ export default function App() {
   const [view, setView] = useState<View>("dashboard");
   const [staff, setStaff] = useState<StaffUser[]>(INITIAL_STAFF);
   const [currentUser, setCurrentUser] = useState<StaffUser>(() => {
-    const admin = INITIAL_STAFF.find((s) => isPlatformRole(s.role));
-    return admin || INITIAL_STAFF[2];
+    const nonPlatformUser = INITIAL_STAFF.find((s) => !isPlatformRole(s.role));
+    return nonPlatformUser || INITIAL_STAFF[0];
   });
   const [platformPreviewUser, setPlatformPreviewUser] = useState<StaffUser | null>(null);
   const [authStatus, setAuthStatus] = useState<
@@ -31808,16 +44025,27 @@ export default function App() {
   >("checking");
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Guard: Protect Platform Admin view
+  // Guard internal Roomix views against stale preview/support state before the sidebar catches up.
   useEffect(() => {
-    if (view === "platform-admin") {
-      const isPlatformUser = isPlatformRole(currentUser.role);
-      if (!isPlatformUser) {
-        setView("map");
-        showToast(t("platform.restrictedPlatformAdmin"), "error");
-      }
+    if (INTERNAL_ONLY_MODULES.has(view) && !canUseInternalRoomixModules(currentUser)) {
+      setView("map");
+      showToast(t("platform.restrictedPlatformAdmin"), "error");
     }
   }, [view, currentUser]);
+
+  useEffect(() => {
+    const handleAuthRequired = () => {
+      setAuthStatus("unauthenticated");
+      setAuthError(null);
+      setPlatformPreviewUser(null);
+      clearPlatformOwnerPreview();
+      setView("dashboard");
+    };
+    window.addEventListener("roomix:auth-required", handleAuthRequired);
+    return () => {
+      window.removeEventListener("roomix:auth-required", handleAuthRequired);
+    };
+  }, []);
 
   // Lifted State
   const [properties, setProperties] =
@@ -31846,10 +44074,7 @@ export default function App() {
       INITIAL_PROPERTY
     );
   });
-  const [activeScope, setActiveScope] = useState<ActiveScope>(() => {
-    if (typeof window === "undefined") return "PROPERTY";
-    return normalizeActiveScope(window.localStorage.getItem(ACTIVE_SCOPE_STORAGE_KEY));
-  });
+  const [activeScope, setActiveScope] = useState<ActiveScope>("PROPERTY");
   const [activeOrganizationId, setActiveOrganizationId] = useState<string | null>(() => {
     if (typeof window === "undefined") {
       return getOrganizationIdForProperty(properties[0] || INITIAL_PROPERTY);
@@ -31861,6 +44086,20 @@ export default function App() {
       )
     );
   });
+  const [selectedNetworkPropertyIds, setSelectedNetworkPropertyIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const parsed = JSON.parse(
+        window.localStorage.getItem(SELECTED_NETWORK_PROPERTY_IDS_STORAGE_KEY) || "[]",
+      );
+      return Array.isArray(parsed)
+        ? parsed.filter((item) => typeof item === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [networkScopeNoticeView, setNetworkScopeNoticeView] = useState<View | null>(null);
   const setProperty: React.Dispatch<React.SetStateAction<PropertyConfig>> =
     useCallback((updater) => {
       setPropertyState((prev) => {
@@ -31920,11 +44159,61 @@ export default function App() {
     }
   }, [activeOrganizationId, activeScope]);
 
+  const networkScopedProperties = useMemo(() => {
+    if (!activeOrganizationId) return [];
+    const organizationProperties = getPropertiesForOrganization(
+      properties,
+      activeOrganizationId,
+    ).filter((item) => item.networkVisibilityEnabled !== false);
+    if (isPlatformRole(currentUser.role)) return organizationProperties;
+    const allowedIds =
+      currentUser.platformAccess ||
+      (currentUser.activePropertyId ? [currentUser.activePropertyId] : []);
+    return organizationProperties.filter((item) => allowedIds.includes(item.id));
+  }, [
+    activeOrganizationId,
+    currentUser.activePropertyId,
+    currentUser.platformAccess,
+    currentUser.role,
+    properties,
+  ]);
+
+  const networkScopedPropertyIds = useMemo(
+    () => networkScopedProperties.map((item) => item.id),
+    [networkScopedProperties],
+  );
+
+  useEffect(() => {
+    if (activeScope !== "NETWORK") return;
+    setSelectedNetworkPropertyIds((current) => {
+      const valid = current.filter((id) => networkScopedPropertyIds.includes(id));
+      if (valid.length > 0) return valid;
+      return networkScopedPropertyIds;
+    });
+  }, [activeScope, networkScopedPropertyIds]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      SELECTED_NETWORK_PROPERTY_IDS_STORAGE_KEY,
+      JSON.stringify(selectedNetworkPropertyIds.filter((id) => networkScopedPropertyIds.includes(id))),
+    );
+  }, [networkScopedPropertyIds, selectedNetworkPropertyIds]);
+
   useEffect(() => {
     if (activeScope === "PROPERTY") {
       setActiveOrganizationId(getOrganizationIdForProperty(property));
     }
   }, [activeScope, property.id, property.organizationId]);
+
+  useEffect(() => {
+    if (activeScope !== "NETWORK" || selectedNetworkPropertyIds.length !== 1) return;
+    const selectedProperty = properties.find((item) => item.id === selectedNetworkPropertyIds[0]);
+    if (!selectedProperty || selectedProperty.id === property.id) return;
+    const normalized = normalizePropertyProvisioning(selectedProperty);
+    setActivePropertyId(normalized.id);
+    setPropertyState(normalized);
+  }, [activeScope, properties, property.id, selectedNetworkPropertyIds]);
 
   useEffect(() => {
     if (activeScope !== "NETWORK") return;
@@ -31949,8 +44238,8 @@ export default function App() {
       setView(getEnabledModulesForProperty(property).includes("dashboard") ? "dashboard" : "map");
       return;
     }
-    if (view !== "network-overview") {
-      setView("network-overview");
+    if (!getEnabledModulesForProperty(property).includes(view)) {
+      setView("map");
     }
   }, [
     activeOrganizationId,
@@ -31982,9 +44271,11 @@ export default function App() {
       const next = properties.find((p) => p.id === propertyId);
       if (!next) return;
       const normalized = normalizePropertyProvisioning(next);
+      clearPlatformOwnerPreview();
       setActivePropertyId(normalized.id);
       setPropertyState(normalized);
       setActiveScope("PROPERTY");
+      setNetworkScopeNoticeView(null);
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
       if (!isPlatformRole(currentUser.role)) {
         setCurrentUser((prev) => ({
@@ -32044,8 +44335,26 @@ export default function App() {
               plan: (next.planTier === "Platform Sandbox" ? "Enterprise" : next.planTier || "Starter") as PlanTier,
               properties: [next.id],
               status: next.status,
-              networkModeEnabled: getPlanNetworkRules(next.planTier).networkModeEnabled,
-              propertyLimit: getPlanNetworkRules(next.planTier).propertyLimit,
+              networkModeEnabled:
+                data.provisioningMode === "new-network"
+                  ? true
+                  : getPlanNetworkRules(next.planTier).networkModeEnabled,
+              propertyLimit:
+                data.provisioningMode === "new-network"
+                  ? 2
+                  : getPlanNetworkRules(next.planTier).propertyLimit,
+              includedProperties: getPlanNetworkRules(next.planTier).includedProperties,
+              additionalPropertiesAllowed:
+                data.provisioningMode === "new-network"
+                  ? true
+                  : getPlanNetworkRules(next.planTier).additionalPropertiesAllowed,
+              maxProperties:
+                data.provisioningMode === "new-network"
+                  ? 2
+                  : getPlanNetworkRules(next.planTier).maxProperties,
+              additionalPropertyPriceMonthly:
+                getPlanNetworkRules(next.planTier).additionalPropertyPriceMonthly,
+              networkModeMonthly: getPlanNetworkRules(next.planTier).networkModeMonthly,
             },
             [next],
           );
@@ -32058,23 +44367,76 @@ export default function App() {
   }, [organizations, properties]);
 
   const applyAuthSession = useCallback(
-    (authUser: AuthSessionUser) => {
-      const sessionUser = buildStaffUserFromAuthSession(authUser, properties);
+    async (authUser: AuthSessionUser) => {
+      let availableProperties = properties;
+      try {
+        const apiProperties = await inventoryApiService.listProperties();
+        if (apiProperties.length > 0) {
+          const backendProperties = apiProperties.map((apiProperty, index) =>
+            mapInventoryPropertyToApp(
+              apiProperty,
+              properties.find((item) => item.id === apiProperty.id) ||
+                properties[index] ||
+                property,
+            ),
+          );
+          availableProperties = mergeInventoryProperties(properties, backendProperties);
+          setProperties(availableProperties);
+        }
+      } catch (error) {
+        if (isInventoryAccessError(error)) {
+          throw error;
+        }
+        const backendAllowedIds = new Set(authUser.propertyIds || []);
+        availableProperties = properties.filter((item) => backendAllowedIds.has(item.id));
+      }
+
+      const sessionUser = buildStaffUserFromAuthSession(authUser, availableProperties);
       const targetProperty =
-        properties.find((item) => item.id === sessionUser.activePropertyId) ||
-        properties[0] ||
-        property;
+        availableProperties.find((item) => item.id === sessionUser.activePropertyId) ||
+        availableProperties[0];
+      if (!targetProperty) {
+        throw new Error("NO_BACKEND_SCOPED_PROPERTY");
+      }
       const normalized = normalizePropertyProvisioning(targetProperty);
+      const storedOwnerPreview = isPlatformRole(sessionUser.role) ? readPlatformOwnerPreview() : null;
+      const previewProperty = storedOwnerPreview?.propertyId
+        ? availableProperties.find((item) => item.id === storedOwnerPreview.propertyId)
+        : null;
+
+      if (previewProperty) {
+        const normalizedPreviewProperty = normalizePropertyProvisioning(previewProperty);
+        const ownerAccessibleProperties = getAccountOwnerAccessibleProperties(
+          normalizedPreviewProperty,
+          availableProperties,
+          organizations,
+        );
+        const ownerSessionUser = buildOwnerSessionUser(
+          normalizedPreviewProperty,
+          ownerAccessibleProperties,
+        );
+        setPlatformPreviewUser(sessionUser);
+        setCurrentUser(ownerSessionUser);
+        setActivePropertyId(normalizedPreviewProperty.id);
+        setPropertyState(normalizedPreviewProperty);
+        setActiveScope("PROPERTY");
+        setNetworkScopeNoticeView(null);
+        setActiveOrganizationId(getOrganizationIdForProperty(normalizedPreviewProperty));
+        setView(getDefaultViewForUser(ownerSessionUser, normalizedPreviewProperty));
+        return;
+      }
 
       setCurrentUser(sessionUser);
       setActivePropertyId(normalized.id);
       setPropertyState(normalized);
       setActiveScope("PROPERTY");
+      setNetworkScopeNoticeView(null);
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
       setView(getDefaultViewForUser(sessionUser, normalized));
       setPlatformPreviewUser(null);
+      clearPlatformOwnerPreview();
     },
-    [properties, property],
+    [organizations, properties, property],
   );
 
   useEffect(() => {
@@ -32085,9 +44447,10 @@ export default function App() {
         if (!response.ok) throw new Error("UNAUTHENTICATED");
         return response.json();
       })
-      .then((data) => {
+      .then(async (data) => {
         if (!isMounted) return;
-        applyAuthSession(data.user);
+        await applyAuthSession(data.user);
+        if (!isMounted) return;
         setAuthStatus("authenticated");
         setAuthError(null);
       })
@@ -32113,13 +44476,17 @@ export default function App() {
 
       if (!response.ok) {
         const message =
-          response.status === 503 ? "auth.notConfigured" : "auth.invalidCredentials";
+          response.status === 503
+            ? "auth.notConfigured"
+            : response.status === 429
+              ? "auth.rateLimited"
+              : "auth.invalidCredentials";
         setAuthError(message);
         throw new Error(message);
       }
 
       const data = await response.json();
-      applyAuthSession(data.user);
+      await applyAuthSession(data.user);
       setAuthStatus("authenticated");
       setAuthError(null);
     },
@@ -32134,18 +44501,30 @@ export default function App() {
     setAuthStatus("unauthenticated");
     setAuthError(null);
     setPlatformPreviewUser(null);
+    clearPlatformOwnerPreview();
   }, []);
 
   const [allRooms, setAllRooms] = useState<Room[]>(() =>
-    loadScopedLocalStorage(ROOM_STORAGE_KEY, INITIAL_ROOMS, normalizeRoomScope),
+    loadScopedLocalStorage(ROOM_STORAGE_KEY, [], normalizeRoomScope),
   );
   const [allRoomTypes, setAllRoomTypes] = useState<RoomType[]>(() =>
-    loadScopedLocalStorage(ROOM_TYPE_STORAGE_KEY, ROOM_TYPES, normalizeRoomTypeScope),
+    loadScopedLocalStorage(ROOM_TYPE_STORAGE_KEY, [], normalizeRoomTypeScope),
   );
   const [categories, setCategories] = useState<RoomCategory[]>(ROOM_CATEGORIES);
   const [allBookings, setAllBookings] = useState<Booking[]>(() =>
-    loadScopedLocalStorage(BOOKING_STORAGE_KEY, INITIAL_BOOKINGS, normalizeBookingScope),
+    loadScopedLocalStorage(BOOKING_STORAGE_KEY, [], normalizeBookingScope),
   );
+  const [allHousekeepingTasks, setAllHousekeepingTasks] = useState<HousekeepingTask[]>([]);
+  const [inventoryReloadKey, setInventoryReloadKey] = useState(0);
+  const [inventoryDataState, setInventoryDataState] = useState<InventoryDataState>(() => ({
+    propertyId: property.id,
+    status: "loading",
+  }));
+  const [reservationDataState, setReservationDataState] = useState<InventoryDataState>(() => ({
+    propertyId: property.id,
+    status: "loading",
+  }));
+  const [, setBackendGuestsByProperty] = useState<Record<string, GuestApiGuest[]>>({});
   const rooms = useMemo(
     () => getRoomsForProperty(allRooms, property),
     [allRooms, property.id, property.workspaceId],
@@ -32157,6 +44536,10 @@ export default function App() {
   const bookings = useMemo(
     () => getBookingsForProperty(allBookings, property),
     [allBookings, property.id, property.workspaceId],
+  );
+  const housekeepingTasks = useMemo(
+    () => getHousekeepingTasksForProperty(allHousekeepingTasks, property),
+    [allHousekeepingTasks, property.id, property.workspaceId],
   );
   const setRooms = useCallback<React.Dispatch<React.SetStateAction<Room[]>>>(
     (updater) => {
@@ -32184,7 +44567,7 @@ export default function App() {
             ? (updater as (value: RoomType[]) => RoomType[])(currentForProperty)
             : updater;
         const scopedNext = nextForProperty.map((roomType) =>
-          withPropertyScope(roomType, property),
+          normalizeRoomTypeModel(withPropertyScope(roomType, property)),
         );
         return [
           ...previous.filter((roomType) => !isItemForProperty(roomType, property)),
@@ -32213,6 +44596,157 @@ export default function App() {
     },
     [property.id, property.workspaceId],
   );
+  const setHousekeepingTasks = useCallback<React.Dispatch<React.SetStateAction<HousekeepingTask[]>>>(
+    (updater) => {
+      setAllHousekeepingTasks((previous) => {
+        const currentForProperty = getHousekeepingTasksForProperty(previous, property);
+        const nextForProperty =
+          typeof updater === "function"
+            ? (updater as (value: HousekeepingTask[]) => HousekeepingTask[])(currentForProperty)
+            : updater;
+        const scopedNext = nextForProperty.map((task) =>
+          normalizeHousekeepingTaskScope(withPropertyScope(task, property)),
+        );
+        return [
+          ...previous.filter((task) => !isItemForProperty(task, property)),
+          ...scopedNext,
+        ];
+      });
+    },
+    [property.id, property.workspaceId, property.tenantId],
+  );
+
+  const materializeInventoryProperty = useCallback(
+    async (targetProperty: PropertyConfig) => {
+      const apiProperty = await inventoryApiService.createProperty(
+        buildInventoryPropertyPayload(targetProperty),
+      );
+      const materialized = mapInventoryPropertyToApp(apiProperty, targetProperty);
+      setProperties((current) => [
+        materialized,
+        ...current.filter(
+          (item) => item.id !== targetProperty.id && item.id !== materialized.id,
+        ),
+      ]);
+      if (targetProperty.id === property.id || targetProperty.id === activePropertyId) {
+        setActivePropertyId(materialized.id);
+        setPropertyState(materialized);
+        setActiveOrganizationId(getOrganizationIdForProperty(materialized));
+      }
+      return materialized;
+    },
+    [activePropertyId, property.id],
+  );
+
+  const ensureInventoryProperty = useCallback(
+    async (targetProperty: PropertyConfig = property) => {
+      try {
+        await inventoryApiService.getProperty(targetProperty.id);
+        return targetProperty;
+      } catch (error) {
+        if (isInventoryMissingPropertyError(error)) {
+          return materializeInventoryProperty(targetProperty);
+        }
+        throw error;
+      }
+    },
+    [materializeInventoryProperty, property],
+  );
+
+  const ensureCurrentInventoryProperty = useCallback(
+    () => ensureInventoryProperty(property),
+    [ensureInventoryProperty, property],
+  );
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !property.id) return;
+
+    let cancelled = false;
+    const defaultCategoryId = categories[0]?.id || "cat-01";
+    setInventoryDataState({ propertyId: property.id, status: "loading" });
+    setRoomTypes([]);
+    setRooms([]);
+
+    Promise.all([
+      inventoryApiService.listRoomTypes(property.id),
+      inventoryApiService.listRooms(property.id),
+    ])
+      .then(([apiRoomTypes, apiRooms]) => {
+        if (cancelled) return;
+        setRoomTypes(
+          apiRoomTypes.map((roomType) =>
+            mapInventoryRoomTypeToApp(roomType, property, defaultCategoryId),
+          ),
+        );
+        setRooms(apiRooms.map((room) => mapInventoryRoomToApp(room, property)));
+        setInventoryDataState({ propertyId: property.id, status: "backend" });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (isInventoryMissingPropertyError(error)) {
+          void ensureInventoryProperty(property)
+            .then((materialized) => {
+              if (cancelled) return;
+              setInventoryDataState({
+                propertyId: materialized.id,
+                status: "loading",
+                message: "Propriedade criada no backend. Recarregando inventario.",
+              });
+            })
+            .catch(() => {
+              if (cancelled) return;
+              setRoomTypes([]);
+              setRooms([]);
+              setInventoryDataState({
+                propertyId: property.id,
+                status: "error",
+                message: "Nao foi possivel preparar esta propriedade para inventario.",
+              });
+            });
+          return;
+        }
+        if (isInventoryAccessError(error)) {
+          setRoomTypes([]);
+          setRooms([]);
+        setInventoryDataState({
+          propertyId: property.id,
+          status: "access-error",
+          message: "Acesso negado ao inventario desta propriedade.",
+        });
+        return;
+      }
+      if (shouldUseInventoryFallback(error)) {
+        setInventoryDataState({
+          propertyId: property.id,
+          status: "fallback",
+          message: "Inventario local mantido temporariamente.",
+        });
+        return;
+      }
+        setRoomTypes([]);
+        setRooms([]);
+      setInventoryDataState({
+        propertyId: property.id,
+        status: "error",
+        message: "Nao foi possivel carregar o inventario desta propriedade.",
+      });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authStatus,
+    categories,
+    property,
+    property.id,
+    property.tenantId,
+    property.workspaceId,
+    setRoomTypes,
+    setRooms,
+    ensureInventoryProperty,
+    inventoryReloadKey,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -32358,13 +44892,13 @@ export default function App() {
 
   // New Rates & Availability States
   const [allRatePlans, setAllRatePlans] = useState<RatePlan[]>(() =>
-    loadScopedLocalStorage(RATE_PLAN_STORAGE_KEY, INITIAL_RATE_PLANS, normalizeRatePlanScope),
+    loadScopedLocalStorage(RATE_PLAN_STORAGE_KEY, [], normalizeRatePlanScope),
   );
   const [allAvailabilityRules, setAllAvailabilityRules] = useState<AvailabilityRule[]>(() =>
-    loadScopedLocalStorage(AVAILABILITY_RULE_STORAGE_KEY, INITIAL_AVAILABILITY_RULES, normalizeAvailabilityRuleScope),
+    loadScopedLocalStorage(AVAILABILITY_RULE_STORAGE_KEY, [], normalizeAvailabilityRuleScope),
   );
   const [allPricingBlocks, setAllPricingBlocks] = useState<PricingBlock[]>(() =>
-    loadScopedLocalStorage(PRICING_BLOCK_STORAGE_KEY, INITIAL_PRICING, normalizePricingBlockScope),
+    loadScopedLocalStorage(PRICING_BLOCK_STORAGE_KEY, [], normalizePricingBlockScope),
   );
   const [allRateChangeHistory, setAllRateChangeHistory] = useState<RateChangeHistoryEntry[]>(() =>
     loadScopedLocalStorage(RATE_CHANGE_HISTORY_STORAGE_KEY, [], normalizeRateChangeHistoryScope),
@@ -32634,6 +45168,11 @@ export default function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [selectedFullBooking, setSelectedFullBooking] =
     useState<Booking | null>(null);
+  const paymentInFlightRef = useRef<Set<string>>(new Set());
+  const reservationCheckInFlightRef = useRef<Set<string>>(new Set());
+  const reservationCheckOutFlightRef = useRef<Set<string>>(new Set());
+  const [reservationCheckingInIds, setReservationCheckingInIds] = useState<string[]>([]);
+  const [reservationCheckingOutIds, setReservationCheckingOutIds] = useState<string[]>([]);
   useEffect(() => {
     setSelectedFullBooking(null);
   }, [property.id]);
@@ -32659,11 +45198,9 @@ export default function App() {
   });
 
   const [supportMode, setSupportMode] = useState<SupportMode>({
-    active: true, // Verification Mode
-    reason: "Initial Layer 5C hardening verification sequence",
+    active: false,
+    reason: "",
     type: "read-only",
-    sessionId: `SES-${Math.random().toString(36).substr(2, 6).toUpperCase()}`,
-    startedAt: new Date(),
   });
 
   const [platformAuditLogs, setPlatformAuditLogs] = useState<
@@ -32676,6 +45213,12 @@ export default function App() {
 
   const isReadOnly =
     isPlatformRole(currentUser.role) && supportMode.active && supportMode.type === "read-only";
+  const canWriteReservationsVisually =
+    isPlatformRole(currentUser.role) ||
+    ["ACCOUNT_OWNER", "OWNER", "Property Admin", "MANAGER", "RECEPTION"].includes(
+      currentUser.role,
+    );
+  const reservationMapReadOnly = isReadOnly || !canWriteReservationsVisually;
 
   const logPlatformAction = (
     action: string,
@@ -32807,28 +45350,370 @@ export default function App() {
   };
 
   // Messages State
-  const [templates, setTemplates] =
-    useState<MessageTemplate[]>(INITIAL_TEMPLATES);
-  const [automations, setAutomations] =
-    useState<AutomationRule[]>(INITIAL_AUTOMATIONS);
-  const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLog[]>(
-    INITIAL_DELIVERY_LOGS,
+  const [allTemplates, setAllTemplates] = useState<MessageTemplate[]>(() =>
+    loadScopedLocalStorage(MESSAGE_TEMPLATE_STORAGE_KEY, INITIAL_TEMPLATES, normalizeMessageTemplateScope),
   );
+  const [allAutomations, setAllAutomations] = useState<AutomationRule[]>(() =>
+    loadScopedLocalStorage(MESSAGE_AUTOMATION_STORAGE_KEY, INITIAL_AUTOMATIONS, normalizeAutomationRuleScope),
+  );
+  const [allDeliveryLogs, setAllDeliveryLogs] = useState<DeliveryLog[]>(() =>
+    loadScopedLocalStorage(MESSAGE_DELIVERY_LOG_STORAGE_KEY, INITIAL_DELIVERY_LOGS, normalizeDeliveryLogScope),
+  );
+  const templates = useMemo(
+    () => getMessageTemplatesForProperty(allTemplates, property),
+    [allTemplates, property.id, property.workspaceId],
+  );
+  const automations = useMemo(
+    () => getAutomationRulesForProperty(allAutomations, property),
+    [allAutomations, property.id, property.workspaceId],
+  );
+  const deliveryLogs = useMemo(
+    () => getDeliveryLogsForProperty(allDeliveryLogs, property),
+    [allDeliveryLogs, property.id, property.workspaceId],
+  );
+  const setTemplates = useCallback<React.Dispatch<React.SetStateAction<MessageTemplate[]>>>(
+    (updater) => {
+      setAllTemplates((previous) => {
+        const currentForProperty = getMessageTemplatesForProperty(previous, property);
+        const nextForProperty =
+          typeof updater === "function"
+            ? (updater as (value: MessageTemplate[]) => MessageTemplate[])(currentForProperty)
+            : updater;
+        const scopedNext = nextForProperty.map((template) =>
+          normalizeMessageTemplateScope(withPropertyScope(template, property)),
+        );
+        return [
+          ...previous.filter((template) => !isItemForProperty(template, property)),
+          ...scopedNext,
+        ];
+      });
+    },
+    [property.id, property.workspaceId, property.tenantId],
+  );
+  const setAutomations = useCallback<React.Dispatch<React.SetStateAction<AutomationRule[]>>>(
+    (updater) => {
+      setAllAutomations((previous) => {
+        const currentForProperty = getAutomationRulesForProperty(previous, property);
+        const nextForProperty =
+          typeof updater === "function"
+            ? (updater as (value: AutomationRule[]) => AutomationRule[])(currentForProperty)
+            : updater;
+        const scopedNext = nextForProperty.map((rule) =>
+          normalizeAutomationRuleScope(withPropertyScope(rule, property)),
+        );
+        return [
+          ...previous.filter((rule) => !isItemForProperty(rule, property)),
+          ...scopedNext,
+        ];
+      });
+    },
+    [property.id, property.workspaceId, property.tenantId],
+  );
+  const setDeliveryLogs = useCallback<React.Dispatch<React.SetStateAction<DeliveryLog[]>>>(
+    (updater) => {
+      setAllDeliveryLogs((previous) => {
+        const currentForProperty = getDeliveryLogsForProperty(previous, property);
+        const nextForProperty =
+          typeof updater === "function"
+            ? (updater as (value: DeliveryLog[]) => DeliveryLog[])(currentForProperty)
+            : updater;
+        const scopedNext = nextForProperty.map((log) =>
+          normalizeDeliveryLogScope(withPropertyScope(log, property)),
+        );
+        return [
+          ...previous.filter((log) => !isItemForProperty(log, property)),
+          ...scopedNext,
+        ];
+      });
+    },
+    [property.id, property.workspaceId, property.tenantId],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      MESSAGE_TEMPLATE_STORAGE_KEY,
+      JSON.stringify(allTemplates.map(normalizeMessageTemplateScope)),
+    );
+  }, [allTemplates]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      MESSAGE_AUTOMATION_STORAGE_KEY,
+      JSON.stringify(allAutomations.map(normalizeAutomationRuleScope)),
+    );
+  }, [allAutomations]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(
+      MESSAGE_DELIVERY_LOG_STORAGE_KEY,
+      JSON.stringify(allDeliveryLogs.map(normalizeDeliveryLogScope)),
+    );
+  }, [allDeliveryLogs]);
 
   const [toast, setToast] = useState<{
     message: string;
     type: "success" | "error" | "warning" | "info";
+    action?: {
+      label: string;
+      onClick: () => void;
+    };
   } | null>(null);
 
-  const showToast = (
+  const showToast = useCallback((
     message: string,
     type: "success" | "error" | "warning" | "info" = "info",
+    action?: { label: string; onClick: () => void },
   ) => {
-    setToast({ message, type });
+    setToast({ message, type, action });
     setTimeout(() => {
       setToast((current) => (current?.message === message ? null : current));
     }, 4000);
-  };
+  }, []);
+  const directNotificationSeenRef = useRef<Set<string>>(new Set());
+  const activePropertyIdRef = useRef(property.id);
+
+  useEffect(() => {
+    activePropertyIdRef.current = property.id;
+    setToast(null);
+  }, [property.id]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !property.id) return;
+
+    let cancelled = false;
+    const loadDirectNotifications = async () => {
+      try {
+        const response = await fetch(
+          `/api/properties/${encodeURIComponent(property.id)}/roomix-direct/notifications`,
+          { credentials: "include", headers: { Accept: "application/json" } },
+        );
+        if (response.status === 401) {
+          window.dispatchEvent(new CustomEvent("roomix:auth-required"));
+          return;
+        }
+        if (!response.ok) return;
+        const data = (await response.json()) as {
+          notifications?: Array<{
+            id: string;
+            propertyId: string;
+            title: string;
+            summary: string;
+            reservationId: string;
+            totalAmount?: number | null;
+            currency?: string;
+          }>;
+        };
+        if (cancelled) return;
+        const notifications = (data.notifications || []).filter(
+          (notification) =>
+            notification.propertyId === property.id &&
+            !directNotificationSeenRef.current.has(notification.id),
+        );
+        for (const notification of data.notifications || []) {
+          if (notification.propertyId === property.id) {
+            directNotificationSeenRef.current.add(notification.id);
+          }
+        }
+        if (notifications.length === 0) return;
+
+        const newest = notifications[0];
+        const amount =
+          typeof newest.totalAmount === "number"
+            ? ` · ${formatCurrency(newest.totalAmount, newest.currency || getPropertyCurrency(property))}`
+            : "";
+        showToast(`${newest.title}: ${newest.summary}${amount}`, "success");
+
+        const [apiGuests, apiReservations] = await Promise.all([
+          guestApiService.listGuests(property.id),
+          reservationApiService.listReservations(property.id),
+        ]);
+        if (cancelled) return;
+        const mappedReservations = apiReservations.map((reservation) =>
+          mapReservationApiToBooking(reservation, apiGuests, property),
+        );
+        const targetBooking = mappedReservations.find((booking) => booking.id === newest.reservationId);
+        setBackendGuestsByProperty((previous) => ({
+          ...previous,
+          [property.id]: apiGuests,
+        }));
+        setAllBookings((previous) => [
+          ...previous.filter((booking) => !isItemForProperty(booking, property)),
+          ...mappedReservations,
+        ]);
+        setReservationDataState({ propertyId: property.id, status: "backend" });
+        showToast(
+          `${newest.title}: ${newest.summary}${amount}`,
+          "success",
+          targetBooking
+            ? {
+                label: "Abrir reserva",
+                onClick: () => {
+                  if (activePropertyIdRef.current !== newest.propertyId) {
+                    showToast("A reserva pertence a outra propriedade ativa.", "warning");
+                    return;
+                  }
+                  setSelectedFullBooking(targetBooking);
+                  setView("full-reservation");
+                },
+              }
+            : {
+                label: "Abrir mapa",
+                onClick: () => {
+                  if (activePropertyIdRef.current !== newest.propertyId) {
+                    showToast("A notificacao pertence a outra propriedade ativa.", "warning");
+                    return;
+                  }
+                  setView("map");
+                },
+              },
+        );
+      } catch {
+        // Notification polling is best-effort and never falls back to cross-property data.
+      }
+    };
+
+    void loadDirectNotifications();
+    const intervalId = window.setInterval(loadDirectNotifications, 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [authStatus, formatCurrency, property, showToast]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !property.id) return;
+
+    let cancelled = false;
+    setReservationDataState({ propertyId: property.id, status: "loading" });
+    setBackendGuestsByProperty((previous) => ({
+      ...previous,
+      [property.id]: [],
+    }));
+    setAllBookings((previous) =>
+      previous.filter((booking) => !isItemForProperty(booking, property)),
+    );
+    Promise.all([
+      guestApiService.listGuests(property.id),
+      reservationApiService.listReservations(property.id),
+    ])
+      .then(([apiGuests, apiReservations]) => {
+        if (cancelled) return;
+        setBackendGuestsByProperty((previous) => ({
+          ...previous,
+          [property.id]: apiGuests,
+        }));
+        const backendBookings = apiReservations.map((reservation) =>
+          mapReservationApiToBooking(reservation, apiGuests, property),
+        );
+        setAllBookings((previous) => [
+          ...previous.filter((booking) => !isItemForProperty(booking, property)),
+          ...backendBookings,
+        ]);
+        setReservationDataState({ propertyId: property.id, status: "backend" });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (isGuestMissingPropertyError(error) || isReservationMissingPropertyError(error)) {
+          setBackendGuestsByProperty((previous) => ({
+            ...previous,
+            [property.id]: [],
+          }));
+          setAllBookings((previous) =>
+            previous.filter((booking) => !isItemForProperty(booking, property)),
+          );
+          setReservationDataState({
+            propertyId: property.id,
+            status: "backend",
+            message: "Propriedade sem reservas cadastradas.",
+          });
+          return;
+        }
+        if (isGuestAccessError(error) || isReservationAccessError(error)) {
+          setBackendGuestsByProperty((previous) => ({
+            ...previous,
+            [property.id]: [],
+          }));
+          setAllBookings((previous) =>
+            previous.filter((booking) => !isItemForProperty(booking, property)),
+          );
+          setReservationDataState({
+            propertyId: property.id,
+            status: "access-error",
+            message: "Acesso negado as reservas desta propriedade.",
+          });
+          showToast(t("reservation.backendAccessDenied"), "error");
+          return;
+        }
+        if (!shouldUseGuestFallback(error) || !shouldUseReservationFallback(error)) {
+          setReservationDataState({
+            propertyId: property.id,
+            status: "error",
+            message: getReservationApiErrorMessage(error, t),
+          });
+          showToast(getReservationApiErrorMessage(error, t), "warning");
+          return;
+        }
+        setReservationDataState({
+          propertyId: property.id,
+          status: "fallback",
+          message: "Reservas locais mantidas temporariamente.",
+        });
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authStatus,
+    property,
+    showToast,
+    t,
+  ]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !property.id) return;
+
+    let cancelled = false;
+    setAllHousekeepingTasks((previous) =>
+      previous.filter((task) => !isItemForProperty(task, property)),
+    );
+
+    if (!getEnabledModulesForProperty(property).includes("housekeeping")) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    housekeepingApiService
+      .listTasks(property.id)
+      .then((apiTasks) => {
+        if (cancelled) return;
+        const scopedTasks = apiTasks.map((task) => mapHousekeepingApiTaskToApp(task, property));
+        setAllHousekeepingTasks((previous) => [
+          ...previous.filter((task) => !isItemForProperty(task, property)),
+          ...scopedTasks,
+        ]);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setAllHousekeepingTasks((previous) =>
+          previous.filter((task) => !isItemForProperty(task, property)),
+        );
+        if (isHousekeepingAccessError(error)) {
+          showToast("Acesso negado as tarefas de governanca desta propriedade.", "error");
+          return;
+        }
+        showToast("Nao foi possivel carregar tarefas de governanca desta propriedade.", "warning");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, property, showToast]);
 
   const handleUpdateProperty = useCallback(
     (propertyId: string, updates: Partial<PropertyConfig>) => {
@@ -32884,6 +45769,7 @@ export default function App() {
       setActivePropertyId(normalized.id);
       setPropertyState(normalized);
       setActiveScope("PROPERTY");
+      setNetworkScopeNoticeView(null);
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
       if (!isPlatformRole(currentUser.role)) {
         setCurrentUser((prev) => ({
@@ -32915,6 +45801,7 @@ export default function App() {
       const normalized = normalizePropertyProvisioning(next);
       if (isPlatformRole(currentUser.role)) {
         setPlatformPreviewUser(currentUser);
+        writePlatformOwnerPreview(normalized.id);
       }
       const ownerAccessibleProperties = getAccountOwnerAccessibleProperties(
         normalized,
@@ -32935,63 +45822,13 @@ export default function App() {
     [currentUser, organizations, properties, t],
   );
 
-  const handleOpenNetworkScope = useCallback(
-    (organizationId?: string) => {
-      const targetOrganization =
-        (organizationId
-          ? organizations.find((account) => account.organizationId === organizationId)
-          : null) ||
-        organizations.find((account) => account.organizationId === activeOrganizationId) ||
-        getNetworkAccountForProperty(organizations, property);
-
-      if (!targetOrganization) {
-        showToast(t("platform.workspaceMissing"), "error");
-        return;
-      }
-
-      const organizationProperties = getPropertiesForOrganization(
-        properties,
-        targetOrganization.organizationId,
-      ).filter((item) => item.networkVisibilityEnabled !== false);
-
-      if (!isPlatformRole(currentUser.role)) {
-        if (!targetOrganization.networkModeEnabled) {
-          showToast(t("network.notIncluded"), "warning");
-          return;
-        }
-        const allowedIds =
-          currentUser.platformAccess ||
-          (currentUser.activePropertyId ? [currentUser.activePropertyId] : []);
-        const accessibleCount = organizationProperties.filter((item) =>
-          allowedIds.includes(item.id),
-        ).length;
-        if (accessibleCount <= 1) {
-          showToast(t("network.notIncluded"), "warning");
-          return;
-        }
-      }
-
-      setActiveOrganizationId(targetOrganization.organizationId);
-      setActiveScope("NETWORK");
-      setView("network-overview");
-    },
-    [
-      activeOrganizationId,
-      currentUser.activePropertyId,
-      currentUser.platformAccess,
-      currentUser.role,
-      organizations,
-      properties,
-      property,
-      t,
-    ],
-  );
-
   const handleReturnToPlatformOwner = useCallback(() => {
     if (!platformPreviewUser) return;
     setCurrentUser(platformPreviewUser);
     setPlatformPreviewUser(null);
+    clearPlatformOwnerPreview();
     setActiveScope("PROPERTY");
+    setNetworkScopeNoticeView(null);
     setActiveOrganizationId(getOrganizationIdForProperty(property));
     setView("platform-admin");
     showToast(t("platform.returnedToPlatformOwner"), "success");
@@ -33070,23 +45907,35 @@ export default function App() {
     guardAction("Update Occupancy Pricing", "setup", "financial", () => {
       const rt = roomTypes.find((r) => r.id === roomTypeId);
       if (!rt) return;
+      const normalizedRoomType = normalizeRoomTypeModel(rt);
+      const linkedRoomIds = rooms
+        .filter((room) => room.typeId === roomTypeId || room.roomTypeId === roomTypeId)
+        .map((room) => room.id);
 
       const newRule = {
         id: `rule-${Date.now()}`,
         propertyId: property.id,
         workspaceId: getWorkspaceIdForProperty(property),
+        tenantId: property.tenantId,
         roomTypeId,
-        roomTypeName: rt.name,
-        validFrom: rt.validFrom || new Date().toISOString().split("T")[0],
-        validUntil: rt.validUntil || "2024-12-31",
-        tiers: rt.extraGuestPricing || [],
+        roomTypeName: normalizedRoomType.name,
+        targetType: "roomType",
+        linkedRoomIds,
+        linkedRoomCount: linkedRoomIds.length,
+        baseOccupancy: normalizedRoomType.defaultOccupancy,
+        maxOccupancy: normalizedRoomType.maxOccupancy,
+        isPrivateRoom: isRoomTypePrivate(normalizedRoomType),
+        validFrom: normalizedRoomType.validFrom || toRoomixDateKey(new Date()),
+        validUntil:
+          normalizedRoomType.validUntil || toRoomixDateKey(ADD_DAYS(new Date(), 365)),
+        tiers: normalizedRoomType.extraGuestPricing || [],
         updatedAt: new Date(),
-        constraint: rt.channelPricingConstraint || "fully-supported",
+        constraint: normalizedRoomType.channelPricingConstraint || "fully-supported",
       };
 
       setSavedOccupancyRules((prev) => [newRule, ...prev]);
       showToast(t("setup.saveChangesSuccess") || "Occupancy pricing saved", "success");
-      logAudit("update", "pricing", `Saved new pricing rule for ${rt.name}`);
+      logAudit("update", "pricing", `Saved new pricing rule for ${normalizedRoomType.name}`);
     });
   };
 
@@ -33126,6 +45975,335 @@ export default function App() {
     });
   }, [rooms, roomTypes, categories]);
 
+  const confirmBookingPayment = useCallback(
+    async (booking: Booking) => {
+      if (isReadOnly) {
+        showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+        return booking;
+      }
+      if (isBookingPaid(booking)) {
+        showToast(t("reservation.alreadyPaid"), "info");
+        recordReservationMapAgentEvent("reservation_map_duplicate_charge_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          reason: "paid",
+        });
+        return booking;
+      }
+      if (paymentInFlightRef.current.has(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        recordReservationMapAgentEvent("reservation_map_duplicate_charge_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          reason: "in_flight",
+        });
+        return booking;
+      }
+
+      paymentInFlightRef.current.add(booking.id);
+      const paidBooking = withBookingPaymentAmounts(booking, getBookingTotalAmount(booking));
+
+      try {
+        let savedBooking = paidBooking;
+        if (booking.guestId) {
+          const apiReservation = isManualPaymentPending(booking)
+            ? await reservationApiService.confirmManualPayment(
+                property.id,
+                booking.id,
+                {
+                  manualPaymentMethod: booking.manualPaymentMethod || "other",
+                  manualPaymentReference:
+                    booking.manualPaymentReference || `manual-${new Date().toISOString()}`,
+                  metadata: { uiAction: "manual_payment_confirm" },
+                },
+              )
+            : await reservationApiService.updateReservation(
+                property.id,
+                booking.id,
+                {
+                  ...mapBookingToReservationApiPayload(paidBooking, booking.guestId, enrichedRooms),
+                  paymentAction: "confirm_payment",
+                },
+              );
+          const apiGuest = await guestApiService.getGuest(property.id, apiReservation.guestId);
+          savedBooking = mapReservationApiToBooking(apiReservation, [apiGuest], property);
+        } else {
+          showToast(t("reservation.backendFallbackLocal"), "warning");
+        }
+
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedFullBooking((current) =>
+          current?.id === booking.id ? savedBooking : current,
+        );
+        showToast(t("reservation.paymentConfirmed"), "success");
+        recordReservationMapAgentEvent("reservation_map_payment_confirmed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          status: getPaymentStatusKey(savedBooking),
+        });
+        return savedBooking;
+      } catch (error) {
+        if (error instanceof ReservationApiError && error.code === "RESERVATION_PAYMENT_DUPLICATE") {
+          recordReservationMapAgentEvent("reservation_map_duplicate_charge_blocked", {
+            propertyId: property.id,
+            reservationId: booking.id,
+            reason: "backend_duplicate",
+          });
+        }
+        if (isGuestAccessError(error) || isReservationAccessError(error)) {
+          showToast(t("reservation.backendAccessDenied"), "error");
+          throw error;
+        }
+        if (!shouldUseGuestFallback(error) || !shouldUseReservationFallback(error)) {
+          showToast(getReservationApiErrorMessage(error, t), "error");
+          throw error;
+        }
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? paidBooking : item)),
+        );
+        setSelectedFullBooking((current) =>
+          current?.id === booking.id ? paidBooking : current,
+        );
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return paidBooking;
+      } finally {
+        paymentInFlightRef.current.delete(booking.id);
+      }
+    },
+    [enrichedRooms, isReadOnly, property, setBookings, showToast, t],
+  );
+
+  const persistReservationOperationUpdate = useCallback(
+    async (booking: Booking, payloadExtras: Partial<ReservationApiPayload> = {}) => {
+      const scopedBooking = normalizeBookingScope(withPropertyScope(booking, property));
+      if (!scopedBooking.guestId) {
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return scopedBooking;
+      }
+
+      try {
+        const apiReservation = await reservationApiService.updateReservation(
+          property.id,
+          scopedBooking.id,
+          {
+            ...mapBookingToReservationApiPayload(scopedBooking, scopedBooking.guestId, enrichedRooms),
+            ...payloadExtras,
+          },
+        );
+        const apiGuest = await guestApiService.getGuest(property.id, apiReservation.guestId);
+        return mapReservationApiToBooking(apiReservation, [apiGuest], property);
+      } catch (error) {
+        if (isGuestAccessError(error) || isReservationAccessError(error)) {
+          showToast(t("reservation.backendAccessDenied"), "error");
+          throw error;
+        }
+        if (!shouldUseGuestFallback(error) || !shouldUseReservationFallback(error)) {
+          showToast(getReservationApiErrorMessage(error, t), "error");
+          throw error;
+        }
+        showToast(t("reservation.backendFallbackLocal"), "warning");
+        return scopedBooking;
+      }
+    },
+    [enrichedRooms, property, showToast, t],
+  );
+
+  const createCheckoutCleaningTask = useCallback(
+    async (booking: Booking, room: Room) => {
+      if (!getEnabledModulesForProperty(property).includes("housekeeping")) return null;
+      const roomName = getRoomDisplayReference(room) || room.displayName || room.id;
+      try {
+        const result = await housekeepingApiService.createTask(property.id, {
+          roomId: room.id,
+          reservationId: booking.id,
+          type: "housekeeping_cleaning",
+          status: "pending",
+          priority: "normal",
+          title: `Limpeza apos check-out - ${roomName}`,
+          description: "Gerada automaticamente apos check-out operacional.",
+          guestName: booking.guest,
+          createdFrom: "checkout",
+          metadata: {
+            roomName,
+            source: "reservation_map_checkout",
+          },
+        });
+        const task = mapHousekeepingApiTaskToApp(result.task, property);
+        setHousekeepingTasks((previous) => [
+          task,
+          ...previous.filter((item) => item.id !== task.id),
+        ]);
+        if (!result.reused) showToast(t("housekeeping.cleaningTaskCreated"), "success");
+        return task;
+      } catch (error) {
+        if (isHousekeepingAccessError(error)) {
+          showToast("Acesso negado ao criar tarefa de governanca.", "error");
+          throw error;
+        }
+        showToast("Unidade marcada para limpeza, mas a tarefa de governanca nao foi persistida.", "warning");
+        return null;
+      }
+    },
+    [property, setHousekeepingTasks, showToast, t],
+  );
+
+  const markRoomForCheckoutCleaning = useCallback(
+    async (booking: Booking) => {
+      const room = enrichedRooms.find((item) => item.id === booking.roomId);
+      if (!room) return;
+      const dirtyRoom: Room = {
+        ...room,
+        status: "dirty",
+        notes: room.notes || t("reservation.recentlyCheckedOutWarning"),
+        priority: room.priority === "high" ? room.priority : "high",
+      };
+      setRooms((previous) =>
+        previous.map((item) => (item.id === room.id ? dirtyRoom : item)),
+      );
+      try {
+        const apiRoom = await inventoryApiService.updateRoom(
+          property.id,
+          room.id,
+          mapAppRoomToInventoryPayload(dirtyRoom),
+        );
+        const savedRoom = mapInventoryRoomToApp(apiRoom, property);
+        setRooms((previous) =>
+          previous.map((item) =>
+            item.id === room.id ? { ...item, ...savedRoom, status: "dirty" } : item,
+          ),
+        );
+        await createCheckoutCleaningTask(booking, dirtyRoom);
+      } catch (error) {
+        if (isInventoryAccessError(error)) {
+          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          throw error;
+        }
+        showToast("Unidade marcada localmente para limpeza. Sincronizacao de governanca pendente.", "warning");
+      }
+      logAudit("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
+        propertyId: property.id,
+        reservationId: booking.id,
+        roomId: room.id,
+        housekeepingEnabled: getEnabledModulesForProperty(property).includes("housekeeping"),
+      });
+    },
+    [createCheckoutCleaningTask, enrichedRooms, property, setRooms, showToast, t],
+  );
+
+  const completeReservationCheckIn = useCallback(
+    async (booking: Booking) => {
+      if (reservationMapReadOnly) {
+        showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+        return booking;
+      }
+      if (isBookingCheckedOut(booking)) {
+        showToast(t("reservation.checkoutAlreadyDone"), "info");
+        return booking;
+      }
+      if (isBookingCheckedIn(booking)) {
+        showToast(t("reservation.checkinAlreadyDone"), "info");
+        recordReservationMapAgentEvent("reservation_map_checkin_duplicate_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+        });
+        return booking;
+      }
+      if (reservationCheckInFlightRef.current.has(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        return booking;
+      }
+      reservationCheckInFlightRef.current.add(booking.id);
+      setReservationCheckingInIds((previous) => [...previous, booking.id]);
+      const checkedInBooking: Booking = { ...booking, status: "in-house" };
+      try {
+        const persistedBooking = await persistReservationOperationUpdate(checkedInBooking, {
+          operationalAction: "check_in",
+        });
+        const savedBooking: Booking = { ...persistedBooking, status: "in-house" };
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedFullBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        recordReservationMapAgentEvent("reservation_map_checkin_completed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          roomId: booking.roomId,
+        });
+        showToast(t("reservation.checkinConfirmed"), "success");
+        return savedBooking;
+      } catch (error) {
+        if (error instanceof ReservationApiError && error.code === "RESERVATION_CHECKIN_DUPLICATE") {
+          showToast(t("reservation.checkinAlreadyDone"), "warning");
+          return booking;
+        }
+        return booking;
+      } finally {
+        reservationCheckInFlightRef.current.delete(booking.id);
+        setReservationCheckingInIds((previous) => previous.filter((id) => id !== booking.id));
+      }
+    },
+    [persistReservationOperationUpdate, property.id, reservationMapReadOnly, setBookings, showToast, t],
+  );
+
+  const completeReservationCheckOut = useCallback(
+    async (booking: Booking) => {
+      if (reservationMapReadOnly) {
+        showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+        return booking;
+      }
+      if (isBookingCheckedOut(booking)) {
+        showToast(t("reservation.checkoutAlreadyDone"), "info");
+        recordReservationMapAgentEvent("reservation_map_checkout_duplicate_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+        });
+        return booking;
+      }
+      if (!isBookingCheckedIn(booking)) {
+        showToast(t("reservation.checkoutRequiresCheckin"), "warning");
+        recordReservationMapAgentEvent("reservation_map_checkout_without_checkin_blocked", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          status: booking.status,
+        });
+        return booking;
+      }
+      if (reservationCheckOutFlightRef.current.has(booking.id)) {
+        showToast(t("reservation.pendingChargeExists"), "warning");
+        return booking;
+      }
+      reservationCheckOutFlightRef.current.add(booking.id);
+      setReservationCheckingOutIds((previous) => [...previous, booking.id]);
+      const checkedOutBooking: Booking = { ...booking, status: "checked_out" };
+      try {
+        const persistedBooking = await persistReservationOperationUpdate(checkedOutBooking);
+        const savedBooking: Booking = { ...persistedBooking, status: "checked_out" };
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedFullBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        await markRoomForCheckoutCleaning(savedBooking);
+        logAudit("update", "reservation", `Check-out operacional realizado para ${booking.id}.`);
+        recordReservationMapAgentEvent("reservation_map_checkout_completed", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          roomId: booking.roomId,
+        });
+        showToast(t("reservation.checkoutConfirmed"), "success");
+        return savedBooking;
+      } catch {
+        return booking;
+      } finally {
+        reservationCheckOutFlightRef.current.delete(booking.id);
+        setReservationCheckingOutIds((previous) => previous.filter((id) => id !== booking.id));
+      }
+    },
+    [markRoomForCheckoutCleaning, persistReservationOperationUpdate, property.id, reservationMapReadOnly, setBookings, showToast, t],
+  );
+
   const propertySavedOccupancyRules = useMemo(() => {
     const propertyRoomTypeIds = new Set(roomTypes.map((roomType) => roomType.id));
     return savedOccupancyRules.filter((rule) =>
@@ -33135,12 +46313,35 @@ export default function App() {
     );
   }, [property.id, roomTypes, savedOccupancyRules]);
 
+  const handleSetView = useCallback(
+    (nextView: View) => {
+      if (activeScope === "NETWORK") {
+        setActiveScope("PROPERTY");
+        setActiveOrganizationId(getOrganizationIdForProperty(property));
+        setSelectedNetworkPropertyIds([property.id]);
+      }
+      setNetworkScopeNoticeView(null);
+      setView(nextView);
+    },
+    [activeScope, property],
+  );
+
   const activeItem = useMemo(
     () => NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === view),
     [view],
   );
 
   const ActiveIcon = activeItem?.icon;
+  const bookingEnginePreviewPropertyId =
+    typeof window === "undefined"
+      ? null
+      : decodeURIComponent(
+          window.location.pathname.match(/^\/booking-engine\/preview\/([^/?#]+)/)?.[1] || "",
+        ) || null;
+  const bookingEnginePreviewTemplateId =
+    typeof window === "undefined"
+      ? "motor-1-classico"
+      : new URLSearchParams(window.location.search).get("template") || "motor-1-classico";
 
   if (authStatus === "checking") {
     return <AuthLoadingScreen />;
@@ -33150,11 +46351,38 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} error={authError} />;
   }
 
+  if (bookingEnginePreviewPropertyId) {
+    const previewProperty = properties.find((item) => item.id === bookingEnginePreviewPropertyId);
+    const canAccessPreview =
+      Boolean(previewProperty) &&
+      staffCanAccessProperty(currentUser, previewProperty as PropertyConfig);
+    return (
+      <BookingEngineInternalPreviewPage
+        propertyId={bookingEnginePreviewPropertyId}
+        templateId={bookingEnginePreviewTemplateId}
+        propertyName={
+          canAccessPreview && previewProperty
+            ? previewProperty.name
+            : "Preview interno Roomix Direct"
+        }
+        property={canAccessPreview && previewProperty ? previewProperty : undefined}
+        roomTypes={previewProperty?.id === property.id ? roomTypes : []}
+        onBack={() => {
+          window.history.pushState(null, "", "/");
+          if (previewProperty && previewProperty.id !== property.id) {
+            handleOpenWorkspace(previewProperty.id);
+          }
+          handleSetView("booking-engine");
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex h-screen w-full bg-surface-base text-text-main select-none overflow-hidden font-sans">
       <Sidebar
         activeView={view}
-        setView={setView}
+        setView={handleSetView}
         isCollapsed={isSidebarCollapsed}
         toggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         rooms={enrichedRooms}
@@ -33215,18 +46443,12 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className="px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-700 text-[10px] font-black uppercase tracking-[0.2em] text-center relative z-[120]">
-          {t("auth.stagingEnvironmentNotice")}
-        </div>
         <TopNav
           property={property}
           properties={properties}
           organizations={organizations}
-          activeScope={activeScope}
-          activeOrganizationId={activeOrganizationId}
           onPropertySwitch={handleOpenWorkspace}
           onPreviewAsOwner={handlePreviewAsOwner}
-          onOpenNetworkScope={handleOpenNetworkScope}
           lang={lang}
           currentUser={currentUser}
           supportMode={supportMode}
@@ -33235,9 +46457,13 @@ export default function App() {
           handleProfileClick={() => setIsProfileSettingsOpen(true)}
           internalUser={internalUser}
           view={view}
-          setView={setView}
+          setView={handleSetView}
           showToast={showToast}
           onLogout={handleLogout}
+          ratesModuleSummary={{
+            categoryCount: roomTypes.filter((roomType) => isItemForProperty(roomType, property)).length,
+            unitCount: enrichedRooms.filter((room) => isItemForProperty(room, property)).length,
+          }}
         />
         <main className="flex-1 overflow-hidden relative flex flex-col">
           <motion.div
@@ -33249,26 +46475,8 @@ export default function App() {
           >
             {/* Content Rendering Control */}
             {(() => {
-              const isPlatformOwner = isPlatformRole(currentUser.role);
               const allowedViews = getAllowedViewsForUser(property, currentUser);
-              const isBlocked = !allowedViews.includes(view);
-              const shouldBlock = isBlocked && !isPlatformOwner;
-              const networkOrganization =
-                (activeOrganizationId
-                  ? organizations.find((account) => account.organizationId === activeOrganizationId)
-                  : null) || getNetworkAccountForProperty(organizations, property);
-
-              if (activeScope === "NETWORK") {
-                return (
-                  <NetworkOverviewPlaceholder
-                    organization={networkOrganization}
-                    properties={properties}
-                    currentUser={currentUser}
-                    lang={lang}
-                    onSelectProperty={handleOpenWorkspace}
-                  />
-                );
-              }
+              const shouldBlock = !allowedViews.includes(view);
 
               if (shouldBlock) {
                 return (
@@ -33297,133 +46505,253 @@ export default function App() {
               return (
                 <div className="flex-1 flex flex-col min-h-0">
                   {view === "dashboard" && (
-                    <Dashboard
-                      rooms={enrichedRooms}
-                      bookings={bookings}
-                      property={property}
-                      setView={setView}
-                      lang={lang}
-                      currentUser={currentUser}
-                      showToast={showToast}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Painel Executivo"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <div className="roomix-standardized h-full min-h-0">
+                        <Dashboard
+                          rooms={enrichedRooms}
+                          bookings={bookings}
+                          property={property}
+                          setView={handleSetView}
+                          lang={lang}
+                          currentUser={currentUser}
+                          showToast={showToast}
+                        />
+                      </div>
+                    </SecureModuleLoader>
                   )}
                   {view === "analytics" && (
                     <OperationalPulse
                       rooms={enrichedRooms}
                       bookings={bookings}
                       property={property}
-                      setView={setView}
+                      setView={handleSetView}
                       lang={lang}
                       currentUser={currentUser}
                       showToast={showToast}
                     />
                   )}
+                  {view === "reports" && (
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Relatorios"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <div className="roomix-standardized h-full min-h-0">
+                        <ReportsView
+                          rooms={enrichedRooms}
+                          bookings={bookings}
+                          property={property}
+                          lang={lang}
+                        />
+                      </div>
+                    </SecureModuleLoader>
+                  )}
                   {view === "checkin-queue" && (
-                    <CheckinQueueView
-                      rooms={enrichedRooms}
-                      bookings={bookings}
-                      property={property}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Check-in / Check-out"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <CheckinQueueView
+                        rooms={enrichedRooms}
+                        bookings={bookings}
+                        property={property}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={isReadOnly}
+                        guardAction={guardAction}
+                      />
+                    </SecureModuleLoader>
                   )}
                   {view === "inventory" && (
-                    <InventoryView
-                      property={property}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                      bookings={bookings}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Inventario"
+                      states={[inventoryDataState]}
+                    >
+                      <InventoryView
+                        property={property}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={isReadOnly}
+                        guardAction={guardAction}
+                        bookings={bookings}
+                      />
+                    </SecureModuleLoader>
                   )}
                   {view === "map" && (
-                    <ReservationMap
-                      rooms={enrichedRooms}
-                      roomTypes={roomTypes}
-                      bookings={bookings}
-                      setBookings={setBookings}
-                      pricingBlocks={pricingBlocks}
-                      property={property}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      onViewFull={(b) => {
-                        setSelectedFullBooking(b);
-                        setView("full-reservation");
-                      }}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Mapa de Reservas"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <div className="roomix-standardized h-full min-h-0">
+                        <ReservationMap
+                          rooms={enrichedRooms}
+                          roomTypes={roomTypes}
+                          bookings={bookings}
+                          setBookings={setBookings}
+                          setRooms={setRooms}
+                          pricingBlocks={pricingBlocks}
+                          property={property}
+                          showToast={showToast}
+                          lang={lang}
+                          isReadOnly={reservationMapReadOnly}
+                          onCollectPayment={confirmBookingPayment}
+                          onCheckIn={completeReservationCheckIn}
+                          onCheckOut={completeReservationCheckOut}
+                          checkingInIds={reservationCheckingInIds}
+                          checkingOutIds={reservationCheckingOutIds}
+                          onLogAudit={logAudit}
+                          onViewFull={(b) => {
+                            setSelectedFullBooking(b);
+                            handleSetView("full-reservation");
+                          }}
+                          guardAction={guardAction}
+                        />
+                      </div>
+                    </SecureModuleLoader>
                   )}
                   {view === "housekeeping" && (
-                    <HousekeepingView
-                      rooms={enrichedRooms}
-                      setRooms={setRooms}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Governanca"
+                      states={[inventoryDataState]}
+                    >
+                      <HousekeepingView
+                        property={property}
+                        rooms={enrichedRooms}
+                        setRooms={setRooms}
+                        housekeepingTasks={housekeepingTasks}
+                        setHousekeepingTasks={setHousekeepingTasks}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={
+                          isReadOnly ||
+                          ![
+                            "SUPER_ADMIN",
+                            "SUPER_ADMIN_ROOMIX",
+                            "ACCOUNT_OWNER",
+                            "OWNER",
+                            "PROPERTY_ADMIN",
+                            "MANAGER",
+                            "HOUSEKEEPING",
+                          ].includes(currentUser.role)
+                        }
+                        guardAction={guardAction}
+                      />
+                    </SecureModuleLoader>
                   )}
                   {view === "full-reservation" && selectedFullBooking && (
-                    <FullReservationView
-                      booking={selectedFullBooking}
-                      property={property}
-                      rooms={enrichedRooms}
-                      onClose={() => setView("map")}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Reserva"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <FullReservationView
+                        booking={bookings.find((item) => item.id === selectedFullBooking.id) || selectedFullBooking}
+                        property={property}
+                        rooms={enrichedRooms}
+                        onClose={() => handleSetView("map")}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={reservationMapReadOnly}
+                        paymentGatewaysEnabled={
+                          isPlatformRole(currentUser.role) ||
+                          ["Evolution", "Enterprise", "Platform Sandbox"].includes(property.planTier || "Starter")
+                        }
+                        onCollectPayment={confirmBookingPayment}
+                        onCheckIn={completeReservationCheckIn}
+                        onCheckOut={completeReservationCheckOut}
+                        isCheckingIn={reservationCheckingInIds.includes(selectedFullBooking.id)}
+                        isCheckingOut={reservationCheckingOutIds.includes(selectedFullBooking.id)}
+                        guardAction={guardAction}
+                        coupons={coupons}
+                        setCoupons={setCoupons}
+                        packages={packages}
+                        setPackages={setPackages}
+                        adjustmentPresets={adjustmentPresets}
+                        setAdjustmentPresets={setAdjustmentPresets}
+                        currentUser={currentUser}
+                        onOpenInventory={() => handleSetView("inventory")}
+                        onReloadInventory={() => setInventoryReloadKey((current) => current + 1)}
+                        inventoryDataState={inventoryDataState}
+                        auditLog={auditLog}
+                        rateChangeHistory={rateChangeHistory}
+                        setRateChangeHistory={setRateChangeHistory}
+                        rateSyncOutbox={rateSyncOutbox}
+                        setRateSyncOutbox={setRateSyncOutbox}
+                        onLogAudit={logAudit}
+                      />
+                    </SecureModuleLoader>
                   )}
                   {view === "rates" && (
-                    <RatesAvailabilityView
-                      rooms={enrichedRooms}
-                      roomTypes={roomTypes}
-                      ratePlans={ratePlans}
-                      setRatePlans={setRatePlans}
-                      pricingBlocks={pricingBlocks}
-                      setPricingBlocks={setPricingBlocks}
-                      availabilityRules={availabilityRules}
-                      setAvailabilityRules={setAvailabilityRules}
-                      offers={offers}
-                      setOffers={setOffers}
-                      coupons={coupons}
-                      setCoupons={setCoupons}
-                      packages={packages}
-                      setPackages={setPackages}
-                      adjustmentPresets={adjustmentPresets}
-                      setAdjustmentPresets={setAdjustmentPresets}
-                      property={property}
-                      auditLog={auditLog}
-                      rateChangeHistory={rateChangeHistory}
-                      setRateChangeHistory={setRateChangeHistory}
-                      rateSyncOutbox={rateSyncOutbox}
-                      setRateSyncOutbox={setRateSyncOutbox}
-                      onLogAudit={logAudit}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Tarifas e Disponibilidade"
+                      states={[inventoryDataState]}
+                    >
+                      <div key={`rates-${property.id}`} className="roomix-standardized h-full min-h-0">
+                        <RatesAvailabilityView
+                          rooms={enrichedRooms}
+                          roomTypes={roomTypes}
+                          ratePlans={ratePlans}
+                          setRatePlans={setRatePlans}
+                          pricingBlocks={pricingBlocks}
+                          setPricingBlocks={setPricingBlocks}
+                          availabilityRules={availabilityRules}
+                          setAvailabilityRules={setAvailabilityRules}
+                          offers={offers}
+                          setOffers={setOffers}
+                          coupons={coupons}
+                          setCoupons={setCoupons}
+                          packages={packages}
+                          setPackages={setPackages}
+                          adjustmentPresets={adjustmentPresets}
+                          setAdjustmentPresets={setAdjustmentPresets}
+                          property={property}
+                          currentUser={currentUser}
+                          onOpenInventory={() => handleSetView("inventory")}
+                          onReloadInventory={() => setInventoryReloadKey((current) => current + 1)}
+                          inventoryDataState={inventoryDataState}
+                          auditLog={auditLog}
+                          rateChangeHistory={rateChangeHistory}
+                          setRateChangeHistory={setRateChangeHistory}
+                          rateSyncOutbox={rateSyncOutbox}
+                          setRateSyncOutbox={setRateSyncOutbox}
+                          onLogAudit={logAudit}
+                          showToast={showToast}
+                          lang={lang}
+                          isReadOnly={isReadOnly}
+                          guardAction={guardAction}
+                        />
+                      </div>
+                    </SecureModuleLoader>
                   )}
                   {view === "messages" && (
-                    <MessagesView
-                      templates={templates}
-                      setTemplates={setTemplates}
-                      automations={automations}
-                      setAutomations={setAutomations}
-                      logs={deliveryLogs}
-                      setLogs={setDeliveryLogs}
-                      lang={lang}
-                      property={property}
-                      showToast={showToast}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Mensagens"
+                      states={[inventoryDataState]}
+                    >
+                      <MessagesView
+                        templates={templates}
+                        setTemplates={setTemplates}
+                        automations={automations}
+                        setAutomations={setAutomations}
+                        logs={deliveryLogs}
+                        setLogs={setDeliveryLogs}
+                        lang={lang}
+                        property={property}
+                        showToast={showToast}
+                        isReadOnly={isReadOnly}
+                        guardAction={guardAction}
+                      />
+                    </SecureModuleLoader>
                   )}
                   {view === "integrations" && (
                     <IntegrationsView
@@ -33431,34 +46759,77 @@ export default function App() {
                       ratePlans={ratePlans}
                       pricingBlocks={pricingBlocks}
                       showToast={showToast}
-                      setView={setView}
+                      setView={handleSetView}
                       lang={lang}
                       isReadOnly={isReadOnly}
                       guardAction={guardAction}
                       currentUser={currentUser}
                     />
                   )}
+                  {view === "roomix-agents" && (
+                    <div className="roomix-standardized h-full min-h-0">
+                      <RoomixAgentsView
+                        propertyId={property.id}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={isReadOnly}
+                      />
+                    </div>
+                  )}
+                  {view === "booking-engine" && (
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Roomix Direct"
+                      states={[inventoryDataState]}
+                    >
+                      <BookingEngineAdminView
+                        propertyId={property.id}
+                        propertyName={property.name}
+                        property={property}
+                        showToast={showToast}
+                        lang={lang}
+                        isReadOnly={isReadOnly}
+                        currentUser={currentUser}
+                        roomTypes={roomTypes}
+                        rooms={rooms}
+                        ensurePropertyReady={ensureCurrentInventoryProperty}
+                      />
+                    </SecureModuleLoader>
+                  )}
                   {view === "setup" && (
-                    <PropertySetup
-                      rooms={rooms}
-                      setRooms={setRooms}
-                      roomTypes={roomTypes}
-                      setRoomTypes={setRoomTypes}
-                      categories={categories}
-                      property={property}
-                      setProperty={setProperty}
-                      staff={staff}
-                      setStaff={setStaff}
-                      showToast={showToast}
-                      lang={lang}
-                      isReadOnly={isReadOnly}
-                      guardAction={guardAction}
-                      savedOccupancyRules={propertySavedOccupancyRules}
-                      handleSaveOccupancyPricing={handleSaveOccupancyPricing}
-                      handleSaveProperty={handleSaveProperty}
-                      handleRestoreRule={handleRestoreRule}
-                      currentUser={currentUser}
-                    />
+                    <SecureModuleLoader
+                      propertyId={property.id}
+                      title="Configuracao da Propriedade"
+                      states={[inventoryDataState, reservationDataState]}
+                    >
+                      <div className="roomix-standardized h-full min-h-0">
+                        <PropertySetup
+                          rooms={rooms}
+                          setRooms={setRooms}
+                          roomTypes={roomTypes}
+                          setRoomTypes={setRoomTypes}
+                          ratePlans={ratePlans}
+                          pricingBlocks={pricingBlocks}
+                          bookings={bookings}
+                          categories={categories}
+                          property={property}
+                          setProperty={setProperty}
+                          staff={staff}
+                          setStaff={setStaff}
+                          showToast={showToast}
+                          lang={lang}
+                          isReadOnly={isReadOnly}
+                          guardAction={guardAction}
+                          savedOccupancyRules={propertySavedOccupancyRules}
+                          handleSaveOccupancyPricing={handleSaveOccupancyPricing}
+                          handleSaveProperty={handleSaveProperty}
+                          handleRestoreRule={handleRestoreRule}
+                          currentUser={currentUser}
+                          openView={handleSetView}
+                          ensurePropertyReady={ensureInventoryProperty}
+                        />
+                      </div>
+                    </SecureModuleLoader>
                   )}
                   {view === "platform-admin" && (
                     <PlatformAdminView
@@ -33485,9 +46856,12 @@ export default function App() {
                     view !== "setup" &&
                     view !== "rates" &&
                     view !== "integrations" &&
+                    view !== "roomix-agents" &&
+                    view !== "booking-engine" &&
                     view !== "messages" &&
                     view !== "platform-admin" &&
                     view !== "inventory" &&
+                    view !== "reports" &&
                     view !== "analytics" &&
                     view !== "checkin-queue" && (
                       <div className="p-12 h-full flex flex-col items-center justify-center text-center max-w-2xl mx-auto">
@@ -33572,6 +46946,7 @@ export default function App() {
           <Toast
             message={toast.message}
             type={toast.type}
+            action={toast.action}
             onClose={() => setToast(null)}
           />
         )}

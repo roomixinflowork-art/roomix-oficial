@@ -49,3 +49,18 @@ uploads/
 *.layer*-backup-*
 *.bak
 *.backup
+
+# IDE / dev tools
+.claude/
+.cursor/
+.codex-runtime/
+.codex-*.log
+.codex-*.txt
+.roomix-dev-server.*
+.tmp/
+codex-*.log
+roomix-*.log
+roomix-*.pid
+auth-smoke.log
+security-start-smoke.*
+metadata.json

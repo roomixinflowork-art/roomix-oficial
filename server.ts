@@ -1,465 +1,4450 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
-import crypto from "crypto";
 import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
+import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
+import {
+  createConfiguredPaymentGatewayStore,
+  encryptToken,
+  type PaymentGatewayStore,
+  type PaymentRecord,
+  type PaymentProvider,
+} from "./server/db/paymentGatewayRepository.ts";
+import {
+  createPaymentCheckout,
+  getPaymentProvider,
+  mercadoPagoProvider,
+  processWebhookEvent,
+} from "./server/paymentProviders.ts";
+import { createConfiguredAuthStore, type PersistentAuthStore } from "./server/db/authRepository.ts";
+import {
+  createConfiguredGuestReservationStore,
+  type GuestReservationStore,
+} from "./server/db/guestReservationRepository.ts";
+import { createConfiguredInventoryStore, type InventoryStore } from "./server/db/inventoryRepository.ts";
+import {
+  createConfiguredHousekeepingStore,
+  type HousekeepingStore,
+} from "./server/db/housekeepingRepository.ts";
+import { createConfiguredRatesStore, type RatesStore } from "./server/db/ratesRepository.ts";
+import { createBookingEngineStore, type BookingEngineStore } from "./server/db/bookingEngineRepository.ts";
+import { getDatabaseProvider } from "./server/db/database.ts";
+import {
+  AUTH_COOKIE_NAME,
+  type AuthContext,
+  type Permission,
+  SecurityError,
+  asyncRoute,
+  applyCors,
+  buildAuthContext,
+  buildSessionCookie,
+  clearSessionCookie,
+  createRateLimiter,
+  csrfProtection,
+  getClientIp,
+  getCookieValue,
+  getScopedPropertyContext,
+  hasPermission,
+  buildAuditEventKey,
+  recordAuditEvent,
+  resolveRequestedPropertyId,
+  safeAuthUser,
+  securityHeaders,
+  sendError,
+  setAuditPersistenceSink,
+  validateWebhookSignature,
+  verifyPasswordHash,
+} from "./server/security.ts";
+import {
+  canUsePaymentGatewaysForPlan,
+  canUseRoomixDirectAdvancedIntegrationsForPlan,
+  getBlockedRoomixDirectAdvancedIntegrationFields,
+} from "./server/planGates.ts";
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-type QaAuthRole = "SUPER_ADMIN" | "QA" | "OWNER" | "RECEPTION" | "HOUSEKEEPING";
+let authStore: PersistentAuthStore | null = null;
+let inventoryStore: InventoryStore | null = null;
+let guestReservationStore: GuestReservationStore | null = null;
+let housekeepingStore: HousekeepingStore | null = null;
+let ratesStore: RatesStore | null = null;
+let bookingEngineStore: BookingEngineStore | null = null;
+let paymentGatewayStore: PaymentGatewayStore | null = null;
 
-interface QaAuthUser {
-  id: string;
-  name: string;
-  email: string;
-  role: QaAuthRole;
-  passwordHash: string;
-  propertyIds: string[];
-  activePropertyId?: string;
-  preferredLanguage?: string;
-}
-
-interface SessionPayload {
-  sub: string;
-  email: string;
-  exp: number;
-}
-
-const AUTH_COOKIE_NAME = "roomix_session";
-const AUTH_SESSION_TTL_SECONDS = Number(process.env.AUTH_SESSION_TTL_SECONDS || 60 * 60 * 8);
-const authRuntimeSecret =
-  process.env.ROOMIX_AUTH_SECRET ||
-  process.env.JWT_SECRET ||
-  (process.env.NODE_ENV === "production" ? "" : crypto.randomBytes(32).toString("hex"));
-
-const parseListEnv = (value?: string) =>
-  (value || "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-
-const authUserDefinitions: {
-  suffix: string;
-  role: QaAuthRole;
-  defaultName: string;
-  defaultEmail: string;
-  defaultPropertyIds: string[];
-  preferredLanguage?: string;
-}[] = [
-  {
-    suffix: "SUPER_ADMIN",
-    role: "SUPER_ADMIN",
-    defaultName: "Superadmin Interno",
-    defaultEmail: "superadmin@roomix.test",
-    defaultPropertyIds: ["prop-01", "prop-02", "prop-03"],
-    preferredLanguage: "pt-BR",
-  },
-  {
-    suffix: "QA_MARYNA",
-    role: "QA",
-    defaultName: "QA Maryna",
-    defaultEmail: "maryna.qa@roomix.test",
-    defaultPropertyIds: ["prop-01", "prop-02", "prop-03"],
-    preferredLanguage: "pt-BR",
-  },
-  {
-    suffix: "OWNER",
-    role: "OWNER",
-    defaultName: "Proprietário Teste",
-    defaultEmail: "owner@roomix.test",
-    defaultPropertyIds: ["prop-01"],
-    preferredLanguage: "pt-BR",
-  },
-  {
-    suffix: "RECEPTION",
-    role: "RECEPTION",
-    defaultName: "Recepção Teste",
-    defaultEmail: "reception@roomix.test",
-    defaultPropertyIds: ["prop-01"],
-    preferredLanguage: "pt-BR",
-  },
-  {
-    suffix: "HOUSEKEEPING",
-    role: "HOUSEKEEPING",
-    defaultName: "Governança Teste",
-    defaultEmail: "housekeeping@roomix.test",
-    defaultPropertyIds: ["prop-01"],
-    preferredLanguage: "pt-BR",
-  },
-];
-
-const getAuthUsers = (): QaAuthUser[] => {
-  const defaultHash = process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "";
-
-  return authUserDefinitions
-    .map((definition): QaAuthUser | null => {
-      const prefix = `ROOMIX_AUTH_${definition.suffix}`;
-      const passwordHash = process.env[`${prefix}_PASSWORD_HASH`] || defaultHash;
-      if (!passwordHash) return null;
-
-      const propertyIds =
-        parseListEnv(process.env[`${prefix}_PROPERTY_IDS`]).length > 0
-          ? parseListEnv(process.env[`${prefix}_PROPERTY_IDS`])
-          : definition.defaultPropertyIds;
-
-      return {
-        id: process.env[`${prefix}_ID`] || `qa-${definition.role.toLowerCase()}`,
-        name: process.env[`${prefix}_NAME`] || definition.defaultName,
-        email: (process.env[`${prefix}_EMAIL`] || definition.defaultEmail).toLowerCase(),
-        role: definition.role,
-        passwordHash,
-        propertyIds,
-        activePropertyId:
-          process.env[`${prefix}_ACTIVE_PROPERTY_ID`] || propertyIds[0] || "prop-01",
-        preferredLanguage:
-          process.env[`${prefix}_LANGUAGE`] || definition.preferredLanguage || "pt-BR",
-      } satisfies QaAuthUser;
-    })
-    .filter((user): user is QaAuthUser => Boolean(user));
+const getAuthStore = () => {
+  authStore ||= createConfiguredAuthStore();
+  return authStore;
 };
 
-const safeAuthUser = (user: QaAuthUser) => ({
-  id: user.id,
-  name: user.name,
-  email: user.email,
-  role: user.role,
-  propertyIds: user.propertyIds,
-  activePropertyId: user.activePropertyId,
-  preferredLanguage: user.preferredLanguage,
-  isPlatformUser: user.role === "SUPER_ADMIN" || user.role === "QA",
+const getInventoryStore = () => {
+  inventoryStore ||= createConfiguredInventoryStore();
+  return inventoryStore;
+};
+
+const getGuestReservationStore = () => {
+  guestReservationStore ||= createConfiguredGuestReservationStore();
+  return guestReservationStore;
+};
+
+const getHousekeepingStore = () => {
+  housekeepingStore ||= createConfiguredHousekeepingStore();
+  return housekeepingStore;
+};
+
+const getRatesStore = () => {
+  ratesStore ||= createConfiguredRatesStore();
+  return ratesStore;
+};
+
+const getBookingEngineStore = () => {
+  bookingEngineStore ||= createBookingEngineStore();
+  return bookingEngineStore;
+};
+
+const getPaymentGatewayStore = () => {
+  paymentGatewayStore ||= createConfiguredPaymentGatewayStore();
+  return paymentGatewayStore;
+};
+
+const roomixDirectTemplateRegistry = {
+  "motor-1-classico": {
+    label: "Motor 1 classico",
+    root: path.resolve(process.cwd(), "motor 1 classico"),
+    entry: path.join("src", "main.tsx"),
+  },
+} as const;
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const toViteFsPath = (filePath: string) => `/@fs/${filePath.replace(/\\/g, "/")}`;
+
+const toIsoDate = (date: Date) => date.toISOString().slice(0, 10);
+
+const addMonths = (date: Date, months: number) => {
+  const next = new Date(date);
+  next.setMonth(next.getMonth() + months);
+  return next;
+};
+
+const buildRoomixDirectTemplateHtml = ({
+  entryPath,
+  propertyId,
+  templateId,
+  previewConfig,
+}: {
+  entryPath: string;
+  propertyId: string;
+  templateId: string;
+  previewConfig?: unknown;
+}) => {
+  const config =
+    previewConfig || {
+      propertyId,
+      templateId,
+      preview: true,
+      published: false,
+      checkoutEnabled: false,
+      reservationEnabled: false,
+    };
+  return `<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roomix Direct Preview - ${escapeHtml(templateId)}</title>
+    <style>
+      html, body { margin: 0; min-height: 100%; }
+      body { padding-top: 32px; }
+      #roomix-preview-banner {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 2147483647;
+        height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: #fffbeb;
+        border-bottom: 1px solid #f5d089;
+        color: #78350f;
+        font: 700 12px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+      }
+      #root #main-header { top: 32px !important; }
+    </style>
+    <script>
+      window.ROOMIX_DIRECT_PREVIEW = true;
+      window.ROOMIX_DIRECT_PREVIEW_CONFIG = ${JSON.stringify(config)};
+      window.addEventListener("message", function(event) {
+        if (event.origin !== window.location.origin) return;
+        if (event.data && event.data.type === "ROOMIX_DIRECT_PREVIEW_CONFIG") {
+          window.ROOMIX_DIRECT_PREVIEW_CONFIG = event.data.payload;
+          window.dispatchEvent(new CustomEvent("roomix-direct-preview-config", { detail: event.data.payload }));
+        }
+      });
+      document.addEventListener("submit", function(event) {
+        event.preventDefault();
+      }, true);
+      document.addEventListener("click", function(event) {
+        var target = event.target && event.target.closest ? event.target.closest("button,a") : null;
+        if (!target) return;
+        var label = (target.textContent || "").trim().toLowerCase();
+        var href = target.getAttribute && target.getAttribute("href");
+        var blockedAction = /reserv|finalizar|checkout|pagamento/.test(label);
+        var externalLink = href && href !== "#" && !href.startsWith("#");
+        if (externalLink) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (blockedAction) {
+          event.preventDefault();
+        }
+      }, true);
+    </script>
+  </head>
+  <body>
+    <div id="roomix-preview-banner">Preview interno - nao publicado</div>
+    <div id="root"></div>
+    <script type="module">
+      import RefreshRuntime from "/@react-refresh";
+      RefreshRuntime.injectIntoGlobalHook(window);
+      window.$RefreshReg$ = function() {};
+      window.$RefreshSig$ = function() { return function(type) { return type; }; };
+      window.__vite_plugin_react_preamble_installed__ = true;
+    </script>
+    <script type="module" src="${escapeHtml(toViteFsPath(entryPath))}"></script>
+  </body>
+</html>`;
+};
+
+const buildRoomixDirectPreviewConfig = async (
+  context: AuthContext,
+  property: { id?: string; name?: string } | null | undefined,
+  propertyId: string,
+  templateId: string,
+) => {
+  const settings = getBookingEngineStore().getSettings(propertyId);
+  const start = new Date();
+  const rateRange = {
+    startDate: toIsoDate(start),
+    endDate: toIsoDate(addMonths(start, 6)),
+  };
+  let roomTypes: unknown[] = [];
+  let rateCalendar: unknown[] = [];
+  let ratesStatus: "loaded" | "empty" | "error" = "empty";
+  let ratesError: string | null = null;
+
+  try {
+    roomTypes = await getInventoryStore().listRoomTypes(context, propertyId);
+  } catch {
+    roomTypes = [];
+  }
+
+  try {
+    rateCalendar = await getRatesStore().getRateCalendar(context, propertyId, rateRange);
+    ratesStatus = rateCalendar.length > 0 ? "loaded" : "empty";
+  } catch (error) {
+    ratesStatus = "error";
+    ratesError = error instanceof Error ? error.message : "Tarifas indisponiveis.";
+  }
+
+  return {
+    propertyId,
+    templateId,
+    preview: true,
+    published: false,
+    checkoutEnabled: false,
+    reservationEnabled: false,
+    propertyName: settings.content?.commercialName || property?.name || "Propriedade",
+    settings,
+    roomTypes,
+    rateCalendar,
+    availabilityEndpoint: `/api/properties/${encodeURIComponent(propertyId)}/roomix-direct/availability`,
+    reservationEndpoint: `/api/properties/${encodeURIComponent(propertyId)}/roomix-direct/reservations`,
+    rates: {
+      status: ratesStatus,
+      error: ratesError,
+      range: rateRange,
+    },
+  };
+};
+
+const canManageManualPayments = (context?: AuthContext) =>
+  Boolean(
+    context &&
+      ["SUPER_ADMIN_ROOMIX", "TENANT_OWNER", "PROPERTY_ADMIN", "MANAGER"].includes(context.securityRole),
+  );
+
+const normalizeDeadlineHours = (value: unknown, fallback = 24) => {
+  const hours = Number(value);
+  return Number.isFinite(hours) && hours > 0 && hours <= 720 ? Math.round(hours) : fallback;
+};
+
+const getRoomixDirectManualMethods = (paymentConfig: Record<string, unknown>) => {
+  const methods: string[] = [];
+  if (paymentConfig.pixManual) methods.push("pix_manual");
+  if (paymentConfig.bankTransfer) methods.push("bank_transfer");
+  if (paymentConfig.deposit) methods.push("deposit");
+  if (paymentConfig.cardAtProperty) methods.push("card_at_property");
+  if (paymentConfig.payAtProperty) methods.push("pay_at_property");
+  if (paymentConfig.externalPaymentLink) methods.push("external_link");
+  return methods.length ? methods : ["other"];
+};
+
+const prepareRoomixDirectManualPaymentPayload = (propertyId: string, body: Record<string, unknown>) => {
+  const payload = { ...body };
+  const source = String(payload.source || payload.channel || "").toLowerCase().trim();
+  if (source !== "roomix_direct") return payload;
+
+  const settings = getBookingEngineStore().getSettings(propertyId);
+  const paymentConfig = (settings.paymentConfig || {}) as Record<string, unknown>;
+  if (paymentConfig.gatewayConfigured) return payload;
+
+  const deadlineHours = normalizeDeadlineHours(
+    paymentConfig.paymentDeadlineHours ?? paymentConfig.autoCancelHours,
+    24,
+  );
+  const methods = getRoomixDirectManualMethods(paymentConfig);
+  const dueAt = new Date(Date.now() + deadlineHours * 60 * 60 * 1000).toISOString();
+  const metadata =
+    payload.metadata && typeof payload.metadata === "object" && !Array.isArray(payload.metadata)
+      ? payload.metadata as Record<string, unknown>
+      : {};
+
+  return {
+    ...payload,
+    source: "roomix_direct",
+    status: payload.status || "pending",
+    paymentStatus: payload.paymentStatus || payload.payment_status || "manual_pending",
+    paymentDueAt: payload.paymentDueAt || payload.payment_due_at || dueAt,
+    manualPaymentMethod: payload.manualPaymentMethod || payload.manual_payment_method || methods[0],
+    metadata: {
+      ...metadata,
+      roomixDirectManualPayment: true,
+      paymentDeadlineHours: deadlineHours,
+      depositPercent: paymentConfig.depositPercent ?? null,
+      depositCustomValue: paymentConfig.depositCustomValue ?? null,
+      manualPaymentMethods: methods,
+      futureEvent: "reservation_cancelled_payment_timeout",
+    },
+  };
+};
+
+const ROOMIX_DIRECT_BLOCKING_STATUSES = new Set(["pending", "confirmed", "pre_checkin", "checked_in", "in_stay", "blocked"]);
+const ROOMIX_DIRECT_SELLABLE_HOUSEKEEPING_STATUSES = new Set(["clean", "inspected"]);
+const ROOMIX_DIRECT_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+type RoomixDirectAvailabilityQuery = {
+  checkIn: string;
+  checkOut: string;
+  adults: number;
+  children: number;
+  roomTypeId?: string;
+};
+
+type RoomixDirectAvailableUnit = {
+  roomId: string;
+  roomName: string;
+  roomNumber: string;
+};
+
+type RoomixDirectAvailableRoomType = {
+  roomTypeId: string;
+  name: string;
+  publicName: string;
+  description: string | null;
+  publicDescription: string | null;
+  capacityAdults: number;
+  capacityChildren: number;
+  maxOccupancy: number;
+  photos: string[];
+  amenityIds: string[];
+  amenities: string[];
+  availableUnits: RoomixDirectAvailableUnit[];
+  availableUnitCount: number;
+  totalUnits: number;
+  pricePerNight: number | null;
+  totalPrice: number | null;
+  currency: string;
+  minNights: number;
+  isAvailable: boolean;
+  unavailableReason: string | null;
+  warnings: string[];
+  rateDates: Array<{
+    date: string;
+    amount: number | null;
+    sourceLabel?: string;
+    minNights: number;
+    stopSell: boolean;
+    missingRate: boolean;
+  }>;
+};
+
+type RoomixDirectAvailabilityResult = {
+  propertyId: string;
+  checkIn: string;
+  checkOut: string;
+  adults: number;
+  children: number;
+  nights: number;
+  currency: string;
+  status: "ready" | "empty";
+  roomTypes: RoomixDirectAvailableRoomType[];
+  warnings: string[];
+  services: {
+    status: "not_configured" | "configured" | "pos_not_connected";
+    items: Array<{ id: string; label: string; source: "booking_engine_settings" }>;
+  };
+  packages: Array<{ id: string; name: string; description?: string; active: boolean }>;
+};
+
+type RoomixDirectNotification = {
+  id: string;
+  propertyId: string;
+  reservationId: string;
+  source: "roomix_direct";
+  title: string;
+  summary: string;
+  roomTypeName: string;
+  checkIn: string;
+  checkOut: string;
+  totalAmount: number | null;
+  currency: string;
+  createdAt: string;
+};
+
+const roomixDirectNotifications: RoomixDirectNotification[] = [];
+
+const parseRoomixDirectDate = (value: unknown, code: string) => {
+  const text = String(value || "").trim();
+  if (!ROOMIX_DIRECT_DATE_RE.test(text)) throw new SecurityError(400, code);
+  const date = new Date(`${text}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) {
+    throw new SecurityError(400, code);
+  }
+  return date;
+};
+
+const toRoomixDirectDate = (date: Date) => date.toISOString().slice(0, 10);
+
+const addRoomixDirectDays = (date: Date, days: number) => {
+  const next = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+};
+
+const getRoomixDirectNightDates = (checkIn: Date, checkOut: Date) => {
+  const nights = Math.round((checkOut.getTime() - checkIn.getTime()) / 86400000);
+  if (!Number.isFinite(nights) || nights <= 0 || nights > 365) {
+    throw new SecurityError(400, "ROOMIX_DIRECT_DATES_INVALID");
+  }
+  return Array.from({ length: nights }, (_, index) => toRoomixDirectDate(addRoomixDirectDays(checkIn, index)));
+};
+
+const normalizeRoomixDirectGuestCount = (value: unknown, fallback: number, code: string) => {
+  const count = value === undefined || value === null || value === "" ? fallback : Number(value);
+  if (!Number.isFinite(count) || count < 0 || count > 30) throw new SecurityError(400, code);
+  return Math.round(count);
+};
+
+const normalizeRoomixDirectAvailabilityQuery = (input: Record<string, unknown>): RoomixDirectAvailabilityQuery => {
+  const checkInDate = parseRoomixDirectDate(input.checkIn ?? input.check_in, "ROOMIX_DIRECT_CHECKIN_INVALID");
+  const checkOutDate = parseRoomixDirectDate(input.checkOut ?? input.check_out, "ROOMIX_DIRECT_CHECKOUT_INVALID");
+  getRoomixDirectNightDates(checkInDate, checkOutDate);
+  return {
+    checkIn: toRoomixDirectDate(checkInDate),
+    checkOut: toRoomixDirectDate(checkOutDate),
+    adults: normalizeRoomixDirectGuestCount(input.adults, 1, "ROOMIX_DIRECT_ADULTS_INVALID"),
+    children: normalizeRoomixDirectGuestCount(input.children, 0, "ROOMIX_DIRECT_CHILDREN_INVALID"),
+    roomTypeId: typeof input.roomTypeId === "string" && input.roomTypeId.trim() ? input.roomTypeId.trim() : undefined,
+  };
+};
+
+const roomixDirectOverlaps = (
+  reservation: { checkInDate: string; checkOutDate: string },
+  query: Pick<RoomixDirectAvailabilityQuery, "checkIn" | "checkOut">,
+) => reservation.checkInDate < query.checkOut && reservation.checkOutDate > query.checkIn;
+
+const reservationBlocksRoomixDirectAvailability = (
+  reservation: { status: string },
+  pendingBlocksAvailability: boolean,
+) => {
+  if (!ROOMIX_DIRECT_BLOCKING_STATUSES.has(String(reservation.status))) return false;
+  if (String(reservation.status) === "pending" && !pendingBlocksAvailability) return false;
+  return true;
+};
+
+const sanitizeRoomixDirectMetadata = (value: unknown): Record<string, unknown> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const safe: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (/tenant|organization|workspace|property|password|token|secret|credential|card|cvv|pan/i.test(key)) continue;
+    if (entry === undefined || typeof entry === "function") continue;
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      safe[key] = sanitizeRoomixDirectMetadata(entry);
+    } else if (Array.isArray(entry)) {
+      safe[key] = entry.slice(0, 20).map((item) =>
+        item && typeof item === "object" ? sanitizeRoomixDirectMetadata(item) : item,
+      );
+    } else {
+      safe[key] = entry;
+    }
+  }
+  return JSON.stringify(safe).length > 4096 ? {} : safe;
+};
+
+const buildRoomixDirectAvailability = async (
+  context: AuthContext,
+  propertyId: string,
+  rawQuery: Record<string, unknown>,
+): Promise<RoomixDirectAvailabilityResult> => {
+  const query = normalizeRoomixDirectAvailabilityQuery(rawQuery);
+  const checkInDate = parseRoomixDirectDate(query.checkIn, "ROOMIX_DIRECT_CHECKIN_INVALID");
+  const checkOutDate = parseRoomixDirectDate(query.checkOut, "ROOMIX_DIRECT_CHECKOUT_INVALID");
+  const nightDates = getRoomixDirectNightDates(checkInDate, checkOutDate);
+  const rateEndDate = nightDates[nightDates.length - 1] || query.checkIn;
+  const property = await getInventoryStore().getProperty(context, propertyId);
+  const settings = getBookingEngineStore().getSettings(propertyId);
+  const salesRules = (settings.salesRules || {}) as Record<string, unknown>;
+  const roomsDisplay = Array.isArray(settings.roomsDisplay) ? settings.roomsDisplay : [];
+  const roomDisplaysByType = new Map(roomsDisplay.map((display) => [display.roomTypeId, display]));
+  const explicitVisibleRoomTypeIds = Array.isArray(salesRules.visibleRoomTypeIds)
+    ? new Set(salesRules.visibleRoomTypeIds.filter((id): id is string => typeof id === "string" && Boolean(id.trim())))
+    : null;
+  const configuredRoomTypes = roomsDisplay.length > 0 ? new Set(roomsDisplay.map((display) => display.roomTypeId)) : null;
+  const pendingBlocksAvailability =
+    salesRules.pendingBlocksAvailability === false || salesRules.holdPendingAvailability === false ? false : true;
+  const childrenAllowed = salesRules.allowChildren !== false;
+  const maxNights = Number(salesRules.maxNights || 0);
+  const minNightsFromSettings = Number(salesRules.minNights || 0);
+  const warnings: string[] = [];
+
+  if (maxNights > 0 && nightDates.length > maxNights) {
+    warnings.push(`Periodo maior que o maximo configurado de ${maxNights} noite(s).`);
+  }
+  if (!childrenAllowed && query.children > 0) {
+    warnings.push("Esta propriedade nao aceita criancas nas reservas diretas.");
+  }
+
+  const [roomTypes, rooms, reservations, rateCalendar] = await Promise.all([
+    getInventoryStore().listRoomTypes(context, propertyId),
+    getInventoryStore().listRooms(context, propertyId),
+    getGuestReservationStore().listReservations(context, propertyId),
+    getRatesStore().getRateCalendar(context, propertyId, {
+      startDate: query.checkIn,
+      endDate: rateEndDate,
+      scopeType: "room_type",
+      roomTypeIds: query.roomTypeId ? [query.roomTypeId] : undefined,
+    }),
+  ]);
+
+  const rateCellsByRoomType = new Map<string, Map<string, (typeof rateCalendar)[number]>>();
+  for (const cell of rateCalendar) {
+    if (!cell.roomTypeId || !cell.date) continue;
+    if (!rateCellsByRoomType.has(cell.roomTypeId)) rateCellsByRoomType.set(cell.roomTypeId, new Map());
+    rateCellsByRoomType.get(cell.roomTypeId)!.set(cell.date, cell);
+  }
+
+  const amenitiesById = new Map(
+    (settings.amenities || [])
+      .filter((amenity) => amenity.enabled !== false)
+      .map((amenity) => [amenity.id, amenity.name]),
+  );
+
+  const roomTypeResults = roomTypes
+    .filter((roomType) => roomType.status === "active")
+    .filter((roomType) => !query.roomTypeId || roomType.id === query.roomTypeId)
+    .filter((roomType) => !explicitVisibleRoomTypeIds || explicitVisibleRoomTypeIds.has(roomType.id))
+    .filter((roomType) => {
+      if (!configuredRoomTypes) return true;
+      const display = roomDisplaysByType.get(roomType.id);
+      return Boolean(display && display.enabled !== false);
+    })
+    .map<RoomixDirectAvailableRoomType>((roomType) => {
+      const display = roomDisplaysByType.get(roomType.id);
+      const totalGuests = query.adults + query.children;
+      const rateMap = rateCellsByRoomType.get(roomType.id) || new Map();
+      const rateDates = nightDates.map((date) => {
+        const cell = rateMap.get(date);
+        return {
+          date,
+          amount: typeof cell?.finalAmount === "number" ? cell.finalAmount : null,
+          sourceLabel: cell?.sourceLabel,
+          minNights: Math.max(1, Number(cell?.minNights || minNightsFromSettings || 1)),
+          stopSell: Boolean(cell?.restrictions?.stopSell),
+          missingRate: !cell || Boolean(cell.isMissingRate) || cell.finalAmount === null,
+        };
+      });
+      const minNights = Math.max(1, minNightsFromSettings || 1, ...rateDates.map((date) => date.minNights));
+      const missingRate = rateDates.some((date) => date.missingRate);
+      const stopSell = rateDates.some((date) => date.stopSell);
+      const totalPrice = missingRate || stopSell ? null : rateDates.reduce((sum, date) => sum + Number(date.amount || 0), 0);
+      const roomTypeRooms = rooms.filter((room) => room.roomTypeId === roomType.id);
+      const sellableRooms = roomTypeRooms.filter(
+        (room) =>
+          room.status === "active" &&
+          room.isActive &&
+          room.maintenanceStatus === "ok" &&
+          ROOMIX_DIRECT_SELLABLE_HOUSEKEEPING_STATUSES.has(room.housekeepingStatus),
+      );
+      const availableUnits = sellableRooms
+        .filter((room) => {
+          const hasConflict = reservations.some(
+            (reservation) =>
+              reservation.roomId === room.id &&
+              reservationBlocksRoomixDirectAvailability(reservation, pendingBlocksAvailability) &&
+              roomixDirectOverlaps(reservation, query),
+          );
+          return !hasConflict;
+        })
+        .map((room) => ({
+          roomId: room.id,
+          roomName: room.name || room.number,
+          roomNumber: room.number,
+        }));
+
+      const roomWarnings: string[] = [];
+      let unavailableReason: string | null = null;
+      if (totalGuests > roomType.maxOccupancy) unavailableReason = "Capacidade insuficiente para a quantidade de hospedes.";
+      else if (!childrenAllowed && query.children > 0) unavailableReason = "Criancas nao estao habilitadas para o motor.";
+      else if (nightDates.length < minNights) unavailableReason = `Minimo de ${minNights} noite(s) para este periodo.`;
+      else if (maxNights > 0 && nightDates.length > maxNights) unavailableReason = `Maximo de ${maxNights} noite(s) para este motor.`;
+      else if (missingRate) unavailableReason = "Tarifa indisponivel ou nao configurada no periodo.";
+      else if (stopSell) unavailableReason = "Periodo com stop sell ou restricao comercial.";
+      else if (availableUnits.length === 0) unavailableReason = "Sem unidades livres, limpas e operacionais neste periodo.";
+
+      if (roomTypeRooms.length > sellableRooms.length) {
+        roomWarnings.push("Unidades sujas, bloqueadas ou em manutencao nao sao oferecidas no Roomix Direct.");
+      }
+      if (reservations.some((reservation) => reservation.roomTypeId === roomType.id && roomixDirectOverlaps(reservation, query))) {
+        roomWarnings.push("Reservas PMS/OTA existentes ja bloqueiam parte da disponibilidade deste periodo.");
+      }
+
+      const amenityIds = display?.amenityIds || [];
+      return {
+        roomTypeId: roomType.id,
+        name: roomType.name,
+        publicName: display?.publicName || roomType.name,
+        description: roomType.description,
+        publicDescription: display?.publicDescription || roomType.description,
+        capacityAdults: roomType.capacityAdults,
+        capacityChildren: roomType.capacityChildren,
+        maxOccupancy: roomType.maxOccupancy,
+        photos: (display?.photos || []).filter(Boolean),
+        amenityIds,
+        amenities: amenityIds.map((id) => amenitiesById.get(id)).filter((item): item is string => Boolean(item)),
+        availableUnits,
+        availableUnitCount: availableUnits.length,
+        totalUnits: roomTypeRooms.length,
+        pricePerNight: totalPrice === null ? null : Math.round((totalPrice / nightDates.length) * 100) / 100,
+        totalPrice: totalPrice === null ? null : Math.round(totalPrice * 100) / 100,
+        currency: property.currency || "BRL",
+        minNights,
+        isAvailable: !unavailableReason,
+        unavailableReason,
+        warnings: roomWarnings,
+        rateDates,
+      };
+    });
+
+  const additionalServices = Array.isArray(salesRules.additionalServices)
+    ? salesRules.additionalServices.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+    : [];
+  const packages = Array.isArray(salesRules.packages)
+    ? salesRules.packages
+        .filter((item): item is { id: string; name: string; description?: string; active: boolean } =>
+          Boolean(item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" && typeof (item as { name?: unknown }).name === "string"),
+        )
+        .map((item) => ({ id: item.id, name: item.name, description: item.description, active: item.active !== false }))
+    : [];
+
+  return {
+    propertyId,
+    checkIn: query.checkIn,
+    checkOut: query.checkOut,
+    adults: query.adults,
+    children: query.children,
+    nights: nightDates.length,
+    currency: property.currency || "BRL",
+    status: roomTypeResults.length > 0 ? "ready" : "empty",
+    roomTypes: roomTypeResults,
+    warnings,
+    services: {
+      status: additionalServices.length > 0 ? "configured" : "not_configured",
+      items: additionalServices.map((label, index) => ({
+        id: `direct-addon-${index + 1}`,
+        label,
+        source: "booking_engine_settings",
+      })),
+    },
+    packages,
+  };
+};
+
+const pickRoomixDirectRoomType = (
+  availability: RoomixDirectAvailabilityResult,
+  roomTypeId: unknown,
+  roomId?: unknown,
+) => {
+  const requestedRoomTypeId = String(roomTypeId || "").trim();
+  if (!requestedRoomTypeId) throw new SecurityError(400, "ROOMIX_DIRECT_ROOM_TYPE_REQUIRED");
+  const roomType = availability.roomTypes.find((item) => item.roomTypeId === requestedRoomTypeId);
+  if (!roomType) throw new SecurityError(404, "ROOM_TYPE_NOT_FOUND");
+  if (!roomType.isAvailable) throw new SecurityError(409, "ROOMIX_DIRECT_ROOM_TYPE_UNAVAILABLE");
+  const requestedRoomId = String(roomId || "").trim();
+  const unit = requestedRoomId
+    ? roomType.availableUnits.find((item) => item.roomId === requestedRoomId)
+    : roomType.availableUnits[0];
+  if (!unit) throw new SecurityError(409, "ROOMIX_DIRECT_ROOM_UNAVAILABLE");
+  return { roomType, unit };
+};
+
+const normalizeRoomixDirectGuestPayload = (body: Record<string, unknown>) => {
+  const guest = body.guest && typeof body.guest === "object" && !Array.isArray(body.guest)
+    ? (body.guest as Record<string, unknown>)
+    : {};
+  return {
+    fullName: guest.fullName ?? guest.full_name ?? body.fullName ?? body.full_name ?? body.guestName ?? body.name,
+    email: guest.email ?? body.email,
+    phone: guest.phone ?? body.phone,
+    documentType: guest.documentType ?? guest.document_type ?? body.documentType ?? body.document_type,
+    documentNumber: guest.documentNumber ?? guest.document_number ?? body.documentNumber ?? body.document_number,
+    country: guest.country ?? body.country,
+    notes: guest.notes ?? body.guestNotes,
+  };
+};
+
+const pushRoomixDirectNotification = (notification: Omit<RoomixDirectNotification, "id" | "createdAt">) => {
+  const item: RoomixDirectNotification = {
+    ...notification,
+    id: `direct-note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  roomixDirectNotifications.unshift(item);
+  if (roomixDirectNotifications.length > 200) roomixDirectNotifications.splice(200);
+  return item;
+};
+
+const listRoomixDirectNotifications = (propertyId: string) =>
+  roomixDirectNotifications
+    .filter((notification) => notification.propertyId === propertyId)
+    .slice(0, 20);
+
+const toPublicPaymentConnection = (connection: Record<string, unknown>) => {
+  const {
+    accessTokenEncrypted,
+    refreshTokenEncrypted,
+    publicKeyEncrypted,
+    secretsEncrypted,
+    ...publicConnection
+  } = connection;
+  return {
+    ...publicConnection,
+    hasAccessToken: Boolean(accessTokenEncrypted),
+    hasRefreshToken: Boolean(refreshTokenEncrypted),
+    hasPublicKey: Boolean(publicKeyEncrypted),
+    hasSecrets: Boolean(secretsEncrypted),
+  };
+};
+
+const buildPaymentSystemContext = (payment: PaymentRecord): AuthContext => ({
+  user: {
+    id: "system-roomix-payments",
+    name: "Roomix Payments",
+    email: "payments@roomix.local",
+    role: "SUPER_ADMIN_ROOMIX",
+    securityRole: "SUPER_ADMIN_ROOMIX",
+    passwordHash: "",
+    tenantId: payment.tenantId,
+    organizationId: payment.organizationId,
+    workspaceId: "",
+    propertyIds: [payment.propertyId],
+    activePropertyId: payment.propertyId,
+    sessionVersion: 1,
+  },
+  actorUserId: "system-roomix-payments",
+  tenantId: payment.tenantId,
+  organizationId: payment.organizationId,
+  workspaceId: "",
+  role: "SUPER_ADMIN_ROOMIX",
+  securityRole: "SUPER_ADMIN_ROOMIX",
+  permissions: ["reservations:read", "reservations:write"],
+  allowedPropertyIds: [payment.propertyId],
+  activePropertyId: payment.propertyId,
+  canAccessAllProperties: true,
+  resolvedPropertyId: payment.propertyId,
 });
 
-const scryptAsync = (password: string, salt: string) =>
-  new Promise<Buffer>((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, (error, derivedKey) => {
-      if (error) reject(error);
-      else resolve(derivedKey as Buffer);
+const syncReservationFromGatewayPayment = async (payment: PaymentRecord) => {
+  if (!payment.reservationId) return;
+  const context = buildPaymentSystemContext(payment);
+  const reservation = await getGuestReservationStore().getReservation(
+    context,
+    payment.propertyId,
+    payment.reservationId,
+  );
+  if (payment.status === "approved") {
+    const total = Number(reservation.totalAmount || 0);
+    const nextPaid = Math.max(
+      0,
+      Math.round((Number(reservation.paidAmount || 0) + payment.amount) * 100) / 100,
+    );
+    await getGuestReservationStore().updateReservation(context, payment.propertyId, payment.reservationId, {
+      paidAmount: total > 0 ? Math.min(total, nextPaid) : nextPaid,
+      paymentStatus: total > 0 && nextPaid >= total ? "paid" : reservation.paymentStatus,
+      paymentConfirmedAt: new Date().toISOString(),
+      paymentConfirmedByUserId: "payment-webhook",
+      manualPaymentReference: payment.externalReference || payment.internalReference,
     });
-  });
-
-const verifyPasswordHash = async (password: string, storedHash: string) => {
-  const [algorithm, salt, hash] = storedHash.split(":");
-  if (algorithm !== "scrypt" || !salt || !hash) return false;
-  const derivedKey = await scryptAsync(password, salt);
-  const storedKey = Buffer.from(hash, "hex");
-  return storedKey.length === derivedKey.length && crypto.timingSafeEqual(storedKey, derivedKey);
+    return;
+  }
+  if (["rejected", "cancelled", "expired", "failed"].includes(payment.status)) {
+    await getGuestReservationStore().updateReservation(context, payment.propertyId, payment.reservationId, {
+      paymentStatus: payment.status === "expired" ? "expired" : reservation.paymentStatus,
+      cancellationReason: payment.status === "expired" ? "payment_timeout" : reservation.cancellationReason,
+    });
+  }
 };
 
-const signSession = (payload: SessionPayload) => {
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const signature = crypto.createHmac("sha256", authRuntimeSecret).update(body).digest("base64url");
-  return `${body}.${signature}`;
+const closeAuthStore = async () => {
+  if (!authStore) return;
+  await authStore.close();
+  authStore = null;
 };
 
-const verifySession = (token?: string) => {
-  if (!token || !authRuntimeSecret) return null;
-  const [body, signature] = token.split(".");
-  if (!body || !signature) return null;
-  const expectedSignature = crypto
-    .createHmac("sha256", authRuntimeSecret)
-    .update(body)
-    .digest("base64url");
-  const actual = Buffer.from(signature);
-  const expected = Buffer.from(expectedSignature);
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
-  const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as SessionPayload;
-  return payload.exp > Math.floor(Date.now() / 1000) ? payload : null;
+const closeInventoryStore = async () => {
+  if (!inventoryStore) return;
+  await inventoryStore.close();
+  inventoryStore = null;
 };
 
-const getCookieValue = (cookieHeader: string | undefined, name: string) => {
-  if (!cookieHeader) return undefined;
-  const cookies = cookieHeader.split(";").map((cookie) => cookie.trim());
-  const target = cookies.find((cookie) => cookie.startsWith(`${name}=`));
-  return target ? decodeURIComponent(target.slice(name.length + 1)) : undefined;
+const closeGuestReservationStore = async () => {
+  if (!guestReservationStore) return;
+  await guestReservationStore.close();
+  guestReservationStore = null;
 };
 
-const buildSessionCookie = (token: string) => {
-  const secureCookie =
-    process.env.APP_URL?.startsWith("https://") || process.env.NODE_ENV === "production";
-  return [
-    `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    `Max-Age=${AUTH_SESSION_TTL_SECONDS}`,
-    secureCookie ? "Secure" : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
+const closeHousekeepingStore = async () => {
+  if (!housekeepingStore) return;
+  await housekeepingStore.close();
+  housekeepingStore = null;
 };
 
-const clearSessionCookie = () => {
-  const secureCookie =
-    process.env.APP_URL?.startsWith("https://") || process.env.NODE_ENV === "production";
-  return [
-    `${AUTH_COOKIE_NAME}=`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax",
-    "Max-Age=0",
-    secureCookie ? "Secure" : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
+const closeRatesStore = async () => {
+  if (!ratesStore) return;
+  await ratesStore.close();
+  ratesStore = null;
 };
+
+const closeBookingEngineStore = async () => {
+  if (!bookingEngineStore) return;
+  await bookingEngineStore.close();
+  bookingEngineStore = null;
+};
+
+const closePaymentGatewayStore = async () => {
+  if (!paymentGatewayStore) return;
+  await paymentGatewayStore.close();
+  paymentGatewayStore = null;
+};
+
+const closeStores = async () => {
+  await closeAuthStore();
+  await closeInventoryStore();
+  await closeGuestReservationStore();
+  await closeHousekeepingStore();
+  await closeRatesStore();
+  await closeBookingEngineStore();
+  await closePaymentGatewayStore();
+};
+
+const getSafeDatabaseProvider = () => {
+  try {
+    return getDatabaseProvider();
+  } catch {
+    return "unconfigured";
+  }
+};
+
+process.once("SIGINT", () => {
+  closeStores().finally(() => process.exit(0));
+});
+process.once("SIGTERM", () => {
+  closeStores().finally(() => process.exit(0));
+});
 
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.API_PORT || process.env.PORT || 3000);
   const frontendOrigin = process.env.FRONTEND_ORIGIN || process.env.APP_URL || "";
+  const loginRateLimiter = createRateLimiter({
+    windowMs: Number(process.env.ROOMIX_LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
+    max: Number(process.env.ROOMIX_LOGIN_RATE_LIMIT_MAX || 8),
+    keyPrefix: "login",
+  });
+  const sensitiveRateLimiter = createRateLimiter({
+    windowMs: Number(process.env.ROOMIX_SENSITIVE_RATE_LIMIT_WINDOW_MS || 60 * 1000),
+    max: Number(process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX || 120),
+    keyPrefix: "api",
+  });
 
-  app.use(express.json());
+  const recordPersistentAudit = async (
+    req: express.Request,
+    action: string,
+    entityType: string,
+    entityId?: string,
+    metadata?: Record<string, unknown>,
+  ) => {
+    try {
+      const context = req.security;
+      await getAuthStore().recordAudit({
+        actorUserId: context?.actorUserId,
+        actorRole: context?.securityRole,
+        tenantId: context?.tenantId,
+        organizationId: context?.organizationId,
+        propertyId: context?.resolvedPropertyId || context?.activePropertyId,
+        eventType: action,
+        action,
+        entityType,
+        entityId,
+        metadata,
+        ip: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+      req.persistedAuditKeys ||= new Set<string>();
+      req.persistedAuditKeys.add(buildAuditEventKey(action, entityType, entityId));
+    } catch (error) {
+      if (process.env.NODE_ENV !== "test") {
+        console.error("[AUDIT_PERSISTENCE_ERROR]", error instanceof Error ? error.message : "unknown");
+      }
+    }
+  };
 
-  if (frontendOrigin) {
-    app.use((req, res, next) => {
-      res.setHeader("Access-Control-Allow-Origin", frontendOrigin);
-      res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, x-tenant-id, x-workspace-id");
-      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-      if (req.method === "OPTIONS") {
-        res.sendStatus(204);
+  setAuditPersistenceSink(async (event) => {
+    await getAuthStore().recordAudit({
+      actorUserId: event.actor_user_id,
+      actorRole: event.actor_role,
+      tenantId: event.tenant_id,
+      organizationId: event.organization_id,
+      propertyId: event.property_id,
+      eventType: event.action,
+      action: event.action,
+      entityType: event.resource_type,
+      entityId: event.resource_id,
+      metadata: event.metadata,
+      ip: event.ip,
+      userAgent: String(event.user_agent || ""),
+    });
+  });
+
+  const authenticatePersistentRequired = asyncRoute(async (req, res, next) => {
+    let store: PersistentAuthStore;
+    try {
+      store = getAuthStore();
+    } catch {
+      sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+      return;
+    }
+
+    const result = await store.resolveSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+    if (result.status !== "ok") {
+      await store.recordAudit({
+        actorUserId: result.userId,
+        tenantId: result.tenantId,
+        action: result.status === "expired" ? "session_expired" : "unauthenticated_request",
+        entityType: "auth_session",
+        entityId: result.sessionId,
+        ip: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+      if (result.status === "expired" || result.status === "revoked") {
+        res.setHeader("Set-Cookie", clearSessionCookie());
+      }
+      sendError(res, 401, "UNAUTHENTICATED");
+      return;
+    }
+
+    req.security = buildAuthContext(result.user);
+    next();
+  });
+
+  const requireDbPermission = (permission: Permission) =>
+    asyncRoute(async (req, res, next) => {
+      if (!req.security) {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+      if (!hasPermission(req.security, permission)) {
+        await recordPersistentAudit(req, "authorization_denied", "permission", permission);
+        recordAuditEvent(req, "authorization_denied", "permission", permission);
+        sendError(res, 403, "FORBIDDEN");
         return;
       }
       next();
     });
-  }
 
-  // --- API Routes for Roomix SaaS Backend ---
-
-  app.post("/api/auth/login", async (req, res) => {
-    if (!authRuntimeSecret) {
-      res.status(503).json({
-        error: "AUTH_NOT_CONFIGURED",
-        message: "Authentication is not configured for this environment.",
-      });
+  const requireDbPropertyAccess = asyncRoute(async (req, res, next) => {
+    if (!req.security) {
+      sendError(res, 401, "UNAUTHENTICATED");
       return;
     }
 
-    const email = String(req.body?.email || "").trim().toLowerCase();
-    const password = String(req.body?.password || "");
-    const users = getAuthUsers();
-    if (users.length === 0) {
-      res.status(503).json({
-        error: "AUTH_NOT_CONFIGURED",
-        message: "No QA authentication users are configured for this environment.",
-      });
-      return;
+    const requestedPropertyId = resolveRequestedPropertyId(req);
+    try {
+      const property = await getAuthStore().assertUserPropertyAccess(req.security, requestedPropertyId);
+      req.security.resolvedPropertyId = property.id;
+      req.security.organizationId = property.organization_id;
+      req.security.workspaceId = property.workspace_id;
+      next();
+    } catch (error) {
+      if (error instanceof SecurityError) {
+        await recordPersistentAudit(req, "property_access_denied", "property", requestedPropertyId, {
+          code: error.code,
+          status: error.status,
+        });
+        recordAuditEvent(req, "security_error", "request", error.code, { status: error.status });
+        sendError(res, error.status, error.code);
+        return;
+      }
+      throw error;
     }
-    const user = users.find((candidate) => candidate.email === email);
+  });
 
-    if (!user || !(await verifyPasswordHash(password, user.passwordHash))) {
-      res.status(401).json({ error: "INVALID_CREDENTIALS" });
-      return;
-    }
+  const sendChannelManagerError = (res: express.Response) => {
+    sendError(res, 502, "CHANNEL_MANAGER_REQUEST_FAILED");
+  };
 
-    const token = signSession({
-      sub: user.id,
-      email: user.email,
-      exp: Math.floor(Date.now() / 1000) + AUTH_SESSION_TTL_SECONDS,
+  const sanitizeRoomixAgentPayload = (payload: unknown) => {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return {};
+    const {
+      tenantId: _tenantId,
+      tenant_id: _tenant_id,
+      organizationId: _organizationId,
+      organization_id: _organization_id,
+      workspaceId: _workspaceId,
+      workspace_id: _workspace_id,
+      propertyId: _propertyId,
+      property_id: _property_id,
+      externalPropertyId: _externalPropertyId,
+      external_property_id: _external_property_id,
+      ...safePayload
+    } = payload as Record<string, unknown>;
+    return safePayload;
+  };
+
+  const getChannelPropertyContext = (req: express.Request) =>
+    getScopedPropertyContext(req.security!, req.params.propertyId);
+
+  const requireSuperadmin = (action: string) =>
+    asyncRoute(async (req, res, next) => {
+      if (!req.security || req.security.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await recordPersistentAudit(req, `${action}_denied`, "channel_manager", req.params.propertyId, {
+          reason: "superadmin_required",
+        });
+        recordAuditEvent(req, `${action}_denied`, "channel_manager", req.params.propertyId, {
+          reason: "superadmin_required",
+        });
+        sendError(res, 403, "SUPERADMIN_REQUIRED");
+        return;
+      }
+      next();
     });
 
-    res.setHeader("Set-Cookie", buildSessionCookie(token));
-    res.json({ user: safeAuthUser(user) });
-  });
-
-  app.post("/api/auth/logout", (_req, res) => {
-    res.setHeader("Set-Cookie", clearSessionCookie());
-    res.json({ ok: true });
-  });
-
-  app.get("/api/auth/me", (req, res) => {
-    const session = verifySession(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
-    if (!session) {
-      res.status(401).json({ error: "UNAUTHENTICATED" });
+  const requireChannelManagerIncluded = asyncRoute(async (req, res, next) => {
+    const propertyId = req.params.propertyId;
+    const entitlement = await getAuthStore().getChannelManagerEntitlement(req.security!, propertyId);
+    (req as express.Request & { channelManagerEntitlement?: unknown }).channelManagerEntitlement = entitlement;
+    if (!entitlement.included) {
+      await recordPersistentAudit(req, "channel_manager_plan_denied", "property", propertyId, {
+        reason: "channel_manager_not_included",
+        source: entitlement.source,
+        planCode: entitlement.planCode,
+      });
+      recordAuditEvent(req, "channel_manager_plan_denied", "property", propertyId, {
+        reason: "channel_manager_not_included",
+        source: entitlement.source,
+        planCode: entitlement.planCode,
+      });
+      sendError(res, 403, "CHANNEL_MANAGER_NOT_INCLUDED");
       return;
     }
-
-    const user = getAuthUsers().find(
-      (candidate) => candidate.id === session.sub && candidate.email === session.email,
-    );
-    if (!user) {
-      res.status(401).json({ error: "UNAUTHENTICATED" });
-      return;
-    }
-
-    res.json({ user: safeAuthUser(user) });
-  });
-
-  app.use("/api", (req, res, next) => {
-    if (req.path === "/health") {
-      next();
-      return;
-    }
-
-    const session = verifySession(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
-    if (!session) {
-      res.status(401).json({ error: "UNAUTHENTICATED" });
-      return;
-    }
-
     next();
   });
 
-  // M2: Provision Property Workflow
-  app.post("/api/properties", async (req, res) => {
-    const { name, workspaceId, accountId, tenantId, propertyCode } = req.body;
-    const propertyId = "prop_" + Math.random().toString(36).substring(7);
-
-    try {
-      // 1. Local logic (Save to db - simulated)
-      console.log(`[LOCAL] Property ${name} created locally.`);
-
-      // 2. Call Channel Manager Provisioning
-      const cmResult = await channelManagerClient.provisionProperty({
-        tenantId: tenantId || "tenant-roomix-demo",
-        externalWorkspaceId: workspaceId || "ws-123",
-        externalAccountId: accountId || "acc-123",
-        externalPropertyId: `ROOMIX-${propertyCode || propertyId.toUpperCase()}`,
-        internalPropertyCode: propertyCode || propertyId,
-        propertyName: name,
-        ownerName: "Roomix Owner",
-        city: "Curitiba",
-        state: "PR",
-        country: "Brasil",
-        units: [] // In real app, would extract units from req.body
-      });
-
-      res.status(201).json({
-        id: propertyId,
-        name,
-        channelManagerPropertyId: cmResult.externalPropertyId,
-        provisioningStatus: cmResult.status || 'provisioned'
-      });
-    } catch (error: any) {
-      // M2: Fallback - Don't break property creation
-      console.error("Provisioning failed:", error.message);
-      res.status(201).json({
-        id: propertyId,
-        name,
-        provisioningStatus: 'provisioning_failed',
-        error: "Channel Manager provisioning delayed."
-      });
+  const requirePaymentGatewaysIncluded = asyncRoute(async (req, res, next) => {
+    const propertyId = req.params.propertyId;
+    if (req.security?.securityRole === "SUPER_ADMIN_ROOMIX") {
+      next();
+      return;
     }
+    const property = await getInventoryStore().getProperty(req.security!, propertyId);
+    const included = canUsePaymentGatewaysForPlan(propertyId, property.planTier);
+    if (!included) {
+      await recordPersistentAudit(req, "payment_gateways_plan_denied", "property", propertyId, {
+        reason: "payment_gateways_not_enabled",
+        planTier: property.planTier,
+      });
+      recordAuditEvent(req, "payment_gateways_plan_denied", "property", propertyId, {
+        reason: "payment_gateways_not_enabled",
+        planTier: property.planTier,
+      });
+      sendError(res, 403, "PAYMENT_GATEWAYS_NOT_ENABLED");
+      return;
+    }
+    next();
   });
 
-  // M5: Summary mapping
-  app.get("/api/properties/:propertyId/channel-summary", async (req, res) => {
-    const tenantId = req.headers['x-tenant-id']?.toString() || "tenant-roomix-demo";
-    const workspaceId = req.headers['x-workspace-id']?.toString() || "ws-123";
-    const externalPropertyId = "ROOMIX-" + req.params.propertyId.toUpperCase();
-    
-    try {
-      const summary = await channelManagerClient.getSummary(tenantId, workspaceId, externalPropertyId);
-      res.json(summary);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  });
+  const assertRoomixDirectAdvancedIntegrationsAllowed = async (
+    req: express.Request,
+    res: express.Response,
+    linkIntegrationPayload: unknown,
+  ) => {
+    const blockedFields = getBlockedRoomixDirectAdvancedIntegrationFields(linkIntegrationPayload);
+    if (blockedFields.length === 0) return true;
 
-  // M4: Direct Reservation Events
-  app.post("/api/reservations", async (req, res) => {
-    const reservation = req.body;
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
+    const propertyId = req.params.propertyId;
+    const property = await getInventoryStore().getProperty(req.security!, propertyId);
+    const included = canUseRoomixDirectAdvancedIntegrationsForPlan(propertyId, property.planTier);
+    if (included) return true;
 
-    // 1. Save local
-    console.log("[LOCAL] Reservation saved.");
-
-    // 2. Add to outbox for Channel Manager
-    await directChannelOutbox.addEvent({
-      tenantId,
-      workspaceId,
-      propertyId: reservation.propertyId,
-      externalPropertyId: "ROOMIX-" + reservation.propertyId.toUpperCase(),
-      eventType: 'created',
-      payload: {
-        externalReservationId: `ROOMIX-DIRECT-${reservation.id || Date.now()}`,
-        externalPropertyId: "ROOMIX-" + reservation.propertyId.toUpperCase(),
-        externalUnitId: reservation.unitId || "U-101",
-        checkIn: reservation.checkIn,
-        checkOut: reservation.checkOut,
-        guestName: reservation.guestName,
-        guestCount: reservation.guestCount || 2,
-        status: "CONFIRMED",
-        totalAmount: reservation.totalAmount,
-        currency: reservation.currency || "BRL",
-        source: "ROOMIX_DIRECT",
-        occurredAt: new Date().toISOString()
-      }
+    await recordPersistentAudit(req, "roomix_direct_advanced_integrations_plan_denied", "booking_engine", propertyId, {
+      reason: "roomix_direct_advanced_integrations_not_enabled",
+      planTier: property.planTier,
+      blockedFields,
     });
+    recordAuditEvent(req, "roomix_direct_advanced_integrations_plan_denied", "booking_engine", propertyId, {
+      reason: "roomix_direct_advanced_integrations_not_enabled",
+      planTier: property.planTier,
+      blockedFields,
+    });
+    sendError(res, 403, "ROOMIX_DIRECT_ADVANCED_INTEGRATIONS_NOT_ENABLED");
+    return false;
+  };
 
-    res.status(201).json({ success: true, reservation });
-  });
+  const validateRoomixMappingTargets = async (req: express.Request, payload: Record<string, unknown>) => {
+    const propertyId = req.params.propertyId;
+    const [roomTypes, rooms] = await Promise.all([
+      getInventoryStore().listRoomTypes(req.security!, propertyId),
+      getInventoryStore().listRooms(req.security!, propertyId),
+    ]);
+    const roomTypeId = typeof payload.roomTypeId === "string" ? payload.roomTypeId : "";
+    const roomId = typeof payload.roomId === "string" ? payload.roomId : "";
+    if (roomTypeId && !roomTypes.some((roomType) => roomType.id === roomTypeId && roomType.propertyId === propertyId)) {
+      throw new SecurityError(403, "ROOM_TYPE_FORBIDDEN");
+    }
+    if (roomId && !rooms.some((room) => room.id === roomId && room.propertyId === propertyId)) {
+      throw new SecurityError(403, "ROOM_FORBIDDEN");
+    }
+  };
 
-  // M6: Request Channel
-  app.post("/api/properties/:propertyId/channels/:channelId/request", async (req, res) => {
-    const { propertyId, channelId } = req.params;
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
-    const externalPropertyId = "ROOMIX-" + propertyId.toUpperCase();
-    
-    const result = await channelManagerClient.requestChannel(tenantId, workspaceId, "user-123", externalPropertyId, channelId, req.body.notes);
-    res.json(result);
-  });
+  const recordRateAudit = async (
+    req: express.Request,
+    action: string,
+    entityType: string,
+    entityId?: string,
+    metadata: Record<string, unknown> = {},
+  ) => {
+    await recordPersistentAudit(req, action, entityType, entityId, {
+      propertyId: req.params.propertyId,
+      ...metadata,
+    });
+    recordAuditEvent(req, action, entityType, entityId, {
+      propertyId: req.params.propertyId,
+      ...metadata,
+    });
+  };
 
-  // Pricing Rules
-  app.get("/api/properties/:propertyId/pricing-rules", async (req, res) => {
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
-    const externalPropertyId = "ROOMIX-" + req.params.propertyId.toUpperCase();
-    const rules = await channelManagerClient.getPricingRules(tenantId, workspaceId, externalPropertyId);
-    res.json(rules);
-  });
+  const recordSuperadminRateAccess = async (
+    req: express.Request,
+    entityType: string,
+    entityId = req.params.propertyId,
+  ) => {
+    if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") return;
+    await recordRateAudit(req, "rate_superadmin_access", entityType, entityId, {
+      reason: "superadmin_rates_access",
+    });
+  };
 
-  app.post("/api/properties/:propertyId/pricing-rules", async (req, res) => {
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
-    const externalPropertyId = "ROOMIX-" + req.params.propertyId.toUpperCase();
-    const result = await channelManagerClient.updatePricingRule(tenantId, workspaceId, externalPropertyId, req.body);
-    res.json(result);
-  });
+  app.disable("x-powered-by");
+  app.use(securityHeaders);
+  app.use(applyCors(frontendOrigin));
+  app.use(csrfProtection(frontendOrigin));
+  app.use(
+    express.json({
+      limit: process.env.ROOMIX_JSON_BODY_LIMIT || "1mb",
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    }),
+  );
 
-  // M8: Advanced Session
-  app.post("/api/properties/:propertyId/channel-manager/session", async (req, res) => {
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
-    const externalPropertyId = "ROOMIX-" + req.params.propertyId.toUpperCase();
-    const session = await channelManagerClient.requestAdvancedSession(tenantId, workspaceId, externalPropertyId, "user-123");
-    res.json(session);
-  });
+  app.post(
+    "/api/auth/login",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
 
-  // Health check operation
-  app.post("/api/properties/:propertyId/health-check", async (req, res) => {
-    const tenantId = "tenant-roomix-demo";
-    const workspaceId = "ws-123";
-    const externalPropertyId = "ROOMIX-" + req.params.propertyId.toUpperCase();
-    const result = await channelManagerClient.runHealthCheck(tenantId, workspaceId, externalPropertyId);
-    res.json(result);
-  });
+      const user = await store.findActiveUserByEmail(email);
+      if (!user || !(await verifyPasswordHash(password, user.password_hash))) {
+      await store.recordAudit({
+        actorUserId: user?.id,
+        tenantId: user?.tenant_id,
+        actorRole: user?.security_role,
+        action: "login_failed",
+        entityType: "auth",
+        entityId: email,
+        severity: "warning",
+        metadata: { email, reason: "invalid_credentials" },
+        ip: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+        sendError(res, 401, "INVALID_CREDENTIALS");
+        return;
+      }
 
-  // M9: Webhooks from Channel Manager
+      const authUser = await store.buildAuthUser(user.id);
+      if (!authUser) {
+        sendError(res, 401, "INVALID_CREDENTIALS");
+        return;
+      }
+
+      req.security = buildAuthContext(authUser);
+      const session = await store.createSession(authUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      await store.recordAudit({
+        actorUserId: authUser.id,
+        actorRole: authUser.securityRole,
+        tenantId: authUser.tenantId,
+        organizationId: authUser.organizationId,
+        propertyId: authUser.activePropertyId,
+        action: "login_success",
+        entityType: "auth",
+        entityId: authUser.id,
+        metadata: { sessionId: session.sessionId },
+        ip: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+      req.persistedAuditKeys ||= new Set<string>();
+      req.persistedAuditKeys.add(buildAuditEventKey("login_success", "auth", authUser.id));
+      recordAuditEvent(req, "login_success", "auth", authUser.id);
+      res.json({ user: safeAuthUser(authUser) });
+    }),
+  );
+
+  app.post("/api/auth/logout", asyncRoute(async (req, res) => {
+    let result;
+    try {
+      result = await getAuthStore().revokeSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+    } catch {
+      result = { status: "invalid" as const };
+    }
+    if (result.status === "ok") {
+      req.security = buildAuthContext(result.user);
+      await recordPersistentAudit(req, "logout", "auth", result.user.id);
+      await recordPersistentAudit(req, "session_revoked", "auth_session", result.sessionId);
+      recordAuditEvent(req, "logout", "auth", result.user.id);
+    }
+    res.setHeader("Set-Cookie", clearSessionCookie());
+    res.json({ ok: true });
+  }));
+
+  app.get("/api/auth/me", asyncRoute(async (req, res) => {
+    let result;
+    try {
+      result = await getAuthStore().resolveSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+    } catch {
+      sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+      return;
+    }
+    if (result.status !== "ok") {
+      await getAuthStore().recordAudit({
+        actorUserId: result.userId,
+        tenantId: result.tenantId,
+        action: result.status === "expired" ? "session_expired" : "me_denied",
+        entityType: "auth_session",
+        entityId: result.sessionId,
+        ip: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+      if (result.status === "expired" || result.status === "revoked") {
+        res.setHeader("Set-Cookie", clearSessionCookie());
+      }
+      sendError(res, 401, "UNAUTHENTICATED");
+      return;
+    }
+    req.security = buildAuthContext(result.user);
+    res.json({ user: safeAuthUser(result.user) });
+  }));
+
+  app.get("/api/health", asyncRoute(async (_req, res) => {
+    res.json({
+      ok: true,
+      status: "ok",
+      mode: process.env.NODE_ENV || "development",
+      channelMode: process.env.CHANNEL_MANAGER_MODE || "mock",
+      databaseProvider: getSafeDatabaseProvider(),
+      timestamp: new Date().toISOString(),
+      outbox: await directChannelOutbox.getStats(),
+    });
+  }));
+
   app.post("/api/webhooks/channel-manager", (req, res) => {
-    // Validate signature, update state based on event
-    console.log("Webhook event received:", req.body.eventType);
+    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";
+    if (!validateWebhookSignature(req, rawBody)) {
+      sendError(res, 401, "WEBHOOK_SIGNATURE_INVALID");
+      return;
+    }
+    recordAuditEvent(req, "channel_manager_webhook_received", "webhook", String(req.body?.eventType || "unknown"));
     res.status(200).send("OK");
   });
 
-  // Health check
-  app.get("/api/health", (req, res) => {
-    res.json({ 
-      status: "ok", 
-      mode: process.env.CHANNEL_MANAGER_MODE || "mock",
-      outbox: directChannelOutbox.getStats()
+  const handleMercadoPagoPaymentWebhook = asyncRoute(async (req, res) => {
+    const payload = req.body || {};
+    const webhookSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET || process.env.PAYMENT_WEBHOOK_SECRET || "";
+    const signature = String(req.headers["x-signature"] || req.headers["x-meli-signature"] || "");
+    const signatureValid = !webhookSecret || signature.includes(webhookSecret);
+    try {
+      await processWebhookEvent(
+        getPaymentGatewayStore(),
+        "mercado_pago",
+        payload,
+        signatureValid,
+        syncReservationFromGatewayPayment,
+      );
+    } catch (error) {
+      console.error("[PAYMENT_WEBHOOK_MP_ERROR]", error instanceof Error ? error.message : "unknown");
+    }
+    res.status(200).send("OK");
+  });
+
+  const handleInfinitePayPaymentWebhook = asyncRoute(async (req, res) => {
+    const payload = req.body || {};
+    const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET || "";
+    const signature = String(req.headers["x-webhook-secret"] || req.headers["x-signature"] || "");
+    const signatureValid = !webhookSecret || signature === webhookSecret;
+    try {
+      await processWebhookEvent(
+        getPaymentGatewayStore(),
+        "infinitepay",
+        payload,
+        signatureValid,
+        syncReservationFromGatewayPayment,
+      );
+    } catch (error) {
+      console.error("[PAYMENT_WEBHOOK_IP_ERROR]", error instanceof Error ? error.message : "unknown");
+    }
+    res.status(200).send("OK");
+  });
+
+  app.post("/api/payments/webhooks/mercadopago", handleMercadoPagoPaymentWebhook);
+  app.post("/api/payments/webhooks/infinitepay", handleInfinitePayPaymentWebhook);
+  app.post("/api/webhooks/payments/mercadopago", handleMercadoPagoPaymentWebhook);
+  app.post("/api/webhooks/payments/infinitepay", handleInfinitePayPaymentWebhook);
+
+  app.get("/api/payment-gateways/mercadopago/oauth/callback", asyncRoute(async (req, res) => {
+    const code = String(req.query.code || "");
+    const state = String(req.query.state || "");
+    if (!code || !state) {
+      sendError(res, 400, "OAUTH_CODE_REQUIRED");
+      return;
+    }
+
+    const [propertyId, mode] = state.split(":");
+    if (!propertyId) {
+      sendError(res, 400, "INVALID_OAUTH_STATE");
+      return;
+    }
+
+    try {
+      const result = await mercadoPagoProvider.handleOAuthCallback!(code, state);
+      const session = await getAuthStore().resolveSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+      if (session.status !== "ok") {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+      const context = buildAuthContext(session.user);
+      await getPaymentGatewayStore().upsertConnection(context, propertyId, "mercado_pago", {
+        status: "connected",
+        mode: (mode as "sandbox" | "production") || "sandbox",
+        externalAccountId: result.externalAccountId,
+        accessTokenEncrypted: encryptToken(result.accessToken),
+        refreshTokenEncrypted: result.refreshToken ? encryptToken(result.refreshToken) : undefined,
+        publicKeyEncrypted: result.publicKey ? encryptToken(result.publicKey) : undefined,
+        lastConnectedAt: new Date().toISOString(),
+        lastError: null,
+        providerMetadata: result.providerMetadata || {},
+      });
+      const redirectUrl = `${process.env.APP_URL || ""}/?view=setup&tab=payments&provider=mercado_pago&status=connected`;
+      res.redirect(redirectUrl);
+    } catch (error) {
+      console.error("[MP_OAUTH_CALLBACK_ERROR]", error instanceof Error ? error.message : "unknown");
+      const redirectUrl = `${process.env.APP_URL || ""}/?view=setup&tab=payments&provider=mercado_pago&status=error`;
+      res.redirect(redirectUrl);
+    }
+  }));
+
+  app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
+
+  app.get(
+    "/api/properties",
+    requireDbPermission("inventory:read"),
+    asyncRoute(async (req, res) => {
+      const properties = await getInventoryStore().listProperties(req.security!);
+      res.json({ properties });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:read"),
+    asyncRoute(async (req, res) => {
+      const property = await getInventoryStore().getProperty(req.security!, req.params.propertyId);
+      res.json({ property });
+    }),
+  );
+
+  app.post(
+    "/api/properties",
+    requireDbPermission("properties:create"),
+    asyncRoute(async (req, res) => {
+      const context = req.security!;
+      const name = String(req.body?.name || "").trim();
+      if (!name) {
+        sendError(res, 400, "PROPERTY_NAME_REQUIRED");
+        return;
+      }
+      const property = await getInventoryStore().createProperty(context, req.body || {});
+
+      try {
+        const cmResult = await channelManagerClient.provisionProperty({
+          tenantId: property.tenantId,
+          externalWorkspaceId: property.workspaceId,
+          externalAccountId: property.organizationId,
+          externalPropertyId: `ROOMIX-${property.code || property.id.toUpperCase()}`,
+          internalPropertyCode: property.code || property.id,
+          propertyName: property.name,
+          ownerName: context.user.name,
+          city: String(req.body?.city || ""),
+          state: String(req.body?.state || ""),
+          country: String(req.body?.country || ""),
+          units: [],
+        });
+
+        await recordPersistentAudit(req, "property_created", "property", property.id, {
+          propertyId: property.id,
+          provisioningStatus: cmResult.status || "provisioned",
+        });
+        recordAuditEvent(req, "property_created", "property", property.id, {
+          propertyId: property.id,
+          provisioningStatus: cmResult.status || "provisioned",
+        });
+        res.status(201).json({
+          property,
+          id: property.id,
+          name: property.name,
+          channelManagerPropertyId: cmResult.externalPropertyId,
+          provisioningStatus: cmResult.status || "provisioned",
+        });
+      } catch {
+        await recordPersistentAudit(req, "property_created_with_delayed_provisioning", "property", property.id, {
+          propertyId: property.id,
+        });
+        recordAuditEvent(req, "property_created_with_delayed_provisioning", "property", property.id);
+        res.status(201).json({
+          property,
+          id: property.id,
+          name: property.name,
+          provisioningStatus: "provisioning_failed",
+          error: "Channel Manager provisioning delayed.",
+        });
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/room-types",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:read"),
+    asyncRoute(async (req, res) => {
+      const roomTypes = await getInventoryStore().listRoomTypes(req.security!, req.params.propertyId);
+      res.json({ roomTypes });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/room-types",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:write"),
+    asyncRoute(async (req, res) => {
+      const roomType = await getInventoryStore().createRoomType(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "room_type_created", "room_type", roomType.id, {
+        propertyId: roomType.propertyId,
+        name: roomType.name,
+      });
+      recordAuditEvent(req, "room_type_created", "room_type", roomType.id, {
+        propertyId: roomType.propertyId,
+      });
+      res.status(201).json({ roomType });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/room-types/:roomTypeId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:write"),
+    asyncRoute(async (req, res) => {
+      const roomType = await getInventoryStore().updateRoomType(
+        req.security!,
+        req.params.propertyId,
+        req.params.roomTypeId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "room_type_updated", "room_type", roomType.id, {
+        changedFields: Object.keys(req.body || {}),
+        propertyId: roomType.propertyId,
+      });
+      recordAuditEvent(req, "room_type_updated", "room_type", roomType.id, {
+        propertyId: roomType.propertyId,
+      });
+      res.json({ roomType });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/room-types/:roomTypeId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryStore().deleteRoomType(
+        req.security!,
+        req.params.propertyId,
+        req.params.roomTypeId,
+      );
+      await recordPersistentAudit(req, "room_type_deleted", "room_type", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      recordAuditEvent(req, "room_type_deleted", "room_type", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rooms",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:read"),
+    asyncRoute(async (req, res) => {
+      const rooms = await getInventoryStore().listRooms(req.security!, req.params.propertyId);
+      res.json({ rooms });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rooms",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:write"),
+    asyncRoute(async (req, res) => {
+      const room = await getInventoryStore().createRoom(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "room_created", "room", room.id, {
+        propertyId: room.propertyId,
+        roomTypeId: room.roomTypeId,
+        number: room.number,
+      });
+      recordAuditEvent(req, "room_created", "room", room.id, {
+        propertyId: room.propertyId,
+      });
+      res.status(201).json({ room });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/rooms/:roomId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:write"),
+    asyncRoute(async (req, res) => {
+      const room = await getInventoryStore().updateRoom(
+        req.security!,
+        req.params.propertyId,
+        req.params.roomId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "room_updated", "room", room.id, {
+        changedFields: Object.keys(req.body || {}),
+        propertyId: room.propertyId,
+      });
+      recordAuditEvent(req, "room_updated", "room", room.id, {
+        propertyId: room.propertyId,
+      });
+      res.json({ room });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/rooms/:roomId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryStore().deleteRoom(req.security!, req.params.propertyId, req.params.roomId);
+      await recordPersistentAudit(req, "room_deleted", "room", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      recordAuditEvent(req, "room_deleted", "room", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/guests",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:read"),
+    asyncRoute(async (req, res) => {
+      const guests = await getGuestReservationStore().listGuests(req.security!, req.params.propertyId);
+      res.json({ guests });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/guests",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:write"),
+    asyncRoute(async (req, res) => {
+      const guest = await getGuestReservationStore().createGuest(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "guest_created", "guest", guest.id, {
+        propertyId: guest.propertyId,
+        fullName: guest.fullName,
+        documentProvided: Boolean(req.body?.documentNumber || req.body?.document_number),
+      });
+      recordAuditEvent(req, "guest_created", "guest", guest.id, { propertyId: guest.propertyId });
+      res.status(201).json({ guest });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/guests/:guestId",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:read"),
+    asyncRoute(async (req, res) => {
+      const guest = await getGuestReservationStore().getGuest(
+        req.security!,
+        req.params.propertyId,
+        req.params.guestId,
+      );
+      res.json({ guest });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/guests/:guestId",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:write"),
+    asyncRoute(async (req, res) => {
+      const guest = await getGuestReservationStore().updateGuest(
+        req.security!,
+        req.params.propertyId,
+        req.params.guestId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "guest_updated", "guest", guest.id, {
+        changedFields: Object.keys(req.body || {}).filter((key) => !/document|password|token|secret/i.test(key)),
+        documentUpdated: Boolean(req.body?.documentNumber || req.body?.document_number),
+        propertyId: guest.propertyId,
+      });
+      recordAuditEvent(req, "guest_updated", "guest", guest.id, {
+        propertyId: guest.propertyId,
+      });
+      res.json({ guest });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/guests/:guestId",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getGuestReservationStore().deleteGuest(
+        req.security!,
+        req.params.propertyId,
+        req.params.guestId,
+      );
+      await recordPersistentAudit(req, "guest_deleted", "guest", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      recordAuditEvent(req, "guest_deleted", "guest", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reservations",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const reservations = await getGuestReservationStore().listReservations(req.security!, req.params.propertyId);
+      res.json({ reservations });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/reservations",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      try {
+        const payload = prepareRoomixDirectManualPaymentPayload(
+          req.params.propertyId,
+          req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {},
+        );
+        const reservation = await getGuestReservationStore().createReservation(
+          req.security!,
+          req.params.propertyId,
+          payload,
+        );
+        await recordPersistentAudit(req, "reservation_created", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+          guestId: reservation.guestId,
+          roomId: reservation.roomId,
+          roomTypeId: reservation.roomTypeId,
+          checkInDate: reservation.checkInDate,
+          checkOutDate: reservation.checkOutDate,
+          status: reservation.status,
+          source: reservation.source,
+          paymentStatus: reservation.paymentStatus,
+          paymentDueAt: reservation.paymentDueAt,
+        });
+        recordAuditEvent(req, "reservation_created", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+        });
+        res.status(201).json({ reservation });
+      } catch (error) {
+        if (
+          error instanceof SecurityError &&
+          ["RESERVATION_DATE_CONFLICT", "ROOM_UNAVAILABLE", "ROOM_TYPE_MISMATCH"].includes(error.code)
+        ) {
+          await recordPersistentAudit(req, "reservation_create_blocked", "reservation", undefined, {
+            code: error.code,
+            status: error.status,
+            propertyId: req.params.propertyId,
+          });
+          recordAuditEvent(req, "reservation_create_blocked", "reservation", error.code, {
+            propertyId: req.params.propertyId,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reservations/payment-pending",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const reservations = await getGuestReservationStore().listPaymentPending(req.security!, req.params.propertyId);
+      await recordPersistentAudit(req, "reservation_payment_pending_read", "reservation", undefined, {
+        propertyId: req.params.propertyId,
+        count: reservations.length,
+      });
+      res.json({ reservations });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/reservations/:reservationId/confirm-manual-payment",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      if (!canManageManualPayments(req.security)) {
+        await recordPersistentAudit(req, "reservation_manual_payment_confirm_denied", "reservation", req.params.reservationId, {
+          propertyId: req.params.propertyId,
+          reason: "role_not_allowed",
+        });
+        recordAuditEvent(req, "reservation_manual_payment_confirm_denied", "reservation", req.params.reservationId, {
+          propertyId: req.params.propertyId,
+          reason: "role_not_allowed",
+        });
+        sendError(res, 403, "FORBIDDEN");
+        return;
+      }
+      try {
+        const reservation = await getGuestReservationStore().confirmManualPayment(
+          req.security!,
+          req.params.propertyId,
+          req.params.reservationId,
+          req.body || {},
+          req.security!.actorUserId,
+        );
+        await recordPersistentAudit(req, "reservation_manual_payment_confirmed", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+          paymentStatus: reservation.paymentStatus,
+          paymentConfirmedByUserId: reservation.paymentConfirmedByUserId,
+          manualPaymentMethod: reservation.manualPaymentMethod,
+        });
+        recordAuditEvent(req, "reservation_manual_payment_confirmed", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+        });
+        res.json({ reservation });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          await recordPersistentAudit(req, "reservation_manual_payment_confirm_blocked", "reservation", req.params.reservationId, {
+            propertyId: req.params.propertyId,
+            code: error.code,
+            status: error.status,
+          });
+          recordAuditEvent(req, "reservation_manual_payment_confirm_blocked", "reservation", error.code, {
+            propertyId: req.params.propertyId,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/reservations/:reservationId/expire-payment",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      if (!canManageManualPayments(req.security)) {
+        await recordPersistentAudit(req, "reservation_payment_expire_denied", "reservation", req.params.reservationId, {
+          propertyId: req.params.propertyId,
+          reason: "role_not_allowed",
+        });
+        recordAuditEvent(req, "reservation_payment_expire_denied", "reservation", req.params.reservationId, {
+          propertyId: req.params.propertyId,
+          reason: "role_not_allowed",
+        });
+        sendError(res, 403, "FORBIDDEN");
+        return;
+      }
+      try {
+        const reservation = await getGuestReservationStore().expireManualPaymentReservation(
+          req.security!,
+          req.params.propertyId,
+          req.params.reservationId,
+          req.security!.actorUserId,
+        );
+        await recordPersistentAudit(req, "reservation_payment_expired", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+          paymentStatus: reservation.paymentStatus,
+          cancellationReason: reservation.cancellationReason,
+          event: "reservation_cancelled_payment_timeout",
+        });
+        recordAuditEvent(req, "reservation_payment_expired", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+        });
+        res.json({ reservation });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          await recordPersistentAudit(req, "reservation_payment_expire_blocked", "reservation", req.params.reservationId, {
+            propertyId: req.params.propertyId,
+            code: error.code,
+            status: error.status,
+          });
+          recordAuditEvent(req, "reservation_payment_expire_blocked", "reservation", error.code, {
+            propertyId: req.params.propertyId,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reservations/:reservationId",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const reservation = await getGuestReservationStore().getReservation(
+        req.security!,
+        req.params.propertyId,
+        req.params.reservationId,
+      );
+      res.json({ reservation });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/reservations/:reservationId",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      try {
+        const previousReservation = await getGuestReservationStore().getReservation(
+          req.security!,
+          req.params.propertyId,
+          req.params.reservationId,
+        );
+        const reservation = await getGuestReservationStore().updateReservation(
+          req.security!,
+          req.params.propertyId,
+          req.params.reservationId,
+          req.body || {},
+        );
+        const isRoomixDirectReservation = ["roomix_direct", "rooms_direct"].includes(
+          String(reservation.source || previousReservation.source || "").toLowerCase(),
+        );
+        const becameCancelled = previousReservation.status !== "cancelled" && reservation.status === "cancelled";
+        if (isRoomixDirectReservation && becameCancelled) {
+          const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+          await directChannelOutbox
+            .addEvent({
+              tenantId: propertyContext.tenantId,
+              workspaceId: propertyContext.workspaceId,
+              propertyId: propertyContext.propertyId,
+              externalPropertyId: propertyContext.externalPropertyId,
+              eventType: "reservation.cancelled",
+              eventId: `evt_${reservation.id}_cancelled`,
+              idempotencyKey: `${propertyContext.propertyId}:reservation.cancelled:${reservation.id}:${reservation.checkInDate}:${reservation.checkOutDate}`,
+              payload: {
+                eventType: "reservation.cancelled",
+                externalReservationId: reservation.id,
+                reservationId: reservation.id,
+                externalPropertyId: propertyContext.externalPropertyId,
+                externalUnitId: reservation.roomId,
+                roomId: reservation.roomId,
+                roomTypeId: reservation.roomTypeId,
+                checkIn: reservation.checkInDate,
+                checkOut: reservation.checkOutDate,
+                guestCount: reservation.adults + reservation.children,
+                status: "CANCELLED",
+                totalAmount: reservation.totalAmount,
+                currency: "BRL",
+                source: "roomix_direct",
+                occurredAt: new Date().toISOString(),
+                metadata: {
+                  domainEvents: ["reservation.cancelled", "availability.released"],
+                  cancellationReason: reservation.cancellationReason,
+                },
+              },
+            })
+            .catch((error) => {
+              console.error("[OUTBOX] cancellation delivery failed without blocking reservation update:", error?.message || error);
+            });
+          await directChannelOutbox
+            .addEvent({
+              tenantId: propertyContext.tenantId,
+              workspaceId: propertyContext.workspaceId,
+              propertyId: propertyContext.propertyId,
+              externalPropertyId: propertyContext.externalPropertyId,
+              eventType: "availability.released",
+              eventId: `evt_${reservation.id}_availability_released`,
+              idempotencyKey: `${propertyContext.propertyId}:availability.released:${reservation.id}:${reservation.checkInDate}:${reservation.checkOutDate}`,
+              payload: {
+                eventType: "availability.released",
+                externalReservationId: reservation.id,
+                reservationId: reservation.id,
+                externalPropertyId: propertyContext.externalPropertyId,
+                externalUnitId: reservation.roomId,
+                roomId: reservation.roomId,
+                roomTypeId: reservation.roomTypeId,
+                checkIn: reservation.checkInDate,
+                checkOut: reservation.checkOutDate,
+                guestCount: reservation.adults + reservation.children,
+                status: "CANCELLED",
+                totalAmount: reservation.totalAmount,
+                currency: "BRL",
+                source: "roomix_direct",
+                occurredAt: new Date().toISOString(),
+                metadata: {
+                  domainEvents: ["reservation.cancelled", "availability.released"],
+                  cancellationReason: reservation.cancellationReason,
+                },
+              },
+            })
+            .catch((error) => {
+              console.error("[OUTBOX] availability release delivery failed without blocking reservation update:", error?.message || error);
+            });
+        }
+        await recordPersistentAudit(req, "reservation_updated", "reservation", reservation.id, {
+          changedFields: Object.keys(req.body || {}).filter((key) => !/password|token|secret|document/i.test(key)),
+          propertyId: reservation.propertyId,
+          roomId: reservation.roomId,
+          checkInDate: reservation.checkInDate,
+          checkOutDate: reservation.checkOutDate,
+          status: reservation.status,
+        });
+        recordAuditEvent(req, "reservation_updated", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+        });
+        res.json({ reservation });
+      } catch (error) {
+        if (
+          error instanceof SecurityError &&
+          [
+            "RESERVATION_DATE_CONFLICT",
+            "ROOM_UNAVAILABLE",
+            "ROOM_TYPE_MISMATCH",
+            "RESERVATION_CHECKIN_DUPLICATE",
+            "RESERVATION_PAYMENT_DUPLICATE",
+          ].includes(error.code)
+        ) {
+          const action =
+            error.code === "RESERVATION_CHECKIN_DUPLICATE"
+              ? "reservation_checkin_duplicate_blocked"
+              : error.code === "RESERVATION_PAYMENT_DUPLICATE"
+                ? "reservation_payment_duplicate_blocked"
+                : "reservation_update_blocked";
+          await recordPersistentAudit(req, action, "reservation", req.params.reservationId, {
+            code: error.code,
+            status: error.status,
+            propertyId: req.params.propertyId,
+          });
+          recordAuditEvent(req, action, "reservation", error.code, {
+            propertyId: req.params.propertyId,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/reservations/:reservationId",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:delete"),
+    asyncRoute(async (req, res) => {
+      const previousReservation = await getGuestReservationStore().getReservation(
+        req.security!,
+        req.params.propertyId,
+        req.params.reservationId,
+      );
+      const result = await getGuestReservationStore().deleteReservation(
+        req.security!,
+        req.params.propertyId,
+        req.params.reservationId,
+      );
+      if (["roomix_direct", "rooms_direct"].includes(String(previousReservation.source || "").toLowerCase())) {
+        const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+        await directChannelOutbox
+          .addEvent({
+            tenantId: propertyContext.tenantId,
+            workspaceId: propertyContext.workspaceId,
+            propertyId: propertyContext.propertyId,
+            externalPropertyId: propertyContext.externalPropertyId,
+            eventType: "reservation.cancelled",
+            eventId: `evt_${previousReservation.id}_deleted_cancelled`,
+            idempotencyKey: `${propertyContext.propertyId}:reservation.cancelled:${previousReservation.id}:${previousReservation.checkInDate}:${previousReservation.checkOutDate}`,
+            payload: {
+              eventType: "reservation.cancelled",
+              externalReservationId: previousReservation.id,
+              reservationId: previousReservation.id,
+              externalPropertyId: propertyContext.externalPropertyId,
+              externalUnitId: previousReservation.roomId,
+              roomId: previousReservation.roomId,
+              roomTypeId: previousReservation.roomTypeId,
+              checkIn: previousReservation.checkInDate,
+              checkOut: previousReservation.checkOutDate,
+              guestCount: previousReservation.adults + previousReservation.children,
+              status: "CANCELLED",
+              totalAmount: previousReservation.totalAmount,
+              currency: "BRL",
+              source: "roomix_direct",
+              occurredAt: new Date().toISOString(),
+              metadata: {
+                domainEvents: ["reservation.cancelled", "availability.released"],
+                cancellationReason: "reservation_deleted",
+              },
+            },
+          })
+          .catch((error) => {
+            console.error("[OUTBOX] delete cancellation delivery failed without blocking reservation deletion:", error?.message || error);
+          });
+        await directChannelOutbox
+          .addEvent({
+            tenantId: propertyContext.tenantId,
+            workspaceId: propertyContext.workspaceId,
+            propertyId: propertyContext.propertyId,
+            externalPropertyId: propertyContext.externalPropertyId,
+            eventType: "availability.released",
+            eventId: `evt_${previousReservation.id}_deleted_availability_released`,
+            idempotencyKey: `${propertyContext.propertyId}:availability.released:${previousReservation.id}:${previousReservation.checkInDate}:${previousReservation.checkOutDate}`,
+            payload: {
+              eventType: "availability.released",
+              externalReservationId: previousReservation.id,
+              reservationId: previousReservation.id,
+              externalPropertyId: propertyContext.externalPropertyId,
+              externalUnitId: previousReservation.roomId,
+              roomId: previousReservation.roomId,
+              roomTypeId: previousReservation.roomTypeId,
+              checkIn: previousReservation.checkInDate,
+              checkOut: previousReservation.checkOutDate,
+              guestCount: previousReservation.adults + previousReservation.children,
+              status: "CANCELLED",
+              totalAmount: previousReservation.totalAmount,
+              currency: "BRL",
+              source: "roomix_direct",
+              occurredAt: new Date().toISOString(),
+              metadata: {
+                domainEvents: ["reservation.cancelled", "availability.released"],
+                cancellationReason: "reservation_deleted",
+              },
+            },
+          })
+          .catch((error) => {
+            console.error("[OUTBOX] delete availability release failed without blocking reservation deletion:", error?.message || error);
+          });
+      }
+      await recordPersistentAudit(req, "reservation_deleted", "reservation", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      recordAuditEvent(req, "reservation_deleted", "reservation", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/housekeeping/tasks",
+    requireDbPropertyAccess,
+    requireDbPermission("housekeeping:read"),
+    asyncRoute(async (req, res) => {
+      const tasks = await getHousekeepingStore().listTasks(req.security!, req.params.propertyId);
+      await recordPersistentAudit(req, "housekeeping_tasks_read", "housekeeping_task", undefined, {
+        propertyId: req.params.propertyId,
+        count: tasks.length,
+      });
+      res.json({ tasks });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/housekeeping/tasks",
+    requireDbPropertyAccess,
+    requireDbPermission("housekeeping:write"),
+    asyncRoute(async (req, res) => {
+      const result = await getHousekeepingStore().createTask(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+      );
+      await recordPersistentAudit(
+        req,
+        result.reused ? "housekeeping_task_reused" : "housekeeping_task_created",
+        "housekeeping_task",
+        result.task.id,
+        {
+          propertyId: result.task.propertyId,
+          roomId: result.task.roomId,
+          reservationId: result.task.reservationId,
+          type: result.task.type,
+          status: result.task.status,
+          createdFrom: result.task.createdFrom,
+        },
+      );
+      recordAuditEvent(
+        req,
+        result.reused ? "housekeeping_task_reused" : "housekeeping_task_created",
+        "housekeeping_task",
+        result.task.id,
+        {
+          propertyId: result.task.propertyId,
+          roomId: result.task.roomId,
+          reservationId: result.task.reservationId,
+        },
+      );
+      res.status(result.reused ? 200 : 201).json({ task: result.task, reused: result.reused });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/housekeeping/tasks/:taskId",
+    requireDbPropertyAccess,
+    requireDbPermission("housekeeping:write"),
+    asyncRoute(async (req, res) => {
+      const task = await getHousekeepingStore().updateTask(
+        req.security!,
+        req.params.propertyId,
+        req.params.taskId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "housekeeping_task_updated", "housekeeping_task", task.id, {
+        propertyId: task.propertyId,
+        roomId: task.roomId,
+        reservationId: task.reservationId,
+        status: task.status,
+        changedFields: Object.keys(req.body || {}).filter((key) => !/password|token|secret/i.test(key)),
+      });
+      recordAuditEvent(req, "housekeeping_task_updated", "housekeeping_task", task.id, {
+        propertyId: task.propertyId,
+        roomId: task.roomId,
+        status: task.status,
+      });
+      res.json({ task });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/housekeeping/tasks/:taskId/complete",
+    requireDbPropertyAccess,
+    requireDbPermission("housekeeping:write"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const currentTask = (await getHousekeepingStore().listTasks(req.security!, propertyId)).find(
+        (task) => task.id === req.params.taskId,
+      );
+      if (!currentTask) {
+        throw new SecurityError(404, "HOUSEKEEPING_TASK_NOT_FOUND");
+      }
+      const currentRoom = (await getInventoryStore().listRooms(req.security!, propertyId)).find(
+        (room) => room.id === currentTask.roomId,
+      );
+      if (!currentRoom) {
+        throw new SecurityError(404, "ROOM_NOT_FOUND");
+      }
+      const room = await getInventoryStore().updateRoom(req.security!, propertyId, currentRoom.id, {
+        roomTypeId: currentRoom.roomTypeId,
+        number: currentRoom.number,
+        name: currentRoom.name,
+        floor: currentRoom.floor,
+        status: currentRoom.status,
+        housekeepingStatus: "clean",
+        maintenanceStatus: currentRoom.maintenanceStatus,
+        isActive: currentRoom.isActive,
+      });
+      const task = await getHousekeepingStore().completeTask(
+        req.security!,
+        propertyId,
+        req.params.taskId,
+        req.security!.actorUserId,
+      );
+      await recordPersistentAudit(req, "housekeeping_task_completed", "housekeeping_task", task.id, {
+        propertyId: task.propertyId,
+        roomId: task.roomId,
+        reservationId: task.reservationId,
+        completedByUserId: req.security!.actorUserId,
+      });
+      recordAuditEvent(req, "housekeeping_task_completed", "housekeeping_task", task.id, {
+        propertyId: task.propertyId,
+        roomId: task.roomId,
+      });
+      res.json({ task, room });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rate-templates",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:read"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "rate_template");
+      const rateTemplates = await getRatesStore().listRateTemplates(req.security!, req.params.propertyId);
+      res.json({ rateTemplates });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-templates",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateTemplate = await getRatesStore().createRateTemplate(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_template_created", "rate_template", rateTemplate.id, {
+        name: rateTemplate.name,
+      });
+      res.status(201).json({ rateTemplate });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/rate-templates/:templateId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateTemplate = await getRatesStore().updateRateTemplate(
+        req.security!,
+        req.params.propertyId,
+        req.params.templateId,
+        req.body || {},
+      );
+      await recordRateAudit(req, "rate_template_updated", "rate_template", rateTemplate.id, {
+        changedFields: Object.keys(req.body || {}),
+      });
+      res.json({ rateTemplate });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/rate-templates/:templateId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getRatesStore().deleteRateTemplate(req.security!, req.params.propertyId, req.params.templateId);
+      await recordRateAudit(req, "rate_template_deleted", "rate_template", result.id);
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/seasons",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:read"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "season");
+      const seasons = await getRatesStore().listSeasons(req.security!, req.params.propertyId);
+      res.json({ seasons });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/seasons",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const season = await getRatesStore().createSeason(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "season_created", "season", season.id, {
+        startDate: season.startDate,
+        endDate: season.endDate,
+        rateTemplateId: season.rateTemplateId,
+      });
+      res.status(201).json({ season });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/seasons/:seasonId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const season = await getRatesStore().updateSeason(
+        req.security!,
+        req.params.propertyId,
+        req.params.seasonId,
+        req.body || {},
+      );
+      await recordRateAudit(req, "season_updated", "season", season.id, {
+        changedFields: Object.keys(req.body || {}),
+      });
+      res.json({ season });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/seasons/:seasonId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getRatesStore().deleteSeason(req.security!, req.params.propertyId, req.params.seasonId);
+      await recordRateAudit(req, "season_deleted", "season", result.id);
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rate-restrictions",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:read"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "rate_restriction");
+      const rateRestrictions = await getRatesStore().listRateRestrictions(req.security!, req.params.propertyId);
+      res.json({ rateRestrictions });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-restrictions",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateRestriction = await getRatesStore().createRateRestriction(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_restriction_created", "rate_restriction", rateRestriction.id, {
+        startDate: rateRestriction.startDate,
+        endDate: rateRestriction.endDate,
+        minNights: rateRestriction.minNights,
+      });
+      res.status(201).json({ rateRestriction });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/rate-restrictions/:restrictionId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateRestriction = await getRatesStore().updateRateRestriction(
+        req.security!,
+        req.params.propertyId,
+        req.params.restrictionId,
+        req.body || {},
+      );
+      await recordRateAudit(req, "rate_restriction_updated", "rate_restriction", rateRestriction.id, {
+        changedFields: Object.keys(req.body || {}),
+      });
+      res.json({ rateRestriction });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/rate-restrictions/:restrictionId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getRatesStore().deleteRateRestriction(
+        req.security!,
+        req.params.propertyId,
+        req.params.restrictionId,
+      );
+      await recordRateAudit(req, "rate_restriction_deleted", "rate_restriction", result.id);
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rate-exceptions",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:read"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "rate_exception");
+      const rateExceptions = await getRatesStore().listRateExceptions(req.security!, req.params.propertyId);
+      res.json({ rateExceptions });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-exceptions",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateException = await getRatesStore().createRateException(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_exception_created", "rate_exception", rateException.id, {
+        date: rateException.date,
+        scopeType: rateException.scopeType,
+      });
+      res.status(201).json({ rateException });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/rate-exceptions/:exceptionId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:write"),
+    asyncRoute(async (req, res) => {
+      const rateException = await getRatesStore().updateRateException(
+        req.security!,
+        req.params.propertyId,
+        req.params.exceptionId,
+        req.body || {},
+      );
+      await recordRateAudit(req, "rate_exception_updated", "rate_exception", rateException.id, {
+        changedFields: Object.keys(req.body || {}),
+      });
+      res.json({ rateException });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/rate-exceptions/:exceptionId",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:delete"),
+    asyncRoute(async (req, res) => {
+      const result = await getRatesStore().deleteRateException(req.security!, req.params.propertyId, req.params.exceptionId);
+      await recordRateAudit(req, "rate_exception_deleted", "rate_exception", result.id);
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rate-calendar",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:read"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "rate_calendar");
+      const cells = await getRatesStore().getRateCalendar(req.security!, req.params.propertyId, {
+        startDate: String(req.query.startDate || ""),
+        endDate: String(req.query.endDate || ""),
+        scopeType: typeof req.query.scopeType === "string" ? (req.query.scopeType as never) : undefined,
+        roomTypeIds:
+          typeof req.query.roomTypeIds === "string"
+            ? req.query.roomTypeIds.split(",").filter(Boolean)
+            : undefined,
+        roomIds:
+          typeof req.query.roomIds === "string"
+            ? req.query.roomIds.split(",").filter(Boolean)
+            : undefined,
+      });
+      res.json({ cells });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-preview",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:apply"),
+    asyncRoute(async (req, res) => {
+      const preview = await getRatesStore().generateRatePreview(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_preview_generated", "rate_preview", preview.id, {
+        actionType: preview.actionType,
+        affectedDatesCount: preview.affectedDatesCount,
+      });
+      res.status(201).json({ preview });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-applications",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:apply"),
+    asyncRoute(async (req, res) => {
+      const application = await getRatesStore().applyRate(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_application_created", "rate_application", application.id, {
+        startDate: application.startDate,
+        endDate: application.endDate,
+        sourceType: application.sourceType,
+      });
+      res.status(201).json({ application });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/rate-copy-period",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:apply"),
+    asyncRoute(async (req, res) => {
+      const application = await getRatesStore().copyRatePeriod(req.security!, req.params.propertyId, req.body || {});
+      await recordRateAudit(req, "rate_period_copied", "rate_application", application?.id, {
+        sourceStartDate: req.body?.sourceStartDate,
+        targetStartDate: req.body?.targetStartDate,
+      });
+      res.status(201).json({ application });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/rate-history",
+    requireDbPropertyAccess,
+    requireDbPermission("rates:history"),
+    asyncRoute(async (req, res) => {
+      await recordSuperadminRateAccess(req, "rate_history");
+      const history = await getRatesStore().listRateChangeHistory(req.security!, req.params.propertyId);
+      res.json({ history });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-summary",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const entitlement = await getAuthStore().getChannelManagerEntitlement(req.security!, propertyContext.propertyId);
+      if (!entitlement.included && req.security!.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        recordAuditEvent(req, "channel_summary_plan_gate_read", "property", propertyContext.propertyId, {
+          planCode: entitlement.planCode,
+          source: entitlement.source,
+        });
+        res.json({
+          propertyName: propertyContext.externalPropertyId,
+          status: "not_included",
+          readinessScore: 0,
+          mappedUnitsCount: 0,
+          totalUnitsCount: 0,
+          activeChannels: 0,
+          channelsInSetup: 0,
+          blockedChannels: 0,
+          lastSyncAt: "",
+          lastHealthCheckAt: "",
+          nextAction: "Upgrade necessario para ativar Channel Manager",
+          alerts: [],
+          entitlements: [],
+          channels: [],
+          mapping: [],
+          mode: process.env.CHANNEL_MANAGER_MODE || "mock",
+          planIncluded: false,
+          planCode: entitlement.planCode,
+          canRunPreflight: false,
+          canTestConnection: false,
+          canOpenAdvancedPanel: false,
+          canRequestSetup: false,
+        });
+        return;
+      }
+      const summary = await channelManagerClient.getSummary(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        propertyContext.externalPropertyId,
+      );
+      recordAuditEvent(req, "channel_summary_read", "property", propertyContext.propertyId);
+      res.json({ ...summary, planIncluded: true, planCode: entitlement.planCode });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/intakes",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intakes = await channelManagerClient.listConnectionIntakes(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "channel_connection_intakes_read", "property", propertyContext.propertyId);
+        res.json({ intakes });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/outbox",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireSuperadmin("channel_manager_outbox_read"),
+    asyncRoute(async (req, res) => {
+      const limit = Math.max(1, Math.min(250, Number(req.query.limit || 100)));
+      const events = await directChannelOutbox.listEventsForProperty(req.security!, req.params.propertyId, limit);
+      await recordPersistentAudit(req, "channel_manager_outbox_read", "channel_manager_outbox", req.params.propertyId, {
+        count: events.length,
+      });
+      recordAuditEvent(req, "channel_manager_outbox_read", "channel_manager_outbox", req.params.propertyId, {
+        count: events.length,
+      });
+      res.json({
+        events,
+        stats: await directChannelOutbox.getStats(),
+        worker: await channelManagerOutboxWorker.getStatus(),
+      });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/outbox/:eventId/retry",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireSuperadmin("channel_manager_outbox_retry"),
+    asyncRoute(async (req, res) => {
+      const event = await directChannelOutbox.retryEventForProperty(
+        req.security!,
+        req.params.propertyId,
+        req.params.eventId,
+      );
+      await recordPersistentAudit(req, "channel_manager_outbox_retry", "channel_manager_outbox", req.params.eventId, {
+        propertyId: req.params.propertyId,
+        status: event?.status,
+      });
+      recordAuditEvent(req, "channel_manager_outbox_retry", "channel_manager_outbox", req.params.eventId, {
+        propertyId: req.params.propertyId,
+        status: event?.status,
+      });
+      res.json({ event });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/audit-logs",
+    requireDbPropertyAccess,
+    requireDbPermission("audit:read"),
+    requireSuperadmin("audit_logs_read"),
+    asyncRoute(async (req, res) => {
+      const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+      const eventType = typeof req.query.eventType === "string" ? req.query.eventType : undefined;
+      const severity =
+        req.query.severity === "warning" || req.query.severity === "error" || req.query.severity === "info"
+          ? req.query.severity
+          : undefined;
+      const events = await getAuthStore().listAuditLogs({
+        tenantId: req.security!.tenantId,
+        propertyId: req.params.propertyId,
+        eventType,
+        severity,
+        limit,
+      });
+      await recordPersistentAudit(req, "audit_logs_read", "audit_log", req.params.propertyId, {
+        count: events.length,
+        eventType,
+        severity,
+      });
+      recordAuditEvent(req, "audit_logs_read", "audit_log", req.params.propertyId, {
+        count: events.length,
+        eventType,
+        severity,
+      });
+      res.json({ propertyId: req.params.propertyId, events });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const listingMappings = Array.isArray(req.body?.listingMappings) ? req.body.listingMappings : [];
+        for (const listing of listingMappings) {
+          await validateRoomixMappingTargets(req, listing || {});
+        }
+        const intake = await channelManagerClient.createConnectionIntake(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          req.body,
+        );
+        recordAuditEvent(req, "channel_connection_intake_created", "connection_intake", intake?.id, {
+          propertyId: propertyContext.propertyId,
+          desiredChannels: req.body?.desiredChannels,
+        });
+        res.status(201).json(intake);
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intake = await channelManagerClient.getConnectionIntake(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "channel_connection_intake_read", "connection_intake", req.params.intakeId);
+        res.json(intake);
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/submit",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intake = await channelManagerClient.submitConnectionIntake(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "channel_connection_intake_submitted", "connection_intake", req.params.intakeId);
+        res.json(intake);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/credentials",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.saveIntakeCredential(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.body,
+        );
+        recordAuditEvent(req, "channel_connection_credential_saved", "connection_intake", req.params.intakeId, {
+          channelCode: req.body?.channelCode,
+          hasUsername: Boolean(req.body?.username || req.body?.email || req.body?.login),
+        });
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/listings",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        await validateRoomixMappingTargets(req, req.body || {});
+        const result = await channelManagerClient.addIntakeListing(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.body,
+        );
+        recordAuditEvent(req, "channel_connection_listing_added", "connection_intake", req.params.intakeId, {
+          channelCode: req.body?.channelCode,
+          hasListingId: Boolean(req.body?.listingId || req.body?.linkOrId),
+        });
+        res.json(result);
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/listings/extract",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_connection_listing_ids_extract"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.extractListingIds(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "channel_connection_listing_ids_extracted", "connection_intake", req.params.intakeId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/mapping-suggestions/generate",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_mapping_suggestions_generate"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.generateMappingSuggestions(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "channel_mapping_suggestions_generated", "connection_intake", req.params.intakeId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/mapping-suggestions/:suggestionId/approve",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.approveMappingSuggestion(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.params.suggestionId,
+        );
+        recordAuditEvent(req, "channel_mapping_suggestion_approved", "mapping_suggestion", req.params.suggestionId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/mapping-suggestions/:suggestionId/reject",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.rejectMappingSuggestion(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.params.suggestionId,
+        );
+        recordAuditEvent(req, "channel_mapping_suggestion_rejected", "mapping_suggestion", req.params.suggestionId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/messages",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const messages = await channelManagerClient.getIntakeMessages(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "channel_intake_messages_read", "connection_intake", req.params.intakeId);
+        res.json({ messages });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/messages/:messageId/mark-sent",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.sendOrMarkMessage(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.params.messageId,
+        );
+        recordAuditEvent(req, "channel_intake_message_marked_sent", "connection_intake_message", req.params.messageId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/intakes/:intakeId/challenges/:challengeId/submit-code",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.submitOtpCode(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+          req.params.challengeId,
+          String(req.body?.code || ""),
+        );
+        recordAuditEvent(req, "channel_intake_otp_submitted", "connection_intake_challenge", req.params.challengeId, {
+          intakeId: req.params.intakeId,
+        });
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/agent-runs",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_agent_runs_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const runs = await channelManagerClient.getAgentRuns(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "channel_agent_runs_read", "property", propertyContext.propertyId);
+        res.json({ runs });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/agent-tasks",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_agent_tasks_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const tasks = await channelManagerClient.getAgentTasks(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "channel_agent_tasks_read", "property", propertyContext.propertyId);
+        res.json({ tasks });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/agent-actions/pending",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_pending_agent_actions_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const actions = await channelManagerClient.getPendingAgentActions(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "channel_pending_agent_actions_read", "property", propertyContext.propertyId);
+        res.json({ actions });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/agents/:agentCode/run",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_intake_agent_run_requested"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const run = await channelManagerClient.runIntakeAgent(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          req.params.agentCode,
+        );
+        recordAuditEvent(req, "channel_intake_agent_run_requested", "agent_run", req.params.agentCode);
+        res.json(run);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/agent-brain/status",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_agent_brain_status_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const status = await channelManagerClient.getAgentBrainStatus(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+        );
+        recordAuditEvent(req, "channel_agent_brain_status_read", "property", propertyContext.propertyId);
+        res.json(status);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/agent-brain/usage-summary",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:advanced"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_agent_brain_usage_summary_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const usage = await channelManagerClient.getAgentBrainUsageSummary(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+        );
+        recordAuditEvent(req, "channel_agent_brain_usage_summary_read", "property", propertyContext.propertyId);
+        res.json(usage);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  // ── Roomix Agents SaaS endpoints ──────────────────────────────────────
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_agents_list"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.listAgents(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+        );
+        recordAuditEvent(req, "roomix_agents_list", "property", propertyContext.propertyId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-agents/:agentCode/run",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_agent_run_requested"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const run = await channelManagerClient.runAgentForProperty(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          req.params.agentCode,
+          sanitizeRoomixAgentPayload(req.body),
+        );
+        recordAuditEvent(req, "roomix_agent_run_requested", "agent_run", req.params.agentCode);
+        res.json(run);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/runs",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_agent_runs_list"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const runs = await channelManagerClient.listPropertyAgentRuns(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          req.query.agentCode as string | undefined,
+        );
+        recordAuditEvent(req, "roomix_agent_runs_list", "property", propertyContext.propertyId);
+        res.json({ runs });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/runs/:runId",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_agent_run_detail"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const run = await channelManagerClient.getAgentRunDetail(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.runId,
+        );
+        recordAuditEvent(req, "roomix_agent_run_detail", "agent_run", req.params.runId);
+        res.json(run);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/tasks",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_agent_tasks_list"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const tasks = await channelManagerClient.listPropertyAgentTasks(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          req.query.status as string | undefined,
+        );
+        recordAuditEvent(req, "roomix_agent_tasks_list", "property", propertyContext.propertyId);
+        res.json({ tasks });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/connection-intakes",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_connection_intakes_list"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intakes = await channelManagerClient.listConnectionIntakes(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "roomix_connection_intakes_list", "property", propertyContext.propertyId);
+        res.json({ intakes });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-agents/connection-intakes",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_connection_intake_created"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intake = await channelManagerClient.createConnectionIntake(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+          sanitizeRoomixAgentPayload(req.body),
+        );
+        recordAuditEvent(req, "roomix_connection_intake_created", "property", propertyContext.propertyId);
+        res.json(intake);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/connection-intakes/:intakeId",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_connection_intake_detail"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const intake = await channelManagerClient.getConnectionIntake(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "roomix_connection_intake_detail", "connection_intake", req.params.intakeId);
+        res.json(intake);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-agents/connection-intakes/:intakeId/triggers",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_intake_triggers_list"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const triggers = await channelManagerClient.getIntakeTriggers(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "roomix_intake_triggers_list", "connection_intake", req.params.intakeId);
+        res.json({ triggers });
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-agents/connection-intakes/:intakeId/run-triggers",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_intake_triggers_run"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.runIntakeTriggers(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.intakeId,
+        );
+        recordAuditEvent(req, "roomix_intake_triggers_run", "connection_intake", req.params.intakeId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-agents/trigger-jobs/:jobId/run",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_trigger_job_run"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.runTriggerJob(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.jobId,
+        );
+        recordAuditEvent(req, "roomix_trigger_job_run", "trigger_job", req.params.jobId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-agents/trigger-jobs/:jobId/retry",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("roomix_trigger_job_retry"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.retryTriggerJob(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.jobId,
+        );
+        recordAuditEvent(req, "roomix_trigger_job_retry", "trigger_job", req.params.jobId);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/channel-manager/sync-windows/:channelCode",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_sync_window_config_read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getChannelPropertyContext(req);
+      try {
+        const result = await channelManagerClient.getSyncWindowConfig(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          req.params.channelCode as any,
+        );
+        recordAuditEvent(req, "channel_sync_window_config_read", "sync_window", req.params.channelCode);
+        res.json(result);
+      } catch {
+        sendChannelManagerError(res);
+      }
+    }),
+  );
+
+  // ── Roomix Direct / Booking Engine endpoints ───────────────────────
+
+  app.get(
+    "/api/properties/:propertyId/booking-engine/settings",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const settings = getBookingEngineStore().getSettings(req.params.propertyId);
+      recordAuditEvent(req, "booking_engine_settings_read", "booking_engine", req.params.propertyId);
+      res.json(settings);
+    }),
+  );
+
+  app.put(
+    "/api/properties/:propertyId/booking-engine/settings",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      if (!(await assertRoomixDirectAdvancedIntegrationsAllowed(req, res, req.body?.linkIntegration))) {
+        return;
+      }
+      const saved = getBookingEngineStore().saveSettings(req.params.propertyId, req.body);
+      recordAuditEvent(req, "booking_engine_settings_saved", "booking_engine", req.params.propertyId);
+      res.json(saved);
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/booking-engine/settings/:section",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const validSections = ["appearance", "linkIntegration", "content", "roomsDisplay", "amenities", "gallery", "salesRules", "taxes", "paymentConfig", "policies", "languages"];
+      const section = req.params.section;
+      if (!validSections.includes(section)) {
+        return sendError(res, 400, `Invalid section: ${section}`);
+      }
+      if (
+        section === "linkIntegration" &&
+        !(await assertRoomixDirectAdvancedIntegrationsAllowed(req, res, req.body))
+      ) {
+        return;
+      }
+      const saved = getBookingEngineStore().updateSection(
+        req.params.propertyId,
+        section as any,
+        req.body,
+      );
+      recordAuditEvent(req, `booking_engine_${section}_updated`, "booking_engine", req.params.propertyId);
+      res.json(saved);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/booking-engine/readiness",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const readiness = getBookingEngineStore().getReadiness(req.params.propertyId);
+      res.json(readiness);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/booking-engine/publish",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    requireSuperadmin("booking_engine_publish_attempt"),
+    asyncRoute(async (req, res) => {
+      // Publication is blocked — motor público não disponível ainda
+      recordAuditEvent(req, "booking_engine_publish_blocked", "booking_engine", req.params.propertyId);
+      res.status(403).json({
+        error: "Publicação bloqueada",
+        reason: "O motor de reservas público ainda não está disponível. Configure tudo agora e publique quando liberado.",
+        publicationStatus: "not_published",
+      });
+    }),
+  );
+
+  // ── End Roomix Agents SaaS endpoints ────────────────────────────────
+
+  app.get(
+    "/api/properties/:propertyId/roomix-direct/availability",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const availability = await buildRoomixDirectAvailability(
+        req.security!,
+        req.params.propertyId,
+        req.query as Record<string, unknown>,
+      );
+      recordAuditEvent(req, "roomix_direct_availability_read", "roomix_direct", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        checkIn: availability.checkIn,
+        checkOut: availability.checkOut,
+        roomTypes: availability.roomTypes.length,
+      });
+      res.json({ availability });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/roomix-direct/reservations",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      const body =
+        req.body && typeof req.body === "object" && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const availability = await buildRoomixDirectAvailability(req.security!, req.params.propertyId, {
+        checkIn: body.checkIn ?? body.check_in ?? body.checkInDate ?? body.check_in_date,
+        checkOut: body.checkOut ?? body.check_out ?? body.checkOutDate ?? body.check_out_date,
+        adults: body.adults,
+        children: body.children,
+        roomTypeId: body.roomTypeId ?? body.room_type_id,
+      });
+      const { roomType, unit } = pickRoomixDirectRoomType(
+        availability,
+        body.roomTypeId ?? body.room_type_id,
+        body.roomId ?? body.room_id,
+      );
+      const guest = await getGuestReservationStore().createGuest(
+        req.security!,
+        req.params.propertyId,
+        normalizeRoomixDirectGuestPayload(body),
+      );
+      try {
+        const safeMetadata = sanitizeRoomixDirectMetadata(body.metadata);
+        const payload = prepareRoomixDirectManualPaymentPayload(req.params.propertyId, {
+          guestId: guest.id,
+          roomId: unit.roomId,
+          roomTypeId: roomType.roomTypeId,
+          checkInDate: availability.checkIn,
+          checkOutDate: availability.checkOut,
+          status: "pending",
+          source: "roomix_direct",
+          adults: availability.adults,
+          children: availability.children,
+          totalAmount: roomType.totalPrice,
+          paidAmount: 0,
+          notes: typeof body.notes === "string" ? body.notes : undefined,
+          metadata: {
+            ...safeMetadata,
+            roomixDirectPreview: true,
+            roomixDirectOperationalFlow: true,
+            selectedUnit: unit.roomId,
+            selectedRoomType: roomType.roomTypeId,
+            nights: availability.nights,
+            rateSourceLabels: Array.from(new Set(roomType.rateDates.map((date) => date.sourceLabel).filter(Boolean))),
+            addOnsRequested: Array.isArray(body.addOns)
+              ? body.addOns.slice(0, 20).map((item) => sanitizeRoomixDirectMetadata(item))
+              : [],
+            channelOutboxEventsPrepared: ["reservation.created", "availability.blocked"],
+          },
+        });
+        const reservation = await getGuestReservationStore().createReservation(
+          req.security!,
+          req.params.propertyId,
+          payload,
+        );
+        const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+        await directChannelOutbox.addEvent({
+          tenantId: propertyContext.tenantId,
+          workspaceId: propertyContext.workspaceId,
+          propertyId: propertyContext.propertyId,
+          externalPropertyId: propertyContext.externalPropertyId,
+          eventType: "reservation.created",
+          eventId: `evt_${reservation.id}_created`,
+          idempotencyKey: `${propertyContext.propertyId}:reservation.created:${reservation.id}:${reservation.checkInDate}:${reservation.checkOutDate}`,
+          payload: {
+            eventType: "reservation.created",
+            externalReservationId: reservation.id,
+            reservationId: reservation.id,
+            externalPropertyId: propertyContext.externalPropertyId,
+            externalUnitId: unit.roomId,
+            roomId: unit.roomId,
+            roomTypeId: roomType.roomTypeId,
+            checkIn: reservation.checkInDate,
+            checkOut: reservation.checkOutDate,
+            guestCount: reservation.adults + reservation.children,
+            status: reservation.status === "pending" ? "PENDING_HOLD" : reservation.status.toUpperCase(),
+            totalAmount: reservation.totalAmount,
+            currency: availability.currency,
+            source: "roomix_direct",
+            occurredAt: new Date().toISOString(),
+            metadata: {
+              domainEvents: ["reservation.created", "availability.blocked"],
+              guestCount: reservation.adults + reservation.children,
+              totalAmount: reservation.totalAmount,
+              currency: availability.currency,
+            },
+          },
+        });
+        await directChannelOutbox.addEvent({
+          tenantId: propertyContext.tenantId,
+          workspaceId: propertyContext.workspaceId,
+          propertyId: propertyContext.propertyId,
+          externalPropertyId: propertyContext.externalPropertyId,
+          eventType: "availability.blocked",
+          eventId: `evt_${reservation.id}_availability_blocked`,
+          idempotencyKey: `${propertyContext.propertyId}:availability.blocked:${reservation.id}:${reservation.checkInDate}:${reservation.checkOutDate}`,
+          payload: {
+            eventType: "availability.blocked",
+            externalReservationId: reservation.id,
+            reservationId: reservation.id,
+            externalPropertyId: propertyContext.externalPropertyId,
+            externalUnitId: unit.roomId,
+            roomId: unit.roomId,
+            roomTypeId: roomType.roomTypeId,
+            checkIn: reservation.checkInDate,
+            checkOut: reservation.checkOutDate,
+            guestCount: reservation.adults + reservation.children,
+            status: reservation.status === "pending" ? "PENDING_HOLD" : reservation.status.toUpperCase(),
+            totalAmount: reservation.totalAmount,
+            currency: availability.currency,
+            source: "roomix_direct",
+            occurredAt: new Date().toISOString(),
+            metadata: {
+              domainEvents: ["reservation.created", "availability.blocked"],
+              guestCount: reservation.adults + reservation.children,
+              totalAmount: reservation.totalAmount,
+              currency: availability.currency,
+            },
+          },
+        });
+        const notification = pushRoomixDirectNotification({
+          propertyId: reservation.propertyId,
+          reservationId: reservation.id,
+          source: "roomix_direct",
+          title: "Nova reserva recebida",
+          summary: `Roomix Direct · ${roomType.publicName} · ${reservation.checkInDate} a ${reservation.checkOutDate}`,
+          roomTypeName: roomType.publicName,
+          checkIn: reservation.checkInDate,
+          checkOut: reservation.checkOutDate,
+          totalAmount: reservation.totalAmount,
+          currency: availability.currency,
+        });
+        await recordPersistentAudit(req, "roomix_direct_reservation_created", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+          roomId: reservation.roomId,
+          roomTypeId: reservation.roomTypeId,
+          checkInDate: reservation.checkInDate,
+          checkOutDate: reservation.checkOutDate,
+          status: reservation.status,
+          paymentStatus: reservation.paymentStatus,
+          outboxEventsPrepared: ["reservation.created", "availability.blocked"],
+        });
+        recordAuditEvent(req, "roomix_direct_reservation_created", "reservation", reservation.id, {
+          propertyId: reservation.propertyId,
+          source: reservation.source,
+        });
+        res.status(201).json({
+          reservation,
+          guest,
+          selected: {
+            roomTypeId: roomType.roomTypeId,
+            roomId: unit.roomId,
+            totalPrice: roomType.totalPrice,
+            currency: availability.currency,
+            paymentStatus: reservation.paymentStatus,
+            paymentDueAt: reservation.paymentDueAt,
+          },
+          notification,
+          outbox: {
+            eventsPrepared: ["reservation.created", "availability.blocked"],
+            delivery: await directChannelOutbox.getStats(),
+          },
+        });
+      } catch (error) {
+        await getGuestReservationStore().deleteGuest(req.security!, req.params.propertyId, guest.id).catch(() => undefined);
+        if (error instanceof SecurityError) {
+          await recordPersistentAudit(req, "roomix_direct_reservation_blocked", "reservation", undefined, {
+            propertyId: req.params.propertyId,
+            code: error.code,
+            status: error.status,
+          });
+          recordAuditEvent(req, "roomix_direct_reservation_blocked", "reservation", error.code, {
+            propertyId: req.params.propertyId,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/roomix-direct/notifications",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      res.json({ notifications: listRoomixDirectNotifications(req.params.propertyId) });
+    }),
+  );
+
+  app.post(
+    "/api/reservations",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.security!.resolvedPropertyId!;
+      const propertyContext = getScopedPropertyContext(req.security!, propertyId);
+      const reservation = {
+        ...req.body,
+        propertyId: propertyContext.propertyId,
+        tenantId: propertyContext.tenantId,
+        workspaceId: propertyContext.workspaceId,
+      };
+
+      await directChannelOutbox.addEvent({
+        tenantId: propertyContext.tenantId,
+        workspaceId: propertyContext.workspaceId,
+        propertyId: propertyContext.propertyId,
+        externalPropertyId: propertyContext.externalPropertyId,
+        eventType: "reservation.created",
+        payload: {
+          externalReservationId: `ROOMIX-DIRECT-${reservation.id || Date.now()}`,
+          externalPropertyId: propertyContext.externalPropertyId,
+          externalUnitId: reservation.unitId || "U-101",
+          roomId: reservation.unitId || "U-101",
+          reservationId: reservation.id || `ROOMIX-DIRECT-${Date.now()}`,
+          checkIn: reservation.checkIn,
+          checkOut: reservation.checkOut,
+          guestCount: reservation.guestCount || 2,
+          status: "CONFIRMED",
+          totalAmount: reservation.totalAmount,
+          currency: reservation.currency || "BRL",
+          source: "roomix_direct",
+          occurredAt: new Date().toISOString(),
+          metadata: {
+            domainEvents: ["reservation.created", "availability.blocked"],
+          },
+        },
+      });
+
+      recordAuditEvent(req, "reservation_created", "reservation", String(reservation.id || ""), {
+        propertyId: propertyContext.propertyId,
+        checkIn: reservation.checkIn,
+        checkOut: reservation.checkOut,
+        totalAmount: reservation.totalAmount,
+        currency: reservation.currency,
+      });
+      res.status(201).json({ success: true, reservation });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/guests/:guestId",
+    requireDbPropertyAccess,
+    requireDbPermission("guests:write"),
+    (req, res) => {
+      recordAuditEvent(req, "guest_updated", "guest", req.params.guestId, {
+        changedFields: Object.keys(req.body || {}).filter((key) => !/password|token|secret/i.test(key)),
+      });
+      res.json({ ok: true });
+    },
+  );
+
+  app.get(
+    "/api/properties/:propertyId/documents/:documentId",
+    requireDbPropertyAccess,
+    requireDbPermission("documents:read"),
+    (req, res) => {
+      recordAuditEvent(req, "document_access_attempt", "document", req.params.documentId);
+      sendError(res, 404, "DOCUMENT_NOT_FOUND");
+    },
+  );
+
+  app.get(
+    "/api/properties/:propertyId/finance",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:read"),
+    (req, res) => {
+      recordAuditEvent(req, "finance_summary_read", "finance", req.params.propertyId);
+      res.json({ propertyId: req.params.propertyId, invoices: [], payments: [] });
+    },
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/settings",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    (req, res) => {
+      recordAuditEvent(req, "pms_settings_updated", "settings", req.params.propertyId, {
+        changedFields: Object.keys(req.body || {}),
+      });
+      res.json({ ok: true });
+    },
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/users/:userId/role",
+    requireDbPropertyAccess,
+    requireDbPermission("users:manage"),
+    (req, res) => {
+      recordAuditEvent(req, "user_role_updated", "user", req.params.userId, {
+        newRole: req.body?.role,
+      });
+      res.json({ ok: true });
+    },
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channels/:channelId/request",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const result = await channelManagerClient.requestChannel(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        req.security!.actorUserId,
+        propertyContext.externalPropertyId,
+        req.params.channelId,
+        req.body?.notes,
+      );
+      recordAuditEvent(req, "channel_requested", "channel", req.params.channelId, {
+        propertyId: propertyContext.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/pricing-rules",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const rules = await channelManagerClient.getPricingRules(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        propertyContext.externalPropertyId,
+      );
+      recordAuditEvent(req, "pricing_rules_read", "pricing_rules", propertyContext.propertyId);
+      res.json(rules);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/pricing-rules",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const result = await channelManagerClient.updatePricingRule(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        propertyContext.externalPropertyId,
+        req.body,
+      );
+      recordAuditEvent(req, "pricing_rule_updated", "pricing_rules", propertyContext.propertyId, {
+        channelId: req.body?.channelId || req.body?.channelCode,
+        percentageValue: req.body?.percentageValue,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/session",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:advanced"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_manager_advanced_session_requested"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const session = await channelManagerClient.requestAdvancedSession(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        propertyContext.externalPropertyId,
+        req.security!.actorUserId,
+      );
+      recordAuditEvent(req, "channel_manager_advanced_session_requested", "property", propertyContext.propertyId);
+      res.json(session);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/health-check",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    requireChannelManagerIncluded,
+    requireSuperadmin("channel_health_check_run"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const result = await channelManagerClient.runHealthCheck(
+        propertyContext.tenantId,
+        propertyContext.workspaceId,
+        propertyContext.externalPropertyId,
+      );
+      recordAuditEvent(req, "channel_health_check_run", "property", propertyContext.propertyId);
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/security/audit",
+    requireDbPermission("audit:read"),
+    asyncRoute(async (req, res) => {
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await recordPersistentAudit(req, "audit_log_read_denied", "audit", "global", {
+          reason: "superadmin_required",
+        });
+        recordAuditEvent(req, "audit_log_read_denied", "audit", "global", {
+          reason: "superadmin_required",
+        });
+        sendError(res, 403, "SUPERADMIN_REQUIRED");
+        return;
+      }
+      const events = await getAuthStore().listAuditLogs({
+        tenantId: req.security.tenantId,
+        limit: 200,
+      });
+      await recordPersistentAudit(req, "audit_log_read", "audit", "persistent", {
+        count: events.length,
+      });
+      recordAuditEvent(req, "audit_log_read", "audit", "persistent", {
+        count: events.length,
+      });
+      res.json({ events });
+    }),
+  );
+
+  // --- Payment Gateway Routes ---
+
+  app.get(
+    "/api/properties/:propertyId/payment-gateways",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:read"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const connections = await getPaymentGatewayStore().listConnections(req.security!, req.params.propertyId);
+      res.json({ connections });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/payment-gateways/:provider/connect/start",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const provider = req.params.provider as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+
+      if (provider === "mercado_pago") {
+        const mode = String(req.body?.mode || "sandbox") as "sandbox" | "production";
+        if (
+          mode === "sandbox" &&
+          process.env.NODE_ENV !== "production" &&
+          (!process.env.MERCADO_PAGO_CLIENT_ID || !process.env.MERCADO_PAGO_REDIRECT_URI)
+        ) {
+          const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "mercado_pago", {
+            status: "connected",
+            mode: "sandbox",
+            displayName: "Mercado Pago Sandbox",
+            externalAccountId: `mp-sandbox-${req.params.propertyId}`,
+            providerMetadata: { simulated: true, reason: "local_sandbox_without_oauth_credentials" },
+            lastConnectedAt: new Date().toISOString(),
+            lastError: null,
+          });
+          await recordPersistentAudit(req, "payment_gateway_connected", "payment_gateway", req.params.propertyId, { provider, mode, simulated: true });
+          res.json({ status: "connected", provider, connection: toPublicPaymentConnection(connection) });
+          return;
+        }
+        const providerImpl = getPaymentProvider("mercado_pago");
+        if (!providerImpl.startOAuth) {
+          sendError(res, 501, "OAUTH_NOT_SUPPORTED");
+          return;
+        }
+        const result = providerImpl.startOAuth(req.params.propertyId, mode);
+        await recordPersistentAudit(req, "payment_gateway_oauth_start", "payment_gateway", req.params.propertyId, { provider, mode });
+        res.json({ redirectUrl: result.redirectUrl, state: result.state });
+        return;
+      }
+
+      if (provider === "infinitepay") {
+        const handle = String(req.body?.handle || "").trim();
+        const accessToken = String(req.body?.accessToken || "").trim();
+        if (!handle) {
+          sendError(res, 400, "INFINITEPAY_HANDLE_REQUIRED");
+          return;
+        }
+        const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
+          status: "connected",
+          mode: String(req.body?.mode || "production") as "sandbox" | "production",
+          externalAccountId: handle,
+          displayName: req.body?.displayName || `InfinitePay - ${handle}`,
+          accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,
+          lastConnectedAt: new Date().toISOString(),
+          lastError: null,
+        });
+        await recordPersistentAudit(req, "payment_gateway_connected", "payment_gateway", req.params.propertyId, { provider });
+        res.json({ status: "connected", provider, connection: toPublicPaymentConnection(connection) });
+        return;
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/payment-gateways/:provider/connect",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const provider = req.params.provider as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+      const mode = String(req.body?.mode || "sandbox") as "sandbox" | "production";
+      if (provider === "mercado_pago") {
+        const accessToken = String(req.body?.accessToken || "").trim();
+        const refreshToken = String(req.body?.refreshToken || "").trim();
+        const publicKey = String(req.body?.publicKey || "").trim();
+        if (!accessToken && !(mode === "sandbox" && process.env.NODE_ENV !== "production")) {
+          sendError(res, 400, "MERCADO_PAGO_OAUTH_REQUIRED");
+          return;
+        }
+        const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "mercado_pago", {
+          status: "connected",
+          mode,
+          displayName: req.body?.displayName || (mode === "sandbox" ? "Mercado Pago Sandbox" : "Mercado Pago"),
+          externalAccountId: String(req.body?.externalAccountId || `mp-${mode}-${req.params.propertyId}`),
+          accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,
+          refreshTokenEncrypted: refreshToken ? encryptToken(refreshToken) : undefined,
+          publicKeyEncrypted: publicKey ? encryptToken(publicKey) : undefined,
+          providerMetadata: { simulated: !accessToken, connectedBy: "manual_property_connect" },
+          lastConnectedAt: new Date().toISOString(),
+          lastError: null,
+        });
+        await recordPersistentAudit(req, "payment_gateway_connected", "payment_gateway", req.params.propertyId, { provider, mode, simulated: !accessToken });
+        res.json({ connection: toPublicPaymentConnection(connection) });
+        return;
+      }
+      const handle = String(req.body?.handle || req.body?.externalAccountId || "").trim();
+      const accessToken = String(req.body?.accessToken || req.body?.apiKey || "").trim();
+      if (!handle) {
+        sendError(res, 400, "INFINITEPAY_HANDLE_REQUIRED");
+        return;
+      }
+      const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
+        status: "connected",
+        mode: String(req.body?.mode || "production") as "sandbox" | "production",
+        externalAccountId: handle,
+        displayName: req.body?.displayName || `InfinitePay - ${handle}`,
+        accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,
+        providerMetadata: { manualConfiguration: true },
+        lastConnectedAt: new Date().toISOString(),
+        lastError: null,
+      });
+      await recordPersistentAudit(req, "payment_gateway_connected", "payment_gateway", req.params.propertyId, { provider });
+      res.json({ connection: toPublicPaymentConnection(connection) });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/payment-gateways/:provider",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const provider = req.params.provider as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+      const update: Record<string, unknown> = {};
+      if (req.body?.displayName !== undefined) update.displayName = req.body.displayName;
+      if (req.body?.mode !== undefined) update.mode = req.body.mode;
+      if (req.body?.handle !== undefined) update.externalAccountId = req.body.handle;
+      const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, provider, update as any);
+      await recordPersistentAudit(req, "payment_gateway_updated", "payment_gateway", req.params.propertyId, { provider });
+      res.json({ connection: toPublicPaymentConnection(connection) });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/payment-gateways/:provider/disconnect",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const provider = req.params.provider as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+      await getPaymentGatewayStore().deleteConnection(req.security!, req.params.propertyId, provider);
+      await recordPersistentAudit(req, "payment_gateway_disconnected", "payment_gateway", req.params.propertyId, { provider });
+      res.json({ status: "disconnected", provider });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/payments/create",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const provider = String(req.body?.provider || "") as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+      const amount = Number(req.body?.amount);
+      if (!amount || amount <= 0) {
+        sendError(res, 400, "INVALID_PAYMENT_AMOUNT");
+        return;
+      }
+      const type = String(req.body?.type || "reservation") as any;
+      if (!["reservation", "direct_booking", "service", "manual", "deposit", "balance"].includes(type)) {
+        sendError(res, 400, "INVALID_PAYMENT_TYPE");
+        return;
+      }
+      const reservationId = req.body?.reservationId ? String(req.body.reservationId) : undefined;
+      if (reservationId) {
+        const reservation = await getGuestReservationStore().getReservation(req.security!, propertyId, reservationId);
+        const source = String(reservation.source || "").toLowerCase();
+        const directOrManual = ["roomix_direct", "direct", "rooms_direct"].includes(source) || type === "manual";
+        if (!directOrManual) {
+          sendError(res, 400, "OTA_PAYMENT_GATEWAY_BLOCKED");
+          return;
+        }
+      }
+      const returnUrl = String(req.body?.returnUrl || process.env.APP_URL || "");
+      const payment = await createPaymentCheckout(getPaymentGatewayStore(), req.security!, {
+        propertyId,
+        gatewayProvider: provider,
+        gatewayConnectionId: "",
+        type,
+        amount,
+        currency: req.body?.currency || "BRL",
+        description: req.body?.description || undefined,
+        externalReference: req.body?.externalReference || undefined,
+        reservationId,
+        serviceId: req.body?.serviceId || undefined,
+        expiresAt: req.body?.expiresAt || undefined,
+        returnUrl,
+      });
+      await recordPersistentAudit(req, "payment_created", "payment", payment.id, {
+        provider, amount, type, reservationId: req.body?.reservationId,
+      });
+      res.status(201).json({ payment });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reservations/:reservationId/payments",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:read"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      await getGuestReservationStore().getReservation(req.security!, req.params.propertyId, req.params.reservationId);
+      const payments = await getPaymentGatewayStore().listPayments(req.security!, req.params.propertyId, {
+        reservationId: req.params.reservationId,
+      });
+      res.json({ payments });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/reservations/:reservationId/payments/create",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const reservation = await getGuestReservationStore().getReservation(req.security!, req.params.propertyId, req.params.reservationId);
+      const source = String(reservation.source || "").toLowerCase();
+      const type = String(req.body?.type || "manual") as any;
+      if (!["roomix_direct", "direct", "rooms_direct"].includes(source) && type !== "manual") {
+        sendError(res, 400, "OTA_PAYMENT_GATEWAY_BLOCKED");
+        return;
+      }
+      const provider = String(req.body?.provider || "") as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "INVALID_PAYMENT_PROVIDER");
+        return;
+      }
+      const amount = Number(req.body?.amount || reservation.totalAmount || 0);
+      if (!amount || amount <= 0) {
+        sendError(res, 400, "INVALID_PAYMENT_AMOUNT");
+        return;
+      }
+      const payment = await createPaymentCheckout(getPaymentGatewayStore(), req.security!, {
+        propertyId: req.params.propertyId,
+        gatewayProvider: provider,
+        gatewayConnectionId: "",
+        type,
+        amount,
+        currency: req.body?.currency || "BRL",
+        description: req.body?.description || `Reserva ${reservation.reservationCode}`,
+        externalReference: req.body?.externalReference || `reservation:${reservation.id}:${Date.now()}`,
+        reservationId: reservation.id,
+        expiresAt: req.body?.expiresAt || reservation.paymentDueAt || undefined,
+        returnUrl: String(req.body?.returnUrl || process.env.APP_URL || ""),
+      });
+      await recordPersistentAudit(req, "reservation_payment_created", "payment", payment.id, {
+        propertyId: payment.propertyId,
+        reservationId: reservation.id,
+        provider,
+        amount,
+      });
+      res.status(201).json({ payment });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/direct-booking/payment",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:write"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const reservationId = String(req.body?.reservationId || "");
+      if (!reservationId) {
+        sendError(res, 400, "RESERVATION_REQUIRED");
+        return;
+      }
+      const reservation = await getGuestReservationStore().getReservation(req.security!, req.params.propertyId, reservationId);
+      const source = String(reservation.source || "").toLowerCase();
+      if (!["roomix_direct", "direct", "rooms_direct"].includes(source)) {
+        sendError(res, 400, "OTA_PAYMENT_GATEWAY_BLOCKED");
+        return;
+      }
+      const connections = await getPaymentGatewayStore().listConnections(req.security!, req.params.propertyId);
+      const provider =
+        String(req.body?.provider || connections.find((connection) => connection.status === "connected")?.provider || "") as PaymentProvider;
+      if (provider !== "mercado_pago" && provider !== "infinitepay") {
+        sendError(res, 400, "PAYMENT_GATEWAY_NOT_CONNECTED");
+        return;
+      }
+      const amount = Number(req.body?.amount || reservation.totalAmount || 0);
+      if (!amount || amount <= 0) {
+        sendError(res, 400, "INVALID_PAYMENT_AMOUNT");
+        return;
+      }
+      const payment = await createPaymentCheckout(getPaymentGatewayStore(), req.security!, {
+        propertyId: req.params.propertyId,
+        gatewayProvider: provider,
+        gatewayConnectionId: "",
+        type: "direct_booking",
+        amount,
+        currency: req.body?.currency || "BRL",
+        description: req.body?.description || `Roomix Direct ${reservation.reservationCode}`,
+        externalReference: `roomix_direct:${reservation.id}:${Date.now()}`,
+        reservationId: reservation.id,
+        expiresAt: req.body?.expiresAt || reservation.paymentDueAt || undefined,
+        returnUrl: String(req.body?.returnUrl || process.env.APP_URL || ""),
+      });
+      await recordPersistentAudit(req, "direct_booking_payment_created", "payment", payment.id, {
+        propertyId: payment.propertyId,
+        reservationId: reservation.id,
+        provider,
+        amount,
+      });
+      res.status(201).json({ payment, paymentUrl: payment.paymentUrl });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/payments",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:read"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const reservationId = req.query.reservationId ? String(req.query.reservationId) : undefined;
+      const limit = req.query.limit ? Number(req.query.limit) : undefined;
+      const payments = await getPaymentGatewayStore().listPayments(req.security!, req.params.propertyId, { reservationId, limit });
+      res.json({ payments });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/payments/:paymentId",
+    requireDbPropertyAccess,
+    requireDbPermission("finance:read"),
+    requirePaymentGatewaysIncluded,
+    asyncRoute(async (req, res) => {
+      const payment = await getPaymentGatewayStore().getPayment(req.security!, req.params.propertyId, req.params.paymentId);
+      if (!payment) {
+        sendError(res, 404, "PAYMENT_NOT_FOUND");
+        return;
+      }
+      res.json({ payment });
+    }),
+  );
+
+  app.get(
+    "/api/payments/diagnostics/:propertyId/webhooks",
+    requireDbPropertyAccess,
+    requireDbPermission("audit:read"),
+    asyncRoute(async (req, res) => {
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        sendError(res, 403, "SUPERADMIN_REQUIRED");
+        return;
+      }
+      const payments = await getPaymentGatewayStore().listPayments(req.security!, req.params.propertyId, { limit: 25 });
+      await recordPersistentAudit(req, "payment_webhook_diagnostics_read", "payment", undefined, {
+        propertyId: req.params.propertyId,
+      });
+      res.json({
+        propertyId: req.params.propertyId,
+        recentPayments: payments.map((payment) => ({
+          id: payment.id,
+          provider: payment.gatewayProvider,
+          status: payment.status,
+          externalPaymentId: payment.externalPaymentId,
+          externalReference: payment.externalReference,
+          updatedAt: payment.updatedAt,
+        })),
+        note: "Webhook payloads are redacted and stored server-side only.",
+      });
+    }),
+  );
+
+  app.get(
+    "/api/payments/diagnostics/:propertyId/audit-logs",
+    requireDbPropertyAccess,
+    requireDbPermission("audit:read"),
+    asyncRoute(async (req, res) => {
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await recordPersistentAudit(req, "payment_audit_logs_read_denied", "payment", req.params.propertyId, {
+          reason: "superadmin_required",
+        });
+        sendError(res, 403, "SUPERADMIN_REQUIRED");
+        return;
+      }
+      const events = await getAuthStore().listAuditLogs({
+        tenantId: req.security!.tenantId,
+        propertyId: req.params.propertyId,
+        limit: 100,
+      });
+      await recordPersistentAudit(req, "payment_audit_logs_read", "payment", undefined, {
+        propertyId: req.params.propertyId,
+        count: events.length,
+      });
+      res.json({ propertyId: req.params.propertyId, events });
+    }),
+  );
+
+  // --- End Payment Gateway Routes ---
+
+  app.get(
+    "/booking-engine/preview/:propertyId",
+    asyncRoute(async (req, res) => {
+      const propertyId = String(req.params.propertyId || "");
+      const templateId = String(req.query.template || "motor-1-classico");
+      const template = roomixDirectTemplateRegistry[templateId as keyof typeof roomixDirectTemplateRegistry];
+      if (!template) {
+        sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_NOT_FOUND");
+        return;
+      }
+      if (!propertyId) {
+        sendError(res, 400, "PROPERTY_REQUIRED");
+        return;
+      }
+
+      const session = await getAuthStore().resolveSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+      if (session.status !== "ok") {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+
+      const context = buildAuthContext(session.user);
+      const property = await getAuthStore().assertUserPropertyAccess(context, propertyId);
+
+      const entryPath = path.resolve(template.root, template.entry);
+      if (!fs.existsSync(template.root) || !fs.existsSync(entryPath)) {
+        sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_FILES_NOT_FOUND");
+        return;
+      }
+
+      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
+      res
+        .type("html")
+        .send(buildRoomixDirectTemplateHtml({ entryPath, propertyId, templateId, previewConfig }));
+    }),
+  );
+
+  app.get(
+    "/booking-engine/templates/:templateId",
+    asyncRoute(async (req, res) => {
+      const templateId = String(req.params.templateId || "");
+      const propertyId = String(req.query.propertyId || "");
+      const template = roomixDirectTemplateRegistry[templateId as keyof typeof roomixDirectTemplateRegistry];
+      if (!template) {
+        sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_NOT_FOUND");
+        return;
+      }
+      if (!propertyId) {
+        sendError(res, 400, "PROPERTY_REQUIRED");
+        return;
+      }
+
+      const session = await getAuthStore().resolveSessionToken(getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME));
+      if (session.status !== "ok") {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+
+      const context = buildAuthContext(session.user);
+      const property = await getAuthStore().assertUserPropertyAccess(context, propertyId);
+
+      const entryPath = path.resolve(template.root, template.entry);
+      if (!fs.existsSync(template.root) || !fs.existsSync(entryPath)) {
+        sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_FILES_NOT_FOUND");
+        return;
+      }
+
+      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
+      res
+        .type("html")
+        .send(buildRoomixDirectTemplateHtml({ entryPath, propertyId, templateId, previewConfig }));
+    }),
+  );
+
+  app.use("/api", (req, res) => {
+    res.status(404).json({
+      error: "API_ROUTE_NOT_FOUND",
+      path: req.originalUrl,
+      timestamp: new Date().toISOString(),
     });
   });
 
-  // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -469,14 +4454,30 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (req, res) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+  const server = app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Roomix app running on http://localhost:${PORT}`);
+    console.log(`Roomix API health: http://localhost:${PORT}/api/health`);
+    console.log(`Roomix database provider: ${getSafeDatabaseProvider()}`);
+    console.log("Roomix API guard: /api routes return JSON and never fall through to SPA HTML.");
+    if (channelManagerOutboxWorker.start()) {
+      console.log("Roomix Channel Manager outbox worker started.");
+    }
   });
+
+  const shutdown = async (signal: NodeJS.Signals) => {
+    console.log(`Roomix app received ${signal}; stopping outbox worker and HTTP server.`);
+    await channelManagerOutboxWorker.stop();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
 }
 
 startServer();

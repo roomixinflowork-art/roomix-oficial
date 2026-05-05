@@ -233,6 +233,20 @@ type View =
   | "roomix-agents"
   | "booking-engine";
 
+type ProvisioningAddonId = "integrated-payments";
+type ProvisioningModuleId = View | ProvisioningAddonId | "tax-fiscal";
+
+type ProvisioningModuleOption = {
+  id: ProvisioningModuleId;
+  moduleId?: View;
+  addOnId?: ProvisioningAddonId;
+  label: string;
+  icon: any;
+  description?: string;
+  statusLabel?: string;
+  disabled?: boolean;
+};
+
 type ActiveScope = "PROPERTY" | "NETWORK";
 
 type ActionSeverity =
@@ -400,6 +414,15 @@ const TRANSLATIONS: Record<Language, any> = {
       inventoryAndPos: "Inventory & POS",
       operationalPulse: "Operational Pulse",
       paymentMethods: "Payment Methods",
+      optional: "Optional",
+      comingSoon: "Coming soon",
+      modules: {
+        integratedPayments: "Integrated Payments",
+        integratedPaymentsDesc:
+          "Connect the property's own payment gateways, such as Mercado Pago or InfinitePay.",
+        taxFiscal: "Tax Invoice & Fiscal",
+        taxFiscalDesc: "Future fiscal module prepared for contract planning.",
+      },
       systemLanguage: "System Language",
       defaultLanguage: "Default Language",
       agent: "Agent",
@@ -2425,6 +2448,15 @@ const TRANSLATIONS: Record<Language, any> = {
       requestUpgrade: "Solicitar Upgrade",
       inventoryAndPos: "Inventário & POS",
       operationalPulse: "Pulso Operacional",
+      optional: "Opcional",
+      comingSoon: "Em breve",
+      modules: {
+        integratedPayments: "Pagamentos Integrados",
+        integratedPaymentsDesc:
+          "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+        taxFiscal: "Nota Fiscal & Fiscal",
+        taxFiscalDesc: "Modulo fiscal futuro preparado para planejamento comercial.",
+      },
       paymentMethods: "Métodos de Pagamento",
       systemLanguage: "Idioma do Sistema",
       defaultLanguage: "Idioma Padrão",
@@ -3315,6 +3347,15 @@ const TRANSLATIONS: Record<Language, any> = {
       requestUpgrade: "Solicitar Actualización",
       inventoryAndPos: "Inventario y POS",
       operationalPulse: "Pulso Operativo",
+      optional: "Opcional",
+      comingSoon: "Proximamente",
+      modules: {
+        integratedPayments: "Pagos integrados",
+        integratedPaymentsDesc:
+          "Permite conectar pasarelas de pago de la propia propiedad, como Mercado Pago o InfinitePay.",
+        taxFiscal: "Nota Fiscal & Fiscal",
+        taxFiscalDesc: "Modulo fiscal futuro preparado para planificacion comercial.",
+      },
       paymentMethods: "Métodos de Pago",
       systemLanguage: "Idioma del Sistema",
       defaultLanguage: "Idioma Predeterminado",
@@ -4564,6 +4605,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.addOnBased": "Add-on based",
     "platform.locked": "Locked",
     "platform.optional": "Optional",
+    "platform.comingSoon": "Coming soon",
+    "platform.modules.integratedPayments": "Integrated Payments",
+    "platform.modules.integratedPaymentsDesc": "Connect the property's own payment gateways, such as Mercado Pago or InfinitePay.",
+    "platform.modules.taxFiscal": "Tax Invoice & Fiscal",
+    "platform.modules.taxFiscalDesc": "Future fiscal module prepared for contract planning.",
     "platform.planPrice": "Plan price",
     "platform.pmsPlan": "PMS plan",
     "platform.billingCycle": "Billing cycle",
@@ -5520,6 +5566,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.addOnBased": "Baseado em add-on",
     "platform.locked": "Bloqueado",
     "platform.optional": "Opcional",
+    "platform.comingSoon": "Em breve",
+    "platform.modules.integratedPayments": "Pagamentos Integrados",
+    "platform.modules.integratedPaymentsDesc": "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+    "platform.modules.taxFiscal": "Nota Fiscal & Fiscal",
+    "platform.modules.taxFiscalDesc": "Modulo fiscal futuro preparado para planejamento comercial.",
     "platform.planPrice": "Preco do plano",
     "platform.pmsPlan": "Plano PMS",
     "platform.billingCycle": "Ciclo de cobranca",
@@ -6575,6 +6626,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.addOnBased": "Basado en add-on",
     "platform.locked": "Bloqueado",
     "platform.optional": "Opcional",
+    "platform.comingSoon": "Proximamente",
+    "platform.modules.integratedPayments": "Pagos integrados",
+    "platform.modules.integratedPaymentsDesc": "Permite conectar pasarelas de pago de la propia propiedad, como Mercado Pago o InfinitePay.",
+    "platform.modules.taxFiscal": "Nota Fiscal & Fiscal",
+    "platform.modules.taxFiscalDesc": "Modulo fiscal futuro preparado para planificacion comercial.",
     "platform.planPrice": "Precio del plan",
     "platform.pmsPlan": "Plan PMS",
     "platform.billingCycle": "Ciclo de facturacion",
@@ -8689,6 +8745,7 @@ interface PropertyConfig {
   enabledModules?: View[];
   allowedViews?: View[];
   moduleEntitlements?: Partial<Record<View, boolean>>;
+  commercialAddOns?: ProvisioningAddonId[];
   planLimits?: FeatureLimits;
   contractedChannelCount?: number;
   channelEntitlements?: ChannelEntitlements;
@@ -9277,25 +9334,40 @@ const formatNetworkPropertyLimit = (
 
 const getProvisioningModuleOptions = (
   t: (path: string, params?: Record<string, any>) => string,
-): { id: View; label: string; icon: any }[] => [
-  { id: "map", label: t("sidebar.map"), icon: MapIcon },
-  { id: "list", label: t("sidebar.list"), icon: ListIcon },
-  { id: "rates", label: t("sidebar.rates"), icon: DollarSign },
-  { id: "reports", label: t("sidebar.reports"), icon: ClipboardList },
-  { id: "setup", label: t("sidebar.setup"), icon: Settings },
-  { id: "full-reservation", label: t("platform.modules.basicReservationDetails"), icon: FileText },
-  { id: "checkin-queue", label: t("platform.modules.basicCheckinCheckout"), icon: UserCheck },
-  { id: "dashboard", label: t("sidebar.dashboard"), icon: LayoutDashboard },
-  { id: "housekeeping", label: t("sidebar.housekeeping"), icon: Sparkles },
-  { id: "messages", label: t("sidebar.messages"), icon: MessageSquare },
-  { id: "crm", label: t("sidebar.crm"), icon: UsersIcon },
-  { id: "inventory", label: t("sidebar.inventory"), icon: Package },
-  { id: "analytics", label: t("sidebar.analytics"), icon: BarChart3 },
-  { id: "automations", label: t("sidebar.automations"), icon: Zap },
-  { id: "finance", label: t("sidebar.finance"), icon: Wallet },
-  { id: "integrations", label: t("sidebar.integrations"), icon: Globe },
-  { id: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
-  { id: "booking-engine", label: t("sidebar.bookingEngine"), icon: Rocket },
+): ProvisioningModuleOption[] => [
+  { id: "map", moduleId: "map", label: t("sidebar.map"), icon: MapIcon },
+  { id: "list", moduleId: "list", label: t("sidebar.list"), icon: ListIcon },
+  { id: "rates", moduleId: "rates", label: t("sidebar.rates"), icon: DollarSign },
+  { id: "reports", moduleId: "reports", label: t("sidebar.reports"), icon: ClipboardList },
+  { id: "setup", moduleId: "setup", label: t("sidebar.setup"), icon: Settings },
+  { id: "full-reservation", moduleId: "full-reservation", label: t("platform.modules.basicReservationDetails"), icon: FileText },
+  { id: "checkin-queue", moduleId: "checkin-queue", label: t("platform.modules.basicCheckinCheckout"), icon: UserCheck },
+  { id: "dashboard", moduleId: "dashboard", label: t("sidebar.dashboard"), icon: LayoutDashboard },
+  { id: "housekeeping", moduleId: "housekeeping", label: t("sidebar.housekeeping"), icon: Sparkles },
+  { id: "messages", moduleId: "messages", label: t("sidebar.messages"), icon: MessageSquare },
+  { id: "crm", moduleId: "crm", label: t("sidebar.crm"), icon: UsersIcon },
+  { id: "inventory", moduleId: "inventory", label: t("sidebar.inventory"), icon: Package },
+  { id: "analytics", moduleId: "analytics", label: t("sidebar.analytics"), icon: BarChart3 },
+  { id: "automations", moduleId: "automations", label: t("sidebar.automations"), icon: Zap },
+  { id: "finance", moduleId: "finance", label: t("sidebar.finance"), icon: Wallet },
+  {
+    id: "integrated-payments",
+    addOnId: "integrated-payments",
+    label: t("platform.modules.integratedPayments"),
+    icon: CreditCard,
+    description: t("platform.modules.integratedPaymentsDesc"),
+  },
+  {
+    id: "tax-fiscal",
+    label: t("platform.modules.taxFiscal"),
+    icon: Receipt,
+    description: t("platform.modules.taxFiscalDesc"),
+    statusLabel: t("platform.comingSoon"),
+    disabled: true,
+  },
+  { id: "integrations", moduleId: "integrations", label: t("sidebar.integrations"), icon: Globe },
+  { id: "roomix-agents", moduleId: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
+  { id: "booking-engine", moduleId: "booking-engine", label: t("sidebar.bookingEngine"), icon: Rocket },
 ];
 
 const buildChannelEntitlements = (
@@ -10741,6 +10813,7 @@ const createPropertyFromForm = (data: any, index: number): PropertyConfig => {
         enabledModules,
         allowedViews: enabledModules,
         moduleEntitlements: buildModuleEntitlements(enabledModules),
+        commercialAddOns: data.selectedAddOns || [],
         planLimits: getPlanFeatureLimits(planTier),
         contractedChannelCount: channelEntitlements.contractedCount,
         channelCapacity: channelEntitlements.contractedCount,
@@ -38436,6 +38509,7 @@ const AddPropertyModal = ({
     setupFee: SETUP_FEE_PLACEHOLDER,
     planTier: "Starter" as PlanTier,
     selectedModules: getDefaultModulesForPlan("Starter"),
+    selectedAddOns: [] as ProvisioningAddonId[],
     contractedChannelCount: 0,
     selectedChannels: [] as ChannelAddonId[],
     defaultLanguage: "pt-BR" as Language,
@@ -38530,6 +38604,21 @@ const AddPropertyModal = ({
     }));
   };
 
+  const toggleProvisioningOption = (option: ProvisioningModuleOption) => {
+    if (option.disabled) return;
+    if (option.moduleId) {
+      toggleModule(option.moduleId);
+      return;
+    }
+    if (!option.addOnId) return;
+    setFormData((prev) => ({
+      ...prev,
+      selectedAddOns: prev.selectedAddOns.includes(option.addOnId!)
+        ? prev.selectedAddOns.filter((id) => id !== option.addOnId)
+        : [...prev.selectedAddOns, option.addOnId!],
+    }));
+  };
+
   const toggleChannel = (channelId: ChannelAddonId) => {
     setFormData((prev) => {
       const selectedChannels = prev.selectedChannels.includes(channelId)
@@ -38544,8 +38633,8 @@ const AddPropertyModal = ({
   };
 
   const moduleOptions = getProvisioningModuleOptions(t);
-  const coreModuleOptions = moduleOptions.filter((module) => isCoreRequiredModule(module.id));
-  const optionalModuleOptions = moduleOptions.filter((module) => !isCoreRequiredModule(module.id));
+  const coreModuleOptions = moduleOptions.filter((module) => module.moduleId && isCoreRequiredModule(module.moduleId));
+  const optionalModuleOptions = moduleOptions.filter((module) => !module.moduleId || !isCoreRequiredModule(module.moduleId));
   const planLimits = getPlanFeatureLimits(formData.planTier);
   const limitRows = [
     [t("platform.messageTemplateLimit"), formatFeatureLimit(planLimits.messageTemplateLimit, t)],
@@ -38996,22 +39085,36 @@ const AddPropertyModal = ({
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   {optionalModuleOptions.map((module) => {
-                    const isActive = formData.selectedModules.includes(module.id);
+                    const isActive = module.moduleId
+                      ? formData.selectedModules.includes(module.moduleId)
+                      : Boolean(module.addOnId && formData.selectedAddOns.includes(module.addOnId));
+                    const isDisabled = Boolean(module.disabled);
                     return (
                       <button
                         key={module.id}
-                        onClick={() => toggleModule(module.id)}
+                        type="button"
+                        disabled={isDisabled}
+                        title={module.description}
+                        onClick={() => toggleProvisioningOption(module)}
                         className={`p-4 rounded-2xl border transition-all flex items-center justify-between text-left ${
-                          isActive
+                          isDisabled
+                            ? "bg-surface-muted/20 border-border-subtle text-text-muted opacity-60 cursor-not-allowed"
+                            : isActive
                             ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant"
                             : "bg-surface-muted/30 border-border-subtle text-text-muted"
                         }`}
                       >
-                        <span className="flex items-center gap-3 text-[10px] font-black uppercase tracking-tight">
+                        <span className="flex items-center gap-3">
                           <module.icon size={15} />
-                          {module.label}
+                          <span className="block text-[10px] font-black uppercase tracking-tight">{module.label}</span>
                         </span>
-                        {isActive ? <CheckCircle2 size={15} /> : <span className="text-[8px] font-black uppercase tracking-widest">{t("platform.optional")}</span>}
+                        {module.addOnId || isDisabled ? (
+                          <span className="text-[8px] font-black uppercase tracking-widest">{module.statusLabel || t("platform.optional")}</span>
+                        ) : isActive ? (
+                          <CheckCircle2 size={15} />
+                        ) : (
+                          <span className="text-[8px] font-black uppercase tracking-widest">{module.statusLabel || t("platform.optional")}</span>
+                        )}
                       </button>
                     );
                   })}
@@ -39142,6 +39245,9 @@ const PlanAndModulesModal = ({
   const [selectedModules, setSelectedModules] = useState<View[]>(
     getEnabledModulesForProperty(property),
   );
+  const [selectedAddOns, setSelectedAddOns] = useState<ProvisioningAddonId[]>(
+    property.commercialAddOns || [],
+  );
   const [selectedChannels, setSelectedChannels] = useState<ChannelAddonId[]>(
     property.channelEntitlements?.selectedChannels || [],
   );
@@ -39183,8 +39289,8 @@ const PlanAndModulesModal = ({
   }));
 
   const availableModules = getProvisioningModuleOptions(t);
-  const coreModuleOptions = availableModules.filter((module) => isCoreRequiredModule(module.id));
-  const optionalModuleOptions = availableModules.filter((module) => !isCoreRequiredModule(module.id));
+  const coreModuleOptions = availableModules.filter((module) => module.moduleId && isCoreRequiredModule(module.moduleId));
+  const optionalModuleOptions = availableModules.filter((module) => !module.moduleId || !isCoreRequiredModule(module.moduleId));
   const planLimits = getPlanFeatureLimits(selectedTier);
   const limitRows = [
     [t("platform.messageTemplateLimit"), formatFeatureLimit(planLimits.messageTemplateLimit, t)],
@@ -39231,6 +39337,20 @@ const PlanAndModulesModal = ({
     setSelectedModules(prev => prev.includes(id) ? ensureCoreModules(prev.filter(x => x !== id)) : ensureCoreModules([...prev, id]));
   };
 
+  const toggleProvisioningOption = (option: ProvisioningModuleOption) => {
+    if (option.disabled) return;
+    if (option.moduleId) {
+      toggleModule(option.moduleId);
+      return;
+    }
+    if (!option.addOnId) return;
+    setSelectedAddOns((prev) =>
+      prev.includes(option.addOnId!)
+        ? prev.filter((id) => id !== option.addOnId)
+        : [...prev, option.addOnId!],
+    );
+  };
+
   const toggleChannel = (channelId: ChannelAddonId) => {
     setSelectedChannels((prev) => {
       const next = prev.includes(channelId)
@@ -39248,6 +39368,7 @@ const PlanAndModulesModal = ({
       enabledModules: modules,
       allowedViews: modules,
       moduleEntitlements: buildModuleEntitlements(modules),
+      commercialAddOns: selectedAddOns,
       planLimits,
       contractedChannelCount: channelEntitlements.contractedCount,
       channelCapacity: channelEntitlements.contractedCount,
@@ -39384,20 +39505,30 @@ const PlanAndModulesModal = ({
                   </p>
                   <div className="grid grid-cols-2 gap-4">
                     {optionalModuleOptions.map((mod) => {
-                      const isActive = selectedModules.includes(mod.id);
+                      const isActive = mod.moduleId
+                        ? selectedModules.includes(mod.moduleId)
+                        : Boolean(mod.addOnId && selectedAddOns.includes(mod.addOnId));
+                      const isDisabled = Boolean(mod.disabled);
                       return (
                         <button
                           key={mod.id}
-                          onClick={() => toggleModule(mod.id)}
-                          className={`p-4 rounded-2xl border transition-all flex items-center justify-between group ${isActive ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant" : "bg-surface-muted/30 border-border-subtle text-text-muted opacity-60 hover:opacity-100"}`}
+                          type="button"
+                          disabled={isDisabled}
+                          title={mod.description}
+                          onClick={() => toggleProvisioningOption(mod)}
+                          className={`p-4 rounded-2xl border transition-all flex items-center justify-between group ${isDisabled ? "bg-surface-muted/20 border-border-subtle text-text-muted opacity-60 cursor-not-allowed" : isActive ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant" : "bg-surface-muted/30 border-border-subtle text-text-muted opacity-60 hover:opacity-100"}`}
                         >
                           <div className="flex items-center gap-3">
                             <mod.icon size={16} />
-                            <span className="text-[11px] font-black uppercase tracking-tight">{mod.label}</span>
+                            <span className="block text-[11px] font-black uppercase tracking-tight">{mod.label}</span>
                           </div>
-                          <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isActive ? "bg-text-vibrant border-text-vibrant" : "border-border-subtle"}`}>
-                            {isActive && <Check size={10} className="text-white" />}
-                          </div>
+                          {mod.addOnId || isDisabled ? (
+                            <span className="text-[8px] font-black uppercase tracking-widest">{mod.statusLabel || t("platform.optional")}</span>
+                          ) : (
+                            <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isActive ? "bg-text-vibrant border-text-vibrant" : "border-border-subtle"}`}>
+                              {isActive && <Check size={10} className="text-white" />}
+                            </div>
+                          )}
                         </button>
                       );
                     })}

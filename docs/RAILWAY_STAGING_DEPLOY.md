@@ -77,6 +77,22 @@
 | Roomix App | App Service (Nixpacks) | GitHub `roomixinflowork-art/roomix-oficial` branch `staging` |
 | Roomix Postgres | PostgreSQL Plugin | Railway managed |
 
+## Dominios planejados
+
+Nao aplicar DNS neste passo.
+
+- `roomix.com.br`: dominio do Roomix SaaS principal.
+- `managerroomix.com.br`: dominio do Roomix Channel Manager.
+- Enquanto o Channel Manager staging nao estiver pronto, o SaaS deve continuar com `CHANNEL_MANAGER_MODE=mock`.
+- Depois que o Channel Manager estiver online e validado, configurar no SaaS:
+
+```env
+CHANNEL_MANAGER_MODE=api
+CHANNEL_MANAGER_BASE_URL=https://managerroomix.com.br
+```
+
+Os tokens/segredos compartilhados do Channel Manager devem ser configurados apenas no painel/CLI do Railway, nunca em commit.
+
 ## Passo a Passo — Criação no Railway
 
 ### 1. Criar Projeto

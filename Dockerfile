@@ -22,6 +22,7 @@ ENV API_PORT=3000
 COPY --from=build /app/dist ./dist
 COPY server.ts ./server.ts
 COPY server ./server
+COPY scripts ./scripts
 
 EXPOSE 3000
 

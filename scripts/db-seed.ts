@@ -929,6 +929,96 @@ export const seedPostgresQaFoundation = async (pool: RoomixPostgresPool) => {
     );
   }
 
+  const earlyRoomTypesForRates = [
+    ["rt-qa-alpha-standard", "prop-qa-alpha", "Quarto Padrao Alpha", "Categoria QA padrao da propriedade Alpha", 2, 0, 2, 2],
+    ["rt-qa-alpha-family", "prop-qa-alpha", "Suite Familia Alpha", "Categoria QA familiar da propriedade Alpha", 2, 2, 4, 2],
+    ["rt-qa-beta-suite", "prop-qa-beta", "Suite Beta", "Categoria QA exclusiva da propriedade Beta", 2, 1, 3, 2],
+    ["rt-qa-starter-standard", QA_STARTER_PROPERTY_ID, "Quarto Starter QA", "Categoria simples para validar plano Starter", 2, 0, 2, 2],
+  ];
+
+  for (const [id, propertyId, name, description, capacityAdults, capacityChildren, maxOccupancy, baseOccupancy] of earlyRoomTypesForRates) {
+    await queryPostgres(
+      pool,
+      `INSERT INTO room_types (
+        id, tenant_id, organization_id, property_id, name, description, capacity_adults,
+        capacity_children, max_occupancy, base_occupancy, status, created_at, updated_at
+      )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         description = excluded.description,
+         capacity_adults = excluded.capacity_adults,
+         capacity_children = excluded.capacity_children,
+         max_occupancy = excluded.max_occupancy,
+         base_occupancy = excluded.base_occupancy,
+         status = excluded.status,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`,
+      [
+        id,
+        QA_TENANT_ID,
+        organizationForProperty(propertyId),
+        propertyId,
+        name,
+        description,
+        capacityAdults,
+        capacityChildren,
+        maxOccupancy,
+        baseOccupancy,
+        "active",
+        now(),
+        now(),
+      ],
+    );
+  }
+
+  const earlyRoomsForRates = [
+    ["room-qa-alpha-101", "prop-qa-alpha", "rt-qa-alpha-standard", "101", "Quarto 101 Alpha", "1"],
+    ["room-qa-alpha-102", "prop-qa-alpha", "rt-qa-alpha-standard", "102", "Quarto 102 Alpha", "1"],
+    ["room-qa-alpha-201", "prop-qa-alpha", "rt-qa-alpha-family", "201", "Suite Familia 201 Alpha", "2"],
+    ["room-qa-beta-301", "prop-qa-beta", "rt-qa-beta-suite", "301", "Suite 301 Beta", "3"],
+    ["room-qa-beta-302", "prop-qa-beta", "rt-qa-beta-suite", "302", "Suite 302 Beta", "3"],
+    ["room-qa-starter-101", QA_STARTER_PROPERTY_ID, "rt-qa-starter-standard", "101", "Quarto Starter 101", "1"],
+  ];
+
+  for (const [id, propertyId, roomTypeId, number, name, floor] of earlyRoomsForRates) {
+    await queryPostgres(
+      pool,
+      `INSERT INTO rooms (
+        id, tenant_id, organization_id, property_id, room_type_id, number, name, floor,
+        status, housekeeping_status, maintenance_status, is_active, created_at, updated_at
+      )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       ON CONFLICT(id) DO UPDATE SET
+         room_type_id = excluded.room_type_id,
+         number = excluded.number,
+         name = excluded.name,
+         floor = excluded.floor,
+         status = excluded.status,
+         housekeeping_status = excluded.housekeeping_status,
+         maintenance_status = excluded.maintenance_status,
+         is_active = excluded.is_active,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`,
+      [
+        id,
+        QA_TENANT_ID,
+        organizationForProperty(propertyId),
+        propertyId,
+        roomTypeId,
+        number,
+        name,
+        floor,
+        "active",
+        "clean",
+        "ok",
+        "true",
+        now(),
+        now(),
+      ],
+    );
+  }
+
   const rateTemplates = [
     ["rate-template-alpha-standard", "prop-qa-alpha", "Tarifa Padrao", "Tarifa base operacional Alpha", 219, "BRL", "active"],
     ["rate-template-alpha-high", "prop-qa-alpha", "Alta Temporada", "Modelo de alta temporada Alpha", 320, "BRL", "active"],

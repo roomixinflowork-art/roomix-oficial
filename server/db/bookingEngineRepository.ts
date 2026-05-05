@@ -22,7 +22,14 @@
  * with section-level accessors for clean API contracts.
  */
 
-import { openRoomixDatabase } from "./database.ts";
+import {
+  closePostgresPool,
+  getDatabaseProvider,
+  openPostgresPool,
+  openRoomixDatabase,
+  type DatabaseProvider,
+  type RoomixPostgresPool,
+} from "./database.ts";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -454,18 +461,34 @@ export function isValidSection(s: string): boolean {
 // ── SQLite Store ──────────────────────────────────────────────────────────────
 
 export interface BookingEngineStore {
-  getSettings(propertyId: string): BookingEngineSettings;
-  saveSettings(propertyId: string, settings: Partial<BookingEngineSettings>): BookingEngineSettings;
+  provider: DatabaseProvider;
+  getSettings(propertyId: string): Promise<BookingEngineSettings>;
+  saveSettings(propertyId: string, settings: Partial<BookingEngineSettings>): Promise<BookingEngineSettings>;
   updateSection<K extends keyof BookingEngineSettings>(
     propertyId: string,
     section: K,
     data: BookingEngineSettings[K],
-  ): BookingEngineSettings;
-  getReadiness(propertyId: string): ReadinessReport;
+  ): Promise<BookingEngineSettings>;
+  getReadiness(propertyId: string): Promise<ReadinessReport>;
   close(): Promise<void>;
 }
 
-export function createBookingEngineStore(): BookingEngineStore {
+type BookingEnginePostgresRow = {
+  settings_json: Record<string, unknown> | string | null;
+  created_at: string | Date;
+  updated_at: string | Date;
+};
+
+const normalizeTimestamp = (value: string | Date) =>
+  value instanceof Date ? value.toISOString() : String(value);
+
+const deserializeSettingsJson = (value: Record<string, unknown> | string | null) => {
+  if (!value) return {};
+  if (typeof value === "string") return JSON.parse(value);
+  return value;
+};
+
+export function createSqliteBookingEngineStore(): BookingEngineStore {
   const db = openRoomixDatabase();
 
   // Create settings table
@@ -490,7 +513,9 @@ export function createBookingEngineStore(): BookingEngineStore {
   `);
 
   return {
-    getSettings(propertyId: string): BookingEngineSettings {
+    provider: "sqlite",
+
+    async getSettings(propertyId: string): Promise<BookingEngineSettings> {
       const row = getStmt.get(propertyId) as any;
       if (!row) return defaultSettings(propertyId);
       try {
@@ -507,8 +532,8 @@ export function createBookingEngineStore(): BookingEngineStore {
       }
     },
 
-    saveSettings(propertyId: string, partial: Partial<BookingEngineSettings>): BookingEngineSettings {
-      const current = this.getSettings(propertyId);
+    async saveSettings(propertyId: string, partial: Partial<BookingEngineSettings>): Promise<BookingEngineSettings> {
+      const current = await this.getSettings(propertyId);
       const safePartial = sanitizeClientPayload(partial);
       const merged: BookingEngineSettings = {
         ...current,
@@ -525,12 +550,12 @@ export function createBookingEngineStore(): BookingEngineStore {
       return this.getSettings(propertyId);
     },
 
-    updateSection<K extends keyof BookingEngineSettings>(
+    async updateSection<K extends keyof BookingEngineSettings>(
       propertyId: string,
       section: K,
       data: BookingEngineSettings[K],
-    ): BookingEngineSettings {
-      const current = this.getSettings(propertyId);
+    ): Promise<BookingEngineSettings> {
+      const current = await this.getSettings(propertyId);
       const sectionValue = current[section];
       const safeData = sanitizeClientPayload(data);
       let merged: BookingEngineSettings[K];
@@ -544,8 +569,8 @@ export function createBookingEngineStore(): BookingEngineStore {
       return this.saveSettings(propertyId, { [section]: merged } as any);
     },
 
-    getReadiness(propertyId: string): ReadinessReport {
-      return computeReadiness(this.getSettings(propertyId));
+    async getReadiness(propertyId: string): Promise<ReadinessReport> {
+      return computeReadiness(await this.getSettings(propertyId));
     },
 
     async close() {
@@ -553,3 +578,93 @@ export function createBookingEngineStore(): BookingEngineStore {
     },
   };
 }
+
+export function createPostgresBookingEngineStore(
+  pool: RoomixPostgresPool = openPostgresPool(),
+): BookingEngineStore {
+  const getSettingsRow = async (propertyId: string) => {
+    const result = await pool.query<BookingEnginePostgresRow>(
+      `SELECT settings_json, created_at, updated_at
+       FROM booking_engine_settings
+       WHERE property_id = $1`,
+      [propertyId],
+    );
+    return result.rows[0] || null;
+  };
+
+  return {
+    provider: "postgres",
+
+    async getSettings(propertyId: string): Promise<BookingEngineSettings> {
+      const row = await getSettingsRow(propertyId);
+      if (!row) return defaultSettings(propertyId);
+      try {
+        const parsed = migrateFromLegacy(deserializeSettingsJson(row.settings_json));
+        return {
+          ...defaultSettings(propertyId),
+          ...parsed,
+          propertyId,
+          createdAt: normalizeTimestamp(row.created_at),
+          updatedAt: normalizeTimestamp(row.updated_at),
+        };
+      } catch {
+        return defaultSettings(propertyId);
+      }
+    },
+
+    async saveSettings(propertyId: string, partial: Partial<BookingEngineSettings>): Promise<BookingEngineSettings> {
+      const current = await this.getSettings(propertyId);
+      const safePartial = sanitizeClientPayload(partial);
+      const merged: BookingEngineSettings = {
+        ...current,
+        ...safePartial,
+        propertyId,
+        updatedAt: new Date().toISOString(),
+      };
+      if (merged.publicationStatus === "published") {
+        merged.publicationStatus = "ready_to_publish";
+        merged.publicationBlockedReason = "Publicacao real sera liberada quando o motor publico estiver pronto.";
+      }
+      const { propertyId: _pid, createdAt: _ca, updatedAt: _ua, ...storable } = merged;
+      await pool.query(
+        `INSERT INTO booking_engine_settings (property_id, settings_json, created_at, updated_at)
+         VALUES ($1, $2::jsonb, now(), now())
+         ON CONFLICT(property_id) DO UPDATE SET
+           settings_json = excluded.settings_json,
+           updated_at = now()`,
+        [propertyId, JSON.stringify(storable)],
+      );
+      return this.getSettings(propertyId);
+    },
+
+    async updateSection<K extends keyof BookingEngineSettings>(
+      propertyId: string,
+      section: K,
+      data: BookingEngineSettings[K],
+    ): Promise<BookingEngineSettings> {
+      const current = await this.getSettings(propertyId);
+      const sectionValue = current[section];
+      const safeData = sanitizeClientPayload(data);
+      let merged: BookingEngineSettings[K];
+      if (Array.isArray(safeData)) {
+        merged = safeData;
+      } else if (typeof sectionValue === "object" && sectionValue !== null && typeof safeData === "object" && safeData !== null) {
+        merged = { ...sectionValue, ...safeData } as BookingEngineSettings[K];
+      } else {
+        merged = safeData;
+      }
+      return this.saveSettings(propertyId, { [section]: merged } as any);
+    },
+
+    async getReadiness(propertyId: string): Promise<ReadinessReport> {
+      return computeReadiness(await this.getSettings(propertyId));
+    },
+
+    async close() {
+      await closePostgresPool(pool);
+    },
+  };
+}
+
+export const createBookingEngineStore = () =>
+  getDatabaseProvider() === "postgres" ? createPostgresBookingEngineStore() : createSqliteBookingEngineStore();

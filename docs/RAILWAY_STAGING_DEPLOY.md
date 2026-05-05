@@ -7,11 +7,35 @@
 
 - Branch usada nesta preparacao: `staging`.
 - Remote verificado: `origin https://github.com/roomixinflowork-art/roomix-oficial.git`.
-- Railway CLI instalada: `railway 4.46.0`, mas nao autorizada. `railway status` retornou `Unauthorized. Please login with railway login`.
-- Nao foi criado projeto Railway, app service, Postgres, variaveis ou deploy por esta sessao.
+- Railway CLI autorizada localmente como conta de staging.
+- Projeto Railway vinculado: `triumphant-quietude` (staging operacional).
+- App service: `roomix-oficial`.
+- PostgreSQL Railway: provisionado e conectado ao app service via `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+- URL staging Railway: `https://roomix-oficial-production.up.railway.app`.
+- Deploy conectado ao GitHub na branch `staging`.
 - Variavel real do Channel Manager confirmada no codigo: `CHANNEL_MANAGER_BASE_URL`. `CHANNEL_MANAGER_API_BASE_URL` nao e usada.
-- Primeiro deploy deve manter `CHANNEL_MANAGER_MODE=mock`, sem URL real de Channel Manager, sem OTAs reais e sem gateway real.
-- `db:seed` fica manual apos o primeiro deploy, somente com dados QA. Nao rodar `qa:reset`.
+- Channel Manager mantido em modo seguro: `CHANNEL_MANAGER_MODE=mock`, sem URL real de OTA/CM e sem chamadas a Booking, Airbnb, Expedia ou Hostelworld.
+- Gateways reais mantidos desativados: variaveis Mercado Pago, InfinitePay e webhook real vazias/desativadas.
+- `db:migrate` roda no startup Railway antes de `npm run start`.
+- `db:seed` foi executado apenas com dados QA para validar login e fluxo staging. Nao foi rodado `qa:reset`.
+- Roomix Direct agora tem persistencia `booking_engine_settings` compativel com PostgreSQL e migration dedicada.
+
+## Validacoes desta sessao
+
+- `npm run db:migrate`: passou localmente, aplicando `015_booking_engine_settings.sql` em SQLite local.
+- `npm run db:test`: passou.
+- `npm run security:test`: passou.
+- `npm run agents:test`: passou.
+- `npm run channel-manager:outbox:test`: passou.
+- `npm run i18n:audit`: passou com checklist existente de chaves/hardcoded strings.
+- `npm run lint`: passou.
+- `npm run build`: passou, incluindo template `motor-1-classico`.
+- `git diff --check`: passou.
+- `npm run db:postgres:test`: skipped localmente porque `ROOMIX_DATABASE_PROVIDER=postgres` nao estava configurado no shell local.
+- `/api/health` em staging: 200 OK, provider `postgres`, `channelMode=mock`.
+- Login QA superadmin validado em staging com senha temporaria gerada localmente e nao documentada.
+- `/api/auth/me` validado em staging para `superadmin@roomix.test`.
+- Logs Railway foram conferidos sem imprimir secrets nesta documentacao.
 
 ## Arquitetura do Deploy
 

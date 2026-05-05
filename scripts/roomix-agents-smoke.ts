@@ -539,6 +539,7 @@ try {
       NODE_ENV: "test",
       ROOMIX_DATABASE_PROVIDER: "sqlite",
       DATABASE_URL: `file:${databasePath}`,
+      PORT: String(appPort),
       API_PORT: String(appPort),
       CHANNEL_MANAGER_MODE: "api",
       CHANNEL_MANAGER_BASE_URL: channelManagerBaseUrl,

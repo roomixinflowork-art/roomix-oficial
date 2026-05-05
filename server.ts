@@ -313,7 +313,7 @@ const buildRoomixDirectPreviewConfig = async (
   propertyId: string,
   templateId: string,
 ) => {
-  const settings = getBookingEngineStore().getSettings(propertyId);
+  const settings = await getBookingEngineStore().getSettings(propertyId);
   const start = new Date();
   const rateRange = {
     startDate: toIsoDate(start),
@@ -381,12 +381,12 @@ const getRoomixDirectManualMethods = (paymentConfig: Record<string, unknown>) =>
   return methods.length ? methods : ["other"];
 };
 
-const prepareRoomixDirectManualPaymentPayload = (propertyId: string, body: Record<string, unknown>) => {
+const prepareRoomixDirectManualPaymentPayload = async (propertyId: string, body: Record<string, unknown>) => {
   const payload = { ...body };
   const source = String(payload.source || payload.channel || "").toLowerCase().trim();
   if (source !== "roomix_direct") return payload;
 
-  const settings = getBookingEngineStore().getSettings(propertyId);
+  const settings = await getBookingEngineStore().getSettings(propertyId);
   const paymentConfig = (settings.paymentConfig || {}) as Record<string, unknown>;
   if (paymentConfig.gatewayConfigured) return payload;
 
@@ -594,7 +594,7 @@ const buildRoomixDirectAvailability = async (
   const nightDates = getRoomixDirectNightDates(checkInDate, checkOutDate);
   const rateEndDate = nightDates[nightDates.length - 1] || query.checkIn;
   const property = await getInventoryStore().getProperty(context, propertyId);
-  const settings = getBookingEngineStore().getSettings(propertyId);
+  const settings = await getBookingEngineStore().getSettings(propertyId);
   const salesRules = (settings.salesRules || {}) as Record<string, unknown>;
   const roomsDisplay = Array.isArray(settings.roomsDisplay) ? settings.roomsDisplay : [];
   const roomDisplaysByType = new Map(roomsDisplay.map((display) => [display.roomTypeId, display]));
@@ -1794,7 +1794,7 @@ async function startServer() {
     requireDbPermission("reservations:write"),
     asyncRoute(async (req, res) => {
       try {
-        const payload = prepareRoomixDirectManualPaymentPayload(
+        const payload = await prepareRoomixDirectManualPaymentPayload(
           req.params.propertyId,
           req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {},
         );
@@ -3495,7 +3495,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("settings:read"),
     asyncRoute(async (req, res) => {
-      const settings = getBookingEngineStore().getSettings(req.params.propertyId);
+      const settings = await getBookingEngineStore().getSettings(req.params.propertyId);
       recordAuditEvent(req, "booking_engine_settings_read", "booking_engine", req.params.propertyId);
       res.json(settings);
     }),
@@ -3509,7 +3509,7 @@ async function startServer() {
       if (!(await assertRoomixDirectAdvancedIntegrationsAllowed(req, res, req.body?.linkIntegration))) {
         return;
       }
-      const saved = getBookingEngineStore().saveSettings(req.params.propertyId, req.body);
+      const saved = await getBookingEngineStore().saveSettings(req.params.propertyId, req.body);
       recordAuditEvent(req, "booking_engine_settings_saved", "booking_engine", req.params.propertyId);
       res.json(saved);
     }),
@@ -3531,7 +3531,7 @@ async function startServer() {
       ) {
         return;
       }
-      const saved = getBookingEngineStore().updateSection(
+      const saved = await getBookingEngineStore().updateSection(
         req.params.propertyId,
         section as any,
         req.body,
@@ -3546,7 +3546,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("settings:read"),
     asyncRoute(async (req, res) => {
-      const readiness = getBookingEngineStore().getReadiness(req.params.propertyId);
+      const readiness = await getBookingEngineStore().getReadiness(req.params.propertyId);
       res.json(readiness);
     }),
   );
@@ -3617,7 +3617,7 @@ async function startServer() {
       );
       try {
         const safeMetadata = sanitizeRoomixDirectMetadata(body.metadata);
-        const payload = prepareRoomixDirectManualPaymentPayload(req.params.propertyId, {
+        const payload = await prepareRoomixDirectManualPaymentPayload(req.params.propertyId, {
           guestId: guest.id,
           roomId: unit.roomId,
           roomTypeId: roomType.roomTypeId,

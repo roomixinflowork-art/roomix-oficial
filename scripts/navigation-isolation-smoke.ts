@@ -313,6 +313,7 @@ try {
       NODE_ENV: "test",
       ROOMIX_DATABASE_PROVIDER: "sqlite",
       DATABASE_URL: `file:${databasePath}`,
+      PORT: String(appPort),
       API_PORT: String(appPort),
       CHANNEL_MANAGER_MODE: "mock",
       ROOMIX_AUTH_SECRET: process.env.ROOMIX_AUTH_SECRET || "",

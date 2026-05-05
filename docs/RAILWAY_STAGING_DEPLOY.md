@@ -35,7 +35,11 @@
 - `/api/health` em staging: 200 OK, provider `postgres`, `channelMode=mock`.
 - Login QA superadmin validado em staging com senha temporaria gerada localmente e nao documentada.
 - `/api/auth/me` validado em staging para `superadmin@roomix.test`.
-- Logs Railway foram conferidos sem imprimir secrets nesta documentacao.
+- Roomix Direct preview validado em staging: `/booking-engine/preview/prop-qa-alpha?template=motor-1-classico` retornou 200 e HTML com `ROOMIX_DIRECT_PREVIEW_CONFIG`.
+- Disponibilidade Direct validada em staging: `/api/properties/prop-qa-alpha/roomix-direct/availability` retornou 200 com 2 tipos de quarto QA.
+- Mapa validado em staging via rota SPA `/?view=map`, retornando HTML da app.
+- Logs Railway recentes foram conferidos sem imprimir secrets nesta documentacao: 22 linhas runtime e 6 linhas HTTP verificadas, 0 padroes sensiveis encontrados.
+- Deploy Railway validado: deployment `cc5325de-4a95-4ac5-b567-ab1e7c383dbb`, migration `014_booking_engine_settings.sql` aplicada, app rodando em `PORT=8080`.
 
 ## Arquitetura do Deploy
 

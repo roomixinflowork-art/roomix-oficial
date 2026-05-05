@@ -26,6 +26,7 @@ logs/
 *.db
 *.dump
 *.sql
+!server/db/migrations/**/*.sql
 data/
 storage/
 

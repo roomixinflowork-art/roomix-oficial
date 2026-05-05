@@ -38,8 +38,9 @@
 - Roomix Direct preview validado em staging: `/booking-engine/preview/prop-qa-alpha?template=motor-1-classico` retornou 200 e HTML com `ROOMIX_DIRECT_PREVIEW_CONFIG`.
 - Disponibilidade Direct validada em staging: `/api/properties/prop-qa-alpha/roomix-direct/availability` retornou 200 com 2 tipos de quarto QA.
 - Mapa validado em staging via rota SPA `/?view=map`, retornando HTML da app.
-- Logs Railway recentes foram conferidos sem imprimir secrets nesta documentacao: 22 linhas runtime e 6 linhas HTTP verificadas, 0 padroes sensiveis encontrados.
-- Deploy Railway validado: deployment `cc5325de-4a95-4ac5-b567-ab1e7c383dbb`, migration `014_booking_engine_settings.sql` aplicada, app rodando em `PORT=8080`.
+- Logs Railway recentes foram conferidos sem imprimir secrets nesta documentacao; nenhum valor sensivel foi encontrado.
+- Variaveis antigas de Channel Manager real (`CHANNEL_MANAGER_BASE_URL`, `CHANNEL_MANAGER_SERVICE_TOKEN`, `CHANNEL_MANAGER_WEBHOOK_SECRET`) removidas do app service; o runtime fica com `CHANNEL_MANAGER_MODE=mock` e outbox worker desativado.
+- Deploy Railway validado apos limpeza de variaveis: migration `014_booking_engine_settings.sql` aplicada, app rodando com `PORT` injetado pelo Railway.
 
 ## Arquitetura do Deploy
 

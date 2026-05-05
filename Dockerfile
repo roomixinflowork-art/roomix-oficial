@@ -17,7 +17,6 @@ COPY package*.json ./
 RUN npm ci && npm cache clean --force
 
 ENV NODE_ENV=production
-ENV API_PORT=3000
 
 COPY --from=build /app/dist ./dist
 COPY server.ts ./server.ts

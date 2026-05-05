@@ -965,7 +965,7 @@ process.once("SIGTERM", () => {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.API_PORT || process.env.PORT || 3000);
+  const PORT = Number(process.env.PORT || process.env.API_PORT || 3000);
   const frontendOrigin = process.env.FRONTEND_ORIGIN || process.env.APP_URL || "";
   const loginRateLimiter = createRateLimiter({
     windowMs: Number(process.env.ROOMIX_LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),

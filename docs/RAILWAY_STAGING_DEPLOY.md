@@ -3,6 +3,16 @@
 > Documento de referência para deploy staging do Roomix SaaS no Railway.
 > Não é produção real. Não ativar OTAs, gateways de pagamento ou Channel Manager real.
 
+## Execucao atual - 2026-05-05
+
+- Branch usada nesta preparacao: `staging`.
+- Remote verificado: `origin https://github.com/roomixinflowork-art/roomix-oficial.git`.
+- Railway CLI instalada: `railway 4.46.0`, mas nao autorizada. `railway status` retornou `Unauthorized. Please login with railway login`.
+- Nao foi criado projeto Railway, app service, Postgres, variaveis ou deploy por esta sessao.
+- Variavel real do Channel Manager confirmada no codigo: `CHANNEL_MANAGER_BASE_URL`. `CHANNEL_MANAGER_API_BASE_URL` nao e usada.
+- Primeiro deploy deve manter `CHANNEL_MANAGER_MODE=mock`, sem URL real de Channel Manager, sem OTAs reais e sem gateway real.
+- `db:seed` fica manual apos o primeiro deploy, somente com dados QA. Nao rodar `qa:reset`.
+
 ## Arquitetura do Deploy
 
 ```
@@ -35,7 +45,7 @@
 
 | Serviço | Tipo | Fonte |
 |---------|------|-------|
-| Roomix App | App Service (Nixpacks) | GitHub `roomixinflowork-art/roomix` branch `staging` |
+| Roomix App | App Service (Nixpacks) | GitHub `roomixinflowork-art/roomix-oficial` branch `staging` |
 | Roomix Postgres | PostgreSQL Plugin | Railway managed |
 
 ## Passo a Passo — Criação no Railway
@@ -66,7 +76,6 @@ No painel do App Service → **"Variables"** → **"Raw Editor"**, colar:
 ```env
 # Runtime
 NODE_ENV=production
-PORT=${{Postgres.PGPORT}}
 
 # Database (referência ao serviço Postgres do Railway)
 ROOMIX_DATABASE_PROVIDER=postgres
@@ -103,11 +112,12 @@ VITE_API_BASE_URL=/api
 
 # Channel Manager — MODO MOCK para staging
 CHANNEL_MANAGER_MODE=mock
-CHANNEL_MANAGER_BASE_URL=http://127.0.0.1:3333
-CHANNEL_MANAGER_SERVICE_TOKEN=staging-mock-token
-CHANNEL_MANAGER_WEBHOOK_SECRET=staging-mock-webhook-secret
-CHANNEL_MANAGER_TIMEOUT_MS=10000
 CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED=false
+
+# Nao configurar URL real do Channel Manager neste primeiro deploy.
+# A variavel reconhecida pelo codigo e CHANNEL_MANAGER_BASE_URL.
+# Deixe CHANNEL_MANAGER_BASE_URL, CHANNEL_MANAGER_SERVICE_TOKEN e
+# CHANNEL_MANAGER_WEBHOOK_SECRET vazias ate existir um CM staging seguro.
 
 # Security hardening
 ROOMIX_LOGIN_RATE_LIMIT_WINDOW_MS=900000
@@ -129,7 +139,6 @@ MERCADO_PAGO_CLIENT_ID=
 MERCADO_PAGO_CLIENT_SECRET=
 INFINITEPAY_API_BASE_URL=
 PAYMENT_WEBHOOK_SECRET=
-ROOMIX_PAYMENT_GATEWAYS_ENABLED_PROPERTY_IDS=
 ```
 
 > **IMPORTANTE:** Após o primeiro deploy, copiar a URL real gerada pelo Railway e
@@ -258,7 +267,7 @@ No painel Railway → App Service → Settings → "Remove Service" (remove apen
 
 2. **server.ts monolítico**: O arquivo tem ~4500 linhas. Para produção, considerar modularizar. Para staging não impacta.
 
-3. **Motor Roomix Direct**: Depende do diretório `motor 1 classico/` presente no build. Nixpacks copia todo o repo, então funciona. Validar após deploy.
+3. **Motor Roomix Direct**: O template `motor-1-classico` e compilado por `npm run build` para `dist/booking-engine/templates/motor-1-classico`. O preview em producao injeta a configuracao dinamica no HTML compilado e bloqueia acoes de reserva/checkout ate publicacao real. Validar apos deploy.
 
 4. **Memória**: Railway free/hobby tiers têm limites. Monitorar uso após seed completo.
 

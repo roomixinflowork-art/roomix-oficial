@@ -118,6 +118,7 @@ const roomixDirectTemplateRegistry = {
     label: "Motor 1 classico",
     root: path.resolve(process.cwd(), "motor 1 classico"),
     entry: path.join("src", "main.tsx"),
+    productionIndex: path.resolve(process.cwd(), "dist", "booking-engine", "templates", "motor-1-classico", "index.html"),
   },
 } as const;
 
@@ -130,6 +131,9 @@ const escapeHtml = (value: string) =>
 
 const toViteFsPath = (filePath: string) => `/@fs/${filePath.replace(/\\/g, "/")}`;
 
+const serializeJsonForScript = (value: unknown) =>
+  JSON.stringify(value).replace(/</g, "\\u003c");
+
 const toIsoDate = (date: Date) => date.toISOString().slice(0, 10);
 
 const addMonths = (date: Date, months: number) => {
@@ -138,32 +142,25 @@ const addMonths = (date: Date, months: number) => {
   return next;
 };
 
-const buildRoomixDirectTemplateHtml = ({
-  entryPath,
+const resolveRoomixDirectPreviewConfig = ({
   propertyId,
   templateId,
   previewConfig,
 }: {
-  entryPath: string;
   propertyId: string;
   templateId: string;
   previewConfig?: unknown;
-}) => {
-  const config =
-    previewConfig || {
-      propertyId,
-      templateId,
-      preview: true,
-      published: false,
-      checkoutEnabled: false,
-      reservationEnabled: false,
-    };
-  return `<!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Roomix Direct Preview - ${escapeHtml(templateId)}</title>
+}) =>
+  previewConfig || {
+    propertyId,
+    templateId,
+    preview: true,
+    published: false,
+    checkoutEnabled: false,
+    reservationEnabled: false,
+  };
+
+const buildRoomixDirectPreviewSupport = (templateId: string, config: unknown) => `
     <style>
       html, body { margin: 0; min-height: 100%; }
       body { padding-top: 32px; }
@@ -189,7 +186,7 @@ const buildRoomixDirectTemplateHtml = ({
     </style>
     <script>
       window.ROOMIX_DIRECT_PREVIEW = true;
-      window.ROOMIX_DIRECT_PREVIEW_CONFIG = ${JSON.stringify(config)};
+      window.ROOMIX_DIRECT_PREVIEW_CONFIG = ${serializeJsonForScript(config)};
       window.addEventListener("message", function(event) {
         if (event.origin !== window.location.origin) return;
         if (event.data && event.data.type === "ROOMIX_DIRECT_PREVIEW_CONFIG") {
@@ -216,10 +213,45 @@ const buildRoomixDirectTemplateHtml = ({
           event.preventDefault();
         }
       }, true);
-    </script>
+    </script>`;
+
+const roomixDirectPreviewBanner = `<div id="roomix-preview-banner">Preview interno - nao publicado</div>`;
+
+const injectRoomixDirectPreviewSupport = (html: string, templateId: string, config: unknown) => {
+  const title = `<title>Roomix Direct Preview - ${escapeHtml(templateId)}</title>`;
+  let nextHtml = html.replace(/<title>.*?<\/title>/i, title);
+  if (nextHtml === html) {
+    nextHtml = nextHtml.replace(/<head([^>]*)>/i, `<head$1>\n    ${title}`);
+  }
+  nextHtml = nextHtml.replace(/<\/head>/i, `${buildRoomixDirectPreviewSupport(templateId, config)}\n  </head>`);
+  if (!/id=["']roomix-preview-banner["']/.test(nextHtml)) {
+    nextHtml = nextHtml.replace(/<body([^>]*)>/i, `<body$1>\n    ${roomixDirectPreviewBanner}`);
+  }
+  return nextHtml;
+};
+
+const buildRoomixDirectDevTemplateHtml = ({
+  entryPath,
+  propertyId,
+  templateId,
+  previewConfig,
+}: {
+  entryPath: string;
+  propertyId: string;
+  templateId: string;
+  previewConfig?: unknown;
+}) => {
+  const config = resolveRoomixDirectPreviewConfig({ propertyId, templateId, previewConfig });
+  return `<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Roomix Direct Preview - ${escapeHtml(templateId)}</title>
+${buildRoomixDirectPreviewSupport(templateId, config)}
   </head>
   <body>
-    <div id="roomix-preview-banner">Preview interno - nao publicado</div>
+    ${roomixDirectPreviewBanner}
     <div id="root"></div>
     <script type="module">
       import RefreshRuntime from "/@react-refresh";
@@ -231,6 +263,48 @@ const buildRoomixDirectTemplateHtml = ({
     <script type="module" src="${escapeHtml(toViteFsPath(entryPath))}"></script>
   </body>
 </html>`;
+};
+
+const buildRoomixDirectProductionTemplateHtml = ({
+  indexPath,
+  propertyId,
+  templateId,
+  previewConfig,
+}: {
+  indexPath: string;
+  propertyId: string;
+  templateId: string;
+  previewConfig?: unknown;
+}) => {
+  const config = resolveRoomixDirectPreviewConfig({ propertyId, templateId, previewConfig });
+  const html = fs.readFileSync(indexPath, "utf8");
+  return injectRoomixDirectPreviewSupport(html, templateId, config);
+};
+
+const buildRoomixDirectTemplateHtml = ({
+  template,
+  propertyId,
+  templateId,
+  previewConfig,
+}: {
+  template: (typeof roomixDirectTemplateRegistry)[keyof typeof roomixDirectTemplateRegistry];
+  propertyId: string;
+  templateId: string;
+  previewConfig?: unknown;
+}) => {
+  if (process.env.NODE_ENV === "production") {
+    if (!fs.existsSync(template.productionIndex)) return null;
+    return buildRoomixDirectProductionTemplateHtml({
+      indexPath: template.productionIndex,
+      propertyId,
+      templateId,
+      previewConfig,
+    });
+  }
+
+  const entryPath = path.resolve(template.root, template.entry);
+  if (!fs.existsSync(template.root) || !fs.existsSync(entryPath)) return null;
+  return buildRoomixDirectDevTemplateHtml({ entryPath, propertyId, templateId, previewConfig });
 };
 
 const buildRoomixDirectPreviewConfig = async (
@@ -4385,17 +4459,17 @@ async function startServer() {
       const context = buildAuthContext(session.user);
       const property = await getAuthStore().assertUserPropertyAccess(context, propertyId);
 
-      const entryPath = path.resolve(template.root, template.entry);
-      if (!fs.existsSync(template.root) || !fs.existsSync(entryPath)) {
+      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
+      const templateHtml = buildRoomixDirectTemplateHtml({ template, propertyId, templateId, previewConfig });
+      if (!templateHtml) {
         sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_FILES_NOT_FOUND");
         return;
       }
 
-      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
       res.setHeader("X-Frame-Options", "SAMEORIGIN");
       res
         .type("html")
-        .send(buildRoomixDirectTemplateHtml({ entryPath, propertyId, templateId, previewConfig }));
+        .send(templateHtml);
     }),
   );
 
@@ -4423,17 +4497,17 @@ async function startServer() {
       const context = buildAuthContext(session.user);
       const property = await getAuthStore().assertUserPropertyAccess(context, propertyId);
 
-      const entryPath = path.resolve(template.root, template.entry);
-      if (!fs.existsSync(template.root) || !fs.existsSync(entryPath)) {
+      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
+      const templateHtml = buildRoomixDirectTemplateHtml({ template, propertyId, templateId, previewConfig });
+      if (!templateHtml) {
         sendError(res, 404, "ROOMIX_DIRECT_TEMPLATE_FILES_NOT_FOUND");
         return;
       }
 
-      const previewConfig = await buildRoomixDirectPreviewConfig(context, property, propertyId, templateId);
       res.setHeader("X-Frame-Options", "SAMEORIGIN");
       res
         .type("html")
-        .send(buildRoomixDirectTemplateHtml({ entryPath, propertyId, templateId, previewConfig }));
+        .send(templateHtml);
     }),
   );
 

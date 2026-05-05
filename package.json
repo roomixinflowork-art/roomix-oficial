@@ -9,7 +9,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
-    "build": "vite build",
+    "build": "npm run build:app && npm run build:direct:templates",
+    "build:app": "vite build",
+    "build:direct:templates": "vite build --config \"motor 1 classico/vite.config.ts\"",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",

@@ -29,6 +29,7 @@
     "db:test": "tsx scripts/db-security-smoke.ts && tsx scripts/communication-automations-smoke.ts",
     "communication:test": "tsx scripts/communication-automations-smoke.ts",
     "communication:automations:test": "tsx scripts/communication-automations-smoke.ts",
+    "communication:automations:drain": "tsx scripts/communication-automations-drain.ts",
     "db:postgres:test": "tsx scripts/db-postgres-readiness.ts",
     "manual-payments:expire": "tsx scripts/expire-manual-payments.ts",
     "auth:hash": "node scripts/hash-password.mjs"

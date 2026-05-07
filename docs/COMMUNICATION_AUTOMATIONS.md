@@ -81,7 +81,34 @@ Rules contain:
 - recipient: `guest`, `property_staff`, `owner`, `manager`
 - conditions: currently `source`, `payment_status`, and `status`
 
-Default active rules create an internal notification for `reservation.created` and e-mail outbox records for created/confirmed or payment-pending reservations. WhatsApp and push defaults are present but inactive/future.
+Default active rules create an internal notification for `reservation.created`, `reservation.payment_timeout`, `reservation.checkin_due` and `reservation.checkout_due`, plus e-mail outbox records for created/confirmed/payment-pending and temporal reminder events. WhatsApp and push defaults are present but inactive/future.
+
+## Scheduler And Manual Drain
+
+The safe communication scheduler generates time-based communication events only. It does not send real messages and does not cancel reservations.
+
+Supported temporal events:
+
+- `reservation.checkin_due`
+- `reservation.checkout_due`
+- `reservation.payment_timeout`
+
+Worker environment controls:
+
+- `COMMUNICATION_AUTOMATION_WORKER_ENABLED=false`
+- `COMMUNICATION_AUTOMATION_WORKER_INTERVAL_MS=60000`
+- `COMMUNICATION_AUTOMATION_WORKER_BATCH_SIZE=50`
+- `COMMUNICATION_AUTOMATION_LOOKAHEAD_HOURS=48`
+
+The worker is disabled by default and does not run automatically in dev/test/staging unless the env explicitly enables it. For QA and staging validation, use one manual drain:
+
+```bash
+npm run communication:automations:drain
+```
+
+The drain runs migrations first, scans eligible reservations, emits matching communication events, creates in-app notifications/outbox entries through the existing automation rules, prints a count summary and exits without sending real e-mail, WhatsApp or push.
+
+Idempotency is enforced through `communication_events.idempotency_key` plus scheduler metadata. Scheduler keys include the property, reservation, event type and event window, so a second drain records duplicates in the summary instead of creating duplicate events/outbox rows.
 
 ## In-App Notifications
 
@@ -167,6 +194,7 @@ No mobile app or push provider is created in this step.
 - `GET /api/properties/:propertyId/communications/notifications`
 - `GET /api/properties/:propertyId/communications/notification-preferences`
 - `PATCH /api/properties/:propertyId/communications/notification-preferences`
+- `POST /api/platform/communication-automations/drain` superadmin-only manual drain
 
 ## Validation
 
@@ -180,5 +208,8 @@ No mobile app or push provider is created in this step.
 - property isolation for templates/notifications/outbox
 - viewer write denial
 - admin write allow
+- temporal scheduler drain for check-in, check-out and payment-timeout events
+- scheduler idempotency on repeated drains
+- superadmin-only drain endpoint
 - WhatsApp/push future-disabled contracts
 - no real send in staging/test

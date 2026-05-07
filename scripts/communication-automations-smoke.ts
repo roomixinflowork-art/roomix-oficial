@@ -29,6 +29,20 @@ process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH = `scrypt:${seedHashSalt}:${crypto
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const dateOffset = (days: number) => {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+const dateTimeOffset = (hours: number) => {
+  const date = new Date();
+  date.setUTCHours(12, 0, 0, 0);
+  date.setUTCHours(date.getUTCHours() + hours);
+  return date.toISOString();
+};
+
 const getFreePort = async () => {
   const server = http.createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -158,6 +172,8 @@ try {
   assert.equal(viewer.user.securityRole, "VIEWER");
   const owner = await login("owner@roomix.test");
   assert.equal(owner.user.securityRole, "TENANT_OWNER");
+  const superadmin = await login("superadmin@roomix.test");
+  assert.equal(superadmin.user.securityRole, "SUPER_ADMIN_ROOMIX");
 
   const adminHeaders = { cookie: admin.cookie };
   const adminJsonHeaders = { cookie: admin.cookie, "content-type": "application/json" };
@@ -235,6 +251,10 @@ try {
   );
   assert(rulesBody.automations.some((rule) => rule.channel === "in_app" && rule.active), "in_app rule must be active");
   assert(rulesBody.automations.some((rule) => rule.channel === "whatsapp_future" && !rule.active), "WhatsApp rule must stay disabled/future");
+  assert(
+    rulesBody.automations.some((rule) => rule.channel === "email" && rule.active && (rule as any).eventType === "reservation.checkin_due"),
+    "checkin_due email rule must be available",
+  );
   assert(rulesBody.automations.every((rule) => rule.propertyId === "prop-qa-alpha"), "rules must be property-scoped");
 
   const createdReservation = await expectJson<{ reservation: { id: string; propertyId: string } }>(
@@ -294,6 +314,163 @@ try {
     headers: { cookie: owner.cookie },
   });
   await expectJson(ownerBetaOutbox, 403, "owner cannot read beta communication outbox");
+
+  const createReservation = async (label: string, payload: Record<string, unknown>) =>
+    expectJson<{ reservation: { id: string; propertyId: string } }>(
+      await api("/api/properties/prop-qa-alpha/reservations", {
+        method: "POST",
+        headers: adminJsonHeaders,
+        body: JSON.stringify(payload),
+      }),
+      201,
+      label,
+    );
+
+  const checkinDueReservation = await createReservation("create checkin due reservation", {
+    guestId: "guest-qa-alpha-ana",
+    roomId: "room-qa-alpha-102",
+    roomTypeId: "rt-qa-alpha-standard",
+    reservationCode: "QA-COMM-CHECKIN-DUE",
+    checkInDate: dateOffset(1),
+    checkOutDate: dateOffset(2),
+    status: "confirmed",
+    source: "roomix_direct",
+    adults: 2,
+    children: 0,
+    totalAmount: 420,
+    paidAmount: 420,
+    paymentStatus: "paid",
+  });
+
+  const checkoutDueReservation = await createReservation("create checkout due reservation", {
+    guestId: "guest-qa-alpha-bruno",
+    roomId: "room-qa-alpha-201",
+    roomTypeId: "rt-qa-alpha-family",
+    reservationCode: "QA-COMM-CHECKOUT-DUE",
+    checkInDate: dateOffset(0),
+    checkOutDate: dateOffset(1),
+    status: "checked_in",
+    source: "roomix_direct",
+    adults: 2,
+    children: 1,
+    totalAmount: 620,
+    paidAmount: 620,
+    paymentStatus: "paid",
+  });
+
+  const paymentTimeoutReservation = await createReservation("create payment timeout reservation", {
+    guestId: "guest-qa-alpha-ana",
+    roomId: "room-qa-alpha-101",
+    roomTypeId: "rt-qa-alpha-standard",
+    reservationCode: "QA-COMM-PAYMENT-TIMEOUT",
+    checkInDate: dateOffset(1),
+    checkOutDate: dateOffset(2),
+    status: "pending",
+    source: "roomix_direct",
+    adults: 1,
+    children: 0,
+    totalAmount: 310,
+    paidAmount: 0,
+    paymentStatus: "manual_pending",
+    paymentDueAt: dateTimeOffset(-24),
+  });
+
+  const viewerDrain = await api("/api/platform/communication-automations/drain", {
+    method: "POST",
+    headers: { cookie: viewer.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ lookaheadHours: 48 }),
+  });
+  await expectJson(viewerDrain, 403, "viewer cannot execute communication automation drain");
+
+  const drainOnce = await expectJson<{
+    summary: {
+      emitted: number;
+      duplicates: number;
+      failed: number;
+      notificationsCreated: number;
+      outboxCreated: number;
+      events: Array<{ eventType: string; reservationId: string; status: string }>;
+    };
+  }>(
+    await api("/api/platform/communication-automations/drain", {
+      method: "POST",
+      headers: { cookie: superadmin.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ lookaheadHours: 48, batchSize: 50 }),
+    }),
+    200,
+    "superadmin executes communication automation drain",
+  );
+  assert.equal(drainOnce.summary.failed, 0, "drain must not fail eligible communication events");
+  assert(
+    drainOnce.summary.events.some(
+      (event) => event.eventType === "reservation.checkin_due" && event.reservationId === checkinDueReservation.reservation.id && event.status === "emitted",
+    ),
+    "drain must emit checkin_due",
+  );
+  assert(
+    drainOnce.summary.events.some(
+      (event) => event.eventType === "reservation.checkout_due" && event.reservationId === checkoutDueReservation.reservation.id && event.status === "emitted",
+    ),
+    "drain must emit checkout_due",
+  );
+  assert(
+    drainOnce.summary.events.some(
+      (event) => event.eventType === "reservation.payment_timeout" && event.reservationId === paymentTimeoutReservation.reservation.id && event.status === "emitted",
+    ),
+    "drain must emit payment_timeout",
+  );
+
+  const outboxAfterDrain = await expectJson<{ outbox: Array<{ propertyId: string; reservationId: string; eventType: string; channel: string; status: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/outbox?limit=100", { headers: adminHeaders }),
+    200,
+    "list outbox after scheduler drain",
+  );
+  const emailOutboxFor = (reservationId: string, eventType: string) =>
+    outboxAfterDrain.outbox.filter((entry) => entry.reservationId === reservationId && entry.eventType === eventType && entry.channel === "email");
+  assert.equal(emailOutboxFor(checkinDueReservation.reservation.id, "reservation.checkin_due").length, 1, "checkin_due email outbox must be idempotent");
+  assert.equal(emailOutboxFor(checkoutDueReservation.reservation.id, "reservation.checkout_due").length, 1, "checkout_due email outbox must be idempotent");
+  assert.equal(emailOutboxFor(paymentTimeoutReservation.reservation.id, "reservation.payment_timeout").length, 1, "payment_timeout email outbox must be idempotent");
+  assert(
+    emailOutboxFor(paymentTimeoutReservation.reservation.id, "reservation.payment_timeout").every((entry) => entry.status === "disabled_provider"),
+    "scheduler must not send real e-mail without provider flags",
+  );
+  assert(outboxAfterDrain.outbox.every((entry) => entry.propertyId === "prop-qa-alpha"), "scheduler outbox must remain property-scoped");
+
+  const notificationsAfterDrain = await expectJson<{ notifications: Array<{ propertyId: string; reservationId: string; eventType: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/notifications?limit=100", { headers: adminHeaders }),
+    200,
+    "list notifications after scheduler drain",
+  );
+  assert(
+    notificationsAfterDrain.notifications.some(
+      (notification) => notification.reservationId === checkinDueReservation.reservation.id && notification.eventType === "reservation.checkin_due",
+    ),
+    "scheduler must create internal notification when in_app rule is active",
+  );
+  assert(notificationsAfterDrain.notifications.every((notification) => notification.propertyId === "prop-qa-alpha"), "scheduler notifications must remain property-scoped");
+
+  const drainTwice = await expectJson<{ summary: { emitted: number; duplicates: number; failed: number } }>(
+    await api("/api/platform/communication-automations/drain", {
+      method: "POST",
+      headers: { cookie: superadmin.cookie, "content-type": "application/json" },
+      body: JSON.stringify({ lookaheadHours: 48, batchSize: 50 }),
+    }),
+    200,
+    "second drain is idempotent",
+  );
+  assert.equal(drainTwice.summary.failed, 0, "second drain must not fail");
+  assert(drainTwice.summary.duplicates >= 3, "second drain must report duplicate temporal events");
+
+  const outboxAfterSecondDrain = await expectJson<{ outbox: Array<{ reservationId: string; eventType: string; channel: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/outbox?limit=100", { headers: adminHeaders }),
+    200,
+    "list outbox after second scheduler drain",
+  );
+  const secondEmailOutboxFor = (reservationId: string, eventType: string) =>
+    outboxAfterSecondDrain.outbox.filter((entry) => entry.reservationId === reservationId && entry.eventType === eventType && entry.channel === "email");
+  assert.equal(secondEmailOutboxFor(checkinDueReservation.reservation.id, "reservation.checkin_due").length, 1, "second drain must not duplicate checkin_due outbox");
+  assert.equal(secondEmailOutboxFor(checkoutDueReservation.reservation.id, "reservation.checkout_due").length, 1, "second drain must not duplicate checkout_due outbox");
+  assert.equal(secondEmailOutboxFor(paymentTimeoutReservation.reservation.id, "reservation.payment_timeout").length, 1, "second drain must not duplicate payment_timeout outbox");
 
   console.log("[communication:test] Communication automation smoke checks passed.");
 } finally {

@@ -8,7 +8,7 @@ import {
   type RoomixDatabase,
   type RoomixPostgresPool,
 } from "./database.ts";
-import { SecurityError, type AuthContext } from "../security.ts";
+import { SecurityError, permissionsForRole, type AuthContext, type QaAuthUser } from "../security.ts";
 
 export const COMMUNICATION_EVENT_TYPES = [
   "reservation.created",
@@ -213,13 +213,58 @@ export type CommunicationEventInput = {
   reservationId?: string | null;
   source?: string | null;
   metadata?: Record<string, unknown>;
+  idempotencyKey?: string | null;
 };
 
 export type CommunicationEventResult = {
   eventId: string;
+  eventCreated: boolean;
+  idempotencyKey: string | null;
   notifications: CommunicationNotificationRecord[];
   outbox: CommunicationOutboxRecord[];
   skippedRules: Array<{ ruleId: string; reason: string }>;
+};
+
+export type CommunicationAutomationDrainOptions = {
+  now?: Date | string;
+  lookaheadHours?: number;
+  batchSize?: number;
+  triggeredBy?: "manual" | "worker" | "api";
+};
+
+export type CommunicationAutomationDrainEventSummary = {
+  eventType: CommunicationEventType;
+  propertyId: string;
+  reservationId: string;
+  schedulerKey: string;
+  status: "emitted" | "duplicate" | "failed";
+  notificationsCreated: number;
+  outboxCreated: number;
+  skippedRules: number;
+  error?: string;
+};
+
+export type CommunicationAutomationDrainSummary = {
+  startedAt: string;
+  finishedAt: string;
+  provider: DatabaseProvider;
+  lookaheadHours: number;
+  batchSize: number;
+  scanned: number;
+  eligible: number;
+  emitted: number;
+  duplicates: number;
+  failed: number;
+  notificationsCreated: number;
+  outboxCreated: number;
+  events: CommunicationAutomationDrainEventSummary[];
+};
+
+export type CommunicationAutomationWorkerOptions = {
+  enabled: boolean;
+  intervalMs: number;
+  batchSize: number;
+  lookaheadHours: number;
 };
 
 export type NotificationPreferenceRecord = {
@@ -271,6 +316,7 @@ export type CommunicationAutomationStore = {
   getNotificationPreference(context: AuthContext, propertyId: string): Promise<NotificationPreferenceRecord>;
   updateNotificationPreference(context: AuthContext, propertyId: string, soundEnabled: boolean): Promise<NotificationPreferenceRecord>;
   emitReservationEvent(context: AuthContext, propertyId: string, input: CommunicationEventInput): Promise<CommunicationEventResult>;
+  drainScheduledEvents(context: AuthContext, options?: CommunicationAutomationDrainOptions): Promise<CommunicationAutomationDrainSummary>;
 };
 
 type DefaultCommunicationTemplate = {
@@ -416,6 +462,56 @@ const DEFAULT_RULES: Array<Omit<CommunicationAutomationRuleRecord, "tenantId" | 
     conditions: {},
   },
   {
+    id: "rule-in-app-payment-timeout",
+    eventType: "reservation.payment_timeout",
+    channel: "in_app",
+    templateId: null,
+    recipientType: "property_staff",
+    active: true,
+    delayMinutes: 0,
+    conditions: {},
+  },
+  {
+    id: "rule-in-app-checkin-due",
+    eventType: "reservation.checkin_due",
+    channel: "in_app",
+    templateId: null,
+    recipientType: "property_staff",
+    active: true,
+    delayMinutes: 0,
+    conditions: {},
+  },
+  {
+    id: "rule-email-checkin-due",
+    eventType: "reservation.checkin_due",
+    channel: "email",
+    templateId: "checkin-reminder",
+    recipientType: "guest",
+    active: true,
+    delayMinutes: 0,
+    conditions: {},
+  },
+  {
+    id: "rule-in-app-checkout-due",
+    eventType: "reservation.checkout_due",
+    channel: "in_app",
+    templateId: null,
+    recipientType: "property_staff",
+    active: true,
+    delayMinutes: 0,
+    conditions: {},
+  },
+  {
+    id: "rule-email-checkout-due",
+    eventType: "reservation.checkout_due",
+    channel: "email",
+    templateId: "checkout-reminder",
+    recipientType: "guest",
+    active: true,
+    delayMinutes: 0,
+    conditions: {},
+  },
+  {
     id: "rule-whatsapp-future-reservation-created",
     eventType: "reservation.created",
     channel: "whatsapp_future",
@@ -469,6 +565,18 @@ type ReservationContextRow = {
   property_currency: string | null;
   settings_json?: string | Record<string, unknown> | null;
   metadata?: string | Record<string, unknown> | null;
+};
+
+type SchedulerCandidateRow = {
+  tenant_id: string;
+  organization_id: string;
+  workspace_id?: string | null;
+  property_id: string;
+  reservation_id: string;
+  event_type: CommunicationEventType;
+  scheduled_for: string | Date | null;
+  window_key: string | Date | null;
+  source?: string | null;
 };
 
 const nowIso = () => new Date().toISOString();
@@ -858,6 +966,32 @@ const addMinutes = (date: Date, minutes: number) => {
   return next;
 };
 
+const addHours = (date: Date, hours: number) => {
+  const next = new Date(date);
+  next.setHours(next.getHours() + hours);
+  return next;
+};
+
+const parseWorkerBoolean = (value: unknown, fallback = false) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());
+};
+
+const parseWorkerNumber = (value: unknown, fallback: number, min: number, max: number) => {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(number)));
+};
+
+export const readCommunicationAutomationWorkerOptions = (
+  env: NodeJS.ProcessEnv = process.env,
+): CommunicationAutomationWorkerOptions => ({
+  enabled: parseWorkerBoolean(env.COMMUNICATION_AUTOMATION_WORKER_ENABLED, false),
+  intervalMs: parseWorkerNumber(env.COMMUNICATION_AUTOMATION_WORKER_INTERVAL_MS, 60_000, 5_000, 60 * 60 * 1000),
+  batchSize: parseWorkerNumber(env.COMMUNICATION_AUTOMATION_WORKER_BATCH_SIZE, 50, 1, 500),
+  lookaheadHours: parseWorkerNumber(env.COMMUNICATION_AUTOMATION_LOOKAHEAD_HOURS, 48, 1, 24 * 14),
+});
+
 const renderText = (
   text: string,
   values: Record<string, string>,
@@ -1025,6 +1159,8 @@ const buildNotificationTitle = (eventType: CommunicationEventType) => {
   if (eventType === "reservation.cancelled") return "Reserva cancelada";
   if (eventType === "reservation.payment_confirmed") return "Pagamento confirmado";
   if (eventType === "reservation.payment_timeout") return "Pagamento expirado";
+  if (eventType === "reservation.checkin_due") return "Check-in proximo";
+  if (eventType === "reservation.checkout_due") return "Check-out proximo";
   if (eventType === "room.cleaning_required") return "Limpeza requerida";
   if (eventType === "room.cleaning_completed") return "Limpeza concluida";
   return "Atualizacao de reserva";
@@ -1044,6 +1180,94 @@ const templateIdForProperty = (propertyId: string, defaultTemplateId: string) =>
 
 const ruleIdForProperty = (propertyId: string, defaultRuleId: string) =>
   `${defaultRuleId}-${propertyId}`;
+
+const normalizeSchedulerWindowKey = (value: string | Date | null | undefined) => {
+  const text = toIsoString(value);
+  return text || "unscheduled";
+};
+
+const schedulerKeyForCandidate = (candidate: SchedulerCandidateRow) =>
+  [
+    "scheduler",
+    candidate.event_type,
+    candidate.property_id,
+    candidate.reservation_id,
+    normalizeSchedulerWindowKey(candidate.window_key),
+  ].join(":");
+
+const createSchedulerContext = (
+  candidate: Pick<SchedulerCandidateRow, "tenant_id" | "organization_id" | "workspace_id" | "property_id">,
+  actor?: AuthContext,
+): AuthContext => {
+  const user: QaAuthUser = {
+    id: actor?.actorUserId || "communication-automation-worker",
+    name: actor?.user?.name || "Communication Automation Worker",
+    email: actor?.user?.email || "communication-worker@roomix.system",
+    role: "SUPER_ADMIN_ROOMIX",
+    securityRole: "SUPER_ADMIN_ROOMIX",
+    passwordHash: "",
+    tenantId: candidate.tenant_id,
+    organizationId: candidate.organization_id,
+    workspaceId: candidate.workspace_id || `ws-${candidate.property_id}`,
+    propertyIds: [candidate.property_id],
+    activePropertyId: candidate.property_id,
+    preferredLanguage: "pt-BR",
+    sessionVersion: 1,
+  };
+  return {
+    user,
+    actorUserId: user.id,
+    tenantId: user.tenantId,
+    organizationId: user.organizationId,
+    workspaceId: user.workspaceId,
+    role: "SUPER_ADMIN_ROOMIX",
+    securityRole: "SUPER_ADMIN_ROOMIX",
+    permissions: permissionsForRole("SUPER_ADMIN_ROOMIX"),
+    allowedPropertyIds: [candidate.property_id],
+    activePropertyId: candidate.property_id,
+    canAccessAllProperties: true,
+    resolvedPropertyId: candidate.property_id,
+  };
+};
+
+const normalizeDrainOptions = (options: CommunicationAutomationDrainOptions = {}) => {
+  const envOptions = readCommunicationAutomationWorkerOptions();
+  const now = options.now instanceof Date ? options.now : options.now ? new Date(String(options.now)) : new Date();
+  const safeNow = Number.isFinite(now.getTime()) ? now : new Date();
+  return {
+    now: safeNow,
+    lookaheadHours: parseWorkerNumber(options.lookaheadHours, envOptions.lookaheadHours, 1, 24 * 14),
+    batchSize: parseWorkerNumber(options.batchSize, envOptions.batchSize, 1, 500),
+    triggeredBy: options.triggeredBy || "manual" as const,
+  };
+};
+
+const emptyDrainSummary = (
+  provider: DatabaseProvider,
+  startedAt: string,
+  lookaheadHours: number,
+  batchSize: number,
+): CommunicationAutomationDrainSummary => ({
+  startedAt,
+  finishedAt: startedAt,
+  provider,
+  lookaheadHours,
+  batchSize,
+  scanned: 0,
+  eligible: 0,
+  emitted: 0,
+  duplicates: 0,
+  failed: 0,
+  notificationsCreated: 0,
+  outboxCreated: 0,
+  events: [],
+});
+
+const assertDrainAllowed = (context: AuthContext) => {
+  if (context.securityRole !== "SUPER_ADMIN_ROOMIX") {
+    throw new SecurityError(403, "SUPERADMIN_REQUIRED");
+  }
+};
 
 const scopedDefaultTemplate = (property: PropertyScopeRow, template: DefaultCommunicationTemplate) => ({
   ...template,
@@ -1277,6 +1501,62 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
       .prepare("SELECT * FROM communication_outbox WHERE idempotency_key = ?")
       .get(idempotencyKey) as Parameters<typeof outboxFromRow>[0] | undefined;
     return inserted ? outboxFromRow(inserted) : null;
+  };
+
+  const listSchedulerCandidates = (now: Date, lookaheadHours: number, batchSize: number): SchedulerCandidateRow[] => {
+    const today = now.toISOString().slice(0, 10);
+    const lookaheadDate = addHours(now, lookaheadHours).toISOString().slice(0, 10);
+    const nowValue = now.toISOString();
+    const baseSelect = `
+      SELECT
+        p.tenant_id,
+        p.organization_id,
+        p.workspace_id,
+        p.id AS property_id,
+        r.id AS reservation_id,
+        r.source AS source`;
+    const baseJoin = `
+      FROM reservations r
+      JOIN properties p ON p.id = r.property_id AND p.tenant_id = r.tenant_id AND p.organization_id = r.organization_id
+      WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL`;
+    const checkin = db.prepare(
+      `${baseSelect},
+        'reservation.checkin_due' AS event_type,
+        r.check_in_date AS scheduled_for,
+        r.check_in_date AS window_key
+       ${baseJoin}
+         AND r.status IN ('confirmed', 'pre_checkin')
+         AND r.check_in_date >= ? AND r.check_in_date <= ?
+       ORDER BY r.check_in_date ASC
+       LIMIT ?`,
+    ).all(today, lookaheadDate, batchSize) as SchedulerCandidateRow[];
+    const checkout = db.prepare(
+      `${baseSelect},
+        'reservation.checkout_due' AS event_type,
+        r.check_out_date AS scheduled_for,
+        r.check_out_date AS window_key
+       ${baseJoin}
+         AND r.status IN ('confirmed', 'checked_in', 'in_stay')
+         AND r.check_out_date >= ? AND r.check_out_date <= ?
+       ORDER BY r.check_out_date ASC
+       LIMIT ?`,
+    ).all(today, lookaheadDate, batchSize) as SchedulerCandidateRow[];
+    const paymentTimeout = db.prepare(
+      `${baseSelect},
+        'reservation.payment_timeout' AS event_type,
+        r.payment_due_at AS scheduled_for,
+        r.payment_due_at AS window_key
+       ${baseJoin}
+         AND r.payment_status IN ('pending', 'manual_pending')
+         AND r.payment_due_at IS NOT NULL
+         AND r.payment_due_at <= ?
+         AND r.status NOT IN ('cancelled', 'no_show', 'checked_out')
+       ORDER BY r.payment_due_at ASC
+       LIMIT ?`,
+    ).all(nowValue, batchSize) as SchedulerCandidateRow[];
+    return [...paymentTimeout, ...checkin, ...checkout]
+      .sort((a, b) => normalizeSchedulerWindowKey(a.scheduled_for).localeCompare(normalizeSchedulerWindowKey(b.scheduled_for)))
+      .slice(0, batchSize);
   };
 
   return {
@@ -1520,12 +1800,14 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
       const property = ensureDefaults(context, propertyId);
       const { row } = reservationContext(context, propertyId, input.reservationId || null);
       const metadata = parseJsonObject(input.metadata);
+      const idempotencyKey = cleanNullableText(input.idempotencyKey, 500);
       const eventId = `comm-evt-${crypto.randomUUID()}`;
-      db.prepare(
+      const insertResult = db.prepare(
         `INSERT INTO communication_events (
-          id, tenant_id, organization_id, property_id, reservation_id, event_type, source, metadata_json, created_at
+          id, tenant_id, organization_id, property_id, reservation_id, event_type, source, metadata_json, idempotency_key, created_at
         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(idempotency_key) DO NOTHING`,
       ).run(
         eventId,
         property.tenant_id,
@@ -1535,8 +1817,25 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
         input.eventType,
         input.source || row?.source || null,
         JSON.stringify(metadata),
+        idempotencyKey,
         nowIso(),
       );
+      const eventCreated = insertResult.changes > 0;
+      const persistedEvent = idempotencyKey
+        ? db
+            .prepare("SELECT id FROM communication_events WHERE idempotency_key = ?")
+            .get(idempotencyKey) as { id: string } | undefined
+        : { id: eventId };
+      if (!eventCreated && idempotencyKey) {
+        return {
+          eventId: persistedEvent?.id || eventId,
+          eventCreated: false,
+          idempotencyKey,
+          notifications: [],
+          outbox: [],
+          skippedRules: [{ ruleId: "scheduler", reason: "duplicate_event" }],
+        };
+      }
       const rules = (db
         .prepare(
           `SELECT * FROM communication_automation_rules
@@ -1566,7 +1865,7 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
         const template = rule.templateId ? getTemplateRow(context, propertyId, rule.templateId) : null;
         const preview = template ? renderTemplate(template.subject, template.body, values) : null;
         const scheduledAt = addMinutes(new Date(), rule.delayMinutes).toISOString();
-        const idempotencyBase = `${property.id}:${input.eventType}:${row?.reservation_id || "none"}:${rule.id}`;
+        const idempotencyBase = `${idempotencyKey || `${property.id}:${input.eventType}:${row?.reservation_id || "none"}`}:${rule.id}`;
 
         if (rule.channel === "in_app") {
           const notification = createNotification(
@@ -1624,7 +1923,68 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
         if (outboxRecord) outbox.push(outboxRecord);
       }
 
-      return { eventId, notifications, outbox, skippedRules };
+      return { eventId: persistedEvent?.id || eventId, eventCreated, idempotencyKey, notifications, outbox, skippedRules };
+    },
+    async drainScheduledEvents(context, options = {}) {
+      assertDrainAllowed(context);
+      const normalized = normalizeDrainOptions(options);
+      const startedAt = new Date().toISOString();
+      const summary = emptyDrainSummary("sqlite", startedAt, normalized.lookaheadHours, normalized.batchSize);
+      const candidates = listSchedulerCandidates(normalized.now, normalized.lookaheadHours, normalized.batchSize);
+      summary.scanned = candidates.length;
+      summary.eligible = candidates.length;
+
+      for (const candidate of candidates) {
+        const schedulerKey = schedulerKeyForCandidate(candidate);
+        try {
+          const candidateContext = createSchedulerContext(candidate, context);
+          const result = await this.emitReservationEvent(candidateContext, candidate.property_id, {
+            eventType: candidate.event_type,
+            reservationId: candidate.reservation_id,
+            source: "communication_scheduler",
+            idempotencyKey: schedulerKey,
+            metadata: {
+              schedulerKey,
+              scheduler: "communication_automation",
+              triggeredBy: normalized.triggeredBy,
+              scheduledFor: toIsoString(candidate.scheduled_for),
+              lookaheadHours: normalized.lookaheadHours,
+              realSend: false,
+            },
+          });
+          const status = result.eventCreated ? "emitted" : "duplicate";
+          if (result.eventCreated) summary.emitted += 1;
+          else summary.duplicates += 1;
+          summary.notificationsCreated += result.notifications.length;
+          summary.outboxCreated += result.outbox.length;
+          summary.events.push({
+            eventType: candidate.event_type,
+            propertyId: candidate.property_id,
+            reservationId: candidate.reservation_id,
+            schedulerKey,
+            status,
+            notificationsCreated: result.notifications.length,
+            outboxCreated: result.outbox.length,
+            skippedRules: result.skippedRules.length,
+          });
+        } catch (error) {
+          summary.failed += 1;
+          summary.events.push({
+            eventType: candidate.event_type,
+            propertyId: candidate.property_id,
+            reservationId: candidate.reservation_id,
+            schedulerKey,
+            status: "failed",
+            notificationsCreated: 0,
+            outboxCreated: 0,
+            skippedRules: 0,
+            error: error instanceof Error ? error.message : "COMMUNICATION_DRAIN_EVENT_FAILED",
+          });
+        }
+      }
+
+      summary.finishedAt = new Date().toISOString();
+      return summary;
     },
   };
 }
@@ -1837,6 +2197,65 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
       [idempotencyKey],
     );
     return result.rows[0] ? outboxFromRow(result.rows[0]) : null;
+  };
+
+  const listSchedulerCandidates = async (now: Date, lookaheadHours: number, batchSize: number): Promise<SchedulerCandidateRow[]> => {
+    const today = now.toISOString().slice(0, 10);
+    const lookaheadDate = addHours(now, lookaheadHours).toISOString().slice(0, 10);
+    const nowValue = now.toISOString();
+    const baseSelect = `
+      SELECT
+        p.tenant_id,
+        p.organization_id,
+        p.workspace_id,
+        p.id AS property_id,
+        r.id AS reservation_id,
+        r.source AS source`;
+    const baseJoin = `
+      FROM reservations r
+      JOIN properties p ON p.id = r.property_id AND p.tenant_id = r.tenant_id AND p.organization_id = r.organization_id
+      WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL`;
+    const checkin = await pool.query<SchedulerCandidateRow>(
+      `${baseSelect},
+        'reservation.checkin_due' AS event_type,
+        r.check_in_date AS scheduled_for,
+        r.check_in_date AS window_key
+       ${baseJoin}
+         AND r.status IN ('confirmed', 'pre_checkin')
+         AND r.check_in_date >= $1::date AND r.check_in_date <= $2::date
+       ORDER BY r.check_in_date ASC
+       LIMIT $3`,
+      [today, lookaheadDate, batchSize],
+    );
+    const checkout = await pool.query<SchedulerCandidateRow>(
+      `${baseSelect},
+        'reservation.checkout_due' AS event_type,
+        r.check_out_date AS scheduled_for,
+        r.check_out_date AS window_key
+       ${baseJoin}
+         AND r.status IN ('confirmed', 'checked_in', 'in_stay')
+         AND r.check_out_date >= $1::date AND r.check_out_date <= $2::date
+       ORDER BY r.check_out_date ASC
+       LIMIT $3`,
+      [today, lookaheadDate, batchSize],
+    );
+    const paymentTimeout = await pool.query<SchedulerCandidateRow>(
+      `${baseSelect},
+        'reservation.payment_timeout' AS event_type,
+        r.payment_due_at AS scheduled_for,
+        r.payment_due_at AS window_key
+       ${baseJoin}
+         AND r.payment_status IN ('pending', 'manual_pending')
+         AND r.payment_due_at IS NOT NULL
+         AND r.payment_due_at <= $1::timestamptz
+         AND r.status NOT IN ('cancelled', 'no_show', 'checked_out')
+       ORDER BY r.payment_due_at ASC
+       LIMIT $2`,
+      [nowValue, batchSize],
+    );
+    return [...paymentTimeout.rows, ...checkin.rows, ...checkout.rows]
+      .sort((a, b) => normalizeSchedulerWindowKey(a.scheduled_for).localeCompare(normalizeSchedulerWindowKey(b.scheduled_for)))
+      .slice(0, batchSize);
   };
 
   return {
@@ -2079,12 +2498,15 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
       const property = await ensureDefaults(context, propertyId);
       const { row } = await reservationContext(context, propertyId, input.reservationId || null);
       const metadata = parseJsonObject(input.metadata);
+      const idempotencyKey = cleanNullableText(input.idempotencyKey, 500);
       const eventId = `comm-evt-${crypto.randomUUID()}`;
-      await pool.query(
+      const eventInsert = await pool.query<{ id: string }>(
         `INSERT INTO communication_events (
-          id, tenant_id, organization_id, property_id, reservation_id, event_type, source, metadata_json, created_at
+          id, tenant_id, organization_id, property_id, reservation_id, event_type, source, metadata_json, idempotency_key, created_at
         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, now())`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, now())
+         ON CONFLICT(idempotency_key) DO NOTHING
+         RETURNING id`,
         [
           eventId,
           property.tenant_id,
@@ -2094,8 +2516,23 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
           input.eventType,
           input.source || row?.source || null,
           JSON.stringify(metadata),
+          idempotencyKey,
         ],
       );
+      const eventCreated = eventInsert.rowCount === 1;
+      const persistedEvent = idempotencyKey && !eventCreated
+        ? (await pool.query<{ id: string }>("SELECT id FROM communication_events WHERE idempotency_key = $1", [idempotencyKey])).rows[0]
+        : eventInsert.rows[0] || { id: eventId };
+      if (!eventCreated && idempotencyKey) {
+        return {
+          eventId: persistedEvent?.id || eventId,
+          eventCreated: false,
+          idempotencyKey,
+          notifications: [],
+          outbox: [],
+          skippedRules: [{ ruleId: "scheduler", reason: "duplicate_event" }],
+        };
+      }
       const rulesResult = await pool.query<Parameters<typeof ruleFromRow>[0]>(
         `SELECT * FROM communication_automation_rules
          WHERE property_id = $1 AND tenant_id = $2 AND event_type = $3 AND deleted_at IS NULL
@@ -2125,7 +2562,7 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
         const template = rule.templateId ? await getTemplateRow(context, propertyId, rule.templateId) : null;
         const preview = template ? renderTemplate(template.subject, template.body, values) : null;
         const scheduledAt = addMinutes(new Date(), rule.delayMinutes).toISOString();
-        const idempotencyBase = `${property.id}:${input.eventType}:${row?.reservation_id || "none"}:${rule.id}`;
+        const idempotencyBase = `${idempotencyKey || `${property.id}:${input.eventType}:${row?.reservation_id || "none"}`}:${rule.id}`;
 
         if (rule.channel === "in_app") {
           const notification = await createNotification(
@@ -2183,7 +2620,68 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
         if (outboxRecord) outbox.push(outboxRecord);
       }
 
-      return { eventId, notifications, outbox, skippedRules };
+      return { eventId: persistedEvent?.id || eventId, eventCreated, idempotencyKey, notifications, outbox, skippedRules };
+    },
+    async drainScheduledEvents(context, options = {}) {
+      assertDrainAllowed(context);
+      const normalized = normalizeDrainOptions(options);
+      const startedAt = new Date().toISOString();
+      const summary = emptyDrainSummary("postgres", startedAt, normalized.lookaheadHours, normalized.batchSize);
+      const candidates = await listSchedulerCandidates(normalized.now, normalized.lookaheadHours, normalized.batchSize);
+      summary.scanned = candidates.length;
+      summary.eligible = candidates.length;
+
+      for (const candidate of candidates) {
+        const schedulerKey = schedulerKeyForCandidate(candidate);
+        try {
+          const candidateContext = createSchedulerContext(candidate, context);
+          const result = await this.emitReservationEvent(candidateContext, candidate.property_id, {
+            eventType: candidate.event_type,
+            reservationId: candidate.reservation_id,
+            source: "communication_scheduler",
+            idempotencyKey: schedulerKey,
+            metadata: {
+              schedulerKey,
+              scheduler: "communication_automation",
+              triggeredBy: normalized.triggeredBy,
+              scheduledFor: toIsoString(candidate.scheduled_for),
+              lookaheadHours: normalized.lookaheadHours,
+              realSend: false,
+            },
+          });
+          const status = result.eventCreated ? "emitted" : "duplicate";
+          if (result.eventCreated) summary.emitted += 1;
+          else summary.duplicates += 1;
+          summary.notificationsCreated += result.notifications.length;
+          summary.outboxCreated += result.outbox.length;
+          summary.events.push({
+            eventType: candidate.event_type,
+            propertyId: candidate.property_id,
+            reservationId: candidate.reservation_id,
+            schedulerKey,
+            status,
+            notificationsCreated: result.notifications.length,
+            outboxCreated: result.outbox.length,
+            skippedRules: result.skippedRules.length,
+          });
+        } catch (error) {
+          summary.failed += 1;
+          summary.events.push({
+            eventType: candidate.event_type,
+            propertyId: candidate.property_id,
+            reservationId: candidate.reservation_id,
+            schedulerKey,
+            status: "failed",
+            notificationsCreated: 0,
+            outboxCreated: 0,
+            skippedRules: 0,
+            error: error instanceof Error ? error.message : "COMMUNICATION_DRAIN_EVENT_FAILED",
+          });
+        }
+      }
+
+      summary.finishedAt = new Date().toISOString();
+      return summary;
     },
   };
 }

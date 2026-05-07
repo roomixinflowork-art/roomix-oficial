@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
+import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
 import {
   createConfiguredPaymentGatewayStore,
   encryptToken,
@@ -2171,6 +2172,32 @@ async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/platform/communication-automations/drain",
+    requireSuperadmin("communication_automations_drain"),
+    asyncRoute(async (req, res) => {
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const summary = await getCommunicationAutomationStore().drainScheduledEvents(req.security!, {
+        batchSize: Number(body.batchSize || body.batch_size || undefined),
+        lookaheadHours: Number(body.lookaheadHours || body.lookahead_hours || undefined),
+        triggeredBy: "api",
+      });
+      await recordPersistentAudit(req, "communication_automations_drain", "communication_scheduler", summary.finishedAt, {
+        scanned: summary.scanned,
+        eligible: summary.eligible,
+        emitted: summary.emitted,
+        duplicates: summary.duplicates,
+        failed: summary.failed,
+        notificationsCreated: summary.notificationsCreated,
+        outboxCreated: summary.outboxCreated,
+      });
+      recordAuditEvent(req, "communication_automations_drain", "communication_scheduler", summary.finishedAt, {
+        emitted: summary.emitted,
+        failed: summary.failed,
+      });
+      res.json({ summary });
+    }),
+  );
   app.post(
     "/api/properties/:propertyId/reservations/:reservationId/confirm-manual-payment",
     requireDbPropertyAccess,
@@ -4973,10 +5000,14 @@ async function startServer() {
     if (channelManagerOutboxWorker.start()) {
       console.log("Roomix Channel Manager outbox worker started.");
     }
+    if (communicationAutomationWorker.start()) {
+      console.log("Roomix communication automation worker started.");
+    }
   });
 
   const shutdown = async (signal: NodeJS.Signals) => {
-    console.log(`Roomix app received ${signal}; stopping outbox worker and HTTP server.`);
+    console.log(`Roomix app received ${signal}; stopping workers and HTTP server.`);
+    await communicationAutomationWorker.stop();
     await channelManagerOutboxWorker.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();

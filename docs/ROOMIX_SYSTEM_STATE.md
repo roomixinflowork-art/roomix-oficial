@@ -22,9 +22,9 @@ Staging keeps real delivery disabled:
 - e-mail remains outbox/preview unless a provider and explicit real-send flags are configured
 - WhatsApp remains `future_disabled`
 - push remains `future_disabled`
-- no scheduler was created in this layer
+- the safe communication scheduler is published with the staging release, but the automatic worker remains disabled by default
 
-Recommended next step: add a safe scheduler/worker for due communication events, with provider feature flags, idempotency, audit logs and staging no-real-send guards.
+Recommended next step: add a discrete scheduler status in Mensagens S.O. or add a real e-mail provider behind explicit staging/production flags while keeping the outbox-first safety model.
 
 ## Communication Automations
 
@@ -37,6 +37,8 @@ Implemented:
 - persistent internal notifications
 - persistent `communication_outbox`
 - e-mail preview/outbox base with provider-disabled status
+- safe scheduler/worker for due communication events
+- manual scheduler drain for QA
 - future contracts for WhatsApp and push
 - backend preview alerts for unknown variables
 - viewer/admin write permission coverage
@@ -92,8 +94,27 @@ Key examples:
 - Push mobile remains future/disabled.
 - Messaging Automation Agent is documented as recommendation-only; it does not send or activate automations.
 
+## Communication Scheduler
+
+The scheduler supports:
+
+- `reservation.checkin_due`
+- `reservation.checkout_due`
+- `reservation.payment_timeout`
+
+Worker envs:
+
+- `COMMUNICATION_AUTOMATION_WORKER_ENABLED=false`
+- `COMMUNICATION_AUTOMATION_WORKER_INTERVAL_MS=60000`
+- `COMMUNICATION_AUTOMATION_WORKER_BATCH_SIZE=50`
+- `COMMUNICATION_AUTOMATION_LOOKAHEAD_HOURS=48`
+
+The worker is disabled by default. QA can run one safe pass with `npm run communication:automations:drain`, or superadmins can call `POST /api/platform/communication-automations/drain`.
+
+The drain is idempotent through `communication_events.idempotency_key` and scheduler metadata, and creates only events/outbox/notifications. It does not send real e-mail, WhatsApp or push, and it does not cancel reservations.
+
 ## Validation
 
 Added `npm run communication:test`, standardized alias `npm run communication:automations:test`, and included the smoke in `npm run db:test`.
 
-The smoke validates variable resolution, template preview warnings, `reservation.created` notification/outbox behavior, property isolation, admin/viewer permissions, and future-disabled WhatsApp/push contracts.
+The smoke validates variable resolution, template preview warnings, `reservation.created` notification/outbox behavior, temporal scheduler drain/idempotency, property isolation, admin/viewer permissions, superadmin-only drain access, and future-disabled WhatsApp/push contracts.

@@ -156,6 +156,17 @@ import {
   type ReservationApiStatus,
 } from "./services/reservationApiService";
 import {
+  CommunicationAutomationApiError,
+  communicationAutomationService,
+  type CommunicationAutomationApiRecord,
+  type CommunicationChannel,
+  type CommunicationEventType,
+  type CommunicationOutboxApiRecord,
+  type CommunicationPreview,
+  type CommunicationTemplateApiRecord,
+  type CommunicationTemplateVariable,
+} from "./services/communicationAutomationService";
+import {
   HousekeepingApiError,
   housekeepingApiService,
   type HousekeepingApiTask,
@@ -4910,7 +4921,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.triggerLabels.check-out": "Check-out",
     "messages.triggerLabels.payment-failed": "Falha no pagamento",
     "messages.limitIndicator": "Templates: {{used}} / {{limit}}",
-    "messages.automationLimitIndicator": "Regras de automacao: {{used}} / {{limit}}",
+    "messages.automationLimitIndicator": "Regras de automação: {{used}} / {{limit}}",
     "messages.limitReached": "Limite do plano atingido. Atualize ou ajuste o plano para adicionar mais.",
     "reservation.actionTriggered": "Ação de {{action}} acionada para {{guestName}}.",
     "reservation.emailDispatched": "E-mail da reserva enviado.",
@@ -5553,7 +5564,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.advancedMessages": "Mensagens avancadas",
     "platform.featureLimits": "Limites de recursos",
     "platform.messageTemplateLimit": "Limite de modelos de mensagem",
-    "platform.automationRuleLimit": "Limite de regras de automacao",
+    "platform.automationRuleLimit": "Limite de regras de automação",
     "platform.staffUserLimit": "Limite de usuarios da equipe",
     "platform.propertyLimit": "Limite de propriedades",
     "platform.channelConnectionCapacity": "Capacidade de conexoes de canais",
@@ -10265,6 +10276,9 @@ interface MessageTemplate {
   body: string;
   active: boolean;
   variables: string[];
+  eventType?: CommunicationEventType;
+  channel?: CommunicationChannel;
+  isDefault?: boolean;
 }
 
 interface AutomationRule {
@@ -10273,10 +10287,24 @@ interface AutomationRule {
   tenantId?: string;
   id: string;
   templateId: string;
-  trigger: "on-creation" | "pre-check-in" | "pre-check-out" | "post-check-out";
+  trigger:
+    | "on-creation"
+    | "pre-check-in"
+    | "pre-check-out"
+    | "post-check-out"
+    | "new-reservation"
+    | "all-reservations"
+    | "check-in"
+    | "check-out"
+    | "payment-failed";
   offsetValue: number; // e.g., 2
   offsetUnit: "minutes" | "hours" | "days";
   active: boolean;
+  eventType?: CommunicationEventType;
+  channel?: CommunicationChannel;
+  recipientType?: "guest" | "property_staff" | "owner" | "manager";
+  delayMinutes?: number;
+  conditions?: Record<string, unknown>;
 }
 
 interface DeliveryLog {
@@ -11091,58 +11119,129 @@ const INITIAL_ADJUSTMENT_PRESETS: AdjustmentPreset[] = [
 
 const INITIAL_TEMPLATES: MessageTemplate[] = [
   {
-    id: "tpl-01",
-    title: "Reservation Confirmation",
+    id: "tpl-reservation-confirmed",
+    title: "Confirmacao de reserva",
     type: "new-reservation",
-    lang: "en",
-    subject: "Confirmation: Your stay at {{property_name}}",
-    body: "Hi {{guest_name}},\n\nWe are delighted to confirm your reservation {{reservation_id}} for {{check_in_date}}.\n\nSee you soon!",
+    lang: "pt-BR",
+    subject: "Reserva confirmada - {{property_name}}",
+    body: "Ola {{guest_name}},\n\nSua reserva {{booking_id}} esta confirmada em {{property_name}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nAcomodacao: {{room_type_name}} - {{room_name}}\nTotal: {{total_amount}}\n\nPolitica: {{cancellation_policy}}\nContato: {{property_email}} {{property_whatsapp}}\n\nAte breve.",
     active: true,
-    variables: [
-      "guest_name",
-      "property_name",
-      "reservation_id",
-      "check_in_date",
-    ],
+    variables: ["guest_name", "booking_id", "property_name", "check_in_date", "check_out_date", "total_amount"],
+    eventType: "reservation.confirmed",
   },
   {
-    id: "tpl-02",
-    title: "Digital Check-in invite",
-    type: "welcome",
-    lang: "en",
-    subject: "Welcome to Roomix! Complete your check-in online",
-    body: "Hi {{guest_name}},\n\nYour stay starts in 2 days. Accelerate your arrival by checking in online here: {{checkin_link}}\n\nWarm regards,\n{{property_name}}",
-    active: true,
-    variables: ["guest_name", "property_name", "checkin_link"],
-  },
-  {
-    id: "tpl-03",
-    title: "Payment Failure Alert",
+    id: "tpl-payment-pending",
+    title: "Reserva aguardando pagamento",
     type: "payment-declined",
-    lang: "en",
-    subject: "Action Required: Payment failure for {{reservation_id}}",
-    body: "Hello {{guest_name}},\n\nWe were unable to process the payment for your upcoming stay. Please update your details to secure your booking.\n\nRoomix Team",
+    lang: "pt-BR",
+    subject: "Pagamento pendente da reserva {{booking_id}}",
+    body: "Ola {{guest_name}},\n\nRecebemos sua reserva {{booking_id}} em {{property_name}} e ela aguarda pagamento.\n\nPrazo: {{payment_due_at}}\nPix/instrucoes: {{pix_key}}\nLink de pagamento: {{payment_link}}\nSaldo: {{balance_due}}\n\nSe precisar de ajuda, fale com {{property_email}} {{property_whatsapp}}.",
     active: true,
-    variables: ["guest_name", "reservation_id"],
+    variables: ["guest_name", "booking_id", "property_name", "payment_due_at", "payment_link", "pix_key", "balance_due"],
+    eventType: "reservation.payment_pending",
+  },
+  {
+    id: "tpl-payment-confirmed",
+    title: "Pagamento confirmado",
+    type: "new-reservation",
+    lang: "pt-BR",
+    subject: "Pagamento confirmado - reserva {{booking_id}}",
+    body: "Ola {{guest_name}},\n\nConfirmamos o recebimento do pagamento da reserva {{booking_id}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nTotal: {{total_amount}}\nPago: {{paid_amount}}\n\nObrigado por escolher {{property_name}}.",
+    active: true,
+    variables: ["guest_name", "booking_id", "check_in_date", "check_out_date", "total_amount", "paid_amount", "property_name"],
+    eventType: "reservation.payment_confirmed",
+  },
+  {
+    id: "tpl-payment-timeout",
+    title: "Reserva cancelada por falta de pagamento",
+    type: "payment-declined",
+    lang: "pt-BR",
+    subject: "Reserva {{booking_id}} cancelada",
+    body: "Ola {{guest_name}},\n\nA reserva {{booking_id}} foi cancelada porque o pagamento nao foi confirmado ate {{payment_due_at}}.\n\nVoce pode fazer uma nova reserva com {{property_name}} quando desejar.\n\nContato: {{property_email}} {{property_whatsapp}}.",
+    active: true,
+    variables: ["guest_name", "booking_id", "payment_due_at", "property_name", "property_email", "property_whatsapp"],
+    eventType: "reservation.payment_timeout",
+  },
+  {
+    id: "tpl-checkin-reminder",
+    title: "Lembrete de check-in",
+    type: "welcome",
+    lang: "pt-BR",
+    subject: "Seu check-in em {{property_name}}",
+    body: "Ola {{guest_name}},\n\nSeu check-in esta previsto para {{check_in_date}}.\n\nInstrucoes: {{checkin_instructions}}\nAcomodacao: {{room_type_name}} - {{room_name}}\n\nEstamos esperando voce.",
+    active: true,
+    variables: ["guest_name", "property_name", "check_in_date", "checkin_instructions", "room_type_name", "room_name"],
+    eventType: "reservation.checkin_due",
+  },
+  {
+    id: "tpl-checkout-reminder",
+    title: "Lembrete de check-out",
+    type: "goodbye",
+    lang: "pt-BR",
+    subject: "Check-out da reserva {{booking_id}}",
+    body: "Ola {{guest_name}},\n\nSeu check-out esta previsto para {{check_out_date}}.\n\nInstrucoes: {{checkout_instructions}}\n\nObrigado por se hospedar em {{property_name}}.",
+    active: true,
+    variables: ["guest_name", "booking_id", "check_out_date", "checkout_instructions", "property_name"],
+    eventType: "reservation.checkout_due",
+  },
+  {
+    id: "tpl-post-stay",
+    title: "Pos-estadia",
+    type: "goodbye",
+    lang: "pt-BR",
+    subject: "Obrigado pela estadia em {{property_name}}",
+    body: "Ola {{guest_name}},\n\nObrigado por escolher {{property_name}}. Esperamos que sua estadia da reserva {{booking_id}} tenha sido excelente.\n\nEm breve poderemos enviar um convite de avaliacao.\n\nAte a proxima.",
+    active: true,
+    variables: ["guest_name", "property_name", "booking_id"],
+    eventType: "reservation.checked_out",
   },
 ];
 
 const INITIAL_AUTOMATIONS: AutomationRule[] = [
   {
-    id: "auto-01",
-    templateId: "tpl-01",
+    id: "auto-in-app-reservation-created",
+    templateId: "",
     trigger: "on-creation",
     offsetValue: 0,
     offsetUnit: "minutes",
     active: true,
+    eventType: "reservation.created",
+    channel: "in_app",
+    recipientType: "property_staff",
   },
   {
-    id: "auto-02",
-    templateId: "tpl-02",
+    id: "auto-email-payment-pending",
+    templateId: "tpl-payment-pending",
+    trigger: "on-creation",
+    offsetValue: 0,
+    offsetUnit: "minutes",
+    active: true,
+    eventType: "reservation.created",
+    channel: "email",
+    recipientType: "guest",
+    conditions: { payment_status: "manual_pending" },
+  },
+  {
+    id: "auto-email-checkin",
+    templateId: "tpl-checkin-reminder",
     trigger: "pre-check-in",
     offsetValue: 2,
     offsetUnit: "days",
     active: true,
+    eventType: "reservation.checkin_due",
+    channel: "email",
+    recipientType: "guest",
+  },
+  {
+    id: "auto-whatsapp-future",
+    templateId: "tpl-reservation-confirmed",
+    trigger: "on-creation",
+    offsetValue: 0,
+    offsetUnit: "minutes",
+    active: false,
+    eventType: "reservation.created",
+    channel: "whatsapp_future",
+    recipientType: "guest",
   },
 ];
 
@@ -12642,6 +12741,96 @@ const getDeliveryLogsForProperty = (
   logs: DeliveryLog[],
   property: Pick<PropertyConfig, "id" | "workspaceId">,
 ) => logs.filter((log) => isItemForProperty(log, property));
+
+const communicationEventToTemplateType = (eventType?: string): MessageTemplate["type"] => {
+  if (eventType === "reservation.payment_pending" || eventType === "reservation.payment_timeout") return "payment-declined";
+  if (eventType === "reservation.checkin_due" || eventType === "reservation.checked_in") return "welcome";
+  if (eventType === "reservation.checkout_due" || eventType === "reservation.checked_out") return "goodbye";
+  if (eventType === "reservation.created" || eventType === "reservation.confirmed") return "new-reservation";
+  return "other";
+};
+
+const communicationEventToTrigger = (eventType?: string): AutomationRule["trigger"] => {
+  if (eventType === "reservation.checkin_due") return "pre-check-in";
+  if (eventType === "reservation.checkout_due") return "pre-check-out";
+  if (eventType === "reservation.checked_out") return "post-check-out";
+  return "on-creation";
+};
+
+const delayMinutesToOffset = (minutes: number) => {
+  if (minutes > 0 && minutes % 1440 === 0) return { offsetValue: minutes / 1440, offsetUnit: "days" as const };
+  if (minutes > 0 && minutes % 60 === 0) return { offsetValue: minutes / 60, offsetUnit: "hours" as const };
+  return { offsetValue: Math.max(0, minutes), offsetUnit: "minutes" as const };
+};
+
+const mapCommunicationTemplateToApp = (
+  template: CommunicationTemplateApiRecord,
+  property: Pick<PropertyConfig, "id" | "workspaceId" | "tenantId">,
+): MessageTemplate =>
+  normalizeMessageTemplateScope(
+    withPropertyScope<MessageTemplate>(
+      {
+        id: template.id,
+        title: template.title,
+        type: communicationEventToTemplateType(template.eventType),
+        lang: normalizeLanguage(template.language),
+        subject: template.subject,
+        body: template.body,
+        active: template.active,
+        variables: template.variables || [],
+        eventType: template.eventType,
+        isDefault: template.isDefault,
+      },
+      property,
+    ),
+  );
+
+const mapCommunicationAutomationToApp = (
+  automation: CommunicationAutomationApiRecord,
+  property: Pick<PropertyConfig, "id" | "workspaceId" | "tenantId">,
+): AutomationRule => {
+  const offset = delayMinutesToOffset(automation.delayMinutes || 0);
+  return normalizeAutomationRuleScope(
+    withPropertyScope<AutomationRule>(
+      {
+        id: automation.id,
+        templateId: automation.templateId || "",
+        trigger: communicationEventToTrigger(automation.eventType),
+        offsetValue: offset.offsetValue,
+        offsetUnit: offset.offsetUnit,
+        active: automation.active,
+        eventType: automation.eventType,
+        channel: automation.channel,
+        recipientType: automation.recipientType,
+        delayMinutes: automation.delayMinutes,
+        conditions: automation.conditions || {},
+      },
+      property,
+    ),
+  );
+};
+
+const mapCommunicationOutboxToDeliveryLog = (
+  item: CommunicationOutboxApiRecord,
+  templates: MessageTemplate[],
+  property: Pick<PropertyConfig, "id" | "workspaceId" | "tenantId">,
+): DeliveryLog =>
+  normalizeDeliveryLogScope(
+    withPropertyScope<DeliveryLog>(
+      {
+        id: item.id,
+        reservationId: item.reservationId || "-",
+        guestName: item.recipientType === "guest" ? "Hospede" : item.recipientType,
+        templateName: templates.find((template) => template.id === item.templateId)?.title || item.eventType,
+        recipient: item.recipientEmail || item.recipientPhone || item.recipientType,
+        status: item.status === "sent" ? "sent" : item.status === "failed" ? "failed" : item.status === "disabled_provider" ? "failed" : "sent",
+        timestamp: toSafeDate(item.createdAt, new Date()),
+        error: item.failedReason || undefined,
+        channel: item.channel === "whatsapp_future" ? "whatsapp" : "email",
+      },
+      property,
+    ),
+  );
 
 const getInventoryProductsForProperty = <T extends { propertyId?: string; workspaceId?: string }>(
   products: T[],
@@ -36146,6 +36335,11 @@ const MessagesView = ({
     useState<MessageTemplate | null>(null);
   const [editingAutomation, setEditingAutomation] =
     useState<AutomationRule | null>(null);
+  const [officialVariables, setOfficialVariables] = useState<CommunicationTemplateVariable[]>([]);
+  const [communicationEvents, setCommunicationEvents] = useState<CommunicationEventType[]>([]);
+  const [communicationOutbox, setCommunicationOutbox] = useState<CommunicationOutboxApiRecord[]>([]);
+  const [templatePreview, setTemplatePreview] = useState<CommunicationPreview | null>(null);
+  const [communicationLoading, setCommunicationLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [langFilter, setLangFilter] = useState("all");
@@ -36156,6 +36350,45 @@ const MessagesView = ({
     typeof templateLimit === "number" && templates.length >= templateLimit;
   const isAutomationLimitReached =
     typeof automationLimit === "number" && automations.length >= automationLimit;
+
+  useEffect(() => {
+    if (!property?.id) return;
+    let cancelled = false;
+    setCommunicationLoading(true);
+    Promise.all([
+      communicationAutomationService.getCatalog(property.id),
+      communicationAutomationService.listTemplates(property.id),
+      communicationAutomationService.listAutomations(property.id),
+      communicationAutomationService.listOutbox(property.id),
+    ])
+      .then(([catalog, apiTemplates, apiAutomations, apiOutbox]) => {
+        if (cancelled) return;
+        setOfficialVariables(catalog.variables);
+        setCommunicationEvents(catalog.events);
+        const mappedTemplates = apiTemplates.map((template) =>
+          mapCommunicationTemplateToApp(template, property),
+        );
+        const mappedAutomations = apiAutomations.map((automation) =>
+          mapCommunicationAutomationToApp(automation, property),
+        );
+        setTemplates(mappedTemplates);
+        setAutomations(mappedAutomations);
+        setCommunicationOutbox(apiOutbox);
+        setLogs(apiOutbox.map((item) => mapCommunicationOutboxToDeliveryLog(item, mappedTemplates, property)));
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (error instanceof CommunicationAutomationApiError && error.status === 403) {
+          showToast("Acesso negado as automacoes de comunicacao desta propriedade.", "error");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCommunicationLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [property?.id]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -36280,6 +36513,25 @@ const MessagesView = ({
       textarea.setSelectionRange(newPos, newPos);
     }, 10);
   };
+
+  const generateTemplatePreview = useCallback(async () => {
+    if (!property?.id || !editingTemplate) return;
+    try {
+      const preview = await communicationAutomationService.previewTemplate(property.id, {
+        templateId: editingTemplate.id,
+        subject: editingTemplate.subject,
+        body: editingTemplate.body,
+      });
+      setTemplatePreview(preview);
+      showToast(
+        preview.warnings.length > 0 ? "Preview gerado com alertas de variaveis." : t("messages.previewGenerated"),
+        preview.warnings.length > 0 ? "warning" : "info",
+      );
+    } catch {
+      showToast("Nao foi possivel gerar o preview do template.", "error");
+    }
+  }, [editingTemplate, property?.id, showToast, t]);
+
   const [viewStyle, setViewStyle] = useState<"grid" | "list">("list");
   const [isCodeMode, setIsCodeMode] = useState(false);
   const [editorTab, setEditorTab] = useState<"content" | "settings">("content");
@@ -36295,13 +36547,59 @@ const MessagesView = ({
     showToast(t("messages.statusUpdated"), "success");
   };
 
+  const saveTemplate = async (template: MessageTemplate) => {
+    if (!property?.id) return template;
+    const payload = {
+      title: template.title,
+      type: template.type,
+      eventType: template.eventType || "reservation.confirmed",
+      language: template.lang,
+      subject: template.subject,
+      body: template.body,
+      active: template.active,
+    };
+    const saved = templates.some((item) => item.id === template.id)
+      ? await communicationAutomationService.updateTemplate(property.id, template.id, payload)
+      : await communicationAutomationService.createTemplate(property.id, payload);
+    return mapCommunicationTemplateToApp(saved, property);
+  };
+
+  const saveAutomation = async (automation: AutomationRule) => {
+    if (!property?.id) return automation;
+    const delayMinutes =
+      automation.offsetUnit === "days"
+        ? automation.offsetValue * 1440
+        : automation.offsetUnit === "hours"
+          ? automation.offsetValue * 60
+          : automation.offsetValue;
+    const payload = {
+      eventType: automation.eventType || "reservation.created",
+      channel: automation.channel || "email",
+      templateId: automation.templateId || null,
+      recipientType: automation.recipientType || "guest",
+      active: automation.active,
+      delayMinutes,
+      conditions: automation.conditions || {},
+    };
+    const saved = automations.some((item) => item.id === automation.id)
+      ? await communicationAutomationService.updateAutomation(property.id, automation.id, payload)
+      : await communicationAutomationService.createAutomation(property.id, payload);
+    return mapCommunicationAutomationToApp(saved, property);
+  };
+
   const deleteTemplate = (id: string) => {
     if (isReadOnly) {
       showToast(t("common.readOnlyWarning"), "warning");
       return;
     }
-    setTemplates((prev) => prev.filter((t) => t.id !== id));
-    showToast(t("messages.removed"), "info");
+    if (!property?.id) return;
+    void communicationAutomationService
+      .deleteTemplate(property.id, id)
+      .catch(() => undefined)
+      .finally(() => {
+        setTemplates((prev) => prev.filter((t) => t.id !== id));
+        showToast(t("messages.removed"), "info");
+      });
   };
 
   const purgeLogs = () => {
@@ -36402,6 +36700,7 @@ const MessagesView = ({
                   body: "",
                   active: true,
                   variables: ["guest_name", "property_name"],
+                  eventType: "reservation.confirmed",
                 })
               }}
               className="px-6 py-2.5 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-black/10 hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-2"
@@ -36412,28 +36711,18 @@ const MessagesView = ({
         )}
       </div>
 
-      <div className="px-8 py-3 bg-surface-muted/20 border-b border-border-subtle flex items-center gap-3">
-        {[
-          [
-            t("platform.basicMessages"),
-            t("messages.limitIndicator", {
-              used: templates.length,
-              limit: formatFeatureLimit(templateLimit, t),
-            }),
-          ],
-          [
-            t("platform.advancedMessages"),
-            t("messages.automationLimitIndicator", {
-              used: automations.length,
-              limit: formatFeatureLimit(automationLimit, t),
-            }),
-          ],
-        ].map(([label, value]) => (
-          <div key={label} className="px-3 py-2 bg-white border border-border-subtle rounded-xl">
-            <p className="text-[7px] font-black uppercase tracking-widest text-text-muted">{label}</p>
-            <p className="text-[10px] font-black uppercase tracking-tight text-text-main">{value}</p>
+      <div className="px-8 py-3 bg-surface-muted/20 border-b border-border-subtle flex flex-wrap items-center gap-3">
+        <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-bold text-text-muted">
+          Evite apagar variáveis como {"{{guest_name}}"} ou {"{{booking_id}}"}, pois elas personalizam a mensagem.
+        </div>
+        <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted">
+          WhatsApp automático — em preparação
+        </div>
+        {communicationLoading && (
+          <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+            Sincronizando automações
           </div>
-        ))}
+        )}
       </div>
 
       <div className="flex-1 overflow-auto custom-scrollbar p-6">
@@ -36707,10 +36996,13 @@ const MessagesView = ({
                       setEditingAutomation({
                         id: `auto-${Math.random().toString(36).substr(2, 4)}`,
                         templateId: templates[0]?.id || "",
-                        trigger: "new-reservation",
+                        trigger: "on-creation",
                         offsetValue: 0,
                         offsetUnit: "minutes",
                         active: true,
+                        eventType: "reservation.created",
+                        channel: "email",
+                        recipientType: "guest",
                       })
                     }}
                     className="px-5 py-2.5 bg-text-vibrant text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-text-vibrant/20 hover:-translate-y-0.5 transition-all active:scale-95"
@@ -37027,14 +37319,20 @@ const MessagesView = ({
                   </h5>
                   <div className="grid grid-cols-1 gap-2">
                     {[
-                      "guest_name",
-                      "reservation_id",
-                      "property_name",
-                      "check_in_date",
-                      "check_out_date",
-                      "room_id",
-                      "checkin_link",
-                      "whatsapp_url",
+                      ...(officialVariables.length > 0
+                        ? officialVariables.map((variable) => variable.key)
+                        : [
+                            "guest_name",
+                            "booking_id",
+                            "reservation_id",
+                            "property_name",
+                            "room_name",
+                            "room_type_name",
+                            "check_in_date",
+                            "check_out_date",
+                            "total_amount",
+                            "payment_due_at",
+                          ]),
                     ].map((v) => (
                       <button
                         key={v}
@@ -37209,6 +37507,47 @@ const MessagesView = ({
                           }
                         />
                       </div>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="p-4 bg-surface-muted/30 border border-border-subtle rounded-2xl">
+                          <div className="flex items-center justify-between mb-3">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                              Preview renderizado
+                            </p>
+                            <button
+                              onClick={generateTemplatePreview}
+                              className="px-3 py-1.5 bg-white border border-border-subtle rounded-lg text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-1.5"
+                            >
+                              <Eye size={12} /> Preview
+                            </button>
+                          </div>
+                          <p className="text-[10px] font-black uppercase tracking-tight text-text-main mb-2">
+                            {templatePreview?.subject || editingTemplate.subject || "Assunto"}
+                          </p>
+                          <pre className="whitespace-pre-wrap text-[10px] font-medium leading-relaxed text-text-muted max-h-40 overflow-auto custom-scrollbar">
+                            {templatePreview?.body || "Gere o preview para ver as variaveis resolvidas pelo backend."}
+                          </pre>
+                        </div>
+                        <div className="p-4 bg-white border border-border-subtle rounded-2xl">
+                          <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-3">
+                            Alertas de variaveis
+                          </p>
+                          {templatePreview?.warnings?.length ? (
+                            <div className="space-y-2">
+                              {templatePreview.warnings.map((warning) => (
+                                <div key={warning.code} className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
+                                  <p className="text-[9px] font-black uppercase tracking-widest">{warning.code}</p>
+                                  <p className="text-[10px] font-bold mt-1">{warning.message}</p>
+                                  <p className="text-[9px] font-mono mt-1">{warning.variables.join(", ")}</p>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[10px] font-medium text-text-muted leading-relaxed">
+                              Variaveis desconhecidas aparecem aqui no preview e nao bloqueiam a reserva.
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -37234,6 +37573,26 @@ const MessagesView = ({
                               options={TEMPLATE_CATEGORIES.filter(
                                 (c) => c.value !== "all",
                               )}
+                              className="w-full"
+                              lang={lang}
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                              Evento da reserva
+                            </label>
+                            <RoomixSelect
+                              value={editingTemplate.eventType || "reservation.confirmed"}
+                              onChange={(v) =>
+                                setEditingTemplate({
+                                  ...editingTemplate,
+                                  eventType: v as CommunicationEventType,
+                                })
+                              }
+                              options={(communicationEvents.length > 0 ? communicationEvents : ["reservation.created", "reservation.confirmed", "reservation.payment_pending"]).map((event) => ({
+                                value: event,
+                                label: event,
+                              }))}
                               className="w-full"
                               lang={lang}
                             />
@@ -37325,16 +37684,17 @@ const MessagesView = ({
                     <button
                       onClick={() =>
                         guardAction(
-                          t("messages.dispatchTest"),
+                          "Gerar preview",
                           "messages",
                           "operational",
-                          () =>
-                            showToast(t("messages.testDispatched"), "info"),
+                          () => {
+                            void generateTemplatePreview();
+                          },
                         )
                       }
                       className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-2"
                     >
-                      <Zap size={14} /> {t("messages.dispatchTest")}
+                      <Eye size={14} /> Gerar preview
                     </button>
                     <button
                       onClick={() => {
@@ -37343,20 +37703,31 @@ const MessagesView = ({
                           "messages",
                           "structural",
                           () => {
-                            setTemplates((prev) => {
-                              const exists = prev.find(
-                                (t) => t.id === editingTemplate.id,
-                              );
-                              if (exists)
-                                return prev.map((t) =>
-                                  t.id === editingTemplate.id
-                                    ? editingTemplate
-                                    : t,
-                                );
-                              return [...prev, editingTemplate];
-                            });
-                            setEditingTemplate(null);
-                            showToast(t("messages.systemUpdated"), "success");
+                            void saveTemplate(editingTemplate)
+                              .then((savedTemplate) => {
+                                setTemplates((prev) => {
+                                  const exists = prev.find(
+                                    (t) => t.id === savedTemplate.id || t.id === editingTemplate.id,
+                                  );
+                                  if (exists)
+                                    return prev.map((t) =>
+                                      t.id === savedTemplate.id || t.id === editingTemplate.id
+                                        ? savedTemplate
+                                        : t,
+                                    );
+                                  return [...prev, savedTemplate];
+                                });
+                                setEditingTemplate(null);
+                                setTemplatePreview(null);
+                                showToast(t("messages.systemUpdated"), "success");
+                              })
+                              .catch((error) => {
+                                if (error instanceof CommunicationAutomationApiError && error.status === 403) {
+                                  showToast(t("common.readOnlyWarning"), "warning");
+                                  return;
+                                }
+                                showToast("Nao foi possivel salvar o template.", "error");
+                              });
                           },
                         );
                       }}
@@ -37433,49 +37804,96 @@ const MessagesView = ({
                   2. {t("messages.triggerEvent")}
                 </label>
                 <div className="grid grid-cols-2 gap-3">
-                  {[
-                    {
-                      id: "new-reservation",
-                      label: getAutomationTriggerLabel("new-reservation"),
-                      icon: UserPlus,
-                    },
-                    {
-                      id: "all-reservations",
-                      label: getAutomationTriggerLabel("all-reservations"),
-                      icon: Users,
-                    },
-                    {
-                      id: "check-in",
-                      label: getAutomationTriggerLabel("check-in"),
-                      icon: UserCheck,
-                    },
-                    {
-                      id: "check-out",
-                      label: getAutomationTriggerLabel("check-out"),
-                      icon: LogOut,
-                    },
-                    {
-                      id: "payment-failed",
-                      label: getAutomationTriggerLabel("payment-failed"),
-                      icon: ShieldAlert,
-                    },
-                  ].map((trigger) => (
+                  {(communicationEvents.length > 0
+                    ? communicationEvents
+                    : ["reservation.created", "reservation.payment_pending", "reservation.payment_confirmed", "reservation.checkin_due", "reservation.checkout_due"]
+                  ).map((eventType) => (
                     <button
-                      key={trigger.id}
+                      key={eventType}
                       onClick={() =>
                         setEditingAutomation({
                           ...editingAutomation,
-                          trigger: trigger.id as any,
+                          eventType: eventType as CommunicationEventType,
+                          trigger: communicationEventToTrigger(eventType),
                         })
                       }
-                      className={`p-4 rounded-2xl border text-left transition-all flex items-center gap-3 ${editingAutomation.trigger === trigger.id ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant shadow-sm ring-1 ring-text-vibrant" : "bg-surface-muted/50 border-border-subtle text-text-muted hover:border-text-main"}`}
+                      className={`p-4 rounded-2xl border text-left transition-all flex items-center gap-3 ${editingAutomation.eventType === eventType ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant shadow-sm ring-1 ring-text-vibrant" : "bg-surface-muted/50 border-border-subtle text-text-muted hover:border-text-main"}`}
                     >
-                      <trigger.icon size={18} />
+                      <Zap size={18} />
                       <span className="text-[10px] font-black uppercase tracking-widest leading-tight">
-                        {trigger.label}
+                        {eventType}
                       </span>
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                    Canal
+                  </label>
+                  <RoomixSelect
+                    value={editingAutomation.channel || "email"}
+                    onChange={(v) =>
+                      setEditingAutomation({
+                        ...editingAutomation,
+                        channel: v as CommunicationChannel,
+                      })
+                    }
+                    options={[
+                      { value: "in_app", label: "in_app" },
+                      { value: "email", label: "email" },
+                      { value: "whatsapp_future", label: "whatsapp_future" },
+                      { value: "push_future", label: "push_future" },
+                    ]}
+                    lang={lang}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                    Publico
+                  </label>
+                  <RoomixSelect
+                    value={editingAutomation.recipientType || "guest"}
+                    onChange={(v) =>
+                      setEditingAutomation({
+                        ...editingAutomation,
+                        recipientType: v as any,
+                      })
+                    }
+                    options={[
+                      { value: "guest", label: "guest" },
+                      { value: "property_staff", label: "property_staff" },
+                      { value: "owner", label: "owner" },
+                      { value: "manager", label: "manager" },
+                    ]}
+                    lang={lang}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                    Condicao
+                  </label>
+                  <input
+                    value={Object.entries(editingAutomation.conditions || {}).map(([key, value]) => `${key}=${value}`).join(", ")}
+                    onChange={(e) => {
+                      const conditions = Object.fromEntries(
+                        e.target.value
+                          .split(",")
+                          .map((part) => part.trim())
+                          .filter(Boolean)
+                          .map((part) => {
+                            const [key, ...rest] = part.split("=");
+                            return [key.trim(), rest.join("=").trim()];
+                          })
+                          .filter(([key, value]) => key && value),
+                      );
+                      setEditingAutomation({ ...editingAutomation, conditions });
+                    }}
+                    placeholder="source=roomix_direct"
+                    className="w-full bg-white border border-border-subtle rounded-xl py-2 px-4 text-xs font-bold outline-none"
+                  />
                 </div>
               </div>
 
@@ -37542,20 +37960,30 @@ const MessagesView = ({
                     "messages",
                     "structural",
                     () => {
-                      setAutomations((prev) => {
-                        const exists = prev.find(
-                          (a) => a.id === editingAutomation.id,
-                        );
-                        if (exists)
-                          return prev.map((a) =>
-                            a.id === editingAutomation.id
-                              ? editingAutomation
-                              : a,
-                          );
-                        return [...prev, editingAutomation];
-                      });
-                      setEditingAutomation(null);
-                      showToast(t("messages.syncStatus"), "success");
+                      void saveAutomation(editingAutomation)
+                        .then((savedAutomation) => {
+                          setAutomations((prev) => {
+                            const exists = prev.find(
+                              (a) => a.id === savedAutomation.id || a.id === editingAutomation.id,
+                            );
+                            if (exists)
+                              return prev.map((a) =>
+                                a.id === savedAutomation.id || a.id === editingAutomation.id
+                                  ? savedAutomation
+                                  : a,
+                              );
+                            return [...prev, savedAutomation];
+                          });
+                          setEditingAutomation(null);
+                          showToast(t("messages.syncStatus"), "success");
+                        })
+                        .catch((error) => {
+                          if (error instanceof CommunicationAutomationApiError && error.status === 403) {
+                            showToast(t("common.readOnlyWarning"), "warning");
+                            return;
+                          }
+                          showToast("Nao foi possivel salvar a regra.", "error");
+                        });
                     },
                   );
                 }}

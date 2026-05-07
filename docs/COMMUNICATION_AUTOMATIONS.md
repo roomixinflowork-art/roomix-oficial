@@ -1,0 +1,184 @@
+# Communication Automations
+
+## Scope
+
+This layer prepares reservation communication automations without sending real customer messages by default.
+
+It is property-scoped end to end. Frontend-supplied `tenantId`, `organizationId` and `propertyId` are ignored for writes; the backend resolves scope from the authenticated session and the route property.
+
+## Events
+
+Supported communication events:
+
+- `reservation.created`
+- `reservation.confirmed`
+- `reservation.cancelled`
+- `reservation.payment_pending`
+- `reservation.payment_confirmed`
+- `reservation.payment_timeout`
+- `reservation.checkin_due`
+- `reservation.checked_in`
+- `reservation.checkout_due`
+- `reservation.checked_out`
+- `reservation.no_show`
+- `room.cleaning_required`
+- `room.cleaning_completed`
+
+Events are persisted in `communication_events` and processed against active rules for the same property.
+
+## Official Variables
+
+The backend resolves only the official variable library:
+
+- `{{guest_name}}`
+- `{{booking_id}}`
+- `{{reservation_id}}`
+- `{{property_name}}`
+- `{{room_name}}`
+- `{{room_type_name}}`
+- `{{check_in_date}}`
+- `{{check_out_date}}`
+- `{{nights}}`
+- `{{adults}}`
+- `{{children}}`
+- `{{total_amount}}`
+- `{{paid_amount}}`
+- `{{balance_due}}`
+- `{{payment_due_at}}`
+- `{{payment_link}}`
+- `{{pix_key}}`
+- `{{property_whatsapp}}`
+- `{{property_email}}`
+- `{{cancellation_policy}}`
+- `{{checkin_instructions}}`
+- `{{checkout_instructions}}`
+
+Unknown safe variables are left unresolved and returned as preview warnings. Unsafe variable syntax is rejected for saved templates and never executed.
+
+## Default Templates
+
+Each property receives default editable templates lazily when the communications catalog/templates/rules are first read or when a communication event is emitted:
+
+- Confirmacao de reserva
+- Reserva aguardando pagamento
+- Pagamento confirmado
+- Reserva cancelada por falta de pagamento
+- Lembrete de check-in
+- Lembrete de check-out
+- Pos-estadia
+
+The UI displays the variable warning: "Evite apagar variáveis como {{guest_name}} ou {{booking_id}}, pois elas personalizam a mensagem."
+
+## Automation Rules
+
+Rules contain:
+
+- event type
+- channel: `in_app`, `email`, `whatsapp_future`, `push_future`
+- template id
+- active/inactive flag
+- optional delay in minutes
+- recipient: `guest`, `property_staff`, `owner`, `manager`
+- conditions: currently `source`, `payment_status`, and `status`
+
+Default active rules create an internal notification for `reservation.created` and e-mail outbox records for created/confirmed or payment-pending reservations. WhatsApp and push defaults are present but inactive/future.
+
+## In-App Notifications
+
+`reservation.created` creates a persistent `communication_notifications` record such as:
+
+`Nova reserva recebida`
+
+`Roomix Direct · Suite Master · 12/07 a 15/07 · R$ 850,00`
+
+The legacy Roomix Direct notifications endpoint now reads from the persistent communication notification store, with the previous memory list only as a fallback. The frontend continues to open the reservation/map from the toast action and filters by the active property before navigating.
+
+Notification sound is represented by `communication_notification_preferences` per user/property. The current UI does not play sound automatically, so disabled users are not forced into audio.
+
+## Outbox
+
+`communication_outbox` stores all prepared messages:
+
+- in-app notification records become `sent` because the internal notification was persisted
+- e-mail records become `disabled_provider` unless an e-mail provider and explicit real-send flags are configured
+- WhatsApp/push future records stay `disabled`
+
+No real WhatsApp, push or SMTP send is performed by this layer.
+
+## Email
+
+The e-mail base is preview/outbox-first:
+
+- no SMTP/provider configured: create outbox with `disabled_provider`
+- provider configured plus `ROOMIX_EMAIL_REAL_SEND=true` and `ROOMIX_ALLOW_STAGING_REAL_EMAIL=true`: create outbox with `ready`
+- no worker sends the message in this step
+- reservation creation/update never fails because e-mail is unavailable
+
+Logs and audit metadata avoid raw message bodies where possible.
+
+## WhatsApp Future Contract
+
+WhatsApp remains disabled:
+
+- `whatsapp_enabled: false`
+- `provider: null`
+- `templateName: null`
+- `language: pt_BR`
+- `variables: []`
+- `opt_in_required: true`
+- `status: future_disabled`
+
+There is no real WhatsApp API integration and no automated WhatsApp button click.
+
+## Push Future Contract
+
+Push remains disabled:
+
+- `push_enabled: false`
+- `device_tokens: []`
+- supported future events: `reservation.created`, `reservation.payment_pending`, `reservation.checkin_due`
+- `status: future_disabled`
+
+No mobile app or push provider is created in this step.
+
+## Security
+
+- All list/read/write operations validate authenticated property access.
+- Template/rule writes require `settings:write`; viewers cannot edit.
+- Reads do not fall back to global mocks.
+- Superadmin access is audited by persistent audit calls on key reads/writes.
+- Template preview resolves variables inside the backend using property-scoped reservation joins.
+- Unknown variables alert in preview but do not block a reservation flow.
+- Unsafe variables are rejected or left unresolved; arbitrary expressions are not executed.
+
+## API
+
+- `GET /api/properties/:propertyId/communications/catalog`
+- `GET /api/properties/:propertyId/communications/templates`
+- `POST /api/properties/:propertyId/communications/templates`
+- `PATCH /api/properties/:propertyId/communications/templates/:templateId`
+- `DELETE /api/properties/:propertyId/communications/templates/:templateId`
+- `POST /api/properties/:propertyId/communications/templates/preview`
+- `GET /api/properties/:propertyId/communications/automations`
+- `POST /api/properties/:propertyId/communications/automations`
+- `PATCH /api/properties/:propertyId/communications/automations/:ruleId`
+- `DELETE /api/properties/:propertyId/communications/automations/:ruleId`
+- `GET /api/properties/:propertyId/communications/outbox`
+- `GET /api/properties/:propertyId/communications/notifications`
+- `GET /api/properties/:propertyId/communications/notification-preferences`
+- `PATCH /api/properties/:propertyId/communications/notification-preferences`
+
+## Validation
+
+`npm run communication:automations:test` is the standard alias for `npm run communication:test` and covers:
+
+- official variable catalog
+- backend template preview
+- unknown-variable warning
+- `reservation.created` internal notification
+- e-mail outbox `ready`/`disabled_provider`
+- property isolation for templates/notifications/outbox
+- viewer write denial
+- admin write allow
+- WhatsApp/push future-disabled contracts
+- no real send in staging/test

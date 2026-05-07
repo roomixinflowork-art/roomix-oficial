@@ -505,6 +505,18 @@ const stopChild = async (child: ChildProcessWithoutNullStreams | null) => {
   ]);
 };
 
+const removeTempDir = async (dir: string) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      return;
+    } catch (error) {
+      if (attempt === 4) throw error;
+      await delay(250 * (attempt + 1));
+    }
+  }
+};
+
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 let channelManagerServer: http.Server | null = null;
 
@@ -734,5 +746,5 @@ try {
   if (channelManagerServer) {
     await new Promise<void>((resolve) => channelManagerServer!.close(() => resolve()));
   }
-  fs.rmSync(tempDir, { recursive: true, force: true });
+  await removeTempDir(tempDir);
 }

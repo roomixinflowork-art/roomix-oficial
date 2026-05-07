@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AddressInfo } from "node:net";
+
+process.env.NODE_ENV = "test";
+process.env.ROOMIX_DATABASE_PROVIDER = "sqlite";
+process.env.ROOMIX_AUTH_SECRET = "communication-smoke-secret-with-adequate-length";
+process.env.ROOMIX_LOGIN_RATE_LIMIT_MAX = "100";
+process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX = "1000";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const root = path.resolve(__dirname, "..");
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "roomix-communication-smoke-"));
+const databasePath = path.join(tempDir, "roomix.sqlite");
+const password = "communication-smoke-password";
+const seedHashSalt = "communication-smoke-salt";
+
+process.env.DATABASE_URL = `file:${databasePath}`;
+process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH = `scrypt:${seedHashSalt}:${crypto
+  .scryptSync(password, seedHashSalt, 64)
+  .toString("hex")}`;
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const getFreePort = async () => {
+  const server = http.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+};
+
+const waitForApp = async (baseUrl: string, child: ChildProcessWithoutNullStreams, output: string[]) => {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (child.exitCode !== null) {
+      throw new Error(`Roomix server exited early with ${child.exitCode}:\n${output.join("")}`);
+    }
+    try {
+      const response = await fetch(`${baseUrl}/api/health`);
+      if (response.ok) return;
+    } catch {
+      // Keep polling until the server binds.
+    }
+    await delay(250);
+  }
+  throw new Error(`Timed out waiting for Roomix server:\n${output.join("")}`);
+};
+
+const stopChild = async (child: ChildProcessWithoutNullStreams | null) => {
+  if (!child || child.exitCode !== null) return;
+  child.kill();
+  await Promise.race([
+    new Promise<void>((resolve) => child.once("exit", () => resolve())),
+    delay(5_000).then(() => {
+      if (child.exitCode === null) child.kill("SIGKILL");
+    }),
+  ]);
+};
+
+const removeTempDir = async (dir: string) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      return;
+    } catch (error) {
+      if (attempt === 4) throw error;
+      await delay(250 * (attempt + 1));
+    }
+  }
+};
+
+const getSetCookie = (headers: Headers) => {
+  const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  const cookies = typeof withGetSetCookie.getSetCookie === "function" ? withGetSetCookie.getSetCookie() : [];
+  return cookies[0] || headers.get("set-cookie") || "";
+};
+
+const expectJson = async <T = any>(response: Response, expectedStatus: number, label: string): Promise<T> => {
+  const text = await response.text();
+  assert.equal(response.status, expectedStatus, `${label}: expected ${expectedStatus}, got ${response.status}. Body: ${text}`);
+  assert(
+    response.headers.get("content-type")?.includes("application/json"),
+    `${label}: expected application/json, got ${response.headers.get("content-type") || "missing"}`,
+  );
+  assert(!text.includes("<!doctype html"), `${label}: API must not return SPA HTML`);
+  return text ? JSON.parse(text) : ({} as T);
+};
+
+let appProcess: ChildProcessWithoutNullStreams | null = null;
+
+try {
+  const { openRoomixDatabase } = await import("../server/db/database.ts");
+  const { runMigrations } = await import("../server/db/migrate.ts");
+  const { seedQaFoundation } = await import("./db-seed.ts");
+  const db = openRoomixDatabase();
+  try {
+    runMigrations(db);
+    seedQaFoundation(db);
+  } finally {
+    db.close();
+  }
+
+  const appPort = await getFreePort();
+  const appBaseUrl = `http://127.0.0.1:${appPort}`;
+  const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+  const output: string[] = [];
+  appProcess = spawn(process.execPath, [tsxCli, "server.ts"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ROOMIX_DATABASE_PROVIDER: "sqlite",
+      DATABASE_URL: `file:${databasePath}`,
+      PORT: String(appPort),
+      API_PORT: String(appPort),
+      ROOMIX_AUTH_SECRET: process.env.ROOMIX_AUTH_SECRET || "",
+      ROOMIX_AUTH_DEFAULT_PASSWORD_HASH: process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "",
+      ROOMIX_LOGIN_RATE_LIMIT_MAX: "100",
+      ROOMIX_SENSITIVE_RATE_LIMIT_MAX: "1000",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  appProcess.stdout.on("data", (chunk) => output.push(String(chunk)));
+  appProcess.stderr.on("data", (chunk) => output.push(String(chunk)));
+
+  await waitForApp(appBaseUrl, appProcess, output);
+
+  const api = (pathName: string, init: RequestInit = {}) =>
+    fetch(`${appBaseUrl}${pathName}`, {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+      },
+    });
+
+  const login = async (email: string) => {
+    const response = await api("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const setCookie = getSetCookie(response.headers);
+    const data = await expectJson<{ user: { securityRole: string } }>(response, 200, `login ${email}`);
+    assert(setCookie, `login ${email} must set a session cookie`);
+    return { cookie: setCookie.split(";")[0], user: data.user };
+  };
+
+  const admin = await login("admin.alpha@roomix.test");
+  assert.equal(admin.user.securityRole, "PROPERTY_ADMIN");
+  const viewer = await login("viewer.alpha@roomix.test");
+  assert.equal(viewer.user.securityRole, "VIEWER");
+  const owner = await login("owner@roomix.test");
+  assert.equal(owner.user.securityRole, "TENANT_OWNER");
+
+  const adminHeaders = { cookie: admin.cookie };
+  const adminJsonHeaders = { cookie: admin.cookie, "content-type": "application/json" };
+
+  const catalog = await expectJson<{
+    events: string[];
+    variables: Array<{ key: string }>;
+    futureContracts: { whatsapp: Record<string, unknown>; push: Record<string, unknown> };
+  }>(
+    await api("/api/properties/prop-qa-alpha/communications/catalog", { headers: adminHeaders }),
+    200,
+    "communication catalog",
+  );
+  assert(catalog.events.includes("reservation.created"), "catalog must expose reservation.created");
+  assert(catalog.events.includes("room.cleaning_required"), "catalog must expose room cleaning events");
+  for (const key of ["guest_name", "booking_id", "payment_link", "checkout_instructions"]) {
+    assert(catalog.variables.some((variable) => variable.key === key), `official variable ${key} must exist`);
+  }
+  assert.equal(catalog.futureContracts.whatsapp.status, "future_disabled", "WhatsApp must remain future disabled");
+  assert.equal(catalog.futureContracts.push.status, "future_disabled", "Push must remain future disabled");
+
+  const templatesBody = await expectJson<{ templates: Array<{ id: string; propertyId: string; title: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/templates", { headers: adminHeaders }),
+    200,
+    "list communication templates",
+  );
+  assert(templatesBody.templates.length >= 7, "default templates must be available per property");
+  assert(templatesBody.templates.every((template) => template.propertyId === "prop-qa-alpha"), "templates must be property-scoped");
+
+  const preview = await expectJson<{ preview: { subject: string; body: string; unknownVariables: string[]; warnings: any[] } }>(
+    await api("/api/properties/prop-qa-alpha/communications/templates/preview", {
+      method: "POST",
+      headers: adminJsonHeaders,
+      body: JSON.stringify({
+        reservationId: "res-qa-alpha-101-confirmed",
+        subject: "Ola {{guest_name}} {{bad_var}}",
+        body: "Reserva {{booking_id}} em {{property_name}}",
+      }),
+    }),
+    200,
+    "preview with invalid variable",
+  );
+  assert(preview.preview.subject.includes("Ana QA Alpha"), "preview must resolve guest_name on backend");
+  assert(preview.preview.body.includes("QA-ALPHA-001"), "preview must resolve booking_id on backend");
+  assert(preview.preview.unknownVariables.includes("bad_var"), "preview must warn unknown variable");
+  assert(preview.preview.warnings.some((warning) => warning.code === "COMMUNICATION_VARIABLE_UNKNOWN"), "preview must expose warning");
+
+  const viewerCreateTemplate = await api("/api/properties/prop-qa-alpha/communications/templates", {
+    method: "POST",
+    headers: { cookie: viewer.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ title: "Viewer blocked", body: "Ola {{guest_name}}" }),
+  });
+  await expectJson(viewerCreateTemplate, 403, "viewer cannot edit template");
+
+  const adminCreateTemplate = await expectJson<{ template: { id: string; propertyId: string } }>(
+    await api("/api/properties/prop-qa-alpha/communications/templates", {
+      method: "POST",
+      headers: adminJsonHeaders,
+      body: JSON.stringify({
+        title: "Template QA",
+        eventType: "reservation.created",
+        subject: "QA {{booking_id}}",
+        body: "Ola {{guest_name}}",
+      }),
+    }),
+    201,
+    "admin can edit template",
+  );
+  assert.equal(adminCreateTemplate.template.propertyId, "prop-qa-alpha");
+
+  const rulesBody = await expectJson<{ automations: Array<{ channel: string; active: boolean; propertyId: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/automations", { headers: adminHeaders }),
+    200,
+    "list automation rules",
+  );
+  assert(rulesBody.automations.some((rule) => rule.channel === "in_app" && rule.active), "in_app rule must be active");
+  assert(rulesBody.automations.some((rule) => rule.channel === "whatsapp_future" && !rule.active), "WhatsApp rule must stay disabled/future");
+  assert(rulesBody.automations.every((rule) => rule.propertyId === "prop-qa-alpha"), "rules must be property-scoped");
+
+  const createdReservation = await expectJson<{ reservation: { id: string; propertyId: string } }>(
+    await api("/api/properties/prop-qa-alpha/reservations", {
+      method: "POST",
+      headers: adminJsonHeaders,
+      body: JSON.stringify({
+        guestId: "guest-qa-alpha-ana",
+        roomId: "room-qa-alpha-102",
+        roomTypeId: "rt-qa-alpha-standard",
+        reservationCode: "QA-COMM-AUTO-001",
+        checkInDate: "2031-02-10",
+        checkOutDate: "2031-02-12",
+        status: "confirmed",
+        source: "roomix_direct",
+        adults: 2,
+        children: 0,
+        totalAmount: 850,
+        paidAmount: 0,
+        paymentStatus: "manual_pending",
+        paymentDueAt: "2031-02-08T18:00:00.000Z",
+      }),
+    }),
+    201,
+    "create reservation emits communication event",
+  );
+  assert.equal(createdReservation.reservation.propertyId, "prop-qa-alpha");
+
+  const notifications = await expectJson<{ notifications: Array<{ propertyId: string; reservationId: string; title: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/notifications", { headers: adminHeaders }),
+    200,
+    "list notifications",
+  );
+  assert(
+    notifications.notifications.some((notification) => notification.reservationId === createdReservation.reservation.id && notification.title === "Nova reserva recebida"),
+    "reservation.created must create internal notification",
+  );
+  assert(notifications.notifications.every((notification) => notification.propertyId === "prop-qa-alpha"), "notifications must be property-scoped");
+
+  const outbox = await expectJson<{ outbox: Array<{ propertyId: string; reservationId: string; channel: string; status: string }> }>(
+    await api("/api/properties/prop-qa-alpha/communications/outbox", { headers: adminHeaders }),
+    200,
+    "list outbox",
+  );
+  assert(
+    outbox.outbox.some(
+      (entry) =>
+        entry.reservationId === createdReservation.reservation.id &&
+        entry.channel === "email" &&
+        ["ready", "disabled_provider"].includes(entry.status),
+    ),
+    "reservation.created must create email outbox in ready/disabled_provider",
+  );
+  assert(outbox.outbox.every((entry) => entry.propertyId === "prop-qa-alpha"), "outbox must be property-scoped");
+
+  const ownerBetaOutbox = await api("/api/properties/prop-qa-beta/communications/outbox", {
+    headers: { cookie: owner.cookie },
+  });
+  await expectJson(ownerBetaOutbox, 403, "owner cannot read beta communication outbox");
+
+  console.log("[communication:test] Communication automation smoke checks passed.");
+} finally {
+  await stopChild(appProcess);
+  await removeTempDir(tempDir);
+}

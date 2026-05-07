@@ -26,7 +26,9 @@
     "security:test": "tsx scripts/security-smoke.ts && tsx scripts/navigation-isolation-smoke.ts",
     "db:migrate": "tsx scripts/db-migrate.ts",
     "db:seed": "tsx scripts/db-seed.ts",
-    "db:test": "tsx scripts/db-security-smoke.ts",
+    "db:test": "tsx scripts/db-security-smoke.ts && tsx scripts/communication-automations-smoke.ts",
+    "communication:test": "tsx scripts/communication-automations-smoke.ts",
+    "communication:automations:test": "tsx scripts/communication-automations-smoke.ts",
     "db:postgres:test": "tsx scripts/db-postgres-readiness.ts",
     "manual-payments:expire": "tsx scripts/expire-manual-payments.ts",
     "auth:hash": "node scripts/hash-password.mjs"

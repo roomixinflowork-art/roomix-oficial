@@ -27,6 +27,7 @@ The service token is server-only. Tokens, passwords, OTPs and raw credentials mu
 | `payment-status` | Payment Status Agent | Property Operations | Internal |
 | `property-setup` | Property Setup Agent | Property Operations | Internal |
 | `security-isolation` | Security & Isolation Agent | Security | Internal |
+| `messaging-automation` | Messaging Automation Agent | Communications | Documented / recommendation-only |
 | `pricing-assistant` | Tariff Assistant | Customer Assistive | Future / plan-gated |
 | `property-setup-assistant` | Property Setup Assistant | Customer Assistive | Future / plan-gated |
 | `availability-assistant` | Availability Assistant | Customer Assistive | Future / plan-gated |
@@ -65,6 +66,27 @@ Current internal module requirements:
 Common customer users do not see the Roomix Agents module in the frontend and receive 403 from backend routes if they try to call internal agent endpoints with property access.
 
 Future customer assistants should be released behind explicit plan/feature flags and separate permission rules.
+
+## Messaging Automation Agent
+
+`messaging-automation` is documented as a recommendation-only agent for the communication automation layer.
+
+Allowed:
+
+- suggest reservation communication templates;
+- identify missing automation rules;
+- warn about broken or unknown variables;
+- suggest better copy;
+- recommend when to use e-mail, WhatsApp or push.
+
+Forbidden without human approval:
+
+- sending any message;
+- activating an automation;
+- changing a template or rule;
+- enabling WhatsApp/push/e-mail real providers.
+
+This agent is not wired to real sending in this step.
 
 ## Channel Manager Integration
 

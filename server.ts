@@ -32,6 +32,11 @@ import {
 } from "./server/db/housekeepingRepository.ts";
 import { createConfiguredRatesStore, type RatesStore } from "./server/db/ratesRepository.ts";
 import { createBookingEngineStore, type BookingEngineStore } from "./server/db/bookingEngineRepository.ts";
+import {
+  createConfiguredCommunicationAutomationStore,
+  type CommunicationAutomationStore,
+  type CommunicationEventType,
+} from "./server/db/communicationAutomationRepository.ts";
 import { getDatabaseProvider } from "./server/db/database.ts";
 import {
   AUTH_COOKIE_NAME,
@@ -77,6 +82,7 @@ let housekeepingStore: HousekeepingStore | null = null;
 let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
+let communicationAutomationStore: CommunicationAutomationStore | null = null;
 
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
@@ -111,6 +117,11 @@ const getBookingEngineStore = () => {
 const getPaymentGatewayStore = () => {
   paymentGatewayStore ||= createConfiguredPaymentGatewayStore();
   return paymentGatewayStore;
+};
+
+const getCommunicationAutomationStore = () => {
+  communicationAutomationStore ||= createConfiguredCommunicationAutomationStore();
+  return communicationAutomationStore;
 };
 
 const roomixDirectTemplateRegistry = {
@@ -886,6 +897,17 @@ const syncReservationFromGatewayPayment = async (payment: PaymentRecord) => {
       paymentConfirmedByUserId: "payment-webhook",
       manualPaymentReference: payment.externalReference || payment.internalReference,
     });
+    await getCommunicationAutomationStore()
+      .emitReservationEvent(context, payment.propertyId, {
+        eventType: "reservation.payment_confirmed",
+        reservationId: payment.reservationId,
+        metadata: { source: "payment_webhook", provider: payment.gatewayProvider, paymentId: payment.id },
+      })
+      .catch((error) => {
+        if (process.env.NODE_ENV !== "test") {
+          console.warn("[COMMUNICATION_EVENT_SKIPPED]", error instanceof Error ? error.message : "unknown");
+        }
+      });
     return;
   }
   if (["rejected", "cancelled", "expired", "failed"].includes(payment.status)) {
@@ -893,6 +915,19 @@ const syncReservationFromGatewayPayment = async (payment: PaymentRecord) => {
       paymentStatus: payment.status === "expired" ? "expired" : reservation.paymentStatus,
       cancellationReason: payment.status === "expired" ? "payment_timeout" : reservation.cancellationReason,
     });
+    if (payment.status === "expired") {
+      await getCommunicationAutomationStore()
+        .emitReservationEvent(context, payment.propertyId, {
+          eventType: "reservation.payment_timeout",
+          reservationId: payment.reservationId,
+          metadata: { source: "payment_webhook", provider: payment.gatewayProvider, paymentId: payment.id },
+        })
+        .catch((error) => {
+          if (process.env.NODE_ENV !== "test") {
+            console.warn("[COMMUNICATION_EVENT_SKIPPED]", error instanceof Error ? error.message : "unknown");
+          }
+        });
+    }
   }
 };
 
@@ -938,6 +973,12 @@ const closePaymentGatewayStore = async () => {
   paymentGatewayStore = null;
 };
 
+const closeCommunicationAutomationStore = async () => {
+  if (!communicationAutomationStore) return;
+  await communicationAutomationStore.close();
+  communicationAutomationStore = null;
+};
+
 const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
@@ -946,6 +987,7 @@ const closeStores = async () => {
   await closeRatesStore();
   await closeBookingEngineStore();
   await closePaymentGatewayStore();
+  await closeCommunicationAutomationStore();
 };
 
 const getSafeDatabaseProvider = () => {
@@ -1253,6 +1295,43 @@ async function startServer() {
     await recordRateAudit(req, "rate_superadmin_access", entityType, entityId, {
       reason: "superadmin_rates_access",
     });
+  };
+
+  const emitReservationCommunicationEvent = async (
+    req: express.Request,
+    eventType: CommunicationEventType,
+    reservationId: string,
+    metadata: Record<string, unknown> = {},
+  ) => {
+    try {
+      const result = await getCommunicationAutomationStore().emitReservationEvent(
+        req.security!,
+        req.params.propertyId,
+        {
+          eventType,
+          reservationId,
+          metadata,
+        },
+      );
+      await recordPersistentAudit(req, "communication_event_emitted", "communication_event", result.eventId, {
+        propertyId: req.params.propertyId,
+        reservationId,
+        eventType,
+        notificationCount: result.notifications.length,
+        outboxCount: result.outbox.length,
+      });
+      return result;
+    } catch (error) {
+      await recordPersistentAudit(req, "communication_event_skipped", "communication_event", reservationId, {
+        propertyId: req.params.propertyId,
+        eventType,
+        reason: error instanceof Error ? error.message : "unknown",
+      });
+      if (process.env.NODE_ENV !== "test") {
+        console.warn("[COMMUNICATION_EVENT_SKIPPED]", eventType, error instanceof Error ? error.message : "unknown");
+      }
+      return null;
+    }
   };
 
   app.disable("x-powered-by");
@@ -1818,6 +1897,22 @@ async function startServer() {
         recordAuditEvent(req, "reservation_created", "reservation", reservation.id, {
           propertyId: reservation.propertyId,
         });
+        await emitReservationCommunicationEvent(req, "reservation.created", reservation.id, {
+          source: reservation.source,
+          status: reservation.status,
+          paymentStatus: reservation.paymentStatus,
+        });
+        if (reservation.status === "confirmed") {
+          await emitReservationCommunicationEvent(req, "reservation.confirmed", reservation.id, {
+            source: reservation.source,
+          });
+        }
+        if (["pending", "manual_pending"].includes(reservation.paymentStatus)) {
+          await emitReservationCommunicationEvent(req, "reservation.payment_pending", reservation.id, {
+            source: reservation.source,
+            paymentStatus: reservation.paymentStatus,
+          });
+        }
         res.status(201).json({ reservation });
       } catch (error) {
         if (
@@ -1849,6 +1944,230 @@ async function startServer() {
         count: reservations.length,
       });
       res.json({ reservations });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/catalog",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const catalog = await getCommunicationAutomationStore().getCatalog();
+      await recordPersistentAudit(req, "communication_catalog_read", "communication", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(catalog);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/templates",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const templates = await getCommunicationAutomationStore().listTemplates(req.security!, req.params.propertyId);
+      res.json({ templates });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/communications/templates",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const template = await getCommunicationAutomationStore().createTemplate(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "communication_template_created", "communication_template", template.id, {
+        propertyId: template.propertyId,
+        eventType: template.eventType,
+      });
+      res.status(201).json({ template });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/communications/templates/:templateId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const template = await getCommunicationAutomationStore().updateTemplate(
+        req.security!,
+        req.params.propertyId,
+        req.params.templateId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "communication_template_updated", "communication_template", template.id, {
+        propertyId: template.propertyId,
+        eventType: template.eventType,
+      });
+      res.json({ template });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/communications/templates/:templateId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const result = await getCommunicationAutomationStore().deleteTemplate(
+        req.security!,
+        req.params.propertyId,
+        req.params.templateId,
+      );
+      await recordPersistentAudit(req, "communication_template_deleted", "communication_template", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/communications/templates/preview",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const preview = await getCommunicationAutomationStore().previewTemplate(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+      );
+      res.json({ preview });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/automations",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const automations = await getCommunicationAutomationStore().listAutomationRules(
+        req.security!,
+        req.params.propertyId,
+      );
+      res.json({ automations });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/communications/automations",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const automation = await getCommunicationAutomationStore().createAutomationRule(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "communication_automation_created", "communication_automation", automation.id, {
+        propertyId: automation.propertyId,
+        eventType: automation.eventType,
+        channel: automation.channel,
+      });
+      res.status(201).json({ automation });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/communications/automations/:ruleId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const automation = await getCommunicationAutomationStore().updateAutomationRule(
+        req.security!,
+        req.params.propertyId,
+        req.params.ruleId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "communication_automation_updated", "communication_automation", automation.id, {
+        propertyId: automation.propertyId,
+        eventType: automation.eventType,
+        channel: automation.channel,
+      });
+      res.json({ automation });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/communications/automations/:ruleId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const result = await getCommunicationAutomationStore().deleteAutomationRule(
+        req.security!,
+        req.params.propertyId,
+        req.params.ruleId,
+      );
+      await recordPersistentAudit(req, "communication_automation_deleted", "communication_automation", result.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/outbox",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 50);
+      const outbox = await getCommunicationAutomationStore().listOutbox(
+        req.security!,
+        req.params.propertyId,
+        Number.isFinite(limit) ? limit : 50,
+      );
+      res.json({ outbox });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/notifications",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 50);
+      const [notifications, preference] = await Promise.all([
+        getCommunicationAutomationStore().listNotifications(
+          req.security!,
+          req.params.propertyId,
+          Number.isFinite(limit) ? limit : 50,
+        ),
+        getCommunicationAutomationStore().getNotificationPreference(req.security!, req.params.propertyId),
+      ]);
+      res.json({ notifications, preference });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/communications/notification-preferences",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const preference = await getCommunicationAutomationStore().getNotificationPreference(
+        req.security!,
+        req.params.propertyId,
+      );
+      res.json({ preference });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/communications/notification-preferences",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const preference = await getCommunicationAutomationStore().updateNotificationPreference(
+        req.security!,
+        req.params.propertyId,
+        req.body?.soundEnabled !== false,
+      );
+      await recordPersistentAudit(req, "communication_notification_preference_updated", "communication_notification_preference", req.security!.actorUserId, {
+        propertyId: req.params.propertyId,
+        soundEnabled: preference.soundEnabled,
+      });
+      res.json({ preference });
     }),
   );
 
@@ -1886,6 +2205,15 @@ async function startServer() {
         recordAuditEvent(req, "reservation_manual_payment_confirmed", "reservation", reservation.id, {
           propertyId: reservation.propertyId,
         });
+        await emitReservationCommunicationEvent(req, "reservation.payment_confirmed", reservation.id, {
+          source: reservation.source,
+          paymentStatus: reservation.paymentStatus,
+        });
+        if (reservation.status === "confirmed") {
+          await emitReservationCommunicationEvent(req, "reservation.confirmed", reservation.id, {
+            source: reservation.source,
+          });
+        }
         res.json({ reservation });
       } catch (error) {
         if (error instanceof SecurityError) {
@@ -1936,6 +2264,17 @@ async function startServer() {
         recordAuditEvent(req, "reservation_payment_expired", "reservation", reservation.id, {
           propertyId: reservation.propertyId,
         });
+        await emitReservationCommunicationEvent(req, "reservation.payment_timeout", reservation.id, {
+          source: reservation.source,
+          paymentStatus: reservation.paymentStatus,
+          cancellationReason: reservation.cancellationReason,
+        });
+        if (reservation.status === "cancelled") {
+          await emitReservationCommunicationEvent(req, "reservation.cancelled", reservation.id, {
+            source: reservation.source,
+            cancellationReason: reservation.cancellationReason,
+          });
+        }
         res.json({ reservation });
       } catch (error) {
         if (error instanceof SecurityError) {
@@ -2070,6 +2409,44 @@ async function startServer() {
         recordAuditEvent(req, "reservation_updated", "reservation", reservation.id, {
           propertyId: reservation.propertyId,
         });
+        if (previousReservation.status !== reservation.status) {
+          const statusEventByStatus: Partial<Record<string, CommunicationEventType>> = {
+            confirmed: "reservation.confirmed",
+            checked_in: "reservation.checked_in",
+            in_stay: "reservation.checked_in",
+            checked_out: "reservation.checked_out",
+            cancelled: "reservation.cancelled",
+            no_show: "reservation.no_show",
+          };
+          const statusEvent = statusEventByStatus[reservation.status];
+          if (statusEvent) {
+            await emitReservationCommunicationEvent(req, statusEvent, reservation.id, {
+              source: reservation.source,
+              previousStatus: previousReservation.status,
+              status: reservation.status,
+            });
+          }
+        }
+        if (previousReservation.paymentStatus !== reservation.paymentStatus) {
+          if (["pending", "manual_pending"].includes(reservation.paymentStatus)) {
+            await emitReservationCommunicationEvent(req, "reservation.payment_pending", reservation.id, {
+              source: reservation.source,
+              paymentStatus: reservation.paymentStatus,
+            });
+          }
+          if (reservation.paymentStatus === "paid") {
+            await emitReservationCommunicationEvent(req, "reservation.payment_confirmed", reservation.id, {
+              source: reservation.source,
+              paymentStatus: reservation.paymentStatus,
+            });
+          }
+          if (reservation.paymentStatus === "expired") {
+            await emitReservationCommunicationEvent(req, "reservation.payment_timeout", reservation.id, {
+              source: reservation.source,
+              paymentStatus: reservation.paymentStatus,
+            });
+          }
+        }
         res.json({ reservation });
       } catch (error) {
         if (
@@ -2112,6 +2489,10 @@ async function startServer() {
         req.params.propertyId,
         req.params.reservationId,
       );
+      await emitReservationCommunicationEvent(req, "reservation.cancelled", previousReservation.id, {
+        source: previousReservation.source,
+        cancellationReason: "reservation_deleted",
+      });
       const result = await getGuestReservationStore().deleteReservation(
         req.security!,
         req.params.propertyId,
@@ -2247,6 +2628,21 @@ async function startServer() {
           reservationId: result.task.reservationId,
         },
       );
+      await getCommunicationAutomationStore()
+        .emitReservationEvent(req.security!, req.params.propertyId, {
+          eventType: "room.cleaning_required",
+          reservationId: result.task.reservationId,
+          metadata: {
+            roomId: result.task.roomId,
+            taskId: result.task.id,
+            reused: result.reused,
+          },
+        })
+        .catch((error) => {
+          if (process.env.NODE_ENV !== "test") {
+            console.warn("[COMMUNICATION_EVENT_SKIPPED]", error instanceof Error ? error.message : "unknown");
+          }
+        });
       res.status(result.reused ? 200 : 201).json({ task: result.task, reused: result.reused });
     }),
   );
@@ -2322,6 +2718,21 @@ async function startServer() {
         propertyId: task.propertyId,
         roomId: task.roomId,
       });
+      await getCommunicationAutomationStore()
+        .emitReservationEvent(req.security!, propertyId, {
+          eventType: "room.cleaning_completed",
+          reservationId: task.reservationId,
+          metadata: {
+            roomId: task.roomId,
+            taskId: task.id,
+            completedByUserId: req.security!.actorUserId,
+          },
+        })
+        .catch((error) => {
+          if (process.env.NODE_ENV !== "test") {
+            console.warn("[COMMUNICATION_EVENT_SKIPPED]", error instanceof Error ? error.message : "unknown");
+          }
+        });
       res.json({ task, room });
     }),
   );
@@ -3714,7 +4125,19 @@ async function startServer() {
             },
           },
         });
-        const notification = pushRoomixDirectNotification({
+        const communicationResult = await emitReservationCommunicationEvent(req, "reservation.created", reservation.id, {
+          source: "roomix_direct",
+          selectedUnit: unit.roomId,
+          selectedRoomType: roomType.roomTypeId,
+          origin: "roomix_direct_operational_flow",
+        });
+        if (["pending", "manual_pending"].includes(reservation.paymentStatus)) {
+          await emitReservationCommunicationEvent(req, "reservation.payment_pending", reservation.id, {
+            source: "roomix_direct",
+            paymentStatus: reservation.paymentStatus,
+          });
+        }
+        const notification = communicationResult?.notifications[0] || pushRoomixDirectNotification({
           propertyId: reservation.propertyId,
           reservationId: reservation.id,
           source: "roomix_direct",
@@ -3755,6 +4178,7 @@ async function startServer() {
           outbox: {
             eventsPrepared: ["reservation.created", "availability.blocked"],
             delivery: await directChannelOutbox.getStats(),
+            communication: communicationResult?.outbox || [],
           },
         });
       } catch (error) {
@@ -3779,7 +4203,15 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("reservations:read"),
     asyncRoute(async (req, res) => {
-      res.json({ notifications: listRoomixDirectNotifications(req.params.propertyId) });
+      const notifications = await getCommunicationAutomationStore().listNotifications(
+        req.security!,
+        req.params.propertyId,
+        20,
+      );
+      const legacyFallback = listRoomixDirectNotifications(req.params.propertyId).filter(
+        (notification) => !notifications.some((item) => item.id === notification.id),
+      );
+      res.json({ notifications: [...notifications, ...legacyFallback].slice(0, 20) });
     }),
   );
 

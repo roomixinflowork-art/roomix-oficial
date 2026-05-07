@@ -38,6 +38,10 @@ import {
   type CommunicationAutomationStore,
   type CommunicationEventType,
 } from "./server/db/communicationAutomationRepository.ts";
+import {
+  createConfiguredFnrhStore,
+  type FnrhStore,
+} from "./server/fnrh/fnrhService.ts";
 import { getDatabaseProvider } from "./server/db/database.ts";
 import {
   AUTH_COOKIE_NAME,
@@ -84,6 +88,7 @@ let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
+let fnrhStore: FnrhStore | null = null;
 
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
@@ -123,6 +128,11 @@ const getPaymentGatewayStore = () => {
 const getCommunicationAutomationStore = () => {
   communicationAutomationStore ||= createConfiguredCommunicationAutomationStore();
   return communicationAutomationStore;
+};
+
+const getFnrhStore = () => {
+  fnrhStore ||= createConfiguredFnrhStore();
+  return fnrhStore;
 };
 
 const roomixDirectTemplateRegistry = {
@@ -1116,6 +1126,21 @@ async function startServer() {
       next();
     });
 
+  const requireDbAnyPermission = (permissions: Permission[]) =>
+    asyncRoute(async (req, res, next) => {
+      if (!req.security) {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+      if (!permissions.some((permission) => hasPermission(req.security!, permission))) {
+        await recordPersistentAudit(req, "authorization_denied", "permission", permissions.join("|"));
+        recordAuditEvent(req, "authorization_denied", "permission", permissions.join("|"));
+        sendError(res, 403, "FORBIDDEN");
+        return;
+      }
+      next();
+    });
+
   const requireDbPropertyAccess = asyncRoute(async (req, res, next) => {
     if (!req.security) {
       sendError(res, 401, "UNAUTHENTICATED");
@@ -1949,6 +1974,84 @@ async function startServer() {
   );
 
   app.get(
+    "/api/properties/:propertyId/fnrh/settings",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:read", "compliance:read"]),
+    asyncRoute(async (req, res) => {
+      const settings = await getFnrhStore().getFNRHSettings(req.security!, req.params.propertyId);
+      res.json({ settings });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/fnrh/settings",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:write", "compliance:write"]),
+    asyncRoute(async (req, res) => {
+      const settings = await getFnrhStore().updateFNRHSettings(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "fnrh_settings_updated", "fnrh_settings", settings.id || req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        changedFields: Object.keys(req.body || {}).filter((key) => !/api[_-]?key|cpf|secret|token|credential/i.test(key)),
+        environment: settings.environment,
+        enabled: settings.enabled,
+        hasApiKey: settings.hasApiKey,
+      });
+      recordAuditEvent(req, "fnrh_settings_updated", "fnrh_settings", settings.id || req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        environment: settings.environment,
+        enabled: settings.enabled,
+      });
+      res.json({ settings });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/fnrh/test-connection",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:write", "compliance:write", "compliance:diagnose"]),
+    asyncRoute(async (req, res) => {
+      const result = await getFnrhStore().testFNRHConnection(
+        req.security!,
+        req.params.propertyId,
+        req.security!.actorUserId,
+      );
+      await recordPersistentAudit(req, "fnrh_connection_test", "fnrh_settings", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        status: result.status,
+        environment: result.environment,
+        dryRun: true,
+      });
+      recordAuditEvent(req, "fnrh_connection_test", "fnrh_settings", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        status: result.status,
+      });
+      res.json({ result });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/fnrh/reservations",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:read", "compliance:read"]),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 100);
+      const statuses = await getFnrhStore().listFNRHReservationStatuses(req.security!, req.params.propertyId, limit);
+      res.json({ statuses });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/fnrh/logs",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:read", "compliance:read"]),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 100);
+      const logs = await getFnrhStore().listFNRHLogs(req.security!, req.params.propertyId, limit);
+      res.json({ logs });
+    }),
+  );
+
+  app.get(
     "/api/properties/:propertyId/communications/catalog",
     requireDbPropertyAccess,
     requireDbPermission("settings:read"),
@@ -2333,6 +2436,60 @@ async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/properties/:propertyId/reservations/:reservationId/fnrh/queue",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reservations:write", "compliance:write"]),
+    asyncRoute(async (req, res) => {
+      const result = await getFnrhStore().queueFNRHSubmission(
+        req.security!,
+        req.params.propertyId,
+        req.params.reservationId,
+        req.security!.actorUserId,
+      );
+      await recordPersistentAudit(req, "fnrh_submission_queued", "fnrh_reservation_status", result.statusRecord.id, {
+        propertyId: req.params.propertyId,
+        reservationId: req.params.reservationId,
+        status: result.statusRecord.status,
+        queued: result.queued,
+        dryRun: true,
+      });
+      recordAuditEvent(req, "fnrh_submission_queued", "fnrh_reservation_status", result.statusRecord.id, {
+        propertyId: req.params.propertyId,
+        reservationId: req.params.reservationId,
+        queued: result.queued,
+      });
+      res.json({ result });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/reservations/:reservationId/fnrh/retry",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reservations:write", "compliance:write"]),
+    asyncRoute(async (req, res) => {
+      const result = await getFnrhStore().retryFNRHSubmission(
+        req.security!,
+        req.params.propertyId,
+        req.params.reservationId,
+        req.security!.actorUserId,
+      );
+      await recordPersistentAudit(req, "fnrh_submission_retry", "fnrh_reservation_status", result.statusRecord.id, {
+        propertyId: req.params.propertyId,
+        reservationId: req.params.reservationId,
+        status: result.statusRecord.status,
+        queued: result.queued,
+        dryRun: true,
+      });
+      recordAuditEvent(req, "fnrh_submission_retry", "fnrh_reservation_status", result.statusRecord.id, {
+        propertyId: req.params.propertyId,
+        reservationId: req.params.reservationId,
+        queued: result.queued,
+      });
+      res.json({ result });
+    }),
+  );
+
   app.patch(
     "/api/properties/:propertyId/reservations/:reservationId",
     requireDbPropertyAccess,
@@ -2474,7 +2631,40 @@ async function startServer() {
             });
           }
         }
-        res.json({ reservation });
+        let fnrhStatus = null;
+        const requestBody = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+          ? req.body as Record<string, unknown>
+          : {};
+        const operationalAction = String(requestBody.operationalAction || requestBody.operational_action || "");
+        const shouldEvaluateFnrh =
+          ["checked_in", "in_stay"].includes(reservation.status) &&
+          (previousReservation.status !== reservation.status || operationalAction === "check_in");
+        if (shouldEvaluateFnrh) {
+          try {
+            const fnrhResult = await getFnrhStore().evaluateReservationFNRHReadiness(
+              req.security!,
+              req.params.propertyId,
+              reservation.id,
+              req.security!.actorUserId,
+            );
+            fnrhStatus = fnrhResult.statusRecord;
+            await recordPersistentAudit(req, "fnrh_readiness_evaluated", "reservation", reservation.id, {
+              propertyId: req.params.propertyId,
+              status: fnrhResult.statusRecord.status,
+              missingFields: fnrhResult.missingFields,
+              dryRun: true,
+            });
+          } catch (fnrhError) {
+            await recordPersistentAudit(req, "fnrh_readiness_evaluation_skipped", "reservation", reservation.id, {
+              propertyId: req.params.propertyId,
+              reason: fnrhError instanceof Error ? fnrhError.message : "unknown",
+            });
+            if (process.env.NODE_ENV !== "test") {
+              console.warn("[FNRH_READINESS_SKIPPED]", fnrhError instanceof Error ? fnrhError.message : "unknown");
+            }
+          }
+        }
+        res.json({ reservation, fnrhStatus });
       } catch (error) {
         if (
           error instanceof SecurityError &&

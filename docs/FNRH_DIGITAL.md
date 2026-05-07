@@ -1,0 +1,143 @@
+# FNRH Digital
+
+## Scope
+
+This layer creates the initial Roomix foundation for FNRH Digital compliance by property.
+
+It does not call the real FNRH API, does not send guest data to Ministerio do Turismo, and does not enable production submission. The current behavior is configuration, readiness evaluation, dry-run queueing, and sanitized logs.
+
+## What FNRH Digital Needs
+
+FNRH Digital is the digital Ficha Nacional de Registro de Hospedes. PMS integration requires the property to be regular in Cadastur and to configure the CPF of the person responsible for FNRH management.
+
+In Roomix, each property has its own settings:
+
+- Cadastur number and status
+- FNRH responsible name
+- FNRH responsible CPF, stored encrypted and returned only masked
+- API key, stored encrypted and never returned to the frontend
+- API version
+- environment: `disabled`, `sandbox`, or `production`
+
+Production is blocked in this foundation. Sandbox is allowed for QA dry-run.
+
+## Database
+
+Created tables:
+
+- `fnrh_property_settings`
+- `fnrh_reservation_status`
+- `fnrh_submission_logs`
+
+All tables carry `tenant_id`, `organization_id`, and `property_id`, and all repository reads/writes resolve scope from the authenticated backend context. Frontend-supplied tenant and organization identifiers are ignored.
+
+## Settings API
+
+Protected routes:
+
+- `GET /api/properties/:propertyId/fnrh/settings`
+- `PATCH /api/properties/:propertyId/fnrh/settings`
+- `POST /api/properties/:propertyId/fnrh/test-connection`
+- `GET /api/properties/:propertyId/fnrh/reservations`
+- `GET /api/properties/:propertyId/fnrh/logs`
+- `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/queue`
+- `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/retry`
+
+Read access accepts `settings:read` or `compliance:read`. Write/queue operations require `settings:write`, `reservations:write`, or `compliance:write` depending on the route. `compliance:diagnose` exists for platform diagnostics.
+
+## Reservation Status
+
+Per reservation and guest, Roomix stores:
+
+- `not_ready`
+- `pending_guest_data`
+- `ready`
+- `queued`
+- `sent`
+- `accepted`
+- `rejected`
+- `failed`
+- `skipped`
+
+In this stage, check-in can evaluate readiness and show a warning, but it does not block check-in and does not submit to FNRH.
+
+Required data checked by the first readiness evaluator:
+
+- guest full name
+- document type
+- document number
+- country/nationality
+- reservation check-in date
+- reservation check-out date
+- enabled sandbox configuration
+- Cadastur regular status and number
+- responsible name and CPF
+- API key registered
+
+## Logs
+
+`fnrh_submission_logs` records:
+
+- `validate`
+- `queue`
+- `submit`
+- `retry`
+- `skip`
+- `connection_test`
+
+Request and response summaries are sanitized before persistence. API keys, CPF, full document numbers, secrets, tokens, cookies, and credentials are never stored in FNRH logs.
+
+## Dry-Run Behavior
+
+`testFNRHConnection` validates local sandbox configuration only. It records a `connection_test` log with `externalCall=false`.
+
+`queueFNRHSubmission` and `retryFNRHSubmission` evaluate readiness and move ready reservations to `queued`, but they do not call any external provider. If guest data is missing, status stays `pending_guest_data`; if configuration is missing, status stays `not_ready`.
+
+## UI
+
+Property Settings now include a compact `Compliance / FNRH Digital` section:
+
+- overall status
+- Cadastur number and status
+- responsible name and masked CPF
+- environment with production disabled
+- API version
+- API key registered yes/no
+- last connection test
+- save/test buttons
+- pending reservation statuses
+- sanitized logs
+
+Reservation details show a small FNRH Digital status block and friendly missing-field labels. It is informational only.
+
+## Security and LGPD
+
+- API key is encrypted at rest with `ROOMIX_FIELD_ENCRYPTION_KEY`.
+- CPF is encrypted at rest and returned only as a mask.
+- API key never returns to the frontend.
+- Logs are sanitized and property-scoped.
+- Production is blocked by the service.
+- Viewer can read safe status but cannot alter settings or queue/retry.
+- No real FNRH data is sent in staging.
+
+## Tests
+
+`npm run fnrh:test` validates:
+
+- viewer reads but cannot alter settings
+- admin and owner alter settings
+- API key does not return on GET/PATCH
+- CPF returns masked
+- property A cannot read property B
+- sandbox connection test creates a dry-run log
+- production remains blocked
+- missing reservation data becomes `pending_guest_data`
+- queue dry-run never calls a real API
+- logs are sanitized
+
+## Next Steps
+
+- Confirm the official FNRH API homologation contract and payload schema.
+- Add field-level guest data completeness UI if operations needs it.
+- Add an explicit homologation submission provider behind feature flags.
+- Keep production submission blocked until legal, Cadastur, and operational approvals are complete.

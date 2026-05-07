@@ -44,6 +44,7 @@ export type Permission =
   | "integrations:write"
   | "compliance:read"
   | "compliance:write"
+  | "compliance:diagnose"
   | "audit:read";
 
 export interface QaAuthUser {
@@ -156,6 +157,7 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "integrations:write",
     "compliance:read",
     "compliance:write",
+    "compliance:diagnose",
     "audit:read",
   ],
   TENANT_OWNER: [

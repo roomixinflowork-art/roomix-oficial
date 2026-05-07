@@ -2,7 +2,7 @@
 
 ## Current Layer
 
-Roomix SaaS now has the foundation for reservation communication automations.
+Roomix SaaS now has the foundation for reservation communication automations and the initial Compliance / FNRH Digital module.
 
 The system is still staging-safe:
 
@@ -12,6 +12,8 @@ The system is still staging-safe:
 - no mobile app was created
 - no real WhatsApp integration was added
 - no SMTP send is required
+- no real FNRH API call was added
+- no guest data is sent to Ministerio do Turismo
 
 ## Staging Publication
 
@@ -24,7 +26,41 @@ Staging keeps real delivery disabled:
 - push remains `future_disabled`
 - the safe communication scheduler is published with the staging release, but the automatic worker remains disabled by default
 
-Recommended next step: add a discrete scheduler status in Mensagens S.O. or add a real e-mail provider behind explicit staging/production flags while keeping the outbox-first safety model.
+Recommended next step: validate the official FNRH homologation contract, then add a sandbox provider behind explicit flags. Communication e-mail provider remains a separate future step.
+
+## Compliance / FNRH Digital
+
+Implemented:
+
+- property-scoped \`fnrh_property_settings\`
+- property/reservation/guest-scoped \`fnrh_reservation_status\`
+- sanitized \`fnrh_submission_logs\`
+- backend repository/service in \`server/fnrh/\`
+- protected FNRH settings, status, logs, queue, retry and connection-test APIs
+- \`compliance:diagnose\` permission for platform diagnostics
+- encrypted CPF/API key storage using field encryption
+- API key never returned to the frontend
+- CPF returned only masked
+- production environment blocked by the service
+- sandbox connection test as local dry-run only
+- dry-run FNRH queue/retry with no external submission
+- check-in readiness evaluation that warns but does not block
+- compact property settings UI section for Compliance / FNRH Digital
+- reservation detail status block with friendly missing-field labels
+
+Routes:
+
+- \`GET /api/properties/:propertyId/fnrh/settings\`
+- \`PATCH /api/properties/:propertyId/fnrh/settings\`
+- \`POST /api/properties/:propertyId/fnrh/test-connection\`
+- \`GET /api/properties/:propertyId/fnrh/reservations\`
+- \`GET /api/properties/:propertyId/fnrh/logs\`
+- \`POST /api/properties/:propertyId/reservations/:reservationId/fnrh/queue\`
+- \`POST /api/properties/:propertyId/reservations/:reservationId/fnrh/retry\`
+
+Validation: \`npm run fnrh:test\` covers viewer/admin/owner permissions, API key hiding, CPF masking, property isolation, sandbox connection dry-run logs, production blocking, pending guest data, dry-run queue, and sanitized logs.
+
+Documentation: see [FNRH_DIGITAL.md](FNRH_DIGITAL.md).
 
 ## Communication Automations
 

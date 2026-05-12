@@ -135,6 +135,48 @@ Reservation details show a small FNRH Digital status block and friendly missing-
 - queue dry-run never calls a real API
 - logs are sanitized
 
+## Staging QA Validation
+
+Use a dedicated QA user for authenticated FNRH checks in Railway staging:
+
+- email: `fnrh.qa@roomix.test`
+- role: `PROPERTY_ADMIN`
+- property: `prop-qa-alpha`
+- purpose: FNRH staging validation only
+
+Create or rotate this user with the Railway Postgres public URL, without printing the password:
+
+```bash
+FNRH_QA_GENERATE_PASSWORD=true FNRH_QA_COPY_PASSWORD_TO_CLIPBOARD=true FNRH_QA_VALIDATE_ONLINE=true railway run --service Postgres --no-local npm run fnrh:staging:qa-user
+```
+
+PowerShell:
+
+```powershell
+$env:FNRH_QA_GENERATE_PASSWORD="true"
+$env:FNRH_QA_COPY_PASSWORD_TO_CLIPBOARD="true"
+$env:FNRH_QA_VALIDATE_ONLINE="true"
+railway run --service Postgres --no-local npm run fnrh:staging:qa-user
+Remove-Item Env:FNRH_QA_GENERATE_PASSWORD,Env:FNRH_QA_COPY_PASSWORD_TO_CLIPBOARD,Env:FNRH_QA_VALIDATE_ONLINE -ErrorAction SilentlyContinue
+```
+
+The script:
+
+- generates a strong temporary password locally, unless `FNRH_QA_PASSWORD` is provided;
+- can copy the generated password to the local clipboard for secure handoff;
+- stores only a scrypt hash in `users.password_hash`;
+- creates property access only for the QA property;
+- logs a safe JSON summary without the password, hash, API key, CPF, or database URL;
+- validates online login, `/api/auth/me`, FNRH settings, sandbox save, dry-run connection test, sanitized logs, API key hiding, CPF masking, and production blocking.
+
+For a password supplied by a secure password manager instead of generation:
+
+```bash
+FNRH_QA_PASSWORD="<temporary-secret>" FNRH_QA_VALIDATE_ONLINE=true railway run --service Postgres --no-local npm run fnrh:staging:qa-user
+```
+
+Do not commit the raw password, `.env`, Railway variables output, API keys, CPF values, or logs. The FNRH production environment remains blocked and the script does not call the real FNRH API.
+
 ## Next Steps
 
 - Confirm the official FNRH API homologation contract and payload schema.

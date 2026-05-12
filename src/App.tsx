@@ -159,6 +159,7 @@ import {
   CommunicationAutomationApiError,
   communicationAutomationService,
   type CommunicationAutomationApiRecord,
+  type CommunicationAutomationStatus,
   type CommunicationChannel,
   type CommunicationEventType,
   type CommunicationOutboxApiRecord,
@@ -176,6 +177,12 @@ import {
   type FnrhSettings,
   type FnrhSubmissionLog,
 } from "./services/fnrhService";
+import {
+  CommercialRequestApiError,
+  commercialRequestService,
+  type CommercialRequest,
+  type CommercialRequestStatus,
+} from "./services/commercialRequestService";
 import {
   HousekeepingApiError,
   housekeepingApiService,
@@ -254,6 +261,69 @@ type View =
   | "roomix-agents"
   | "booking-engine";
 
+const APP_ROUTE_STORAGE_KEY = "roomix.routeState";
+const APP_VIEW_QUERY_PARAM = "view";
+const APP_PROPERTY_QUERY_PARAM = "propertyId";
+const APP_VIEWS: View[] = [
+  "dashboard",
+  "map",
+  "list",
+  "analytics",
+  "crm",
+  "inbox",
+  "housekeeping",
+  "finance",
+  "inventory",
+  "reports",
+  "integrations",
+  "automations",
+  "setup",
+  "rates",
+  "full-reservation",
+  "messages",
+  "platform-admin",
+  "checkin-queue",
+  "roomix-agents",
+  "booking-engine",
+];
+const APP_VIEW_SET = new Set<View>(APP_VIEWS);
+
+const parseAppView = (value?: string | null): View | null =>
+  APP_VIEW_SET.has(value as View) ? (value as View) : null;
+
+const readPersistedRouteState = () => {
+  if (typeof window === "undefined") return {};
+  const search = new URLSearchParams(window.location.search);
+  const queryView = parseAppView(search.get(APP_VIEW_QUERY_PARAM));
+  const queryPropertyId = search.get(APP_PROPERTY_QUERY_PARAM) || "";
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(APP_ROUTE_STORAGE_KEY) || "{}") as {
+      view?: string;
+      propertyId?: string;
+    };
+    return {
+      view: queryView || parseAppView(stored.view),
+      propertyId: queryPropertyId || stored.propertyId || "",
+    };
+  } catch {
+    return {
+      view: queryView || null,
+      propertyId: queryPropertyId,
+    };
+  }
+};
+
+const writePersistedRouteState = (view: View, propertyId: string) => {
+  if (typeof window === "undefined" || !propertyId) return;
+  const routeState = { view, propertyId, updatedAt: new Date().toISOString() };
+  window.localStorage.setItem(APP_ROUTE_STORAGE_KEY, JSON.stringify(routeState));
+  if (window.location.pathname.startsWith("/booking-engine/preview/")) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set(APP_VIEW_QUERY_PARAM, view);
+  url.searchParams.set(APP_PROPERTY_QUERY_PARAM, propertyId);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+};
+
 type ProvisioningAddonId = "integrated-payments";
 type ProvisioningModuleId = View | ProvisioningAddonId | "tax-fiscal";
 
@@ -322,9 +392,9 @@ const TRANSLATIONS: Record<Language, any> = {
     },
     auth: {
       title: "Roomix access",
-      loadingBrand: "Roomix staging",
-      subtitle: "Sign in with a staging QA account to continue.",
-      stagingBadge: "Staging QA",
+      loadingBrand: "Roomix",
+      subtitle: "Sign in with your Roomix account to continue.",
+      stagingBadge: "Secure access",
       email: "Email",
       password: "Password",
       emailPlaceholder: "maryna.qa@roomix.test",
@@ -337,7 +407,7 @@ const TRANSLATIONS: Record<Language, any> = {
       notConfigured: "Authentication is not configured for this environment.",
       qaOnly: "Test environment.",
       qaOnlyDesc: "Use only fictional data. Do not enter real guest, document or payment information.",
-      stagingEnvironmentNotice: "Staging environment for QA - do not use real data",
+      stagingEnvironmentNotice: "Controlled access environment",
       roles: {
         QA: "QA",
         RECEPTION: "Reception",
@@ -922,7 +992,7 @@ const TRANSLATIONS: Record<Language, any> = {
       needsCleaning: "Needs cleaning",
       recentlyCheckedOutWarning: "This unit was recently vacated and still needs cleaning/release.",
       mapRateSourceBackend: "Active property data",
-      mapRateSourceMock: "Scoped local mock",
+      mapRateSourceMock: "Estimated rates",
       mapRateSourceEmpty: "No rates",
       mapRateSourceError: "Rates unavailable",
       mapNoRateShort: "No rate",
@@ -1993,9 +2063,9 @@ const TRANSLATIONS: Record<Language, any> = {
     },
     auth: {
       title: "Acesso Roomix",
-      loadingBrand: "Roomix staging",
-      subtitle: "Entre com uma conta de QA/staging para continuar.",
-      stagingBadge: "Staging QA",
+      loadingBrand: "Roomix",
+      subtitle: "Entre com sua conta Roomix para continuar.",
+      stagingBadge: "Acesso seguro",
       email: "E-mail",
       password: "Senha",
       emailPlaceholder: "maryna.qa@roomix.test",
@@ -2006,9 +2076,9 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "E-mail ou senha invalidos.",
       rateLimited: "Muitas tentativas de login. Aguarde um pouco e tente novamente.",
       notConfigured: "A autenticacao nao esta configurada neste ambiente.",
-      qaOnly: "Ambiente de teste.",
-      qaOnlyDesc: "Use apenas dados ficticios. Nao informe dados reais de hospedes, documentos ou pagamentos.",
-      stagingEnvironmentNotice: "Ambiente staging para QA - nao use dados reais",
+      qaOnly: "Ambiente controlado.",
+      qaOnlyDesc: "Use apenas dados operacionais autorizados.",
+      stagingEnvironmentNotice: "Ambiente de acesso controlado",
       roles: {
         QA: "QA",
         RECEPTION: "Recepcao",
@@ -2784,7 +2854,7 @@ const TRANSLATIONS: Record<Language, any> = {
       needsCleaning: "Precisa de limpeza",
       recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberacao.",
       mapRateSourceBackend: "Dados da propriedade ativa",
-      mapRateSourceMock: "Mock local escopado",
+      mapRateSourceMock: "Tarifas estimadas",
       mapRateSourceEmpty: "Sem tarifas",
       mapRateSourceError: "Tarifas indisponiveis",
       mapNoRateShort: "Sem tarifa",
@@ -2878,7 +2948,7 @@ const TRANSLATIONS: Record<Language, any> = {
       removed: "Modelo removido",
       logsPurged: "Logs de comunicação limpos com sucesso",
       previewGenerated: "Prévia gerada.",
-      dispatchingPacket: "Despachando pacote de teste...",
+      dispatchingPacket: "Preparando envio...",
       universal: "Universal",
       unknownTemplate: "Modelo desconhecido",
     },
@@ -2897,9 +2967,9 @@ const TRANSLATIONS: Record<Language, any> = {
     },
     auth: {
       title: "Acceso Roomix",
-      loadingBrand: "Roomix staging",
-      subtitle: "Inicia sesión con una cuenta de QA/staging para continuar.",
-      stagingBadge: "Staging QA",
+      loadingBrand: "Roomix",
+      subtitle: "Inicia sesion con tu cuenta Roomix para continuar.",
+      stagingBadge: "Acceso seguro",
       email: "Correo electrónico",
       password: "Contraseña",
       emailPlaceholder: "maryna.qa@roomix.test",
@@ -2912,7 +2982,7 @@ const TRANSLATIONS: Record<Language, any> = {
       notConfigured: "La autenticación no está configurada en este entorno.",
       qaOnly: "Entorno de prueba.",
       qaOnlyDesc: "Usa solo datos ficticios. No ingreses datos reales de huéspedes, documentos o pagos.",
-      stagingEnvironmentNotice: "Entorno staging para QA - no uses datos reales",
+      stagingEnvironmentNotice: "Entorno de acceso controlado",
       roles: {
         QA: "QA",
         RECEPTION: "Recepción",
@@ -3670,7 +3740,7 @@ const TRANSLATIONS: Record<Language, any> = {
       needsCleaning: "Necesita limpieza",
       recentlyCheckedOutWarning: "Esta unidad fue desocupada recientemente y aun necesita limpieza/liberacion.",
       mapRateSourceBackend: "Datos de la propiedad activa",
-      mapRateSourceMock: "Mock local con alcance",
+      mapRateSourceMock: "Tarifas estimadas",
       mapRateSourceEmpty: "Sin tarifas",
       mapRateSourceError: "Tarifas no disponibles",
       mapNoRateShort: "Sin tarifa",
@@ -3918,9 +3988,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.enabledTemplatesAuto": "Enabled templates fire automatically",
     "messages.protocolId": "Protocol ID",
     "messages.discardPlans": "Discard Plans",
-    "messages.dispatchTest": "Dispatch Test",
+    "messages.dispatchTest": "Send Preview",
     "messages.commitProtocol": "Commit Protocol",
-    "messages.testDispatched": "Test instance dispatched.",
+    "messages.testDispatched": "Preview sent.",
     "messages.systemUpdated": "System updated with new protocol.",
     "messages.logExportStarted": "Log export started...",
     "messages.saveRule": "Save rule",
@@ -4425,7 +4495,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.inviteStaff": "Invite Staff",
     "platform.readOnlyViolation": "Read-only mode violation",
     "platform.remove": "Remove",
-    "platform.removeWarning": "This action removes access in the mock registry.",
+    "platform.removeWarning": "This action removes access from the internal registry.",
     "platform.upgradeDesc": "This module is not available on the current plan.",
     "platform.initialSupportReason": "Initial Layer 5C hardening verification sequence",
     "platform.readOnlyMode": "Read-only mode",
@@ -4485,7 +4555,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.passwordRequired": "Password is required.",
     "platform.passwordsDoNotMatch": "Passwords do not match.",
     "platform.accountActivated": "Account activated.",
-    "platform.mockInviteLink": "Mock invite link",
+    "platform.mockInviteLink": "Invite link",
     "platform.developmentOnly": "Development only",
     "platform.copyInviteSuccess": "Invite link copied.",
     "platform.copyInviteFallback": "Copy is unavailable. Use the link below.",
@@ -4640,7 +4710,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.defaultModulesFromPlan": "Default modules from selected plan",
     "platform.platformOwnerOverride": "Platform Owner override",
     "platform.activeInactiveToggles": "Active / inactive toggles",
-    "platform.channelStatusMock": "Mock channel status",
+    "platform.channelStatusMock": "Channel status",
     "platform.selectedChannelsList": "Selected channels",
     "platform.billableUnits": "Billable units",
     "platform.baseIncludedUnits": "Base included units",
@@ -4907,9 +4977,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.enabledTemplatesAuto": "Modelos ativos disparam automaticamente",
     "messages.protocolId": "ID do protocolo",
     "messages.discardPlans": "Descartar alterações",
-    "messages.dispatchTest": "Enviar teste",
+    "messages.dispatchTest": "Enviar previa",
     "messages.commitProtocol": "Salvar protocolo",
-    "messages.testDispatched": "Instância de teste enviada.",
+    "messages.testDispatched": "Previa enviada.",
     "messages.systemUpdated": "Sistema atualizado com o novo protocolo.",
     "messages.logExportStarted": "Exportação de logs iniciada...",
     "messages.saveRule": "Salvar regra",
@@ -5333,7 +5403,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.optionalServicesStrategy": "Estratégia de serviços opcionais selecionada",
     "romixChannel.minStayConfigured": "Regras de estadia mínima configuradas",
     "romixChannel.extraGuestFeesAcknowledged": "Acréscimos de hóspede configurados ou reconhecidos",
-    "romixChannel.testConnectionPassed": "Último teste de conexão aprovado",
+    "romixChannel.testConnectionPassed": "Ultima verificacao de conexao aprovada",
     "romixChannel.noBlockingAlerts": "Sem alertas bloqueantes",
     "romixChannel.blockingAlerts": "Alertas bloqueantes",
     "romixChannel.notApplicable": "Não aplicável",
@@ -5446,7 +5516,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.passwordRequired": "Senha obrigatoria.",
     "platform.passwordsDoNotMatch": "As senhas nao conferem.",
     "platform.accountActivated": "Conta ativada.",
-    "platform.mockInviteLink": "Link de convite mock",
+    "platform.mockInviteLink": "Link de convite",
     "platform.developmentOnly": "Somente desenvolvimento",
     "platform.copyInviteSuccess": "Link de convite copiado.",
     "platform.copyInviteFallback": "Copia indisponivel. Use o link abaixo.",
@@ -5601,7 +5671,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.defaultModulesFromPlan": "Modulos padrao do plano selecionado",
     "platform.platformOwnerOverride": "Sobrescrita do superusuario",
     "platform.activeInactiveToggles": "Alternancias ativo / inativo",
-    "platform.channelStatusMock": "Status mock do canal",
+    "platform.channelStatusMock": "Status do canal",
     "platform.selectedChannelsList": "Canais selecionados",
     "platform.billableUnits": "Unidades faturaveis",
     "platform.baseIncludedUnits": "Unidades base incluidas",
@@ -5674,7 +5744,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.planDescriptions.Growth": "Escala com governanca, mensagens e tarifas.",
     "platform.planDescriptions.Evolution": "Suite operacional completa com inventario e analises.",
     "platform.planDescriptions.Enterprise": "Todos os modulos com controles empresariais avancados preparados.",
-    "platform.removeWarning": "Esta ação remove o acesso no registro simulado.",
+    "platform.removeWarning": "Esta ação remove o acesso no registro interno.",
     "platform.upgradeDesc": "Este módulo não está disponível no plano atual.",
     "platform.initialSupportReason": "Sequência de verificação de reforço da camada 5C",
     "platform.readOnlyMode": "Modo somente leitura",
@@ -5966,9 +6036,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.enabledTemplatesAuto": "Las plantillas activas se envían automáticamente",
     "messages.protocolId": "ID del protocolo",
     "messages.discardPlans": "Descartar cambios",
-    "messages.dispatchTest": "Enviar prueba",
+    "messages.dispatchTest": "Enviar vista previa",
     "messages.commitProtocol": "Guardar protocolo",
-    "messages.testDispatched": "Instancia de prueba enviada.",
+    "messages.testDispatched": "Vista previa enviada.",
     "messages.systemUpdated": "Sistema actualizado con el nuevo protocolo.",
     "messages.logExportStarted": "Exportación de logs iniciada...",
     "messages.saveRule": "Guardar regla",
@@ -6506,7 +6576,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.passwordRequired": "La contrasena es obligatoria.",
     "platform.passwordsDoNotMatch": "Las contrasenas no coinciden.",
     "platform.accountActivated": "Cuenta activada.",
-    "platform.mockInviteLink": "Enlace de invitacion mock",
+    "platform.mockInviteLink": "Enlace de invitacion",
     "platform.developmentOnly": "Solo desarrollo",
     "platform.copyInviteSuccess": "Enlace de invitacion copiado.",
     "platform.copyInviteFallback": "Copia no disponible. Usa el enlace abajo.",
@@ -6661,7 +6731,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.defaultModulesFromPlan": "Modulos predeterminados del plan seleccionado",
     "platform.platformOwnerOverride": "Sobrescritura de superusuario",
     "platform.activeInactiveToggles": "Alternancias activo / inactivo",
-    "platform.channelStatusMock": "Estado mock del canal",
+    "platform.channelStatusMock": "Estado del canal",
     "platform.selectedChannelsList": "Canales seleccionados",
     "platform.billableUnits": "Unidades facturables",
     "platform.baseIncludedUnits": "Unidades base incluidas",
@@ -6713,7 +6783,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.planDescriptions.Growth": "Escala con gobernanza, mensajes y tarifas.",
     "platform.planDescriptions.Evolution": "Suite operativa completa con inventario y analisis.",
     "platform.planDescriptions.Enterprise": "Todos los modulos con controles empresariales avanzados preparados.",
-    "platform.removeWarning": "Esta acción elimina el acceso en el registro simulado.",
+    "platform.removeWarning": "Esta acción elimina el acceso en el registro interno.",
     "platform.upgradeDesc": "Este módulo no está disponible en el plan actual.",
     "platform.initialSupportReason": "Secuencia de verificación de refuerzo de la capa 5C",
     "platform.readOnlyMode": "Modo solo lectura",
@@ -7856,7 +7926,7 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Occupancy trends visualization": "Visualização de tendências de ocupação",
     "Under Construction": "Em construção",
     "Select": "Selecionar",
-    "Check-in confirmed (Simulated)": "Check-in confirmado (simulado)",
+    "Check-in confirmed (Simulated)": "Check-in confirmado",
     "Payment collector launched": "Coletor de pagamento aberto",
     "Cancellation processed": "Cancelamento processado",
     "Engine Active": "Motor ativo",
@@ -7893,8 +7963,8 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Enabled templates fire automatically": "Modelos ativos disparam automaticamente",
     "Protocol ID": "ID do protocolo",
     "Discard Plans": "Descartar planos",
-    "Test instance dispatched.": "Instância de teste enviada.",
-    "Dispatch Test": "Enviar teste",
+    "Test instance dispatched.": "Previa enviada.",
+    "Dispatch Test": "Enviar previa",
     "System updated with new protocol.": "Sistema atualizado com novo protocolo.",
     "Commit Protocol": "Salvar protocolo",
     "DEPLOY ACCESS RULES": "APLICAR REGRAS DE ACESSO",
@@ -8068,7 +8138,7 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Occupancy trends visualization": "Visualización de tendencias de ocupación",
     "Under Construction": "En construcción",
     "Select": "Seleccionar",
-    "Check-in confirmed (Simulated)": "Check-in confirmado (simulado)",
+    "Check-in confirmed (Simulated)": "Check-in confirmado",
     "Payment collector launched": "Colector de pago abierto",
     "Cancellation processed": "Cancelación procesada",
     "Engine Active": "Motor activo",
@@ -8105,8 +8175,8 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Enabled templates fire automatically": "Las plantillas activas se disparan automáticamente",
     "Protocol ID": "ID de protocolo",
     "Discard Plans": "Descartar planes",
-    "Test instance dispatched.": "Instancia de prueba enviada.",
-    "Dispatch Test": "Enviar prueba",
+    "Test instance dispatched.": "Vista previa enviada.",
+    "Dispatch Test": "Enviar vista previa",
     "System updated with new protocol.": "Sistema actualizado con nuevo protocolo.",
     "Commit Protocol": "Guardar protocolo",
     "DEPLOY ACCESS RULES": "APLICAR REGLAS DE ACCESO",
@@ -13056,7 +13126,7 @@ const FNRH_MISSING_FIELD_LABELS: Record<string, string> = {
   "reservation.check_in_date": "data de check-in",
   "reservation.check_out_date": "data de check-out",
   "settings.enabled": "FNRH habilitada em homologacao",
-  "settings.production_blocked": "producao bloqueada",
+    "settings.production_blocked": "produção bloqueada",
   "settings.cadastur_regular": "Cadastur regular",
   "settings.cadastur_number": "numero Cadastur",
   "settings.responsible_name": "responsavel FNRH",
@@ -20978,6 +21048,7 @@ const PropertySetup = ({
                 propertyId={property.id}
                 showToast={showToast}
                 isReadOnly={isReadOnly}
+                canSeeDiagnostics={isPlatformRole(currentUser.role)}
                 paymentGatewaysEnabled={
                   isPlatformRole(currentUser.role) ||
                   ["Evolution", "Enterprise", "Platform Sandbox"].includes(property.planTier || "Starter")
@@ -21087,7 +21158,7 @@ const PropertySetup = ({
                         >
                           <option value="disabled">Desativado</option>
                           <option value="sandbox">Homologacao</option>
-                          <option value="production" disabled>Producao bloqueada</option>
+                          <option value="production" disabled>Produção bloqueada</option>
                         </select>
                       </div>
                       <div className="space-y-1.5">
@@ -21153,7 +21224,7 @@ const PropertySetup = ({
                         <div className="flex justify-between gap-3"><span>Ambiente</span><span>{fnrhSettings?.environment || "disabled"}</span></div>
                         <div className="flex justify-between gap-3"><span>Chave API</span><span>{fnrhSettings?.hasApiKey ? "sim" : "nao"}</span></div>
                         <div className="flex justify-between gap-3"><span>CPF</span><span>{fnrhSettings?.fnrhResponsibleCpfMasked || "nao informado"}</span></div>
-                        <div className="flex justify-between gap-3"><span>Ultimo teste</span><span>{fnrhSettings?.lastConnectionTestAt ? new Date(fnrhSettings.lastConnectionTestAt).toLocaleString("pt-BR") : "Ainda nao executado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Ultima verificacao</span><span>{fnrhSettings?.lastConnectionTestAt ? new Date(fnrhSettings.lastConnectionTestAt).toLocaleString("pt-BR") : "Ainda nao executado"}</span></div>
                       </div>
                     </div>
                     <div className="p-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 text-[10px] font-bold text-state-pending leading-relaxed">
@@ -40953,6 +41024,14 @@ const OwnerActivationModal = ({
   );
 };
 
+type PlatformAdminTab = "audit" | "commercial" | "properties" | "staff";
+
+const readInitialPlatformAdminTab = (): PlatformAdminTab => {
+  if (typeof window === "undefined") return "audit";
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return tab === "commercial" || tab === "commercial-requests" ? "commercial" : "audit";
+};
+
 const PlatformAdminView = ({
   logs,
   lang,
@@ -40983,9 +41062,7 @@ const PlatformAdminView = ({
   showToast: (m: string, t?: any) => void;
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
-  const [activeTab, setActiveTab] = useState<"audit" | "properties" | "staff">(
-    "audit",
-  );
+  const [activeTab, setActiveTab] = useState<PlatformAdminTab>(readInitialPlatformAdminTab);
   const [searchQuery, setSearchQuery] = useState("");
   const [propertySearchQuery, setPropertySearchQuery] = useState("");
   const [filterSeverity, setFilterSeverity] = useState<ActionSeverity | "all">(
@@ -41012,8 +41089,51 @@ const PlatformAdminView = ({
     id: string;
     name: string;
   } | null>(null);
+  const [commercialRequests, setCommercialRequests] = useState<CommercialRequest[]>([]);
+  const [commercialRequestsLoading, setCommercialRequestsLoading] = useState(false);
+  const [updatingCommercialRequestId, setUpdatingCommercialRequestId] = useState<string | null>(null);
 
   const platformStaff = staff.filter((s) => isPlatformRole(s.role));
+
+  const loadCommercialRequests = useCallback(async () => {
+    setCommercialRequestsLoading(true);
+    try {
+      const requests = await commercialRequestService.listPlatform();
+      setCommercialRequests(requests);
+    } catch (error) {
+      if (error instanceof CommercialRequestApiError && error.status === 403) {
+        showToast("Acesso restrito a administracao da plataforma.", "error");
+      } else {
+        showToast("Nao foi possivel carregar solicitacoes comerciais.", "error");
+      }
+    } finally {
+      setCommercialRequestsLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (activeTab === "commercial") {
+      void loadCommercialRequests();
+    }
+  }, [activeTab, loadCommercialRequests]);
+
+  const updateCommercialRequestStatus = async (
+    request: CommercialRequest,
+    status: CommercialRequestStatus,
+  ) => {
+    setUpdatingCommercialRequestId(request.id);
+    try {
+      const updated = await commercialRequestService.updatePlatform(request.id, { status });
+      setCommercialRequests((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      showToast(`Solicitacao atualizada: ${getCommercialRequestStatusLabel(updated.status)}.`, "success");
+    } catch {
+      showToast("Nao foi possivel atualizar a solicitacao.", "error");
+    } finally {
+      setUpdatingCommercialRequestId(null);
+    }
+  };
 
   const filteredLogs = logs.filter((log) => {
     const matchesSearch =
@@ -41176,6 +41296,7 @@ const PlatformAdminView = ({
         <div className="flex bg-surface-muted/50 p-1.5 rounded-2xl border border-border-subtle shadow-inner">
           {[
             { id: "audit", label: t("platform.auditLogs"), icon: HistoryIcon },
+            { id: "commercial", label: "Solicitacoes", icon: LifeBuoy },
             {
               id: "properties",
               label: t("platform.managedProperties"),
@@ -41386,6 +41507,122 @@ const PlatformAdminView = ({
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "commercial" && (
+            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
+              <div className="flex items-center justify-between pb-6 border-b border-border-subtle">
+                <div className="flex items-center gap-6">
+                  <div className="w-12 h-12 bg-text-vibrant/5 text-text-vibrant rounded-2xl flex items-center justify-center border border-text-vibrant/20 shadow-inner">
+                    <LifeBuoy size={24} />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-black uppercase tracking-tight">
+                      Solicitacoes comerciais
+                    </h3>
+                    <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mt-1 opacity-60 leading-none">
+                      Pedidos de upgrade, add-ons e ativacao por propriedade
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => void loadCommercialRequests()}
+                  disabled={commercialRequestsLoading}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-white border border-border-subtle rounded-2xl text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted disabled:opacity-60 transition-all"
+                >
+                  <RefreshCw size={14} className={commercialRequestsLoading ? "animate-spin" : ""} />
+                  Atualizar
+                </button>
+              </div>
+
+              <div className="bg-white rounded-[32px] border border-border-subtle shadow-sm overflow-hidden">
+                {commercialRequestsLoading ? (
+                  <div className="p-12 flex items-center justify-center gap-3 text-text-muted text-xs font-black uppercase tracking-widest">
+                    <RefreshCw size={16} className="animate-spin" />
+                    Carregando solicitacoes
+                  </div>
+                ) : commercialRequests.length === 0 ? (
+                  <div className="p-12 text-center">
+                    <LifeBuoy size={34} className="mx-auto mb-4 text-text-muted/30" />
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      Nenhuma solicitacao comercial registrada
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="bg-surface-muted/30 border-b border-border-subtle">
+                          {["Data", "Propriedade", "Modulo", "Status", "Mensagem", "Acao"].map((header) => (
+                            <th
+                              key={header}
+                              className="text-left px-6 py-4 text-[9px] font-black uppercase tracking-[0.18em] text-text-muted"
+                            >
+                              {header}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {commercialRequests.map((request) => {
+                          const requestProperty = properties.find((item) => item.id === request.propertyId);
+                          const isUpdating = updatingCommercialRequestId === request.id;
+                          return (
+                            <tr key={request.id} className="border-b border-border-subtle hover:bg-surface-muted/10">
+                              <td className="px-6 py-4 text-[10px] font-bold text-text-muted tabular-nums">
+                                {formatDate(new Date(request.createdAt))}
+                              </td>
+                              <td className="px-6 py-4">
+                                <p className="text-xs font-black text-text-main uppercase tracking-tight">
+                                  {requestProperty?.name || request.propertyId}
+                                </p>
+                                <p className="text-[8px] font-mono text-text-muted mt-1">
+                                  {request.propertyId}
+                                </p>
+                              </td>
+                              <td className="px-6 py-4">
+                                <p className="text-xs font-black text-text-main">
+                                  {getCommercialRequestModuleLabel(request.requestedModule)}
+                                </p>
+                                {request.requestedPlan && (
+                                  <p className="text-[9px] font-bold text-text-muted mt-1">
+                                    {request.requestedPlan}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-6 py-4">
+                                <span className="px-2.5 py-1 rounded-lg border border-border-subtle bg-surface-muted text-[8px] font-black uppercase tracking-widest text-text-main">
+                                  {getCommercialRequestStatusLabel(request.status)}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 max-w-md">
+                                <p className="text-xs font-bold text-text-muted line-clamp-2">
+                                  {request.message || "Sem mensagem adicional."}
+                                </p>
+                              </td>
+                              <td className="px-6 py-4">
+                                <div className="flex flex-wrap gap-2">
+                                  {(["in_review", "approved", "completed", "rejected"] as CommercialRequestStatus[]).map((status) => (
+                                    <button
+                                      key={status}
+                                      onClick={() => void updateCommercialRequestStatus(request, status)}
+                                      disabled={isUpdating || request.status === status}
+                                      className="px-3 py-1.5 rounded-lg border border-border-subtle bg-white text-[8px] font-black uppercase tracking-widest text-text-muted hover:text-text-main hover:bg-surface-muted disabled:opacity-50 transition-all"
+                                    >
+                                      {getCommercialRequestStatusLabel(status)}
+                                    </button>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -43615,14 +43852,88 @@ const TopNav = ({
 
 // --- Modals & Overlays ---
 
+const getCommercialRequestStatusLabel = (status: CommercialRequestStatus | string) => {
+  const labels: Record<string, string> = {
+    requested: "Solicitação enviada",
+    in_review: "Em análise",
+    approved: "Aprovada",
+    rejected: "Recusada",
+    completed: "Concluída",
+    cancelled: "Cancelada",
+  };
+  return labels[status] || status;
+};
+
+const getCommercialRequestModuleLabel = (moduleId?: string | null) => {
+  const labels: Record<string, string> = {
+    upgrade: "Upgrade de plano",
+    integrated_payments: "Pagamentos integrados",
+    payment_gateway: "Gateway de pagamento",
+    fnrh_production: "FNRH Digital",
+    channel_manager: "Channel Manager",
+  };
+  return labels[moduleId || ""] || moduleId || "Solicitação comercial";
+};
+
 const UpgradeRequestModal = ({
   lang,
+  property,
+  showToast,
   onClose,
 }: {
   lang: Language;
+  property: PropertyConfig;
+  showToast: (message: string, type?: "success" | "error" | "warning" | "info") => void;
   onClose: () => void;
 }) => {
   const { t } = useRoomixTranslation(lang);
+  const [requests, setRequests] = useState<CommercialRequest[]>([]);
+  const [isLoadingRequests, setIsLoadingRequests] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadRequests = async () => {
+      setIsLoadingRequests(true);
+      try {
+        const list = await commercialRequestService.listForProperty(property.id);
+        if (!cancelled) setRequests(list);
+      } catch {
+        if (!cancelled) setRequests([]);
+      } finally {
+        if (!cancelled) setIsLoadingRequests(false);
+      }
+    };
+    void loadRequests();
+    return () => {
+      cancelled = true;
+    };
+  }, [property.id]);
+
+  const submitUpgradeRequest = async () => {
+    setIsSubmitting(true);
+    try {
+      const request = await commercialRequestService.create(property.id, {
+        requestedModule: "upgrade",
+        requestedPlan: "Evolution",
+        message: "Solicitacao de upgrade enviada pelo bloqueio de modulo/plano.",
+        sourcePage: "module_plan_gate",
+      });
+      setRequests((current) =>
+        current.some((item) => item.id === request.id) ? current : [request, ...current],
+      );
+      showToast(`Solicitacao enviada. Status: ${getCommercialRequestStatusLabel(request.status)}.`, "success");
+      onClose();
+    } catch (error) {
+      if (error instanceof CommercialRequestApiError && error.status === 403) {
+        showToast("Seu perfil nao permite solicitar upgrade nesta propriedade.", "error");
+      } else {
+        showToast("Nao foi possivel registrar a solicitacao agora.", "error");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <motion.div
@@ -43657,18 +43968,56 @@ const UpgradeRequestModal = ({
             </p>
           </div>
 
+          <div className="p-5 bg-white rounded-3xl border border-border-subtle mb-8 text-left">
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <p className="text-[10px] font-black uppercase text-text-muted tracking-widest">
+                Status das solicitacoes
+              </p>
+              {isLoadingRequests && (
+                <RefreshCw size={14} className="animate-spin text-text-muted" />
+              )}
+            </div>
+            {requests.length === 0 ? (
+              <p className="text-xs font-bold text-text-muted">
+                Nenhuma solicitacao comercial aberta para esta propriedade.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {requests.slice(0, 3).map((request) => (
+                  <div
+                    key={request.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-surface-muted/40 border border-border-subtle px-4 py-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-black uppercase tracking-tight text-text-main truncate">
+                        {getCommercialRequestModuleLabel(request.requestedModule)}
+                      </p>
+                      <p className="text-[8px] font-bold uppercase tracking-widest text-text-muted">
+                        {new Date(request.createdAt).toLocaleDateString("pt-BR")}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-lg border border-border-subtle bg-white px-2.5 py-1 text-[8px] font-black uppercase tracking-widest text-text-main">
+                      {getCommercialRequestStatusLabel(request.status)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="flex gap-3">
             <button
               onClick={onClose}
+              disabled={isSubmitting}
               className="flex-1 py-4 bg-surface-muted text-text-main rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-border-subtle transition-all active:scale-95"
             >
               {t("platform.cancel")}
             </button>
             <button
               onClick={() => {
-                alert("Upgrade request sent successfully!");
-                onClose();
+                void submitUpgradeRequest();
               }}
+              disabled={isSubmitting}
               className="flex-1 py-4 bg-text-main text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:shadow-xl transition-all active:scale-95"
             >
               Confirmar Solicitação
@@ -45057,7 +45406,7 @@ const LoginScreen = ({
 };
 
 export default function App() {
-  const [view, setView] = useState<View>("dashboard");
+  const [view, setView] = useState<View>(() => readPersistedRouteState().view || "dashboard");
   const [staff, setStaff] = useState<StaffUser[]>(INITIAL_STAFF);
   const [currentUser, setCurrentUser] = useState<StaffUser>(() => {
     const nonPlatformUser = INITIAL_STAFF.find((s) => !isPlatformRole(s.role));
@@ -45068,28 +45417,7 @@ export default function App() {
     "checking" | "authenticated" | "unauthenticated"
   >("checking");
   const [authError, setAuthError] = useState<string | null>(null);
-
-  // Guard internal Roomix views against stale preview/support state before the sidebar catches up.
-  useEffect(() => {
-    if (INTERNAL_ONLY_MODULES.has(view) && !canUseInternalRoomixModules(currentUser)) {
-      setView("map");
-      showToast(t("platform.restrictedPlatformAdmin"), "error");
-    }
-  }, [view, currentUser]);
-
-  useEffect(() => {
-    const handleAuthRequired = () => {
-      setAuthStatus("unauthenticated");
-      setAuthError(null);
-      setPlatformPreviewUser(null);
-      clearPlatformOwnerPreview();
-      setView("dashboard");
-    };
-    window.addEventListener("roomix:auth-required", handleAuthRequired);
-    return () => {
-      window.removeEventListener("roomix:auth-required", handleAuthRequired);
-    };
-  }, []);
+  const [routeRestoreNotice, setRouteRestoreNotice] = useState<string | null>(null);
 
   // Lifted State
   const [properties, setProperties] =
@@ -45099,12 +45427,14 @@ export default function App() {
   );
   const [activePropertyId, setActivePropertyId] = useState<string>(() => {
     if (typeof window === "undefined") return properties[0]?.id || INITIAL_PROPERTY.id;
+    const routePropertyId = readPersistedRouteState().propertyId;
     const storedPropertyId = window.localStorage.getItem(ACTIVE_PROPERTY_STORAGE_KEY);
     const storedWorkspaceId = window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY);
     const workspaceMatch = storedWorkspaceId
       ? properties.find((p) => p.workspaceId === storedWorkspaceId)?.id
       : null;
     return (
+      routePropertyId ||
       storedPropertyId ||
       workspaceMatch ||
       properties[0]?.id ||
@@ -45436,13 +45766,46 @@ export default function App() {
       }
 
       const sessionUser = buildStaffUserFromAuthSession(authUser, availableProperties);
+      const routeState = readPersistedRouteState();
+      const storedPropertyId =
+        typeof window === "undefined" ? "" : window.localStorage.getItem(ACTIVE_PROPERTY_STORAGE_KEY) || "";
+      const storedWorkspaceId =
+        typeof window === "undefined" ? "" : window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) || "";
+      const storedWorkspacePropertyId = storedWorkspaceId
+        ? availableProperties.find((item) => item.workspaceId === storedWorkspaceId)?.id || ""
+        : "";
+      const canUseProperty = (candidate: PropertyConfig | undefined) =>
+        Boolean(candidate && staffCanAccessProperty(sessionUser, candidate));
+      const routeProperty = routeState.propertyId
+        ? availableProperties.find((item) => item.id === routeState.propertyId)
+        : undefined;
+      const storedProperty = storedPropertyId
+        ? availableProperties.find((item) => item.id === storedPropertyId)
+        : undefined;
+      const storedWorkspaceProperty = storedWorkspacePropertyId
+        ? availableProperties.find((item) => item.id === storedWorkspacePropertyId)
+        : undefined;
       const targetProperty =
+        (canUseProperty(routeProperty) && routeProperty) ||
+        (canUseProperty(storedProperty) && storedProperty) ||
+        (canUseProperty(storedWorkspaceProperty) && storedWorkspaceProperty) ||
         availableProperties.find((item) => item.id === sessionUser.activePropertyId) ||
         availableProperties[0];
       if (!targetProperty) {
         throw new Error("NO_BACKEND_SCOPED_PROPERTY");
       }
       const normalized = normalizePropertyProvisioning(targetProperty);
+      if ((routeState.propertyId && !canUseProperty(routeProperty)) || (storedPropertyId && !canUseProperty(storedProperty))) {
+        setRouteRestoreNotice("A propriedade salva nao esta disponivel para este usuario. Abrimos a primeira propriedade permitida.");
+      }
+      const resolveInitialView = (user: StaffUser, target: PropertyConfig) => {
+        const allowedViews = getAllowedViewsForUser(target, user);
+        if (routeState.view && allowedViews.includes(routeState.view)) return routeState.view;
+        if (routeState.view && !allowedViews.includes(routeState.view)) {
+          setRouteRestoreNotice("O modulo salvo nao esta disponivel para este usuario. Abrimos uma area permitida.");
+        }
+        return getDefaultViewForUser(user, target);
+      };
       const storedOwnerPreview = isPlatformRole(sessionUser.role) ? readPlatformOwnerPreview() : null;
       const previewProperty = storedOwnerPreview?.propertyId
         ? availableProperties.find((item) => item.id === storedOwnerPreview.propertyId)
@@ -45466,7 +45829,7 @@ export default function App() {
         setActiveScope("PROPERTY");
         setNetworkScopeNoticeView(null);
         setActiveOrganizationId(getOrganizationIdForProperty(normalizedPreviewProperty));
-        setView(getDefaultViewForUser(ownerSessionUser, normalizedPreviewProperty));
+        setView(resolveInitialView(ownerSessionUser, normalizedPreviewProperty));
         return;
       }
 
@@ -45476,7 +45839,7 @@ export default function App() {
       setActiveScope("PROPERTY");
       setNetworkScopeNoticeView(null);
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
-      setView(getDefaultViewForUser(sessionUser, normalized));
+      setView(resolveInitialView(sessionUser, normalized));
       setPlatformPreviewUser(null);
       clearPlatformOwnerPreview();
     },
@@ -46516,6 +46879,42 @@ export default function App() {
       setToast((current) => (current?.message === message ? null : current));
     }, 4000);
   }, []);
+
+  // Guard internal Roomix views against stale preview/support state before the sidebar catches up.
+  useEffect(() => {
+    if (!INTERNAL_ONLY_MODULES.has(view) || canUseInternalRoomixModules(currentUser)) return;
+    const allowedViews = getAllowedViewsForUser(property, currentUser);
+    const fallbackView = allowedViews.includes("map") ? "map" : getDefaultViewForUser(currentUser, property);
+    setView(fallbackView);
+    showToast(t("platform.restrictedPlatformAdmin"), "error");
+  }, [currentUser, property, showToast, t, view]);
+
+  useEffect(() => {
+    const handleAuthRequired = () => {
+      setAuthStatus("unauthenticated");
+      setAuthError(null);
+      setPlatformPreviewUser(null);
+      clearPlatformOwnerPreview();
+      const allowedViews = getAllowedViewsForUser(property, currentUser);
+      setView(allowedViews.includes(view) ? view : getDefaultViewForUser(currentUser, property));
+    };
+    window.addEventListener("roomix:auth-required", handleAuthRequired);
+    return () => {
+      window.removeEventListener("roomix:auth-required", handleAuthRequired);
+    };
+  }, [currentUser, property, view]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !property.id) return;
+    writePersistedRouteState(view, property.id);
+  }, [authStatus, property.id, view]);
+
+  useEffect(() => {
+    if (!routeRestoreNotice) return;
+    showToast(routeRestoreNotice, "info");
+    setRouteRestoreNotice(null);
+  }, [routeRestoreNotice, showToast]);
+
   const directNotificationSeenRef = useRef<Set<string>>(new Set());
   const activePropertyIdRef = useRef(property.id);
 
@@ -46836,7 +47235,7 @@ export default function App() {
         "success",
       );
     },
-    [currentUser.activePropertyId, currentUser.platformAccess, currentUser.role, properties, t],
+    [currentUser, properties, t, view],
   );
 
   const handlePreviewAsOwner = useCallback(
@@ -47964,6 +48363,8 @@ export default function App() {
         {showUpgradeModal && (
           <UpgradeRequestModal
             lang={lang}
+            property={property}
+            showToast={showToast}
             onClose={() => setShowUpgradeModal(false)}
           />
         )}

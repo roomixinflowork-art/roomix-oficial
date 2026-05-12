@@ -45,6 +45,9 @@ export type Permission =
   | "compliance:read"
   | "compliance:write"
   | "compliance:diagnose"
+  | "commercial:read"
+  | "commercial:write"
+  | "commercial:diagnose"
   | "audit:read";
 
 export interface QaAuthUser {
@@ -158,6 +161,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "compliance:read",
     "compliance:write",
     "compliance:diagnose",
+    "commercial:read",
+    "commercial:write",
+    "commercial:diagnose",
     "audit:read",
   ],
   TENANT_OWNER: [
@@ -190,6 +196,8 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "integrations:write",
     "compliance:read",
     "compliance:write",
+    "commercial:read",
+    "commercial:write",
   ],
   PROPERTY_ADMIN: [
     "reservations:read",
@@ -220,6 +228,8 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "integrations:write",
     "compliance:read",
     "compliance:write",
+    "commercial:read",
+    "commercial:write",
   ],
   MANAGER: [
     "reservations:read",
@@ -238,6 +248,8 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "rates:apply",
     "channel:read",
     "compliance:read",
+    "commercial:read",
+    "commercial:write",
   ],
   FRONT_DESK: [
     "reservations:read",
@@ -250,10 +262,11 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "rates:read",
     "channel:read",
     "compliance:read",
+    "commercial:read",
   ],
   HOUSEKEEPING: ["reservations:read", "settings:read", "housekeeping:read", "housekeeping:write", "inventory:read", "inventory:write"],
-  FINANCE: ["reservations:read", "guests:read", "finance:read", "finance:write", "documents:read"],
-  VIEWER: ["reservations:read", "guests:read", "settings:read", "housekeeping:read", "inventory:read", "rates:read", "channel:read"],
+  FINANCE: ["reservations:read", "guests:read", "finance:read", "finance:write", "documents:read", "commercial:read", "commercial:write"],
+  VIEWER: ["reservations:read", "guests:read", "settings:read", "housekeeping:read", "inventory:read", "rates:read", "channel:read", "commercial:read"],
 };
 
 const ROLE_ALIASES: Record<string, SecurityRole> = {

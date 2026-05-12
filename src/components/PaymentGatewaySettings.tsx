@@ -17,12 +17,14 @@ import {
   type PaymentProvider,
   type GatewayMode,
 } from "../services/paymentGatewayService";
+import { commercialRequestService } from "../services/commercialRequestService";
 
 type Props = {
   propertyId: string;
   showToast: (message: string, type?: "success" | "error" | "info") => void;
   isReadOnly?: boolean;
   paymentGatewaysEnabled?: boolean;
+  canSeeDiagnostics?: boolean;
 };
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
@@ -33,18 +35,31 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
 };
 
 const MODE_LABELS: Record<GatewayMode, string> = {
-  sandbox: "Teste (Sandbox)",
-  production: "Producao",
+  sandbox: "Homologação",
+  production: "Produção",
 };
 
 const PAYMENT_DISCLAIMER =
   "A Roomix nao recebe, retem ou intermedia valores. Os pagamentos sao processados diretamente pela conta conectada da propriedade. Gateways sao usados apenas para reservas diretas/Rooms Direct e cobrancas manuais - nunca para OTAs.";
+
+const formatRequestStatus = (status: string) => {
+  const labels: Record<string, string> = {
+    requested: "Solicitação enviada",
+    in_review: "Em análise",
+    approved: "Aprovada",
+    rejected: "Recusada",
+    completed: "Concluída",
+    cancelled: "Cancelada",
+  };
+  return labels[status] || status;
+};
 
 export const PaymentGatewaySettings: React.FC<Props> = ({
   propertyId,
   showToast,
   isReadOnly,
   paymentGatewaysEnabled = true,
+  canSeeDiagnostics = false,
 }) => {
   const [connections, setConnections] = useState<GatewayConnectionPublic[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,18 +92,65 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
   const getConnection = (provider: PaymentProvider) =>
     connections.find((c) => c.provider === provider);
 
+  const requestCommercialActivation = async (
+    requestedModule: string,
+    requestedPlan: string | null,
+    message: string,
+    sourcePage = "property_settings_payments",
+  ) => {
+    if (isReadOnly) {
+      showToast("Seu perfil nao permite solicitar alteracoes nesta propriedade.", "info");
+      return null;
+    }
+    try {
+      const request = await commercialRequestService.create(propertyId, {
+        requestedModule,
+        requestedPlan,
+        message,
+        sourcePage,
+      });
+      showToast(`Solicitacao enviada. Status: ${formatRequestStatus(request.status)}.`, "success");
+      return request;
+    } catch (err: any) {
+      const code = err?.code || err?.message;
+      if (err?.status === 403 || code === "FORBIDDEN") {
+        showToast("Seu perfil nao permite enviar esta solicitacao.", "error");
+        return null;
+      }
+      showToast("Nao foi possivel registrar a solicitacao agora.", "error");
+      return null;
+    }
+  };
+
   const handleConnectMercadoPago = async (mode: GatewayMode = "sandbox") => {
     setConnectingProvider("mercado_pago");
     try {
       const result = await paymentGatewayService.startConnect(propertyId, "mercado_pago", { mode });
+      if (result.status === "activation_required") {
+        await requestCommercialActivation(
+          "payment_gateway",
+          mode === "production" ? "production" : "sandbox",
+          `Ativacao Mercado Pago solicitada para ${MODE_LABELS[mode]}.`,
+        );
+        return;
+      }
       if (result.redirectUrl) {
         window.location.href = result.redirectUrl;
         return;
       }
-      showToast("Mercado Pago Sandbox conectado para teste local.", "success");
+      showToast("Mercado Pago preparado para homologação.", "success");
       await loadConnections();
     } catch (err: any) {
-      showToast(err?.message || "Erro ao iniciar conexao com Mercado Pago.", "error");
+      const code = err?.code || err?.message;
+      if (code === "PAYMENT_PROVIDER_NOT_CONFIGURED" || code === "PAYMENT_PRODUCTION_CONNECT_BLOCKED") {
+        await requestCommercialActivation(
+          "payment_gateway",
+          mode === "production" ? "production" : "sandbox",
+          `Ativacao Mercado Pago solicitada para ${MODE_LABELS[mode]}.`,
+        );
+        return;
+      }
+      showToast("Nao foi possivel iniciar a configuração do Mercado Pago.", "error");
     } finally {
       setConnectingProvider(null);
     }
@@ -97,6 +159,14 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
   const handleConnectInfinitePay = async () => {
     if (!infinitePayHandle.trim()) {
       showToast("Informe o handle/tag da InfinitePay.", "error");
+      return;
+    }
+    if (!infinitePayToken.trim()) {
+      await requestCommercialActivation(
+        "payment_gateway",
+        "production",
+        `Ativacao InfinitePay solicitada para o handle ${infinitePayHandle.trim()}.`,
+      );
       return;
     }
     setConnectingProvider("infinitepay");
@@ -138,13 +208,20 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
               <Lock size={17} />
             </div>
             <div className="space-y-2">
-              <h3 className="text-sm font-black text-amber-950">Gateways de pagamento indisponiveis no plano atual</h3>
+              <h3 className="text-sm font-black text-amber-950">Pagamentos integrados disponiveis mediante contratacao</h3>
               <p className="text-sm leading-relaxed text-amber-800">
                 Ative Evolution ou Enterprise para conectar Mercado Pago, InfinitePay e gerar links por gateway.
               </p>
               <button
                 type="button"
-                onClick={() => showToast("Solicitacao de upgrade registrada para suporte.", "info")}
+                onClick={() =>
+                  void requestCommercialActivation(
+                    "integrated_payments",
+                    "Evolution",
+                    "Solicitacao para ativar Pagamentos Integrados nesta propriedade.",
+                    "property_settings_payments_plan_gate",
+                  )
+                }
                 className="rounded-lg bg-amber-900 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-950"
               >
                 Solicitar upgrade
@@ -219,7 +296,7 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
               </div>
               <div className="flex items-center gap-2 text-xs text-text-muted">
                 <Shield size={14} />
-                <span>Token: <strong>{mpConn.hasAccessToken ? "configurado no servidor" : "sandbox local sem token"}</strong></span>
+                <span>Credenciais: <strong>{mpConn.hasAccessToken ? "configuradas no servidor" : "aguardando configuracao"}</strong></span>
               </div>
               <div className="flex items-center gap-2 text-xs text-text-muted">
                 <Settings2 size={14} />
@@ -256,7 +333,7 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
                     className="px-4 py-2 rounded-lg bg-blue-600 text-white text-[10px] font-bold uppercase tracking-widest hover:bg-blue-700 transition-colors flex items-center gap-2 disabled:opacity-50"
                   >
                     {connectingProvider === "mercado_pago" ? <Loader2 size={12} className="animate-spin" /> : <LinkIcon size={12} />}
-                    Conectar (Teste)
+                    Solicitar homologação
                   </button>
                   <button
                     onClick={() => handleConnectMercadoPago("production")}
@@ -264,9 +341,14 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
                     className="px-4 py-2 rounded-lg bg-text-main text-white text-[10px] font-bold uppercase tracking-widest hover:bg-black transition-colors flex items-center gap-2 disabled:opacity-50"
                   >
                     {connectingProvider === "mercado_pago" ? <Loader2 size={12} className="animate-spin" /> : <ExternalLink size={12} />}
-                    Conectar (Producao)
+                    Solicitar produção
                   </button>
                 </div>
+              )}
+              {canSeeDiagnostics && (
+                <p className="text-[10px] font-bold text-text-muted">
+                  Diagnostico: se OAuth/flag de produção nao estiverem configurados no servidor, a API retorna ativacao pendente e nao abre provider externo.
+                </p>
               )}
             </div>
           )}
@@ -305,7 +387,7 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
               </div>
               <div className="flex items-center gap-2 text-xs text-text-muted">
                 <Shield size={14} />
-                <span>Token/API key: <strong>{ipConn.hasAccessToken ? "configurado no servidor" : "nao configurado"}</strong></span>
+                <span>Credenciais: <strong>{ipConn.hasAccessToken ? "configuradas no servidor" : "aguardando configuracao"}</strong></span>
               </div>
               {ipConn.lastConnectedAt && (
                 <div className="flex items-center gap-2 text-xs text-text-muted">
@@ -348,13 +430,13 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-widest text-text-muted mb-1">
-                      Token de API (opcional)
+                      Token de API
                     </label>
                     <input
                       type="password"
                       value={infinitePayToken}
                       onChange={(e) => setInfinitePayToken(e.target.value)}
-                      placeholder="Somente se fornecido pela InfinitePay"
+                      placeholder="Fornecido pela equipe de ativacao"
                       className="w-full px-3 py-2 rounded-lg border border-border-subtle text-sm focus:outline-none focus:ring-2 focus:ring-text-vibrant/30"
                     />
                   </div>
@@ -365,7 +447,7 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
                       className="px-4 py-2 rounded-lg bg-violet-600 text-white text-[10px] font-bold uppercase tracking-widest hover:bg-violet-700 transition-colors flex items-center gap-2 disabled:opacity-50"
                     >
                       {connectingProvider === "infinitepay" ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                      Salvar
+                      {infinitePayToken.trim() ? "Salvar" : "Solicitar ativacao"}
                     </button>
                     {showInfinitePayForm && (
                       <button
@@ -377,6 +459,11 @@ export const PaymentGatewaySettings: React.FC<Props> = ({
                     )}
                   </div>
                 </>
+              )}
+              {canSeeDiagnostics && !ipConn?.hasAccessToken && (
+                <p className="text-[10px] font-bold text-text-muted">
+                  Diagnostico: conexao sem token fica como solicitacao comercial; nenhum link real da InfinitePay e criado automaticamente.
+                </p>
               )}
             </div>
           )}

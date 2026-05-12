@@ -39,6 +39,10 @@ import {
   type CommunicationEventType,
 } from "./server/db/communicationAutomationRepository.ts";
 import {
+  createConfiguredCommercialRequestStore,
+  type CommercialRequestStore,
+} from "./server/db/commercialRequestsRepository.ts";
+import {
   createConfiguredFnrhStore,
   type FnrhStore,
 } from "./server/fnrh/fnrhService.ts";
@@ -88,6 +92,7 @@ let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
+let commercialRequestStore: CommercialRequestStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 
 const getAuthStore = () => {
@@ -128,6 +133,11 @@ const getPaymentGatewayStore = () => {
 const getCommunicationAutomationStore = () => {
   communicationAutomationStore ||= createConfiguredCommunicationAutomationStore();
   return communicationAutomationStore;
+};
+
+const getCommercialRequestStore = () => {
+  commercialRequestStore ||= createConfiguredCommercialRequestStore();
+  return commercialRequestStore;
 };
 
 const getFnrhStore = () => {
@@ -1200,6 +1210,21 @@ async function startServer() {
           reason: "superadmin_required",
         });
         recordAuditEvent(req, `${action}_denied`, "channel_manager", req.params.propertyId, {
+          reason: "superadmin_required",
+        });
+        sendError(res, 403, "SUPERADMIN_REQUIRED");
+        return;
+      }
+      next();
+    });
+
+  const requirePlatformSuperadmin = (action: string, resourceType = "platform") =>
+    asyncRoute(async (req, res, next) => {
+      if (!req.security || req.security.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await recordPersistentAudit(req, `${action}_denied`, resourceType, req.params.requestId || "platform", {
+          reason: "superadmin_required",
+        });
+        recordAuditEvent(req, `${action}_denied`, resourceType, req.params.requestId || "platform", {
           reason: "superadmin_required",
         });
         sendError(res, 403, "SUPERADMIN_REQUIRED");
@@ -4661,7 +4686,98 @@ async function startServer() {
     }),
   );
 
+  // --- Commercial Request Routes ---
+
+  app.get(
+    "/api/properties/:propertyId/commercial-requests",
+    requireDbPropertyAccess,
+    requireDbPermission("commercial:read"),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 50);
+      const requests = await getCommercialRequestStore().listForProperty(req.security!, req.params.propertyId, limit);
+      await recordPersistentAudit(req, "commercial_requests_read", "commercial_request", undefined, {
+        propertyId: req.params.propertyId,
+        count: requests.length,
+      });
+      res.json({ requests });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/commercial-requests",
+    requireDbPropertyAccess,
+    requireDbPermission("commercial:write"),
+    asyncRoute(async (req, res) => {
+      const request = await getCommercialRequestStore().create(req.security!, req.params.propertyId, {
+        requestedModule: req.body?.requestedModule || req.body?.requested_module || req.body?.requestedAddon || req.body?.requested_addon,
+        requestedPlan: req.body?.requestedPlan || req.body?.requested_plan || null,
+        message: req.body?.message || null,
+        sourcePage: req.body?.sourcePage || req.body?.source_page || null,
+      });
+      await recordPersistentAudit(req, "commercial_request_created", "commercial_request", request.id, {
+        propertyId: request.propertyId,
+        requestedModule: request.requestedModule,
+        requestedPlan: request.requestedPlan,
+        status: request.status,
+      });
+      res.status(201).json({ request });
+    }),
+  );
+
+  app.get(
+    "/api/platform/commercial-requests",
+    requireDbPermission("commercial:diagnose"),
+    requirePlatformSuperadmin("commercial_requests_platform_read", "commercial_request"),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 100);
+      const requests = await getCommercialRequestStore().listPlatform(req.security!, limit);
+      await recordPersistentAudit(req, "commercial_requests_platform_read", "commercial_request", undefined, {
+        count: requests.length,
+      });
+      res.json({ requests });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/commercial-requests/:requestId",
+    requireDbPermission("commercial:diagnose"),
+    requirePlatformSuperadmin("commercial_request_status_update", "commercial_request"),
+    asyncRoute(async (req, res) => {
+      const request = await getCommercialRequestStore().updatePlatform(req.security!, req.params.requestId, {
+        status: req.body?.status,
+        message: req.body?.message,
+      });
+      await recordPersistentAudit(req, "commercial_request_status_updated", "commercial_request", request.id, {
+        propertyId: request.propertyId,
+        requestedModule: request.requestedModule,
+        status: request.status,
+      });
+      res.json({ request });
+    }),
+  );
+
   // --- Payment Gateway Routes ---
+
+  const realPaymentGatewayConnectEnabled = () =>
+    process.env.PAYMENT_GATEWAY_REAL_CONNECT_ENABLED === "true";
+
+  const mercadoPagoOAuthConfigured = () =>
+    Boolean(process.env.MERCADO_PAGO_CLIENT_ID && process.env.MERCADO_PAGO_REDIRECT_URI);
+
+  const sendPaymentActivationRequired = (
+    res: express.Response,
+    provider: PaymentProvider,
+    mode: "sandbox" | "production",
+    reason = "PAYMENT_PROVIDER_NOT_CONFIGURED",
+  ) => {
+    res.status(202).json({
+      status: "activation_required",
+      code: reason,
+      provider,
+      mode,
+      message: "Gateway aguardando configuracao segura pela equipe Roomix.",
+    });
+  };
 
   app.get(
     "/api/properties/:propertyId/payment-gateways",
@@ -4688,6 +4804,11 @@ async function startServer() {
 
       if (provider === "mercado_pago") {
         const mode = String(req.body?.mode || "sandbox") as "sandbox" | "production";
+        if (mode === "production" && !realPaymentGatewayConnectEnabled()) {
+          await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "production_connect_blocked" });
+          sendPaymentActivationRequired(res, provider, mode, "PAYMENT_PRODUCTION_CONNECT_BLOCKED");
+          return;
+        }
         if (
           mode === "sandbox" &&
           process.env.NODE_ENV !== "production" &&
@@ -4706,6 +4827,11 @@ async function startServer() {
           res.json({ status: "connected", provider, connection: toPublicPaymentConnection(connection) });
           return;
         }
+        if (!mercadoPagoOAuthConfigured()) {
+          await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "oauth_not_configured" });
+          sendPaymentActivationRequired(res, provider, mode);
+          return;
+        }
         const providerImpl = getPaymentProvider("mercado_pago");
         if (!providerImpl.startOAuth) {
           sendError(res, 501, "OAUTH_NOT_SUPPORTED");
@@ -4718,12 +4844,23 @@ async function startServer() {
       }
 
       if (provider === "infinitepay") {
+        const mode = String(req.body?.mode || "production") as "sandbox" | "production";
+        if (mode === "production" && !realPaymentGatewayConnectEnabled()) {
+          await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "production_connect_blocked" });
+          sendPaymentActivationRequired(res, provider, mode, "PAYMENT_PRODUCTION_CONNECT_BLOCKED");
+          return;
+        }
         const handle = String(req.body?.handle || "").trim();
         const accessToken = String(req.body?.accessToken || "").trim();
         if (!handle) {
           sendError(res, 400, "INFINITEPAY_HANDLE_REQUIRED");
           return;
         }
+      if (!accessToken) {
+        await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "token_required" });
+        sendPaymentActivationRequired(res, provider, mode);
+        return;
+      }
         const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
           status: "connected",
           mode: String(req.body?.mode || "production") as "sandbox" | "production",
@@ -4752,12 +4889,18 @@ async function startServer() {
         return;
       }
       const mode = String(req.body?.mode || "sandbox") as "sandbox" | "production";
+      if (mode === "production" && !realPaymentGatewayConnectEnabled()) {
+        await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "production_connect_blocked" });
+        sendPaymentActivationRequired(res, provider, mode, "PAYMENT_PRODUCTION_CONNECT_BLOCKED");
+        return;
+      }
       if (provider === "mercado_pago") {
         const accessToken = String(req.body?.accessToken || "").trim();
         const refreshToken = String(req.body?.refreshToken || "").trim();
         const publicKey = String(req.body?.publicKey || "").trim();
         if (!accessToken && !(mode === "sandbox" && process.env.NODE_ENV !== "production")) {
-          sendError(res, 400, "MERCADO_PAGO_OAUTH_REQUIRED");
+          await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "oauth_required" });
+          sendPaymentActivationRequired(res, provider, mode);
           return;
         }
         const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "mercado_pago", {
@@ -4784,7 +4927,7 @@ async function startServer() {
       }
       const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
         status: "connected",
-        mode: String(req.body?.mode || "production") as "sandbox" | "production",
+          mode,
         externalAccountId: handle,
         displayName: req.body?.displayName || `InfinitePay - ${handle}`,
         accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,

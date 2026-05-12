@@ -212,7 +212,9 @@ const verifyFrontendContracts = () => {
   assertIncludes(appSource, 'const canUseInternalRoomixModules = (user: Pick<StaffUser, "role">)', "internal role gate");
   assertIncludes(appSource, 'user.role === "SUPER_ADMIN" || user.role === "SUPER_ADMIN_ROOMIX"', "internal role gate");
   assertIncludes(appSource, 'filter((view) => !INTERNAL_ONLY_MODULES.has(view))', "customer-safe view filter");
-  assertIncludes(appSource, 'if (INTERNAL_ONLY_MODULES.has(view) && !canUseInternalRoomixModules(currentUser))', "stale internal view guard");
+  assertIncludes(appSource, "const fallbackView = allowedViews.includes(\"map\") ? \"map\" : getDefaultViewForUser(currentUser, property)", "stale internal view guard");
+  assertIncludes(appSource, "writePersistedRouteState(view, property.id)", "route refresh persistence");
+  assertIncludes(appSource, "readPersistedRouteState().propertyId", "active property refresh persistence");
 
   const authLoadingIndex = appSource.indexOf('if (authStatus === "checking")');
   const unauthenticatedIndex = appSource.indexOf('if (authStatus === "unauthenticated")');

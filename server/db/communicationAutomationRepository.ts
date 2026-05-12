@@ -45,6 +45,7 @@ export const COMMUNICATION_RECIPIENT_TYPES = [
 ] as const;
 
 export type CommunicationRecipientType = (typeof COMMUNICATION_RECIPIENT_TYPES)[number];
+export type CommunicationNotificationRecipientType = CommunicationRecipientType | "platform";
 
 export const COMMUNICATION_OUTBOX_STATUSES = [
   "pending",
@@ -135,12 +136,12 @@ export type CommunicationNotificationRecord = {
   organizationId: string;
   propertyId: string;
   reservationId: string | null;
-  eventType: CommunicationEventType;
+  eventType: string;
   source: string | null;
   title: string;
   summary: string;
   linkUrl: string | null;
-  recipientType: CommunicationRecipientType;
+  recipientType: CommunicationNotificationRecipientType;
   metadata: Record<string, unknown>;
   createdAt: string;
 };
@@ -866,12 +867,12 @@ const notificationFromRow = (row: {
   organizationId: row.organization_id,
   propertyId: row.property_id,
   reservationId: row.reservation_id || null,
-  eventType: isCommunicationEventType(row.event_type) ? row.event_type : "reservation.created",
+  eventType: row.event_type || "reservation.created",
   source: row.source || null,
   title: row.title,
   summary: row.summary,
   linkUrl: row.link_url || null,
-  recipientType: isRecipientType(row.recipient_type) ? row.recipient_type : "property_staff",
+  recipientType: row.recipient_type === "platform" ? "platform" : isRecipientType(row.recipient_type) ? row.recipient_type : "property_staff",
   metadata: parseJsonObject(row.metadata_json),
   createdAt: toIsoString(row.created_at),
 });

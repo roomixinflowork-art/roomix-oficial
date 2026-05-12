@@ -4,6 +4,8 @@
 
 Roomix SaaS now has the foundation for reservation communication automations and the initial Compliance / FNRH Digital module.
 
+Operational hardening now also covers route refresh persistence, client-safe operational language, safe Integrated Payments activation handling, and persistent commercial requests.
+
 The system is still staging-safe:
 
 - no real OTA activation was added
@@ -14,6 +16,7 @@ The system is still staging-safe:
 - no SMTP send is required
 - no real FNRH API call was added
 - no guest data is sent to Ministerio do Turismo
+- no real payment gateway connection is started without explicit provider flags
 
 ## Staging Publication
 
@@ -27,6 +30,39 @@ Staging keeps real delivery disabled:
 - the safe communication scheduler is published with the staging release, but the automatic worker remains disabled by default
 
 Recommended next step: validate the official FNRH homologation contract, then add a sandbox provider behind explicit flags. Communication e-mail provider remains a separate future step.
+
+## Operational Hardening
+
+Implemented:
+
+- current module/view is persisted in URL query params plus localStorage
+- active property is restored only after auth/session/property access is resolved
+- stale or unauthorized saved properties fall back to the first permitted property with a safe notice
+- stale internal modules fall back to an allowed module for non-platform users
+- client-facing prototype words were removed from login, message preview, owner invite and channel status labels
+- Integrated Payments no longer surfaces internal errors when provider production connection is not configured
+- production gateway connection returns activation-required unless `PAYMENT_GATEWAY_REAL_CONNECT_ENABLED=true`
+- customer payment actions create commercial requests or show clear blocked/preparation states
+
+Commercial request foundation:
+
+- property-scoped `commercial_requests`
+- owner/admin/manager/finance can create/read for their own property
+- viewer is read-only
+- superadmin can list/update in Platform Ops > Solicitações
+- frontend-provided tenant/organization ids are ignored
+- a platform internal notification is created for each request
+
+Routes:
+
+- `GET /api/properties/:propertyId/commercial-requests`
+- `POST /api/properties/:propertyId/commercial-requests`
+- `GET /api/platform/commercial-requests`
+- `PATCH /api/platform/commercial-requests/:requestId`
+
+Validation: `npm run operational:hardening:test` is included in `npm run security:test`.
+
+Documentation: see [COMMERCIAL_REQUESTS.md](COMMERCIAL_REQUESTS.md).
 
 ## Compliance / FNRH Digital
 

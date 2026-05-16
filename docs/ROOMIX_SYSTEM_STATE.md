@@ -6,6 +6,8 @@ Roomix SaaS now has the foundation for reservation communication automations and
 
 Operational hardening now also covers route refresh persistence, client-safe operational language, safe Integrated Payments activation handling, and persistent commercial requests.
 
+Plano/Faturas now has a property-scoped billing visibility layer with plan summary, add-ons, next invoice preview and invoice history.
+
 The system is still staging-safe:
 
 - no real OTA activation was added
@@ -17,6 +19,7 @@ The system is still staging-safe:
 - no real FNRH API call was added
 - no guest data is sent to Ministerio do Turismo
 - no real payment gateway connection is started without explicit provider flags
+- no real billing charge is created from Plano/Faturas
 
 ## Staging Publication
 
@@ -64,6 +67,39 @@ Routes:
 Validation: `npm run operational:hardening:test` is included in `npm run security:test`.
 
 Documentation: see [COMMERCIAL_REQUESTS.md](COMMERCIAL_REQUESTS.md).
+
+## Billing / Plans
+
+Implemented:
+
+- property-scoped `billing_invoices`
+- backend billing repository for current plan, subscription state, add-ons, next invoice preview and invoice history
+- protected billing APIs under `/api/properties/:propertyId/billing/*`
+- Plano/Faturas UI that no longer depends on the old decorative Roomix OS block or mock usage stats
+- Integrated Payments add-on status inside Plano/Faturas
+- Integrated Payments requests routed through `commercial_requests`
+- missing invoice PDF/URL actions disabled without throwing errors
+- QA seed invoices for billing smoke coverage
+
+Routes:
+
+- `GET /api/properties/:propertyId/billing/summary`
+- `GET /api/properties/:propertyId/billing/invoices`
+- `GET /api/properties/:propertyId/billing/invoices/:invoiceId`
+- `GET /api/properties/:propertyId/billing/add-ons`
+- `POST /api/properties/:propertyId/billing/add-ons/:addonId/request`
+
+Safety:
+
+- all billing routes require authenticated property access
+- read routes use `settings:read`
+- add-on request uses `commercial:write`
+- frontend-provided tenant/organization values are ignored
+- no gateway real, OTA real, FNRH production, WhatsApp real or e-mail real was enabled
+
+Validation: `npm run billing:test`.
+
+Documentation: see [BILLING_AND_PLANS.md](BILLING_AND_PLANS.md).
 
 ## Compliance / FNRH Digital
 

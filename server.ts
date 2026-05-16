@@ -48,6 +48,10 @@ import {
   type CommercialRequestStore,
 } from "./server/db/commercialRequestsRepository.ts";
 import {
+  createConfiguredBillingStore,
+  type BillingStore,
+} from "./server/db/billingRepository.ts";
+import {
   createConfiguredUsersPermissionsStore,
   type UsersPermissionsStore,
 } from "./server/db/usersPermissionsRepository.ts";
@@ -122,6 +126,7 @@ let paymentGatewayStore: PaymentGatewayStore | null = null;
 let channelManagerOutboxStore: ChannelManagerOutboxStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
+let billingStore: BillingStore | null = null;
 let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
@@ -175,6 +180,11 @@ const getCommunicationAutomationStore = () => {
 const getCommercialRequestStore = () => {
   commercialRequestStore ||= createConfiguredCommercialRequestStore();
   return commercialRequestStore;
+};
+
+const getBillingStore = () => {
+  billingStore ||= createConfiguredBillingStore();
+  return billingStore;
 };
 
 const getUsersPermissionsStore = () => {
@@ -5553,6 +5563,81 @@ async function startServer() {
         status: request.status,
       });
       res.json({ request });
+    }),
+  );
+
+  // --- Billing and Plans Routes ---
+
+  app.get(
+    "/api/properties/:propertyId/billing/summary",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const summary = await getBillingStore().getSummary(req.security!, req.params.propertyId);
+      await recordPersistentAudit(req, "billing_summary_read", "billing", req.params.propertyId, {
+        propertyId: summary.propertyId,
+        planCode: summary.plan.code,
+        invoiceCount: summary.invoiceSummary.total,
+      });
+      res.json({ summary });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/billing/invoices",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const limit = Number(req.query.limit || 50);
+      const invoices = await getBillingStore().listInvoices(req.security!, req.params.propertyId, limit);
+      await recordPersistentAudit(req, "billing_invoices_read", "billing_invoice", undefined, {
+        propertyId: req.params.propertyId,
+        count: invoices.length,
+      });
+      res.json({ invoices });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/billing/invoices/:invoiceId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const invoice = await getBillingStore().getInvoice(req.security!, req.params.propertyId, req.params.invoiceId);
+      await recordPersistentAudit(req, "billing_invoice_read", "billing_invoice", invoice.id, {
+        propertyId: invoice.propertyId,
+        status: invoice.status,
+      });
+      res.json({ invoice });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/billing/add-ons",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const addOns = await getBillingStore().listAddOns(req.security!, req.params.propertyId);
+      await recordPersistentAudit(req, "billing_addons_read", "billing_addon", undefined, {
+        propertyId: req.params.propertyId,
+        count: addOns.length,
+      });
+      res.json({ addOns });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/billing/add-ons/:addonId/request",
+    requireDbPropertyAccess,
+    requireDbPermission("commercial:write"),
+    asyncRoute(async (req, res) => {
+      const result = await getBillingStore().requestAddon(req.security!, req.params.propertyId, req.params.addonId);
+      await recordPersistentAudit(req, "billing_addon_requested", "billing_addon", result.addOn.id, {
+        propertyId: result.request.propertyId,
+        requestId: result.request.id,
+        status: result.request.status,
+      });
+      res.status(201).json(result);
     }),
   );
 

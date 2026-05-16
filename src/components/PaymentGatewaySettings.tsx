@@ -40,7 +40,7 @@ const MODE_LABELS: Record<GatewayMode, string> = {
 };
 
 const PAYMENT_DISCLAIMER =
-  "A Roomix nao recebe, retem ou intermedia valores. Os pagamentos sao processados diretamente pela conta conectada da propriedade. Gateways sao usados apenas para reservas diretas/Rooms Direct e cobrancas manuais - nunca para OTAs.";
+  "A Roomix não recebe, retém ou intermedia valores. Os pagamentos são processados pela conta conectada da própria propriedade. Gateways sao usados apenas para reservas diretas/Roomix Direct e cobrancas manuais - nunca para OTAs.";
 
 const formatRequestStatus = (status: string) => {
   const labels: Record<string, string> = {

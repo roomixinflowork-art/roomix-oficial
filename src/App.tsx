@@ -212,6 +212,7 @@ import {
   BookingEngineInternalPreviewPage,
 } from "./components/BookingEngineAdminView";
 import { PaymentGatewaySettings } from "./components/PaymentGatewaySettings";
+import { BillingPlanPanel } from "./components/BillingPlanPanel";
 import { ReservationPaymentBlock } from "./components/ReservationPaymentBlock";
 import {
   RoomixAgentWidget,
@@ -20566,13 +20567,10 @@ const PropertySetup = ({
       (acc, r) => acc + (r.isShared ? r.beds?.length || 0 : 1),
       0,
     ),
-    usedCapacity: 18, // Mock usage
-    maxCapacity: 20,
   };
   const isEditingCreatedRoom =
     !!editingRoom && creatingRoomId === editingRoom.id;
   const propertyCurrency = getPropertyCurrency(property);
-  const currentPlanTier = property.planTier || "Starter";
   const wubookConfigured = Boolean(
     property.integrations?.username &&
       property.integrations?.password &&
@@ -23533,133 +23531,11 @@ const PropertySetup = ({
           )}
 
           {activeTab === "plan" && (
-            <div className="max-w-4xl mx-auto space-y-8">
-              <div className="bg-[#101010] p-12 rounded-[56px] text-white shadow-3xl relative overflow-hidden flex flex-col items-center text-center">
-                <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-text-vibrant/20 rounded-full blur-[120px] -mr-64 -mt-64" />
-                <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-white/5 rounded-full blur-[100px] -ml-48 -mb-48 opacity-30" />
-
-                <div className="relative z-10 w-full flex flex-col items-center">
-                  <span className="px-5 py-2 bg-text-vibrant/10 rounded-full text-[10px] font-black uppercase tracking-[0.4em] mb-6 border border-text-vibrant/30">
-                    {t("setup.plan.currentPlan", {
-                      tier: currentPlanTier,
-                    })}
-                  </span>
-                  <h2 className="text-6xl font-black uppercase tracking-tighter mb-4 leading-none">
-                    Roomix{" "}
-                    <span className="text-text-vibrant underline decoration-4 decoration-text-vibrant/30 underline-offset-8 text-white">
-                      OS
-                    </span>
-                  </h2>
-                  <p className="text-white/50 font-bold mb-10 max-w-sm text-base leading-relaxed">
-                    {t("setup.plan.operationalExcellence")}
-                  </p>
-
-                  <div className="w-full max-w-lg bg-white/5 rounded-[40px] p-10 border border-white/5 backdrop-blur-xl mb-10 shadow-2xl">
-                    <div className="grid grid-cols-2 gap-8 mb-6">
-                      <div className="text-left border-r border-white/10 pr-4">
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-white/30 block mb-1">
-                          {t("setup.plan.provisionedScale")}
-                        </span>
-                        <span className="text-3xl font-black">
-                          {stats.activeRooms} / {stats.maxCapacity}
-                        </span>
-                        <span className="text-[10px] font-black uppercase text-white/20 block mt-1 tracking-widest">
-                          {t("setup.plan.globalUnits")}
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-white/30 block mb-1">
-                          {t("setup.plan.consumption")}
-                        </span>
-                        <span className="text-3xl font-black text-text-vibrant">
-                          {Math.round(
-                            (stats.activeRooms / stats.maxCapacity) * 100,
-                          )}
-                          %
-                        </span>
-                        <span className="text-[10px] font-black uppercase text-white/20 block mt-1 tracking-widest">
-                          {t("setup.plan.resources")}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="h-3 w-full bg-white/5 rounded-full overflow-hidden mb-6 p-0.5 border border-white/5 shadow-inner">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{
-                          width: `${(stats.activeRooms / stats.maxCapacity) * 100}%`,
-                        }}
-                        className="h-full bg-gradient-to-r from-text-vibrant to-cyan-400 rounded-full shadow-[0_0_20px_rgba(24,119,242,0.4)] relative"
-                      >
-                        <div className="absolute top-0 right-0 w-2 h-full bg-white/30 blur-sm animate-pulse" />
-                      </motion.div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4 border-t border-white/5 pt-4">
-                      <p className="text-[9px] font-black text-white/20 uppercase tracking-widest text-left">
-                        {t("setup.plan.cycleReset", { date: formatDate(ADD_DAYS(new Date(), 30)) })}
-                      </p>
-                      <p className="text-[9px] font-black text-white/20 uppercase tracking-widest text-right">
-                        {t("setup.plan.quotaIntact")}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-4">
-                    <button
-                      onClick={() =>
-                        showToast(t("setup.plan.upgradePortalToast"), "info")
-                      }
-                      className="px-10 py-5 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] shadow-2xl shadow-text-vibrant/40 hover:-translate-y-1 transition-all active:scale-95"
-                    >
-                      {t("setup.plan.increaseSlots")}
-                    </button>
-                    <button
-                      onClick={() =>
-                        showToast(t("setup.plan.fetchingInvoices"), "info")
-                      }
-                      className="px-10 py-5 bg-white border border-white/10 text-white bg-transparent rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-white/10 transition-all active:scale-95"
-                    >
-                      {t("setup.plan.billingHistory")}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-sm group hover:border-text-vibrant/30 transition-all">
-                  <div className="w-12 h-12 bg-surface-muted rounded-2xl flex items-center justify-center text-text-vibrant mb-6 shadow-sm">
-                    <Globe size={24} />
-                  </div>
-                  <div className="flex items-center justify-between mb-4">
-                    <h4 className="text-[11px] font-black uppercase tracking-widest text-text-main">
-                      {t("setup.plan.multiPropertyNetwork")}
-                    </h4>
-                    <span className="px-2 py-0.5 bg-amber-50 rounded text-[9px] font-black text-amber-600 border border-amber-100 uppercase tracking-widest">
-                      Enterprise
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-muted font-bold leading-relaxed mb-8">
-                    {t("setup.plan.multiPropertyDesc")}
-                  </p>
-                  <button className="w-full py-4 border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-[0.2em] hover:border-text-vibrant hover:text-text-vibrant transition-all">
-                    {t("setup.plan.multiUnitUpgrade")}
-                  </button>
-                </div>
-                <div className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-sm flex flex-col justify-center items-center text-center group hover:bg-surface-muted/20 transition-all border-dashed">
-                  <div className="w-12 h-12 bg-text-vibrant text-white rounded-2xl flex items-center justify-center mb-5 shadow-xl shadow-text-vibrant/20 group-hover:scale-110 transition-transform">
-                    <Zap size={24} />
-                  </div>
-                  <h4 className="text-xl font-black uppercase tracking-tighter mb-1">
-                    {t("setup.plan.customEngineering")}
-                  </h4>
-                  <p className="text-[10px] text-text-muted font-bold mt-2 mb-6 text-center max-w-[240px]">
-                    {t("setup.plan.customEngineeringDesc")}
-                  </p>
-                  <button className="px-10 py-3 bg-text-main text-white text-[9px] font-black uppercase tracking-[0.2em] rounded-xl hover:bg-black transition-all shadow-xl shadow-black/10">
-                    {t("setup.plan.talkToSales")}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <BillingPlanPanel
+              propertyId={property.id}
+              showToast={showToast}
+              isReadOnly={isReadOnly}
+            />
           )}
 
           {activeTab === "imports" && (

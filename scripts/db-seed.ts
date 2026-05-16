@@ -773,19 +773,127 @@ export const seedQaFoundation = (db: RoomixDatabase) => {
 
   upsert(
     db,
-    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, updated_at = excluded.updated_at`,
-    ["sub-roomix-qa", QA_TENANT_ID, QA_GROWTH_ORG_ID, "plan-growth", "trial", now(), now(), now()],
+    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, current_period_end, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, current_period_end = excluded.current_period_end, updated_at = excluded.updated_at`,
+    ["sub-roomix-qa", QA_TENANT_ID, QA_GROWTH_ORG_ID, "plan-growth", "trial", now(), dateOffset(30), now(), now()],
   );
 
   upsert(
     db,
-    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, updated_at = excluded.updated_at`,
-    ["sub-roomix-starter-qa", QA_TENANT_ID, QA_STARTER_ORG_ID, "plan-starter", "trial", now(), now(), now()],
+    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, current_period_end, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, current_period_end = excluded.current_period_end, updated_at = excluded.updated_at`,
+    ["sub-roomix-starter-qa", QA_TENANT_ID, QA_STARTER_ORG_ID, "plan-starter", "trial", now(), dateOffset(30), now(), now()],
   );
+
+  const billingInvoices = [
+    [
+      "billing-invoice-qa-alpha-2026-001",
+      QA_GROWTH_ORG_ID,
+      QA_ALPHA_PROPERTY_ID,
+      "QA-ALPHA-2026-001",
+      "Plano Growth",
+      "monthly",
+      299,
+      "BRL",
+      "paid",
+      dateOffset(-35),
+      dateOffset(-5),
+      dateOffset(-4),
+      "qa-alpha-billing-001",
+      "manual",
+      null,
+      null,
+      JSON.stringify({ paymentMethod: "manual_qa", source: "qa-seed" }),
+    ],
+    [
+      "billing-invoice-qa-starter-2026-001",
+      QA_STARTER_ORG_ID,
+      QA_STARTER_PROPERTY_ID,
+      "QA-STARTER-2026-001",
+      "Plano Starter",
+      "monthly",
+      199,
+      "BRL",
+      "open",
+      dateOffset(-10),
+      dateOffset(20),
+      null,
+      "qa-starter-billing-001",
+      null,
+      null,
+      null,
+      JSON.stringify({ paymentMethod: null, source: "qa-seed" }),
+    ],
+  ];
+
+  for (const [
+    id,
+    organizationId,
+    propertyId,
+    invoiceNumber,
+    planName,
+    billingCycle,
+    amount,
+    currency,
+    status,
+    issuedAt,
+    dueAt,
+    paidAt,
+    externalReference,
+    gatewayProvider,
+    externalInvoiceUrl,
+    pdfUrl,
+    metadataJson,
+  ] of billingInvoices) {
+    upsert(
+      db,
+      `INSERT INTO billing_invoices (
+        id, tenant_id, organization_id, property_id, invoice_number, plan_name, billing_cycle,
+        amount, currency, status, issued_at, due_at, paid_at, external_reference,
+        gateway_provider, external_invoice_url, pdf_url, metadata_json, created_at, updated_at
+      )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(property_id, invoice_number) DO UPDATE SET
+         plan_name = excluded.plan_name,
+         billing_cycle = excluded.billing_cycle,
+         amount = excluded.amount,
+         currency = excluded.currency,
+         status = excluded.status,
+         due_at = excluded.due_at,
+         paid_at = excluded.paid_at,
+         external_reference = excluded.external_reference,
+         gateway_provider = excluded.gateway_provider,
+         external_invoice_url = excluded.external_invoice_url,
+         pdf_url = excluded.pdf_url,
+         metadata_json = excluded.metadata_json,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`,
+      [
+        id,
+        QA_TENANT_ID,
+        organizationId,
+        propertyId,
+        invoiceNumber,
+        planName,
+        billingCycle,
+        amount,
+        currency,
+        status,
+        issuedAt,
+        dueAt,
+        paidAt,
+        externalReference,
+        gatewayProvider,
+        externalInvoiceUrl,
+        pdfUrl,
+        metadataJson,
+        now(),
+        now(),
+      ],
+    );
+  }
 
   console.log("[db:seed] Seeded Roomix QA tenant, 3 properties and scoped users.");
 };
@@ -1557,19 +1665,127 @@ export const seedPostgresQaFoundation = async (pool: RoomixPostgresPool) => {
 
   await queryPostgres(
     pool,
-    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, updated_at = excluded.updated_at`,
-    ["sub-roomix-qa", QA_TENANT_ID, QA_GROWTH_ORG_ID, "plan-growth", "trial", now(), now(), now()],
+    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, current_period_end, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, current_period_end = excluded.current_period_end, updated_at = excluded.updated_at`,
+    ["sub-roomix-qa", QA_TENANT_ID, QA_GROWTH_ORG_ID, "plan-growth", "trial", now(), dateOffset(30), now(), now()],
   );
 
   await queryPostgres(
     pool,
-    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, updated_at = excluded.updated_at`,
-    ["sub-roomix-starter-qa", QA_TENANT_ID, QA_STARTER_ORG_ID, "plan-starter", "trial", now(), now(), now()],
+    `INSERT INTO subscriptions (id, tenant_id, organization_id, plan_id, status, current_period_start, current_period_end, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT(id) DO UPDATE SET plan_id = excluded.plan_id, status = excluded.status, current_period_end = excluded.current_period_end, updated_at = excluded.updated_at`,
+    ["sub-roomix-starter-qa", QA_TENANT_ID, QA_STARTER_ORG_ID, "plan-starter", "trial", now(), dateOffset(30), now(), now()],
   );
+
+  const billingInvoices = [
+    [
+      "billing-invoice-qa-alpha-2026-001",
+      QA_GROWTH_ORG_ID,
+      QA_ALPHA_PROPERTY_ID,
+      "QA-ALPHA-2026-001",
+      "Plano Growth",
+      "monthly",
+      299,
+      "BRL",
+      "paid",
+      dateOffset(-35),
+      dateOffset(-5),
+      dateOffset(-4),
+      "qa-alpha-billing-001",
+      "manual",
+      null,
+      null,
+      JSON.stringify({ paymentMethod: "manual_qa", source: "qa-seed" }),
+    ],
+    [
+      "billing-invoice-qa-starter-2026-001",
+      QA_STARTER_ORG_ID,
+      QA_STARTER_PROPERTY_ID,
+      "QA-STARTER-2026-001",
+      "Plano Starter",
+      "monthly",
+      199,
+      "BRL",
+      "open",
+      dateOffset(-10),
+      dateOffset(20),
+      null,
+      "qa-starter-billing-001",
+      null,
+      null,
+      null,
+      JSON.stringify({ paymentMethod: null, source: "qa-seed" }),
+    ],
+  ];
+
+  for (const [
+    id,
+    organizationId,
+    propertyId,
+    invoiceNumber,
+    planName,
+    billingCycle,
+    amount,
+    currency,
+    status,
+    issuedAt,
+    dueAt,
+    paidAt,
+    externalReference,
+    gatewayProvider,
+    externalInvoiceUrl,
+    pdfUrl,
+    metadataJson,
+  ] of billingInvoices) {
+    await queryPostgres(
+      pool,
+      `INSERT INTO billing_invoices (
+        id, tenant_id, organization_id, property_id, invoice_number, plan_name, billing_cycle,
+        amount, currency, status, issued_at, due_at, paid_at, external_reference,
+        gateway_provider, external_invoice_url, pdf_url, metadata_json, created_at, updated_at
+      )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb, $19, $20)
+       ON CONFLICT(property_id, invoice_number) DO UPDATE SET
+         plan_name = excluded.plan_name,
+         billing_cycle = excluded.billing_cycle,
+         amount = excluded.amount,
+         currency = excluded.currency,
+         status = excluded.status,
+         due_at = excluded.due_at,
+         paid_at = excluded.paid_at,
+         external_reference = excluded.external_reference,
+         gateway_provider = excluded.gateway_provider,
+         external_invoice_url = excluded.external_invoice_url,
+         pdf_url = excluded.pdf_url,
+         metadata_json = excluded.metadata_json,
+         updated_at = excluded.updated_at,
+         deleted_at = NULL`,
+      [
+        id,
+        QA_TENANT_ID,
+        organizationId,
+        propertyId,
+        invoiceNumber,
+        planName,
+        billingCycle,
+        amount,
+        currency,
+        status,
+        issuedAt,
+        dueAt,
+        paidAt,
+        externalReference,
+        gatewayProvider,
+        externalInvoiceUrl,
+        pdfUrl,
+        metadataJson,
+        now(),
+        now(),
+      ],
+    );
+  }
 
   console.log("[db:seed] Seeded Roomix QA tenant, 3 properties and scoped users.");
 };

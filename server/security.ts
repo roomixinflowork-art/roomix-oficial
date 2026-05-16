@@ -616,8 +616,10 @@ export const createRateLimiter = ({
   const gate = createMemoryRateGate({ windowMs, max });
   return (req: Request, res: Response, next: NextFunction) => {
     const ip = getClientIp(req);
-    const email = String(req.body?.email || "").toLowerCase();
-    const key = `${keyPrefix}:${ip}:${email}`;
+    const authSubject = req.security?.actorUserId || req.security?.user?.email || "";
+    const bodyEmail = String(req.body?.email || "").toLowerCase();
+    const keySubject = authSubject || bodyEmail || "anonymous";
+    const key = `${keyPrefix}:${ip}:${keySubject}`;
     const result = gate.consume(key);
     if (!result.allowed) {
       recordAuditEvent(req, "rate_limit_blocked", "request", key, { path: req.path });

@@ -52,14 +52,25 @@ export type RoomixOperationalEventPayload = {
 type IntakeRecord = {
   id: string;
   propertyId: string;
+  propertyName?: string;
   externalPropertyId: string;
+  channelCode?: string;
   status: string;
+  requester?: Record<string, unknown>;
   requesterName: string;
   requesterWhatsapp: string;
   requesterEmail: string;
   desiredChannels: RoomixChannelCode[];
   observations?: string;
   listingMappings?: any[];
+  roomTypes?: any[];
+  rooms?: any[];
+  rates?: any[];
+  availabilityRules?: any[];
+  readiness?: any;
+  statusReadiness?: string;
+  roomixDirect?: any;
+  timestamp?: string;
   credentialMetadata: Array<{
     id: string;
     channelCode: RoomixChannelCode;
@@ -158,22 +169,37 @@ const getMockIntake = (intakeId: string) => {
 };
 
 const buildMockIntake = (context: ChannelManagerContext, payload: any): IntakeRecord => {
-  const desiredChannels = (Array.isArray(payload?.desiredChannels) ? payload.desiredChannels : [])
+  const desiredChannels = [
+    ...(Array.isArray(payload?.desiredChannels) ? payload.desiredChannels : []),
+    payload?.channelCode,
+  ]
     .map(normalizeChannelCode)
     .filter(Boolean) as RoomixChannelCode[];
+  if (desiredChannels.length === 0) desiredChannels.push("BOOKING");
   const createdAt = nowIso();
   const id = `intake_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   return {
     id,
     propertyId: normalizeExternalPropertyId(context.externalPropertyId),
+    propertyName: payload?.propertyName ? String(payload.propertyName) : undefined,
     externalPropertyId: context.externalPropertyId,
+    channelCode: payload?.channelCode ? String(payload.channelCode) : undefined,
     status: "DRAFT",
+    requester: payload?.requester && typeof payload.requester === "object" ? payload.requester : undefined,
     requesterName: String(payload?.requesterName || ""),
     requesterWhatsapp: String(payload?.requesterWhatsapp || ""),
     requesterEmail: String(payload?.requesterEmail || ""),
     desiredChannels,
     observations: payload?.observations ? String(payload.observations) : "",
     listingMappings: Array.isArray(payload?.listingMappings) ? payload.listingMappings : [],
+    roomTypes: Array.isArray(payload?.roomTypes) ? payload.roomTypes : [],
+    rooms: Array.isArray(payload?.rooms) ? payload.rooms : [],
+    rates: Array.isArray(payload?.rates) ? payload.rates : [],
+    availabilityRules: Array.isArray(payload?.availabilityRules) ? payload.availabilityRules : [],
+    readiness: payload?.readiness && typeof payload.readiness === "object" ? payload.readiness : undefined,
+    statusReadiness: payload?.statusReadiness ? String(payload.statusReadiness) : undefined,
+    roomixDirect: payload?.roomixDirect && typeof payload.roomixDirect === "object" ? payload.roomixDirect : undefined,
+    timestamp: payload?.timestamp ? String(payload.timestamp) : createdAt,
     credentialMetadata: [],
     listings: [],
     extractedListingIds: [],

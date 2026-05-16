@@ -194,6 +194,13 @@ export interface RateChangeHistory {
   metadata: Record<string, unknown>;
 }
 
+export interface RatesResponseMeta {
+  propertyId: string;
+  tenantId: string;
+  generatedAt: string;
+  source: "real";
+}
+
 export type CreateRateTemplatePayload = Pick<
   RateTemplate,
   "propertyId" | "name" | "description" | "baseAmount" | "currency" | "status"

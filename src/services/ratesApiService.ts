@@ -13,6 +13,7 @@ import type {
   RateException,
   RatePreview,
   RateRestriction,
+  RatesResponseMeta,
   RateTemplate,
   Season,
   UpdateRateTemplatePayload,
@@ -42,7 +43,7 @@ import {
 
 const DEFAULT_CURRENCY = "BRL";
 const DEFAULT_ACTOR = "Operador ROOMIX";
-const NO_FALLBACK_STATUS = new Set([401, 403, 404, 409]);
+const NO_FALLBACK_STATUS = new Set([401, 403, 404, 409, 429]);
 const RATES_MOCK_FALLBACK_ENV = "ROOMIX_ALLOW_RATES_MOCK_FALLBACK";
 
 type RatesFallbackMode = "mock" | "none";
@@ -63,11 +64,16 @@ export class RatesApiError extends Error {
 
 export interface RatesRequestOptions {
   fallback?: RatesFallbackMode;
+  signal?: AbortSignal;
 }
 
 export interface RatesWorkspaceViewData {
   propertyId: string;
-  source: "backend" | "mock" | "empty";
+  tenantId?: string;
+  source: "real" | "mock" | "empty";
+  status: "idle" | "loading" | "loaded" | "empty" | "error" | "stale_blocked";
+  loadedAt?: string;
+  meta?: RatesResponseMeta;
   isLoading: boolean;
   isFallback: boolean;
   isEmpty: boolean;
@@ -115,18 +121,13 @@ const extractErrorCode = async (response: Response) => {
   return `HTTP_${response.status}`;
 };
 
-const isLocalBrowserHost = () => {
-  if (typeof window === "undefined") return false;
-  return ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname.toLowerCase());
-};
-
 const isExplicitMockFallbackEnabled = () => {
   if (typeof process === "undefined") return false;
   return process.env?.[RATES_MOCK_FALLBACK_ENV] === "true";
 };
 
 export const isRatesMockFallbackAllowed = () =>
-  isLocalBrowserHost() || isExplicitMockFallbackEnabled();
+  isExplicitMockFallbackEnabled();
 
 const assertJsonResponse = async (response: Response) => {
   const contentType = response.headers.get("content-type") || "";
@@ -167,6 +168,12 @@ const requestJson = async <T>(path: string, init: JsonInit = {}): Promise<T> => 
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new RatesApiError("Solicitacao de tarifas cancelada.", {
+        code: "RATES_REQUEST_ABORTED",
+        fallbackAllowed: false,
+      });
+    }
     throw new RatesApiError(error instanceof Error ? error.message : "Falha de rede em tarifas.", {
       code: "RATES_NETWORK_ERROR",
       fallbackAllowed: true,
@@ -206,15 +213,55 @@ const withFallback = async <T>(
   try {
     return await request();
   } catch (error) {
-    if (options.fallback === "none" || !shouldUseRatesMockFallback(error)) {
+    if (options.fallback !== "mock" || !shouldUseRatesMockFallback(error)) {
       throw error;
     }
     return fallback();
   }
 };
 
+const assertRatesResponseMeta = (
+  meta: RatesResponseMeta | undefined,
+  requestedPropertyId: string,
+  endpoint: string,
+) => {
+  if (!meta || typeof meta !== "object") {
+    throw new RatesApiError(`Resposta de ${endpoint} sem metadata de propriedade.`, {
+      code: "RATES_RESPONSE_SCOPE_MISSING",
+      fallbackAllowed: false,
+    });
+  }
+  if (meta.propertyId !== requestedPropertyId || meta.source !== "real") {
+    throw new RatesApiError(`Resposta de ${endpoint} nao pertence a propriedade ativa.`, {
+      code: "RATES_RESPONSE_SCOPE_MISMATCH",
+      fallbackAllowed: false,
+    });
+  }
+  if (!meta.tenantId || !meta.generatedAt) {
+    throw new RatesApiError(`Resposta de ${endpoint} sem origem confiavel.`, {
+      code: "RATES_RESPONSE_ORIGIN_INCOMPLETE",
+      fallbackAllowed: false,
+    });
+  }
+};
+
+const assertRatesItemsScoped = (
+  items: Array<{ propertyId?: string }>,
+  requestedPropertyId: string,
+  endpoint: string,
+) => {
+  const leaked = items.find((item) => item.propertyId !== requestedPropertyId);
+  if (leaked) {
+    throw new RatesApiError(`Resposta de ${endpoint} contem dados de outra propriedade.`, {
+      code: "RATES_RESPONSE_ITEM_SCOPE_MISMATCH",
+      fallbackAllowed: false,
+    });
+  }
+};
+
 const workspaceFromBackend = ({
   propertyId,
+  meta,
   templates,
   seasons,
   restrictions,
@@ -223,6 +270,7 @@ const workspaceFromBackend = ({
   history,
 }: {
   propertyId: string;
+  meta: RatesResponseMeta;
   templates: RateTemplate[];
   seasons: Season[];
   restrictions: RateRestriction[];
@@ -231,7 +279,18 @@ const workspaceFromBackend = ({
   history: RateChangeHistory[];
 }): RatesWorkspaceViewData => ({
   propertyId,
-  source: "backend",
+  tenantId: meta.tenantId,
+  source: "real",
+  status:
+    templates.length === 0 &&
+    seasons.length === 0 &&
+    restrictions.length === 0 &&
+    exceptions.length === 0 &&
+    history.length === 0
+      ? "empty"
+      : "loaded",
+  loadedAt: meta.generatedAt,
+  meta,
   isLoading: false,
   isFallback: false,
   isEmpty:
@@ -256,10 +315,17 @@ const workspaceFromBackend = ({
 
 export const buildEmptyRatesWorkspace = (
   propertyId: string,
-  options: { isLoading?: boolean; accessError?: string } = {},
+  options: {
+    isLoading?: boolean;
+    accessError?: string;
+    status?: RatesWorkspaceViewData["status"];
+    tenantId?: string;
+  } = {},
 ): RatesWorkspaceViewData => ({
   propertyId,
+  tenantId: options.tenantId,
   source: "empty",
+  status: options.status || (options.isLoading ? "loading" : options.accessError ? "error" : "empty"),
   isLoading: Boolean(options.isLoading),
   isFallback: false,
   isEmpty: true,
@@ -288,6 +354,7 @@ export const buildMockRatesWorkspace = (
   return {
     propertyId,
     source: "mock",
+    status: "loaded",
     isLoading: false,
     isFallback: true,
     isEmpty: false,
@@ -332,25 +399,36 @@ export const ratesApiService = {
         endDate: calendarDatesMock[calendarDatesMock.length - 1]?.iso || "2027-01-01",
       };
       const [templates, seasons, restrictions, exceptions, calendarCells, history] = await Promise.all([
-        this.listRateTemplates(propertyId, options.currency || DEFAULT_CURRENCY, { fallback: "none" }),
-        this.listSeasons(propertyId, { fallback: "none" }),
-        this.listRestrictions(propertyId, { fallback: "none" }),
-        this.listRateExceptions(propertyId, { fallback: "none" }),
-        this.getRateCalendar(propertyId, calendarFilters, { fallback: "none" }),
-        this.listRateHistory(propertyId, options.actorName || DEFAULT_ACTOR, { fallback: "none" }),
+        this.listRateTemplatesScoped(propertyId, options.currency || DEFAULT_CURRENCY, {
+          signal: options.signal,
+        }),
+        this.listSeasonsScoped(propertyId, { signal: options.signal }),
+        this.listRestrictionsScoped(propertyId, { signal: options.signal }),
+        this.listRateExceptionsScoped(propertyId, { signal: options.signal }),
+        this.getRateCalendarScoped(propertyId, calendarFilters, { signal: options.signal }),
+        this.listRateHistoryScoped(propertyId, options.actorName || DEFAULT_ACTOR, {
+          signal: options.signal,
+        }),
       ]);
 
       return workspaceFromBackend({
         propertyId,
-        templates,
-        seasons,
-        restrictions,
-        exceptions,
-        calendarCells,
-        history,
+        meta:
+          templates.meta ||
+          seasons.meta ||
+          restrictions.meta ||
+          exceptions.meta ||
+          calendarCells.meta ||
+          history.meta,
+        templates: templates.items,
+        seasons: seasons.items,
+        restrictions: restrictions.items,
+        exceptions: exceptions.items,
+        calendarCells: calendarCells.items,
+        history: history.items,
       });
     } catch (error) {
-      if (options.fallback === "none" || !shouldUseRatesMockFallback(error)) {
+      if (options.fallback !== "mock" || !shouldUseRatesMockFallback(error)) {
         throw error;
       }
       return buildMockRatesWorkspace(
@@ -369,14 +447,26 @@ export const ratesApiService = {
   ) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ rateTemplates: RateTemplate[] }>(
-          pathForProperty(propertyId, "rate-templates"),
-        );
-        return payload.rateTemplates;
+        const scoped = await this.listRateTemplatesScoped(propertyId, currency, options);
+        return scoped.items;
       },
       () => buildMockRateTemplates(propertyId, currency),
       options,
     );
+  },
+
+  async listRateTemplatesScoped(
+    propertyId: string,
+    currency = DEFAULT_CURRENCY,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: RateTemplate[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ rateTemplates: RateTemplate[]; meta?: RatesResponseMeta }>(
+      pathForProperty(propertyId, "rate-templates"),
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "rate-templates");
+    assertRatesItemsScoped(payload.rateTemplates || [], propertyId, "rate-templates");
+    return { items: payload.rateTemplates || [], meta: payload.meta };
   },
 
   async createRateTemplate(payload: CreateRateTemplatePayload, options: RatesRequestOptions = {}) {
@@ -432,12 +522,25 @@ export const ratesApiService = {
   async listSeasons(propertyId: string, options: RatesRequestOptions = {}) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ seasons: Season[] }>(pathForProperty(propertyId, "seasons"));
-        return payload.seasons;
+        const scoped = await this.listSeasonsScoped(propertyId, options);
+        return scoped.items;
       },
       () => buildMockSeasons(propertyId),
       options,
     );
+  },
+
+  async listSeasonsScoped(
+    propertyId: string,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: Season[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ seasons: Season[]; meta?: RatesResponseMeta }>(
+      pathForProperty(propertyId, "seasons"),
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "seasons");
+    assertRatesItemsScoped(payload.seasons || [], propertyId, "seasons");
+    return { items: payload.seasons || [], meta: payload.meta };
   },
 
   async createSeason(payload: CreateSeasonPayload, options: RatesRequestOptions = {}) {
@@ -460,14 +563,25 @@ export const ratesApiService = {
   async listRestrictions(propertyId: string, options: RatesRequestOptions = {}) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ rateRestrictions: RateRestriction[] }>(
-          pathForProperty(propertyId, "rate-restrictions"),
-        );
-        return payload.rateRestrictions;
+        const scoped = await this.listRestrictionsScoped(propertyId, options);
+        return scoped.items;
       },
       () => buildMockRestrictions(propertyId),
       options,
     );
+  },
+
+  async listRestrictionsScoped(
+    propertyId: string,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: RateRestriction[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ rateRestrictions: RateRestriction[]; meta?: RatesResponseMeta }>(
+      pathForProperty(propertyId, "rate-restrictions"),
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "rate-restrictions");
+    assertRatesItemsScoped(payload.rateRestrictions || [], propertyId, "rate-restrictions");
+    return { items: payload.rateRestrictions || [], meta: payload.meta };
   },
 
   async createRateRestriction(payload: CreateRateRestrictionPayload, options: RatesRequestOptions = {}) {
@@ -490,14 +604,25 @@ export const ratesApiService = {
   async listRateExceptions(propertyId: string, options: RatesRequestOptions = {}) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ rateExceptions: RateException[] }>(
-          pathForProperty(propertyId, "rate-exceptions"),
-        );
-        return payload.rateExceptions;
+        const scoped = await this.listRateExceptionsScoped(propertyId, options);
+        return scoped.items;
       },
       () => [],
       options,
     );
+  },
+
+  async listRateExceptionsScoped(
+    propertyId: string,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: RateException[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ rateExceptions: RateException[]; meta?: RatesResponseMeta }>(
+      pathForProperty(propertyId, "rate-exceptions"),
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "rate-exceptions");
+    assertRatesItemsScoped(payload.rateExceptions || [], propertyId, "rate-exceptions");
+    return { items: payload.rateExceptions || [], meta: payload.meta };
   },
 
   async getRateCalendar(
@@ -507,20 +632,32 @@ export const ratesApiService = {
   ) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ cells: RateCalendarCell[] }>(
-          `${pathForProperty(propertyId, "rate-calendar")}${encodeQuery({
-            startDate: filters.startDate,
-            endDate: filters.endDate,
-            scopeType: filters.scopeType,
-            roomTypeIds: filters.roomTypeIds,
-            roomIds: filters.roomIds,
-          })}`,
-        );
-        return payload.cells;
+        const scoped = await this.getRateCalendarScoped(propertyId, filters, options);
+        return scoped.items;
       },
       () => getMockRateCalendar(propertyId, filters),
       options,
     );
+  },
+
+  async getRateCalendarScoped(
+    propertyId: string,
+    filters: RateCalendarFilters,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: RateCalendarCell[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ cells: RateCalendarCell[]; meta?: RatesResponseMeta }>(
+      `${pathForProperty(propertyId, "rate-calendar")}${encodeQuery({
+        startDate: filters.startDate,
+        endDate: filters.endDate,
+        scopeType: filters.scopeType,
+        roomTypeIds: filters.roomTypeIds,
+        roomIds: filters.roomIds,
+      })}`,
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "rate-calendar");
+    assertRatesItemsScoped(payload.cells || [], propertyId, "rate-calendar");
+    return { items: payload.cells || [], meta: payload.meta };
   },
 
   async generateRatePreview(payload: GenerateRatePreviewPayload, options: RatesRequestOptions = {}) {
@@ -622,13 +759,25 @@ export const ratesApiService = {
   ) {
     return withFallback(
       async () => {
-        const payload = await requestJson<{ history: RateChangeHistory[] }>(
-          pathForProperty(propertyId, "rate-history"),
-        );
-        return payload.history;
+        const scoped = await this.listRateHistoryScoped(propertyId, actorName, options);
+        return scoped.items;
       },
       () => buildMockRateHistory(propertyId, actorName),
       options,
     );
+  },
+
+  async listRateHistoryScoped(
+    propertyId: string,
+    actorName = DEFAULT_ACTOR,
+    options: RatesRequestOptions = {},
+  ): Promise<{ items: RateChangeHistory[]; meta: RatesResponseMeta }> {
+    const payload = await requestJson<{ history: RateChangeHistory[]; meta?: RatesResponseMeta }>(
+      pathForProperty(propertyId, "rate-history"),
+      { signal: options.signal },
+    );
+    assertRatesResponseMeta(payload.meta, propertyId, "rate-history");
+    assertRatesItemsScoped(payload.history || [], propertyId, "rate-history");
+    return { items: payload.history || [], meta: payload.meta };
   },
 };

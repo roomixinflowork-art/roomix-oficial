@@ -208,7 +208,11 @@ const verifyFrontendContracts = () => {
   assertIncludes(enterpriseBlock, '"integrations"', "Enterprise modules");
   assertExcludes(enterpriseBlock, '"roomix-agents"', "Enterprise modules");
 
-  assertIncludes(appSource, 'const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "roomix-agents"])', "internal-only modules");
+  assertIncludes(
+    appSource,
+    'const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "agent-center", "roomix-agents"])',
+    "internal-only modules",
+  );
   assertIncludes(appSource, 'const canUseInternalRoomixModules = (user: Pick<StaffUser, "role">)', "internal role gate");
   assertIncludes(appSource, 'user.role === "SUPER_ADMIN" || user.role === "SUPER_ADMIN_ROOMIX"', "internal role gate");
   assertIncludes(appSource, 'filter((view) => !INTERNAL_ONLY_MODULES.has(view))', "customer-safe view filter");

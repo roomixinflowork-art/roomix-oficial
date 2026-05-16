@@ -1268,8 +1268,8 @@ export const createRatesStore = (executor: SqlExecutor, close: () => Promise<voi
       },
     });
     const row = await tx.get<RateApplicationRow>(
-      `SELECT * FROM rate_applications WHERE id = ? LIMIT 1`,
-      [id],
+      `SELECT * FROM rate_applications WHERE id = ? AND property_id = ? AND tenant_id = ? LIMIT 1`,
+      [id, property.id, property.tenant_id],
     );
     const weekdayPrices = await tx.all<{ weekday: number; amount: number | string; enabled: number | boolean }>(
       `SELECT weekday, amount, enabled FROM rate_weekday_prices WHERE rate_application_id = ? ORDER BY weekday ASC`,

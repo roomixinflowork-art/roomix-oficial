@@ -28,6 +28,7 @@ Staging keeps real delivery disabled:
 - WhatsApp remains `future_disabled`
 - push remains `future_disabled`
 - the safe communication scheduler is published with the staging release, but the automatic worker remains disabled by default
+- Mensagens S.O. has a discrete scheduler status strip for the active property
 
 Recommended next step: validate the official FNRH homologation contract, then add a sandbox provider behind explicit flags. Communication e-mail provider remains a separate future step.
 
@@ -111,6 +112,7 @@ Implemented:
 - e-mail preview/outbox base with provider-disabled status
 - safe scheduler/worker for due communication events
 - manual scheduler drain for QA
+- safe scheduler status in Mensagens S.O.
 - future contracts for WhatsApp and push
 - backend preview alerts for unknown variables
 - viewer/admin write permission coverage
@@ -185,8 +187,10 @@ The worker is disabled by default. QA can run one safe pass with `npm run commun
 
 The drain is idempotent through `communication_events.idempotency_key` and scheduler metadata, and creates only events/outbox/notifications. It does not send real e-mail, WhatsApp or push, and it does not cancel reservations.
 
+Mensagens S.O. reads `GET /api/properties/:propertyId/communications/automation-status` and shows scheduler enabled state, latest property drain timestamp, outbox counts, and future-disabled channel status. Only superadmins see the "Executar verificacao agora" action; owner/viewer users remain blocked by the superadmin-only drain endpoint.
+
 ## Validation
 
 Added `npm run communication:test`, standardized alias `npm run communication:automations:test`, and included the smoke in `npm run db:test`.
 
-The smoke validates variable resolution, template preview warnings, `reservation.created` notification/outbox behavior, temporal scheduler drain/idempotency, property isolation, admin/viewer permissions, superadmin-only drain access, and future-disabled WhatsApp/push contracts.
+The smoke validates variable resolution, template preview warnings, `reservation.created` notification/outbox behavior, temporal scheduler drain/idempotency, property isolation, safe scheduler status reads, admin/viewer permissions, superadmin-only drain access, and future-disabled WhatsApp/push contracts.

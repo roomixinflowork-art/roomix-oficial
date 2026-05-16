@@ -110,6 +110,25 @@ The drain runs migrations first, scans eligible reservations, emits matching com
 
 Idempotency is enforced through `communication_events.idempotency_key` plus scheduler metadata. Scheduler keys include the property, reservation, event type and event window, so a second drain records duplicates in the summary instead of creating duplicate events/outbox rows.
 
+## Scheduler Status
+
+Mensagens S.O. now shows a small "Status das automacoes" strip for the active property. It reads from:
+
+- `GET /api/properties/:propertyId/communications/automation-status`
+
+The response is property-scoped and safe for operational users:
+
+- worker enabled flag and configured interval/batch/lookahead values
+- latest property drain timestamp, when a scheduler event exists
+- recent communication event count
+- outbox counts by status
+- e-mail configured/send-enabled booleans only
+- WhatsApp/push as `future_disabled`
+
+Superadmins also see a summarized last drain result when available. Owner/admin/viewer users do not receive technical drain result details and cannot execute the drain endpoint.
+
+The UI button "Executar verificacao agora" is shown only to Roomix superadmins and reuses `POST /api/platform/communication-automations/drain`. It creates events/outbox/notifications only; it does not send real e-mail, WhatsApp or push.
+
 ## In-App Notifications
 
 `reservation.created` creates a persistent `communication_notifications` record such as:
@@ -190,6 +209,7 @@ No mobile app or push provider is created in this step.
 - `POST /api/properties/:propertyId/communications/automations`
 - `PATCH /api/properties/:propertyId/communications/automations/:ruleId`
 - `DELETE /api/properties/:propertyId/communications/automations/:ruleId`
+- `GET /api/properties/:propertyId/communications/automation-status`
 - `GET /api/properties/:propertyId/communications/outbox`
 - `GET /api/properties/:propertyId/communications/notifications`
 - `GET /api/properties/:propertyId/communications/notification-preferences`
@@ -210,6 +230,7 @@ No mobile app or push provider is created in this step.
 - admin write allow
 - temporal scheduler drain for check-in, check-out and payment-timeout events
 - scheduler idempotency on repeated drains
+- safe scheduler status reads and outbox status counts
 - superadmin-only drain endpoint
 - WhatsApp/push future-disabled contracts
 - no real send in staging/test

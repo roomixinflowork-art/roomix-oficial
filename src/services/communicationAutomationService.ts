@@ -15,6 +15,14 @@ export type CommunicationEventType =
 
 export type CommunicationChannel = "in_app" | "email" | "whatsapp_future" | "push_future";
 export type CommunicationRecipientType = "guest" | "property_staff" | "owner" | "manager";
+export type CommunicationOutboxStatus =
+  | "pending"
+  | "ready"
+  | "sent"
+  | "failed"
+  | "skipped"
+  | "disabled"
+  | "disabled_provider";
 
 export type CommunicationTemplateVariable = {
   key: string;
@@ -69,7 +77,7 @@ export type CommunicationOutboxApiRecord = {
   templateId: string | null;
   subject: string | null;
   bodyRendered: string | null;
-  status: "pending" | "ready" | "sent" | "failed" | "skipped" | "disabled" | "disabled_provider";
+  status: CommunicationOutboxStatus;
   scheduledAt: string;
   sentAt: string | null;
   failedReason: string | null;
@@ -107,6 +115,37 @@ export type CommunicationCatalog = {
     push: Record<string, unknown>;
   };
   agent: Record<string, unknown>;
+};
+
+export type CommunicationAutomationDrainSummary = {
+  startedAt: string;
+  finishedAt: string;
+  lookaheadHours: number;
+  batchSize: number;
+  scanned: number;
+  eligible: number;
+  emitted: number;
+  duplicates: number;
+  failed: number;
+  notificationsCreated: number;
+  outboxCreated: number;
+};
+
+export type CommunicationAutomationStatus = {
+  propertyId: string;
+  workerEnabled: boolean;
+  intervalMs: number;
+  batchSize: number;
+  lookaheadHours: number;
+  lastDrainAt: string | null;
+  lastDrainResult: CommunicationAutomationDrainSummary | null;
+  recentEventsCount: number;
+  outboxByStatus: Record<CommunicationOutboxStatus, number>;
+  channels: {
+    email: { configured: boolean; realSendEnabled: boolean };
+    whatsapp: { status: "future_disabled" };
+    push: { status: "future_disabled" };
+  };
 };
 
 export class CommunicationAutomationApiError extends Error {
@@ -232,6 +271,21 @@ export const communicationAutomationService = {
       { method: "PATCH", body: JSON.stringify(payload) },
     );
     return data.automation;
+  },
+
+  async getAutomationStatus(propertyId: string) {
+    const data = await requestJson<{ status: CommunicationAutomationStatus }>(
+      propertyPath(propertyId, "/automation-status"),
+    );
+    return data.status;
+  },
+
+  async drainAutomations(payload: { batchSize?: number; lookaheadHours?: number } = {}) {
+    const data = await requestJson<{ summary: CommunicationAutomationDrainSummary }>(
+      "/api/platform/communication-automations/drain",
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    return data.summary;
   },
 
   async listOutbox(propertyId: string) {

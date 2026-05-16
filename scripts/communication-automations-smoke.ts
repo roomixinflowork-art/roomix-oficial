@@ -195,6 +195,27 @@ try {
   assert.equal(catalog.futureContracts.whatsapp.status, "future_disabled", "WhatsApp must remain future disabled");
   assert.equal(catalog.futureContracts.push.status, "future_disabled", "Push must remain future disabled");
 
+  const viewerStatus = await expectJson<{
+    status: {
+      propertyId: string;
+      workerEnabled: boolean;
+      channels: { email: { configured: boolean; realSendEnabled: boolean }; whatsapp: { status: string }; push: { status: string } };
+      outboxByStatus: Record<string, number>;
+      lastDrainResult: null;
+    };
+  }>(
+    await api("/api/properties/prop-qa-alpha/communications/automation-status", { headers: { cookie: viewer.cookie } }),
+    200,
+    "viewer can read safe communication automation status",
+  );
+  assert.equal(viewerStatus.status.propertyId, "prop-qa-alpha", "status must remain property-scoped");
+  assert.equal(viewerStatus.status.workerEnabled, false, "worker must remain disabled by default");
+  assert.equal(viewerStatus.status.channels.email.configured, false, "real e-mail must not be configured in smoke");
+  assert.equal(viewerStatus.status.channels.email.realSendEnabled, false, "real e-mail send must remain disabled in smoke");
+  assert.equal(viewerStatus.status.channels.whatsapp.status, "future_disabled", "WhatsApp status must remain future disabled");
+  assert.equal(viewerStatus.status.channels.push.status, "future_disabled", "Push status must remain future disabled");
+  assert.equal(viewerStatus.status.lastDrainResult, null, "viewer must not see technical drain result");
+
   const templatesBody = await expectJson<{ templates: Array<{ id: string; propertyId: string; title: string }> }>(
     await api("/api/properties/prop-qa-alpha/communications/templates", { headers: adminHeaders }),
     200,
@@ -435,6 +456,26 @@ try {
     "scheduler must not send real e-mail without provider flags",
   );
   assert(outboxAfterDrain.outbox.every((entry) => entry.propertyId === "prop-qa-alpha"), "scheduler outbox must remain property-scoped");
+
+  const superadminStatusAfterDrain = await expectJson<{
+    status: {
+      propertyId: string;
+      lastDrainAt: string | null;
+      outboxByStatus: Record<string, number>;
+      lastDrainResult: { emitted: number; duplicates: number; failed: number } | null;
+    };
+  }>(
+    await api("/api/properties/prop-qa-alpha/communications/automation-status", { headers: { cookie: superadmin.cookie } }),
+    200,
+    "superadmin can read technical communication automation status",
+  );
+  assert.equal(superadminStatusAfterDrain.status.propertyId, "prop-qa-alpha", "technical status must remain property-scoped");
+  assert(superadminStatusAfterDrain.status.lastDrainAt, "status must expose the latest property drain timestamp");
+  assert(
+    superadminStatusAfterDrain.status.outboxByStatus.disabled_provider >= 1,
+    "status must count disabled_provider outbox rows",
+  );
+  assert.equal(superadminStatusAfterDrain.status.lastDrainResult?.failed, 0, "technical drain result must be safe counts only");
 
   const notificationsAfterDrain = await expectJson<{ notifications: Array<{ propertyId: string; reservationId: string; eventType: string }> }>(
     await api("/api/properties/prop-qa-alpha/communications/notifications?limit=100", { headers: adminHeaders }),

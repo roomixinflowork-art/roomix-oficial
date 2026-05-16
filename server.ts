@@ -16,6 +16,10 @@ import {
   type PaymentProvider,
 } from "./server/db/paymentGatewayRepository.ts";
 import {
+  createConfiguredChannelManagerOutboxStore,
+  type ChannelManagerOutboxStore,
+} from "./server/db/channelManagerOutboxRepository.ts";
+import {
   createPaymentCheckout,
   getPaymentProvider,
   mercadoPagoProvider,
@@ -35,6 +39,7 @@ import { createConfiguredRatesStore, type RatesStore } from "./server/db/ratesRe
 import { createBookingEngineStore, type BookingEngineStore } from "./server/db/bookingEngineRepository.ts";
 import {
   createConfiguredCommunicationAutomationStore,
+  type CommunicationAutomationDrainSummary,
   type CommunicationAutomationStore,
   type CommunicationEventType,
 } from "./server/db/communicationAutomationRepository.ts";
@@ -43,9 +48,32 @@ import {
   type CommercialRequestStore,
 } from "./server/db/commercialRequestsRepository.ts";
 import {
+  createConfiguredUsersPermissionsStore,
+  type UsersPermissionsStore,
+} from "./server/db/usersPermissionsRepository.ts";
+import {
   createConfiguredFnrhStore,
   type FnrhStore,
 } from "./server/fnrh/fnrhService.ts";
+import {
+  createConfiguredAgentAuditStore,
+} from "./server/agents/agentAuditRepository.ts";
+import {
+  createConfiguredAgentRecommendationsStore,
+  type AgentRecommendationStatus,
+  type AgentRecommendationsStore,
+} from "./server/agents/recommendationsRepository.ts";
+import {
+  getAgentCenterSummary,
+  listAgentCenterAudits,
+  listAgentCenterPropertiesHealth,
+  listAgentCenterRecommendations,
+  listAgentCenterRuns,
+  sanitizeAgentCenterResponse,
+} from "./server/agents/agentCenter.ts";
+import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.ts";
+import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
+import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
 import { getDatabaseProvider } from "./server/db/database.ts";
 import {
   AUTH_COOKIE_NAME,
@@ -91,9 +119,13 @@ let housekeepingStore: HousekeepingStore | null = null;
 let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
+let channelManagerOutboxStore: ChannelManagerOutboxStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
+let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
+let agentAuditStore: AgentAuditStore | null = null;
+let agentRecommendationsStore: AgentRecommendationsStore | null = null;
 
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
@@ -130,6 +162,11 @@ const getPaymentGatewayStore = () => {
   return paymentGatewayStore;
 };
 
+const getChannelManagerOutboxStore = () => {
+  channelManagerOutboxStore ||= createConfiguredChannelManagerOutboxStore();
+  return channelManagerOutboxStore;
+};
+
 const getCommunicationAutomationStore = () => {
   communicationAutomationStore ||= createConfiguredCommunicationAutomationStore();
   return communicationAutomationStore;
@@ -140,10 +177,60 @@ const getCommercialRequestStore = () => {
   return commercialRequestStore;
 };
 
+const getUsersPermissionsStore = () => {
+  usersPermissionsStore ||= createConfiguredUsersPermissionsStore();
+  return usersPermissionsStore;
+};
+
 const getFnrhStore = () => {
   fnrhStore ||= createConfiguredFnrhStore();
   return fnrhStore;
 };
+
+const getAgentAuditStore = () => {
+  agentAuditStore ||= createConfiguredAgentAuditStore();
+  return agentAuditStore;
+};
+
+const getAgentRecommendationsStore = () => {
+  agentRecommendationsStore ||= createConfiguredAgentRecommendationsStore();
+  return agentRecommendationsStore;
+};
+
+const getAgentStoreDependencies = (): AgentStoreDependencies => ({
+  authStore: getAuthStore(),
+  inventoryStore: getInventoryStore(),
+  housekeepingStore: getHousekeepingStore(),
+  guestReservationStore: getGuestReservationStore(),
+  ratesStore: getRatesStore(),
+  bookingEngineStore: getBookingEngineStore(),
+  communicationAutomationStore: getCommunicationAutomationStore(),
+  channelManagerOutboxStore: getChannelManagerOutboxStore(),
+  paymentGatewayStore: getPaymentGatewayStore(),
+  usersPermissionsStore: getUsersPermissionsStore(),
+  fnrhStore: getFnrhStore(),
+  auditStore: getAgentAuditStore(),
+  recommendationsStore: getAgentRecommendationsStore(),
+});
+
+let lastCommunicationAutomationDrainSummary: CommunicationAutomationDrainSummary | null = null;
+
+const safeCommunicationDrainSummary = (summary?: CommunicationAutomationDrainSummary | null) =>
+  summary
+    ? {
+        startedAt: summary.startedAt,
+        finishedAt: summary.finishedAt,
+        lookaheadHours: summary.lookaheadHours,
+        batchSize: summary.batchSize,
+        scanned: summary.scanned,
+        eligible: summary.eligible,
+        emitted: summary.emitted,
+        duplicates: summary.duplicates,
+        failed: summary.failed,
+        notificationsCreated: summary.notificationsCreated,
+        outboxCreated: summary.outboxCreated,
+      }
+    : null;
 
 const roomixDirectTemplateRegistry = {
   "motor-1-classico": {
@@ -994,10 +1081,34 @@ const closePaymentGatewayStore = async () => {
   paymentGatewayStore = null;
 };
 
+const closeChannelManagerOutboxStore = async () => {
+  if (!channelManagerOutboxStore) return;
+  await channelManagerOutboxStore.close();
+  channelManagerOutboxStore = null;
+};
+
 const closeCommunicationAutomationStore = async () => {
   if (!communicationAutomationStore) return;
   await communicationAutomationStore.close();
   communicationAutomationStore = null;
+};
+
+const closeUsersPermissionsStore = async () => {
+  if (!usersPermissionsStore) return;
+  await usersPermissionsStore.close();
+  usersPermissionsStore = null;
+};
+
+const closeAgentAuditStore = async () => {
+  if (!agentAuditStore) return;
+  await agentAuditStore.close();
+  agentAuditStore = null;
+};
+
+const closeAgentRecommendationsStore = async () => {
+  if (!agentRecommendationsStore) return;
+  await agentRecommendationsStore.close();
+  agentRecommendationsStore = null;
 };
 
 const closeStores = async () => {
@@ -1008,7 +1119,11 @@ const closeStores = async () => {
   await closeRatesStore();
   await closeBookingEngineStore();
   await closePaymentGatewayStore();
+  await closeChannelManagerOutboxStore();
   await closeCommunicationAutomationStore();
+  await closeUsersPermissionsStore();
+  await closeAgentAuditStore();
+  await closeAgentRecommendationsStore();
 };
 
 const getSafeDatabaseProvider = () => {
@@ -1203,6 +1318,48 @@ async function startServer() {
   const getChannelPropertyContext = (req: express.Request) =>
     getScopedPropertyContext(req.security!, req.params.propertyId);
 
+  type ChannelPropertyContext = ReturnType<typeof getChannelPropertyContext> & {
+    property: Awaited<ReturnType<InventoryStore["getProperty"]>>;
+    propertyCode: string;
+  };
+
+  const buildChannelManagerExternalPropertyId = (property: Awaited<ReturnType<InventoryStore["getProperty"]>>) =>
+    `ROOMIX-${property.id.toUpperCase()}`;
+
+  const getProvisionedChannelPropertyContext = async (req: express.Request): Promise<ChannelPropertyContext> => {
+    const scoped = getChannelPropertyContext(req);
+    const property = await getInventoryStore().getProperty(req.security!, req.params.propertyId);
+    return {
+      ...scoped,
+      tenantId: property.tenantId || scoped.tenantId,
+      organizationId: property.organizationId || scoped.organizationId,
+      workspaceId: property.workspaceId || scoped.workspaceId,
+      externalPropertyId: buildChannelManagerExternalPropertyId(property),
+      propertyCode: property.code || property.id,
+      property,
+    };
+  };
+
+  const ensureChannelManagerPropertyProvisioned = async (
+    req: express.Request,
+    propertyContext: ChannelPropertyContext,
+  ) => {
+    const property = propertyContext.property as typeof propertyContext.property & Record<string, unknown>;
+    return channelManagerClient.provisionProperty({
+      tenantId: propertyContext.tenantId,
+      externalWorkspaceId: propertyContext.workspaceId,
+      externalAccountId: propertyContext.organizationId,
+      externalPropertyId: propertyContext.externalPropertyId,
+      internalPropertyCode: property.code || property.id,
+      propertyName: property.name,
+      ownerName: req.security!.user.name,
+      city: String(property.city || ""),
+      state: String(property.state || ""),
+      country: String(property.country || ""),
+      units: [],
+    });
+  };
+
   const requireSuperadmin = (action: string) =>
     asyncRoute(async (req, res, next) => {
       if (!req.security || req.security.securityRole !== "SUPER_ADMIN_ROOMIX") {
@@ -1318,6 +1475,267 @@ async function startServer() {
     if (roomId && !rooms.some((room) => room.id === roomId && room.propertyId === propertyId)) {
       throw new SecurityError(403, "ROOM_FORBIDDEN");
     }
+  };
+
+  const CONNECTION_INTAKE_SCOPE_FIELDS = new Set([
+    "tenantId",
+    "tenant_id",
+    "organizationId",
+    "organization_id",
+    "workspaceId",
+    "workspace_id",
+    "externalPropertyId",
+    "external_property_id",
+  ]);
+  const CONNECTION_INTAKE_SECRET_FIELDS = new Set([
+    "password",
+    "pass",
+    "token",
+    "serviceToken",
+    "service_token",
+    "secret",
+    "clientSecret",
+    "client_secret",
+    "apiKey",
+    "api_key",
+    "authorization",
+    "cookie",
+    "session",
+    "otp",
+  ]);
+  const CONNECTION_INTAKE_CHANNELS = ["BOOKING", "AIRBNB", "EXPEDIA", "HOSTELWORLD"] as const;
+
+  const cleanConnectionText = (value: unknown, maxLength = 1000) => {
+    if (value === undefined || value === null) return "";
+    return String(value)
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLength);
+  };
+
+  const sanitizeConnectionIntakeValue = (value: unknown, depth = 0): unknown => {
+    if (depth > 8) return undefined;
+    if (Array.isArray(value)) {
+      return value
+        .map((item) => sanitizeConnectionIntakeValue(item, depth + 1))
+        .filter((item) => item !== undefined);
+    }
+    if (!value || typeof value !== "object") {
+      return typeof value === "string" ? cleanConnectionText(value, 2000) : value;
+    }
+
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, nestedValue] of Object.entries(value as Record<string, unknown>)) {
+      if (CONNECTION_INTAKE_SCOPE_FIELDS.has(key) || CONNECTION_INTAKE_SECRET_FIELDS.has(key)) continue;
+      const sanitizedValue = sanitizeConnectionIntakeValue(nestedValue, depth + 1);
+      if (sanitizedValue !== undefined) sanitized[key] = sanitizedValue;
+    }
+    return sanitized;
+  };
+
+  const normalizeConnectionChannelCode = (value: unknown) => {
+    const normalized = cleanConnectionText(value, 80).toUpperCase();
+    if (normalized.includes("BOOKING")) return "BOOKING";
+    if (normalized.includes("AIRBNB")) return "AIRBNB";
+    if (normalized.includes("EXPEDIA")) return "EXPEDIA";
+    if (normalized.includes("HOSTELWORLD")) return "HOSTELWORLD";
+    return null;
+  };
+
+  const normalizeDesiredConnectionChannels = (payload: Record<string, unknown>) => {
+    const rawChannels = [
+      ...(Array.isArray(payload.desiredChannels) ? payload.desiredChannels : []),
+      payload.channelCode,
+      payload.channelId,
+    ];
+    const channels = rawChannels
+      .map(normalizeConnectionChannelCode)
+      .filter((channel): channel is (typeof CONNECTION_INTAKE_CHANNELS)[number] => Boolean(channel));
+    const uniqueChannels = [...new Set(channels)];
+    return uniqueChannels.length ? uniqueChannels : ["BOOKING" as const];
+  };
+
+  const normalizeConnectionListingMappings = (
+    payload: Record<string, unknown>,
+    desiredChannels: readonly string[],
+  ) => {
+    const sourceListings = Array.isArray(payload.listingMappings) ? payload.listingMappings : [];
+    return sourceListings
+      .filter((listing): listing is Record<string, unknown> => Boolean(listing && typeof listing === "object"))
+      .map((listing) => {
+        const channelCode = normalizeConnectionChannelCode(listing.channelCode) || desiredChannels[0] || "BOOKING";
+        const externalListingId = cleanConnectionText(
+          listing.externalListingId || listing.listingId || listing.hotelId || listing.linkOrId,
+          120,
+        );
+        const listingUrl = cleanConnectionText(listing.listingUrl, 500);
+        return {
+          channelCode,
+          listingName: cleanConnectionText(listing.listingName, 180),
+          externalListingId,
+          listingId: externalListingId,
+          hotelId: channelCode === "BOOKING" ? externalListingId : "",
+          listingUrl,
+          linkOrId: externalListingId || listingUrl,
+          notes: cleanConnectionText(listing.notes, 800),
+          roomTypeId: cleanConnectionText(listing.roomTypeId, 120),
+          roomTypeName: cleanConnectionText(listing.roomTypeName, 180),
+          roomId: cleanConnectionText(listing.roomId, 120),
+          roomName: cleanConnectionText(listing.roomName, 180),
+          roomixUnitId: cleanConnectionText(listing.roomixUnitId || listing.roomId, 120),
+          roomixUnitName: cleanConnectionText(listing.roomixUnitName || listing.roomName, 180),
+        };
+      });
+  };
+
+  const dateKeyFromOffset = (offsetDays: number) => {
+    const date = new Date();
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCDate(date.getUTCDate() + offsetDays);
+    return date.toISOString().slice(0, 10);
+  };
+
+  const buildConnectionReadiness = (checks: Array<{ code: string; ready: boolean; count?: number }>) => {
+    const readyCount = checks.filter((check) => check.ready).length;
+    const score = checks.length ? Math.round((readyCount / checks.length) * 100) : 0;
+    return {
+      status: score >= 80 ? "ready" : score >= 50 ? "needs_attention" : "not_ready",
+      score,
+      checks,
+    };
+  };
+
+  const buildConnectionIntakePayload = async (
+    req: express.Request,
+    propertyContext: ChannelPropertyContext,
+    payload: Record<string, unknown>,
+    desiredChannels: readonly string[],
+    listingMappings: Array<Record<string, unknown>>,
+  ) => {
+    const propertyId = propertyContext.propertyId;
+    const [property, roomTypes, rooms, rateTemplates, rateRestrictions, directSettings, directReadiness] =
+      await Promise.all([
+        getInventoryStore().getProperty(req.security!, propertyId),
+        getInventoryStore().listRoomTypes(req.security!, propertyId),
+        getInventoryStore().listRooms(req.security!, propertyId),
+        getRatesStore().listRateTemplates(req.security!, propertyId),
+        getRatesStore().listRateRestrictions(req.security!, propertyId),
+        getBookingEngineStore().getSettings(propertyId),
+        getBookingEngineStore().getReadiness(propertyId),
+      ]);
+
+    const rateCalendar = await getRatesStore()
+      .getRateCalendar(req.security!, propertyId, {
+        startDate: dateKeyFromOffset(0),
+        endDate: dateKeyFromOffset(30),
+        scopeType: "property",
+      })
+      .catch(() => []);
+    const activeRoomTypes = roomTypes.filter((roomType) => roomType.status === "active");
+    const activeRooms = rooms.filter((room) => room.isActive && room.status === "active");
+    const activeRateTemplates = rateTemplates.filter((rate) => rate.status === "active");
+    const activeRestrictions = rateRestrictions.filter((rule) => !rule.stopSell);
+    const bookingListing = listingMappings.find((listing) => listing.channelCode === "BOOKING") || listingMappings[0];
+    const requestedAt = new Date().toISOString();
+    const roomTypesPayload = activeRoomTypes.map((roomType) => ({
+      id: roomType.id,
+      name: roomType.name,
+      description: roomType.description || "",
+      capacityAdults: roomType.capacityAdults,
+      capacityChildren: roomType.capacityChildren,
+      baseOccupancy: roomType.baseOccupancy,
+      maxOccupancy: roomType.maxOccupancy,
+      unitsCount: activeRooms.filter((room) => room.roomTypeId === roomType.id).length,
+    }));
+    const roomsPayload = activeRooms.map((room) => ({
+      id: room.id,
+      roomTypeId: room.roomTypeId,
+      number: room.number,
+      name: room.name || room.number,
+      status: room.status,
+    }));
+    const ratesPayload = activeRateTemplates.map((rate) => ({
+      id: rate.id,
+      name: rate.name,
+      baseAmount: rate.baseAmount,
+      currency: rate.currency,
+      status: rate.status,
+    }));
+    const availabilityRules = rateRestrictions.map((rule) => ({
+      id: rule.id,
+      startDate: rule.startDate,
+      endDate: rule.endDate,
+      minNights: rule.minNights,
+      closedToArrival: rule.closedToArrival,
+      closedToDeparture: rule.closedToDeparture,
+      stopSell: rule.stopSell,
+      scopeType: rule.scopeType,
+      roomTypeIds: rule.roomTypeIds,
+      roomIds: rule.roomIds,
+    }));
+    const readiness = buildConnectionReadiness([
+      { code: "property_active", ready: property.status === "active" },
+      { code: "room_types", ready: activeRoomTypes.length > 0, count: activeRoomTypes.length },
+      { code: "units", ready: activeRooms.length > 0, count: activeRooms.length },
+      { code: "rates", ready: activeRateTemplates.length > 0, count: activeRateTemplates.length },
+      { code: "availability_rules", ready: activeRestrictions.length > 0, count: activeRestrictions.length },
+      { code: "roomix_direct_basic", ready: directReadiness.ready || directReadiness.passed > 0, count: directReadiness.passed },
+    ]);
+
+    return {
+      source: "roomix-saas",
+      flow: "staging_pilot_booking_connection",
+      propertyId,
+      propertyName: property.name,
+      propertyCode: property.code,
+      channelCode: "booking",
+      desiredChannels,
+      requester: {
+        name: cleanConnectionText(payload.requesterName || req.security?.user?.name, 160),
+        email: cleanConnectionText(payload.requesterEmail || req.security?.user?.email, 200),
+        whatsapp: cleanConnectionText(payload.requesterWhatsapp, 80),
+        role: req.security?.securityRole,
+      },
+      requesterName: cleanConnectionText(payload.requesterName || req.security?.user?.name, 160),
+      requesterEmail: cleanConnectionText(payload.requesterEmail || req.security?.user?.email, 200),
+      requesterWhatsapp: cleanConnectionText(payload.requesterWhatsapp, 80),
+      listing: {
+        hotelId: cleanConnectionText(bookingListing?.hotelId || bookingListing?.externalListingId, 120),
+        listingId: cleanConnectionText(bookingListing?.listingId || bookingListing?.externalListingId, 120),
+        listingName: cleanConnectionText(bookingListing?.listingName, 180),
+        listingUrl: cleanConnectionText(bookingListing?.listingUrl, 500),
+      },
+      listingMappings,
+      roomTypes: roomTypesPayload,
+      rooms: roomsPayload,
+      rates: ratesPayload,
+      availabilityRules,
+      availabilitySummary: {
+        windowStart: dateKeyFromOffset(0),
+        windowEnd: dateKeyFromOffset(30),
+        sampledCells: rateCalendar.length,
+        pricedCells: rateCalendar.filter((cell) => !cell.isMissingRate && cell.finalAmount !== null).length,
+        stopSellCells: rateCalendar.filter((cell) => cell.restrictions?.stopSell).length,
+      },
+      readiness,
+      statusReadiness: readiness.status,
+      roomixDirect: {
+        publicationStatus: directSettings.publicationStatus,
+        previewEnabled: directSettings.previewEnabled,
+        commercialName: cleanConnectionText(directSettings.content?.commercialName || property.name, 180),
+        readinessScore: directReadiness.total ? Math.round((directReadiness.passed / directReadiness.total) * 100) : 0,
+        ready: directReadiness.ready,
+      },
+      observations: cleanConnectionText(payload.observations, 1500),
+      timestamp: requestedAt,
+      requestedAt,
+      safety: {
+        dryRunRequired: true,
+        otaCredentialsIncluded: false,
+        realOtaActivationRequested: false,
+      },
+    };
   };
 
   const recordRateAudit = async (
@@ -1613,6 +2031,328 @@ async function startServer() {
 
   app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
 
+  app.post(
+    "/api/agent/chat",
+    asyncRoute(async (req, res) => {
+      try {
+        const response = await runRoomixAgentChat({
+          body: req.body || {},
+          authContext: req.security!,
+          stores: getAgentStoreDependencies(),
+        });
+        const agentPropertyId =
+          typeof req.body?.context?.propertyId === "string"
+            ? req.body.context.propertyId
+            : req.security?.activePropertyId;
+        if (agentPropertyId) {
+          req.security!.resolvedPropertyId = agentPropertyId;
+        }
+        await recordPersistentAudit(req, "agent_chat_completed", "agent_run", response.runId, {
+          agent: response.agent,
+          status: response.status,
+          provider: response.provider,
+          propertyId: agentPropertyId,
+          readOnly: true,
+        });
+        recordAuditEvent(req, "agent_chat_completed", "agent_run", response.runId, {
+          agent: response.agent,
+          status: response.status,
+          provider: response.provider,
+          readOnly: true,
+        });
+        res.json(response);
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          await recordPersistentAudit(req, "agent_chat_denied", "agent_chat", error.code, {
+            status: error.status,
+            readOnly: true,
+          });
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/summary",
+    requirePlatformSuperadmin("agent_center_summary_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const summary = await getAgentCenterSummary({
+        context: req.security!,
+        stores: getAgentStoreDependencies(),
+      });
+      await recordPersistentAudit(req, "agent_center_summary_read", "agent_center", "summary", {
+        readOnly: true,
+      });
+      recordAuditEvent(req, "agent_center_summary_read", "agent_center", "summary", { readOnly: true });
+      res.json({ summary });
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/runs",
+    requirePlatformSuperadmin("agent_center_runs_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const limit = req.query.limit;
+      const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId.slice(0, 120) : undefined;
+      const agentCode = typeof req.query.agent === "string" ? req.query.agent.slice(0, 120) : undefined;
+      const runs = await listAgentCenterRuns({ limit, propertyId, agentCode });
+      await recordPersistentAudit(req, "agent_center_runs_read", "agent_center", propertyId || "all", {
+        readOnly: true,
+        count: runs.length,
+      });
+      recordAuditEvent(req, "agent_center_runs_read", "agent_center", propertyId || "all", { readOnly: true });
+      res.json({ runs });
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/audits",
+    requirePlatformSuperadmin("agent_center_audits_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const audits = await listAgentCenterAudits();
+      await recordPersistentAudit(req, "agent_center_audits_read", "agent_center", "security", {
+        readOnly: true,
+        overallRisk: audits.report.overallRisk,
+      });
+      recordAuditEvent(req, "agent_center_audits_read", "agent_center", "security", { readOnly: true });
+      res.json(audits);
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/module-coverage",
+    requirePlatformSuperadmin("agent_center_module_coverage_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const coverage = buildAgentModuleCoverageReport(process.cwd(), { writeReport: true });
+      await recordPersistentAudit(req, "agent_center_module_coverage_read", "agent_center", "module_coverage", {
+        readOnly: true,
+        totalModules: coverage.summary.totalModules,
+        withoutTool: coverage.summary.withoutTool,
+      });
+      recordAuditEvent(req, "agent_center_module_coverage_read", "agent_center", "module_coverage", {
+        readOnly: true,
+        totalModules: coverage.summary.totalModules,
+      });
+      res.json({ coverage });
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/recommendations",
+    requirePlatformSuperadmin("agent_center_recommendations_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const recommendations = await listAgentCenterRecommendations({
+        context: req.security!,
+        stores: getAgentStoreDependencies(),
+        limit: req.query.limit,
+        propertyId: typeof req.query.propertyId === "string" ? req.query.propertyId : undefined,
+        type: typeof req.query.type === "string" ? req.query.type : undefined,
+        priority: typeof req.query.priority === "string" ? req.query.priority : undefined,
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        sourceAgent: typeof req.query.sourceAgent === "string" ? req.query.sourceAgent : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+      });
+      await recordPersistentAudit(req, "agent_center_recommendations_read", "agent_center", "recommendations", {
+        readOnly: true,
+        count: recommendations.length,
+      });
+      recordAuditEvent(req, "agent_center_recommendations_read", "agent_center", "recommendations", { readOnly: true });
+      res.json({ recommendations });
+    }),
+  );
+
+  app.get(
+    "/api/agents/recommendations",
+    requirePlatformSuperadmin("agent_recommendations_read", "agent_recommendation"),
+    asyncRoute(async (req, res) => {
+      const recommendations = await getAgentRecommendationsStore().listAgentRecommendations(req.security!, {
+        propertyId: typeof req.query.propertyId === "string" ? req.query.propertyId : undefined,
+        type: typeof req.query.type === "string" ? req.query.type : undefined,
+        priority: typeof req.query.priority === "string" ? req.query.priority : undefined,
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        sourceAgent: typeof req.query.sourceAgent === "string" ? req.query.sourceAgent : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        dateFrom: typeof req.query.dateFrom === "string" ? req.query.dateFrom : undefined,
+        dateTo: typeof req.query.dateTo === "string" ? req.query.dateTo : undefined,
+        limit: req.query.limit,
+      });
+      await recordPersistentAudit(req, "agent_recommendations_read", "agent_recommendation", "list", {
+        readOnly: true,
+        count: recommendations.length,
+      });
+      recordAuditEvent(req, "agent_recommendations_read", "agent_recommendation", "list", { readOnly: true });
+      res.json({ recommendations });
+    }),
+  );
+
+  app.get(
+    "/api/agents/recommendations/:id",
+    requirePlatformSuperadmin("agent_recommendation_read", "agent_recommendation"),
+    asyncRoute(async (req, res) => {
+      const recommendation = await getAgentRecommendationsStore().getAgentRecommendationById(req.security!, req.params.id);
+      if (!recommendation) {
+        sendError(res, 404, "AGENT_RECOMMENDATION_NOT_FOUND");
+        return;
+      }
+      await recordPersistentAudit(req, "agent_recommendation_read", "agent_recommendation", recommendation.id, {
+        readOnly: true,
+      });
+      recordAuditEvent(req, "agent_recommendation_read", "agent_recommendation", recommendation.id, { readOnly: true });
+      res.json({ recommendation });
+    }),
+  );
+
+  app.patch(
+    "/api/agents/recommendations/:id/status",
+    requirePlatformSuperadmin("agent_recommendation_status_update", "agent_recommendation"),
+    asyncRoute(async (req, res) => {
+      const status = String(req.body?.status || "") as AgentRecommendationStatus;
+      const recommendation = await getAgentRecommendationsStore().updateAgentRecommendationStatus(
+        req.security!,
+        req.params.id,
+        status,
+      );
+      await recordPersistentAudit(req, "agent_recommendation_status_update", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      recordAuditEvent(req, "agent_recommendation_status_update", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      res.json({ recommendation });
+    }),
+  );
+
+  app.post(
+    "/api/agents/recommendations/:id/dismiss",
+    requirePlatformSuperadmin("agent_recommendation_dismiss", "agent_recommendation"),
+    asyncRoute(async (req, res) => {
+      const recommendation = await getAgentRecommendationsStore().dismissAgentRecommendation(req.security!, req.params.id);
+      await recordPersistentAudit(req, "agent_recommendation_dismiss", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      recordAuditEvent(req, "agent_recommendation_dismiss", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      res.json({ recommendation });
+    }),
+  );
+
+  app.post(
+    "/api/agents/recommendations/:id/resolve",
+    requirePlatformSuperadmin("agent_recommendation_resolve", "agent_recommendation"),
+    asyncRoute(async (req, res) => {
+      const recommendation = await getAgentRecommendationsStore().resolveAgentRecommendation(req.security!, req.params.id);
+      await recordPersistentAudit(req, "agent_recommendation_resolve", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      recordAuditEvent(req, "agent_recommendation_resolve", "agent_recommendation", recommendation.id, {
+        status: recommendation.status,
+      });
+      res.json({ recommendation });
+    }),
+  );
+
+  app.get(
+    "/api/agents/center/properties-health",
+    requirePlatformSuperadmin("agent_center_properties_health_read", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const properties = await listAgentCenterPropertiesHealth({
+        context: req.security!,
+        stores: getAgentStoreDependencies(),
+        limit: req.query.limit,
+      });
+      await recordPersistentAudit(req, "agent_center_properties_health_read", "agent_center", "properties", {
+        readOnly: true,
+        count: properties.length,
+      });
+      recordAuditEvent(req, "agent_center_properties_health_read", "agent_center", "properties", { readOnly: true });
+      res.json({ properties });
+    }),
+  );
+
+  app.post(
+    "/api/agents/center/security-audit/run",
+    requirePlatformSuperadmin("agent_center_security_audit_requested", "agent_center"),
+    asyncRoute(async (req, res) => {
+      await recordPersistentAudit(req, "agent_center_security_audit_requested", "agent_center", "security", {
+        readOnly: true,
+      });
+      const response = await runRoomixAgentChat({
+        body: {
+          message: "Audite seguranca, tenant isolation, endpoints sensiveis e protecao do LLM para o Agent Center.",
+          readOnly: true,
+          context: {
+            route: "/?view=agent-center",
+            userRole: req.security!.securityRole,
+            accountId: req.security!.organizationId,
+            language: "pt-BR",
+            readOnly: true,
+          },
+        },
+        authContext: req.security!,
+        stores: getAgentStoreDependencies(),
+      });
+      await recordPersistentAudit(req, "agent_center_security_audit_completed", "agent_run", response.runId, {
+        agent: response.agent,
+        status: response.status,
+        readOnly: true,
+      });
+      recordAuditEvent(req, "agent_center_security_audit_completed", "agent_run", response.runId, { readOnly: true });
+      res.json(sanitizeAgentCenterResponse(response));
+    }),
+  );
+
+  app.post(
+    "/api/agents/center/properties/:propertyId/analyze",
+    requirePlatformSuperadmin("agent_center_property_analysis_requested", "agent_center"),
+    asyncRoute(async (req, res) => {
+      const propertyId = String(req.params.propertyId || "");
+      if (!propertyId) {
+        sendError(res, 400, "PROPERTY_REQUIRED");
+        return;
+      }
+      const property = await getInventoryStore().getProperty(req.security!, propertyId);
+      req.security!.resolvedPropertyId = property.id;
+      await recordPersistentAudit(req, "agent_center_property_analysis_requested", "property", property.id, {
+        readOnly: true,
+      });
+      const response = await runRoomixAgentChat({
+        body: {
+          message: "Como esta essa operacao? Gere um diagnostico curto para o Agent Center.",
+          readOnly: true,
+          context: {
+            route: "/?view=agent-center",
+            userRole: req.security!.securityRole,
+            accountId: property.organizationId,
+            propertyId: property.id,
+            propertyName: property.name,
+            selectedEntity: {
+              type: "property",
+              id: property.id,
+              label: property.name,
+            },
+            language: "pt-BR",
+            readOnly: true,
+          },
+        },
+        authContext: req.security!,
+        stores: getAgentStoreDependencies(),
+      });
+      await recordPersistentAudit(req, "agent_center_property_analysis_completed", "agent_run", response.runId, {
+        propertyId: property.id,
+        agent: response.agent,
+        status: response.status,
+        readOnly: true,
+      });
+      recordAuditEvent(req, "agent_center_property_analysis_completed", "agent_run", response.runId, {
+        propertyId: property.id,
+        readOnly: true,
+      });
+      res.json(sanitizeAgentCenterResponse(response));
+    }),
+  );
+
   app.get(
     "/api/properties",
     requireDbPermission("inventory:read"),
@@ -1649,7 +2389,7 @@ async function startServer() {
           tenantId: property.tenantId,
           externalWorkspaceId: property.workspaceId,
           externalAccountId: property.organizationId,
-          externalPropertyId: `ROOMIX-${property.code || property.id.toUpperCase()}`,
+          externalPropertyId: buildChannelManagerExternalPropertyId(property),
           internalPropertyCode: property.code || property.id,
           propertyName: property.name,
           ownerName: context.user.name,
@@ -2237,6 +2977,31 @@ async function startServer() {
   );
 
   app.get(
+    "/api/properties/:propertyId/communications/automation-status",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const [propertyStatus, workerStatus] = await Promise.all([
+        getCommunicationAutomationStore().getAutomationStatus(req.security!, req.params.propertyId),
+        communicationAutomationWorker.getStatus(),
+      ]);
+      const canSeeTechnicalDrainResult = req.security?.securityRole === "SUPER_ADMIN_ROOMIX";
+      res.json({
+        status: {
+          ...propertyStatus,
+          workerEnabled: workerStatus.enabled,
+          intervalMs: workerStatus.intervalMs,
+          batchSize: workerStatus.batchSize,
+          lookaheadHours: workerStatus.lookaheadHours,
+          lastDrainResult: canSeeTechnicalDrainResult
+            ? safeCommunicationDrainSummary(lastCommunicationAutomationDrainSummary || workerStatus.lastRunSummary)
+            : null,
+        },
+      });
+    }),
+  );
+
+  app.get(
     "/api/properties/:propertyId/communications/outbox",
     requireDbPropertyAccess,
     requireDbPermission("settings:read"),
@@ -2310,6 +3075,7 @@ async function startServer() {
         lookaheadHours: Number(body.lookaheadHours || body.lookahead_hours || undefined),
         triggeredBy: "api",
       });
+      lastCommunicationAutomationDrainSummary = summary;
       await recordPersistentAudit(req, "communication_automations_drain", "communication_scheduler", summary.finishedAt, {
         scanned: summary.scanned,
         eligible: summary.eligible,
@@ -2326,6 +3092,7 @@ async function startServer() {
       res.json({ summary });
     }),
   );
+
   app.post(
     "/api/properties/:propertyId/reservations/:reservationId/confirm-manual-payment",
     requireDbPropertyAccess,
@@ -2979,6 +3746,22 @@ async function startServer() {
     }),
   );
 
+  const buildRatesResponseMeta = (req: express.Request) => ({
+    propertyId: String(req.params.propertyId || req.security?.resolvedPropertyId || ""),
+    tenantId: req.security!.tenantId,
+    generatedAt: new Date().toISOString(),
+    source: "real" as const,
+  });
+
+  const sendRatesScopedJson = (
+    req: express.Request,
+    res: express.Response,
+    payload: Record<string, unknown>,
+    status = 200,
+  ) => {
+    res.status(status).json({ ...payload, meta: buildRatesResponseMeta(req) });
+  };
+
   app.get(
     "/api/properties/:propertyId/rate-templates",
     requireDbPropertyAccess,
@@ -2986,7 +3769,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       await recordSuperadminRateAccess(req, "rate_template");
       const rateTemplates = await getRatesStore().listRateTemplates(req.security!, req.params.propertyId);
-      res.json({ rateTemplates });
+      sendRatesScopedJson(req, res, { rateTemplates });
     }),
   );
 
@@ -2999,7 +3782,7 @@ async function startServer() {
       await recordRateAudit(req, "rate_template_created", "rate_template", rateTemplate.id, {
         name: rateTemplate.name,
       });
-      res.status(201).json({ rateTemplate });
+      sendRatesScopedJson(req, res, { rateTemplate }, 201);
     }),
   );
 
@@ -3017,7 +3800,7 @@ async function startServer() {
       await recordRateAudit(req, "rate_template_updated", "rate_template", rateTemplate.id, {
         changedFields: Object.keys(req.body || {}),
       });
-      res.json({ rateTemplate });
+      sendRatesScopedJson(req, res, { rateTemplate });
     }),
   );
 
@@ -3028,7 +3811,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       const result = await getRatesStore().deleteRateTemplate(req.security!, req.params.propertyId, req.params.templateId);
       await recordRateAudit(req, "rate_template_deleted", "rate_template", result.id);
-      res.json(result);
+      sendRatesScopedJson(req, res, result);
     }),
   );
 
@@ -3039,7 +3822,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       await recordSuperadminRateAccess(req, "season");
       const seasons = await getRatesStore().listSeasons(req.security!, req.params.propertyId);
-      res.json({ seasons });
+      sendRatesScopedJson(req, res, { seasons });
     }),
   );
 
@@ -3054,7 +3837,7 @@ async function startServer() {
         endDate: season.endDate,
         rateTemplateId: season.rateTemplateId,
       });
-      res.status(201).json({ season });
+      sendRatesScopedJson(req, res, { season }, 201);
     }),
   );
 
@@ -3072,7 +3855,7 @@ async function startServer() {
       await recordRateAudit(req, "season_updated", "season", season.id, {
         changedFields: Object.keys(req.body || {}),
       });
-      res.json({ season });
+      sendRatesScopedJson(req, res, { season });
     }),
   );
 
@@ -3083,7 +3866,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       const result = await getRatesStore().deleteSeason(req.security!, req.params.propertyId, req.params.seasonId);
       await recordRateAudit(req, "season_deleted", "season", result.id);
-      res.json(result);
+      sendRatesScopedJson(req, res, result);
     }),
   );
 
@@ -3094,7 +3877,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       await recordSuperadminRateAccess(req, "rate_restriction");
       const rateRestrictions = await getRatesStore().listRateRestrictions(req.security!, req.params.propertyId);
-      res.json({ rateRestrictions });
+      sendRatesScopedJson(req, res, { rateRestrictions });
     }),
   );
 
@@ -3109,7 +3892,7 @@ async function startServer() {
         endDate: rateRestriction.endDate,
         minNights: rateRestriction.minNights,
       });
-      res.status(201).json({ rateRestriction });
+      sendRatesScopedJson(req, res, { rateRestriction }, 201);
     }),
   );
 
@@ -3127,7 +3910,7 @@ async function startServer() {
       await recordRateAudit(req, "rate_restriction_updated", "rate_restriction", rateRestriction.id, {
         changedFields: Object.keys(req.body || {}),
       });
-      res.json({ rateRestriction });
+      sendRatesScopedJson(req, res, { rateRestriction });
     }),
   );
 
@@ -3142,7 +3925,7 @@ async function startServer() {
         req.params.restrictionId,
       );
       await recordRateAudit(req, "rate_restriction_deleted", "rate_restriction", result.id);
-      res.json(result);
+      sendRatesScopedJson(req, res, result);
     }),
   );
 
@@ -3153,7 +3936,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       await recordSuperadminRateAccess(req, "rate_exception");
       const rateExceptions = await getRatesStore().listRateExceptions(req.security!, req.params.propertyId);
-      res.json({ rateExceptions });
+      sendRatesScopedJson(req, res, { rateExceptions });
     }),
   );
 
@@ -3167,7 +3950,7 @@ async function startServer() {
         date: rateException.date,
         scopeType: rateException.scopeType,
       });
-      res.status(201).json({ rateException });
+      sendRatesScopedJson(req, res, { rateException }, 201);
     }),
   );
 
@@ -3185,7 +3968,7 @@ async function startServer() {
       await recordRateAudit(req, "rate_exception_updated", "rate_exception", rateException.id, {
         changedFields: Object.keys(req.body || {}),
       });
-      res.json({ rateException });
+      sendRatesScopedJson(req, res, { rateException });
     }),
   );
 
@@ -3196,7 +3979,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       const result = await getRatesStore().deleteRateException(req.security!, req.params.propertyId, req.params.exceptionId);
       await recordRateAudit(req, "rate_exception_deleted", "rate_exception", result.id);
-      res.json(result);
+      sendRatesScopedJson(req, res, result);
     }),
   );
 
@@ -3219,7 +4002,7 @@ async function startServer() {
             ? req.query.roomIds.split(",").filter(Boolean)
             : undefined,
       });
-      res.json({ cells });
+      sendRatesScopedJson(req, res, { cells });
     }),
   );
 
@@ -3233,7 +4016,7 @@ async function startServer() {
         actionType: preview.actionType,
         affectedDatesCount: preview.affectedDatesCount,
       });
-      res.status(201).json({ preview });
+      sendRatesScopedJson(req, res, { preview }, 201);
     }),
   );
 
@@ -3248,7 +4031,7 @@ async function startServer() {
         endDate: application.endDate,
         sourceType: application.sourceType,
       });
-      res.status(201).json({ application });
+      sendRatesScopedJson(req, res, { application }, 201);
     }),
   );
 
@@ -3262,7 +4045,7 @@ async function startServer() {
         sourceStartDate: req.body?.sourceStartDate,
         targetStartDate: req.body?.targetStartDate,
       });
-      res.status(201).json({ application });
+      sendRatesScopedJson(req, res, { application }, 201);
     }),
   );
 
@@ -3273,7 +4056,7 @@ async function startServer() {
     asyncRoute(async (req, res) => {
       await recordSuperadminRateAccess(req, "rate_history");
       const history = await getRatesStore().listRateChangeHistory(req.security!, req.params.propertyId);
-      res.json({ history });
+      sendRatesScopedJson(req, res, { history });
     }),
   );
 
@@ -3282,7 +4065,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("channel:read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const entitlement = await getAuthStore().getChannelManagerEntitlement(req.security!, propertyContext.propertyId);
       if (!entitlement.included && req.security!.securityRole !== "SUPER_ADMIN_ROOMIX") {
         recordAuditEvent(req, "channel_summary_plan_gate_read", "property", propertyContext.propertyId, {
@@ -3331,7 +4114,7 @@ async function startServer() {
     requireDbPermission("channel:read"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intakes = await channelManagerClient.listConnectionIntakes(
           propertyContext.tenantId,
@@ -3431,24 +4214,36 @@ async function startServer() {
   app.post(
     "/api/properties/:propertyId/channel-manager/intakes",
     requireDbPropertyAccess,
-    requireDbPermission("channel:read"),
+    requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
-        const listingMappings = Array.isArray(req.body?.listingMappings) ? req.body.listingMappings : [];
+        const safePayload = sanitizeConnectionIntakeValue(req.body || {}) as Record<string, unknown>;
+        const desiredChannels = normalizeDesiredConnectionChannels(safePayload);
+        const listingMappings = normalizeConnectionListingMappings(safePayload, desiredChannels);
         for (const listing of listingMappings) {
           await validateRoomixMappingTargets(req, listing || {});
         }
+        const intakePayload = await buildConnectionIntakePayload(
+          req,
+          propertyContext,
+          safePayload,
+          desiredChannels,
+          listingMappings,
+        );
+        await ensureChannelManagerPropertyProvisioned(req, propertyContext);
         const intake = await channelManagerClient.createConnectionIntake(
           propertyContext.tenantId,
           propertyContext.workspaceId,
           propertyContext.externalPropertyId,
-          req.body,
+          intakePayload,
         );
         recordAuditEvent(req, "channel_connection_intake_created", "connection_intake", intake?.id, {
           propertyId: propertyContext.propertyId,
-          desiredChannels: req.body?.desiredChannels,
+          desiredChannels,
+          listingMappingsCount: listingMappings.length,
+          readinessStatus: intakePayload.statusReadiness,
         });
         res.status(201).json(intake);
       } catch (error) {
@@ -3467,7 +4262,7 @@ async function startServer() {
     requireDbPermission("channel:read"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intake = await channelManagerClient.getConnectionIntake(
           propertyContext.tenantId,
@@ -3489,10 +4284,10 @@ async function startServer() {
   app.post(
     "/api/properties/:propertyId/channel-manager/intakes/:intakeId/submit",
     requireDbPropertyAccess,
-    requireDbPermission("channel:read"),
+    requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intake = await channelManagerClient.submitConnectionIntake(
           propertyContext.tenantId,
@@ -3510,10 +4305,10 @@ async function startServer() {
   app.post(
     "/api/properties/:propertyId/channel-manager/intakes/:intakeId/credentials",
     requireDbPropertyAccess,
-    requireDbPermission("channel:read"),
+    requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.saveIntakeCredential(
           propertyContext.tenantId,
@@ -3535,21 +4330,26 @@ async function startServer() {
   app.post(
     "/api/properties/:propertyId/channel-manager/intakes/:intakeId/listings",
     requireDbPropertyAccess,
-    requireDbPermission("channel:read"),
+    requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
-        await validateRoomixMappingTargets(req, req.body || {});
+        const safePayload = sanitizeConnectionIntakeValue(req.body || {}) as Record<string, unknown>;
+        const [listing] = normalizeConnectionListingMappings(
+          { listingMappings: [safePayload], desiredChannels: [safePayload.channelCode || "BOOKING"] },
+          normalizeDesiredConnectionChannels(safePayload),
+        );
+        await validateRoomixMappingTargets(req, listing || {});
         const result = await channelManagerClient.addIntakeListing(
           propertyContext.tenantId,
           propertyContext.workspaceId,
           req.params.intakeId,
-          req.body,
+          listing || {},
         );
         recordAuditEvent(req, "channel_connection_listing_added", "connection_intake", req.params.intakeId, {
-          channelCode: req.body?.channelCode,
-          hasListingId: Boolean(req.body?.listingId || req.body?.linkOrId),
+          channelCode: listing?.channelCode,
+          hasListingId: Boolean(listing?.listingId || listing?.linkOrId),
         });
         res.json(result);
       } catch (error) {
@@ -3569,7 +4369,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_connection_listing_ids_extract"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.extractListingIds(
           propertyContext.tenantId,
@@ -3591,7 +4391,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_mapping_suggestions_generate"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.generateMappingSuggestions(
           propertyContext.tenantId,
@@ -3612,7 +4412,7 @@ async function startServer() {
     requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.approveMappingSuggestion(
           propertyContext.tenantId,
@@ -3634,7 +4434,7 @@ async function startServer() {
     requireDbPermission("channel:write"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.rejectMappingSuggestion(
           propertyContext.tenantId,
@@ -3656,7 +4456,7 @@ async function startServer() {
     requireDbPermission("channel:read"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const messages = await channelManagerClient.getIntakeMessages(
           propertyContext.tenantId,
@@ -3677,7 +4477,7 @@ async function startServer() {
     requireDbPermission("channel:read"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.sendOrMarkMessage(
           propertyContext.tenantId,
@@ -3699,7 +4499,7 @@ async function startServer() {
     requireDbPermission("channel:read"),
     requireChannelManagerIncluded,
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.submitOtpCode(
           propertyContext.tenantId,
@@ -3725,7 +4525,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_agent_runs_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const runs = await channelManagerClient.getAgentRuns(
           propertyContext.tenantId,
@@ -3747,7 +4547,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_agent_tasks_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const tasks = await channelManagerClient.getAgentTasks(
           propertyContext.tenantId,
@@ -3769,7 +4569,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_pending_agent_actions_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const actions = await channelManagerClient.getPendingAgentActions(
           propertyContext.tenantId,
@@ -3791,7 +4591,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_intake_agent_run_requested"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const run = await channelManagerClient.runIntakeAgent(
           propertyContext.tenantId,
@@ -3814,7 +4614,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_agent_brain_status_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const status = await channelManagerClient.getAgentBrainStatus(
           propertyContext.tenantId,
@@ -3835,7 +4635,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_agent_brain_usage_summary_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const usage = await channelManagerClient.getAgentBrainUsageSummary(
           propertyContext.tenantId,
@@ -3858,7 +4658,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_agents_list"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.listAgents(
           propertyContext.tenantId,
@@ -3879,7 +4679,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_agent_run_requested"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const run = await channelManagerClient.runAgentForProperty(
           propertyContext.tenantId,
@@ -3903,7 +4703,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_agent_runs_list"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const runs = await channelManagerClient.listPropertyAgentRuns(
           propertyContext.tenantId,
@@ -3926,7 +4726,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_agent_run_detail"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const run = await channelManagerClient.getAgentRunDetail(
           propertyContext.tenantId,
@@ -3948,7 +4748,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_agent_tasks_list"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const tasks = await channelManagerClient.listPropertyAgentTasks(
           propertyContext.tenantId,
@@ -3971,7 +4771,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_connection_intakes_list"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intakes = await channelManagerClient.listConnectionIntakes(
           propertyContext.tenantId,
@@ -3993,7 +4793,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_connection_intake_created"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intake = await channelManagerClient.createConnectionIntake(
           propertyContext.tenantId,
@@ -4016,7 +4816,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_connection_intake_detail"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const intake = await channelManagerClient.getConnectionIntake(
           propertyContext.tenantId,
@@ -4038,7 +4838,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_intake_triggers_list"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const triggers = await channelManagerClient.getIntakeTriggers(
           propertyContext.tenantId,
@@ -4060,7 +4860,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_intake_triggers_run"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.runIntakeTriggers(
           propertyContext.tenantId,
@@ -4082,7 +4882,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_trigger_job_run"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.runTriggerJob(
           propertyContext.tenantId,
@@ -4104,7 +4904,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("roomix_trigger_job_retry"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.retryTriggerJob(
           propertyContext.tenantId,
@@ -4126,7 +4926,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_sync_window_config_read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getChannelPropertyContext(req);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       try {
         const result = await channelManagerClient.getSyncWindowConfig(
           propertyContext.tenantId,
@@ -4569,7 +5369,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("channel:write"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const result = await channelManagerClient.requestChannel(
         propertyContext.tenantId,
         propertyContext.workspaceId,
@@ -4590,7 +5390,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("channel:read"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const rules = await channelManagerClient.getPricingRules(
         propertyContext.tenantId,
         propertyContext.workspaceId,
@@ -4606,7 +5406,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("channel:write"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const result = await channelManagerClient.updatePricingRule(
         propertyContext.tenantId,
         propertyContext.workspaceId,
@@ -4628,7 +5428,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_manager_advanced_session_requested"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const session = await channelManagerClient.requestAdvancedSession(
         propertyContext.tenantId,
         propertyContext.workspaceId,
@@ -4647,7 +5447,7 @@ async function startServer() {
     requireChannelManagerIncluded,
     requireSuperadmin("channel_health_check_run"),
     asyncRoute(async (req, res) => {
-      const propertyContext = getScopedPropertyContext(req.security!, req.params.propertyId);
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
       const result = await channelManagerClient.runHealthCheck(
         propertyContext.tenantId,
         propertyContext.workspaceId,
@@ -4856,14 +5656,9 @@ async function startServer() {
           sendError(res, 400, "INFINITEPAY_HANDLE_REQUIRED");
           return;
         }
-      if (!accessToken) {
-        await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "token_required" });
-        sendPaymentActivationRequired(res, provider, mode);
-        return;
-      }
         const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
           status: "connected",
-          mode: String(req.body?.mode || "production") as "sandbox" | "production",
+          mode,
           externalAccountId: handle,
           displayName: req.body?.displayName || `InfinitePay - ${handle}`,
           accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,
@@ -4925,9 +5720,14 @@ async function startServer() {
         sendError(res, 400, "INFINITEPAY_HANDLE_REQUIRED");
         return;
       }
+      if (!accessToken) {
+        await recordPersistentAudit(req, "payment_gateway_activation_required", "payment_gateway", req.params.propertyId, { provider, mode, reason: "token_required" });
+        sendPaymentActivationRequired(res, provider, mode);
+        return;
+      }
       const connection = await getPaymentGatewayStore().upsertConnection(req.security!, req.params.propertyId, "infinitepay", {
         status: "connected",
-          mode,
+        mode: String(req.body?.mode || "production") as "sandbox" | "production",
         externalAccountId: handle,
         displayName: req.body?.displayName || `InfinitePay - ${handle}`,
         accessTokenEncrypted: accessToken ? encryptToken(accessToken) : undefined,

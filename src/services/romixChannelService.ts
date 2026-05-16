@@ -99,8 +99,6 @@ export interface ConnectionIntakeListingPayload {
   externalListingId?: string;
   listingUrl?: string;
   listingName?: string;
-  username?: string;
-  password?: string;
   notes?: string;
   roomTypeId?: string;
   roomTypeName?: string;
@@ -377,17 +375,6 @@ export const romixChannelService = {
     context?: ChannelManagerContext,
   ): Promise<ConnectionIntake> =>
     requestJson(propertyApiPath(propertyId, `/channel-manager/intakes/${intakeId}`), context),
-
-  saveIntakeCredential: async (
-    propertyId: string,
-    intakeId: string,
-    payload: { channelCode: RoomixChannelCode; username?: string; password?: string; notes?: string },
-    context?: ChannelManagerContext,
-  ) =>
-    requestJson(propertyApiPath(propertyId, `/channel-manager/intakes/${intakeId}/credentials`), context, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
 
   addIntakeListing: async (
     propertyId: string,

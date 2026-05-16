@@ -54,7 +54,7 @@ const server = http.createServer((req, res) => {
     assert.equal(req.headers["x-roomix-actor-id"], "roomix-saas");
     assert.equal(
       req.headers["x-roomix-permissions"],
-      "view,request_channel,direct_reservation,pricing_rules,preflight,test_connection",
+      "view,request_channel,direct_reservation,sync_event,pricing_rules,preflight,test_connection,agent_run",
     );
     assert(!req.headers.authorization, "Authorization bearer header must not be sent");
 

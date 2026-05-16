@@ -1,0 +1,18 @@
+[
+  {
+    "id": "api_auth_pre_middleware_post_api_auth_logout",
+    "arquivo": "server.ts",
+    "motivo": "Logout fica antes do middleware global para permitir encerramento seguro mesmo quando a sessao ja expirou.",
+    "controleCompensatorio": "O handler resolve e revoga apenas o token do cookie server-side, nao aceita IDs de tenant/propriedade e nao retorna dados sensiveis.",
+    "data": "2026-05-14",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "api_auth_pre_middleware_get_api_auth_me",
+    "arquivo": "server.ts",
+    "motivo": "Endpoint de status de sessao precisa responder antes do middleware global para bootstrap do frontend autenticado.",
+    "controleCompensatorio": "O handler resolve a sessao via cookie server-side, retorna 401 sem sessao valida e usa safeAuthUser para resposta.",
+    "data": "2026-05-14",
+    "owner": "Roomix Security"
+  }
+]

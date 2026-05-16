@@ -103,7 +103,7 @@ export type CommunicationTemplateRecord = {
   propertyId: string;
   title: string;
   type: string;
-  eventType: CommunicationEventType;
+  eventType: string;
   language: string;
   subject: string;
   body: string;
@@ -268,6 +268,18 @@ export type CommunicationAutomationWorkerOptions = {
   lookaheadHours: number;
 };
 
+export type CommunicationAutomationPropertyStatus = {
+  propertyId: string;
+  lastDrainAt: string | null;
+  recentEventsCount: number;
+  outboxByStatus: Record<CommunicationOutboxStatus, number>;
+  channels: {
+    email: { configured: boolean; realSendEnabled: boolean };
+    whatsapp: { status: "future_disabled" };
+    push: { status: "future_disabled" };
+  };
+};
+
 export type NotificationPreferenceRecord = {
   propertyId: string;
   userId: string;
@@ -312,6 +324,7 @@ export type CommunicationAutomationStore = {
     input: CommunicationAutomationRuleInput,
   ): Promise<CommunicationAutomationRuleRecord>;
   deleteAutomationRule(context: AuthContext, propertyId: string, ruleId: string): Promise<{ id: string; deleted: true }>;
+  getAutomationStatus(context: AuthContext, propertyId: string): Promise<CommunicationAutomationPropertyStatus>;
   listOutbox(context: AuthContext, propertyId: string, limit?: number): Promise<CommunicationOutboxRecord[]>;
   listNotifications(context: AuthContext, propertyId: string, limit?: number): Promise<CommunicationNotificationRecord[]>;
   getNotificationPreference(context: AuthContext, propertyId: string): Promise<NotificationPreferenceRecord>;
@@ -923,12 +936,15 @@ const outboxFromRow = (row: {
   updatedAt: toIsoString(row.updated_at),
 });
 
-const canUseRealEmailProvider = () => {
-  const providerConfigured = Boolean(
+const isEmailProviderConfigured = () =>
+  Boolean(
     cleanText(process.env.ROOMIX_EMAIL_PROVIDER, 80) ||
       cleanText(process.env.SMTP_HOST, 160) ||
       cleanText(process.env.EMAIL_PROVIDER, 80),
   );
+
+const canUseRealEmailProvider = () => {
+  const providerConfigured = isEmailProviderConfigured();
   const explicitRealSend =
     process.env.ROOMIX_EMAIL_REAL_SEND === "true" &&
     process.env.ROOMIX_ALLOW_STAGING_REAL_EMAIL === "true";
@@ -940,6 +956,43 @@ const emailOutboxStatus = (): CommunicationOutboxStatus =>
 
 const emailDisabledReason = () =>
   canUseRealEmailProvider() ? null : "EMAIL_PROVIDER_NOT_CONFIGURED_OR_REAL_SEND_DISABLED";
+
+const getCommunicationChannelStatus = (): CommunicationAutomationPropertyStatus["channels"] => ({
+  email: { configured: isEmailProviderConfigured(), realSendEnabled: canUseRealEmailProvider() },
+  whatsapp: { status: "future_disabled" },
+  push: { status: "future_disabled" },
+});
+
+const emptyOutboxStatusCounts = (): Record<CommunicationOutboxStatus, number> =>
+  COMMUNICATION_OUTBOX_STATUSES.reduce(
+    (counts, status) => ({ ...counts, [status]: 0 }),
+    {} as Record<CommunicationOutboxStatus, number>,
+  );
+
+const buildOutboxStatusCounts = (
+  rows: Array<{ status: string; count: number | string | bigint }>,
+): Record<CommunicationOutboxStatus, number> => {
+  const counts = emptyOutboxStatusCounts();
+  for (const row of rows) {
+    if (COMMUNICATION_OUTBOX_STATUSES.includes(row.status as CommunicationOutboxStatus)) {
+      counts[row.status as CommunicationOutboxStatus] = Number(row.count || 0);
+    }
+  }
+  return counts;
+};
+
+const buildAutomationPropertyStatus = (
+  property: PropertyScopeRow,
+  outboxRows: Array<{ status: string; count: number | string | bigint }>,
+  recentEventsCount: number | string | bigint | null | undefined,
+  lastDrainAt: string | Date | null | undefined,
+): CommunicationAutomationPropertyStatus => ({
+  propertyId: property.id,
+  lastDrainAt: lastDrainAt ? toIsoString(lastDrainAt) : null,
+  recentEventsCount: Number(recentEventsCount || 0),
+  outboxByStatus: buildOutboxStatusCounts(outboxRows),
+  channels: getCommunicationChannelStatus(),
+});
 
 const futureContractMetadata = (channel: CommunicationChannel) =>
   channel === "whatsapp_future"
@@ -1735,6 +1788,38 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
       ).run(nowIso(), nowIso(), ruleId, propertyId, context.tenantId);
       return { id: ruleId, deleted: true };
     },
+    async getAutomationStatus(context, propertyId) {
+      const property = getPropertyRow(context, propertyId);
+      const recentSince = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const outboxRows = db
+        .prepare(
+          `SELECT status, COUNT(*) AS count
+           FROM communication_outbox
+           WHERE property_id = ? AND tenant_id = ?
+           GROUP BY status`,
+        )
+        .all(propertyId, context.tenantId) as Array<{ status: string; count: number }>;
+      const recentRow = db
+        .prepare(
+          `SELECT COUNT(*) AS count
+           FROM communication_events
+           WHERE property_id = ? AND tenant_id = ? AND created_at >= ?`,
+        )
+        .get(propertyId, context.tenantId, recentSince) as { count: number } | undefined;
+      const drainRow = db
+        .prepare(
+          `SELECT MAX(created_at) AS last_drain_at
+           FROM communication_events
+           WHERE property_id = ? AND tenant_id = ? AND source = 'communication_scheduler'`,
+        )
+        .get(propertyId, context.tenantId) as { last_drain_at?: string | null } | undefined;
+      return buildAutomationPropertyStatus(
+        property,
+        outboxRows,
+        recentRow?.count,
+        drainRow?.last_drain_at || null,
+      );
+    },
     async listOutbox(context, propertyId, limit = 50) {
       getPropertyRow(context, propertyId);
       return (db
@@ -2433,6 +2518,37 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
         [ruleId, propertyId, context.tenantId],
       );
       return { id: ruleId, deleted: true };
+    },
+    async getAutomationStatus(context, propertyId) {
+      const property = await getPropertyRow(context, propertyId);
+      const recentSince = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const [outboxResult, recentResult, drainResult] = await Promise.all([
+        pool.query<{ status: string; count: string }>(
+          `SELECT status, COUNT(*)::text AS count
+           FROM communication_outbox
+           WHERE property_id = $1 AND tenant_id = $2
+           GROUP BY status`,
+          [propertyId, context.tenantId],
+        ),
+        pool.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count
+           FROM communication_events
+           WHERE property_id = $1 AND tenant_id = $2 AND created_at >= $3`,
+          [propertyId, context.tenantId, recentSince],
+        ),
+        pool.query<{ last_drain_at: string | Date | null }>(
+          `SELECT MAX(created_at) AS last_drain_at
+           FROM communication_events
+           WHERE property_id = $1 AND tenant_id = $2 AND source = 'communication_scheduler'`,
+          [propertyId, context.tenantId],
+        ),
+      ]);
+      return buildAutomationPropertyStatus(
+        property,
+        outboxResult.rows,
+        recentResult.rows[0]?.count,
+        drainResult.rows[0]?.last_drain_at || null,
+      );
     },
     async listOutbox(context, propertyId, limit = 50) {
       await getPropertyRow(context, propertyId);

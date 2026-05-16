@@ -203,11 +203,6 @@ import {
   type ConnectionIntakeSummary,
 } from "./services/roomixAgentsService";
 import {
-  getPropertyScopedMockAvailabilityOverlay,
-  getMockCalendarCell,
-  getMockCellTone,
-} from "./services/ratesMockService";
-import {
   RatesApiError,
   ratesApiService,
   type RatesWorkspaceViewData,
@@ -218,6 +213,11 @@ import {
 } from "./components/BookingEngineAdminView";
 import { PaymentGatewaySettings } from "./components/PaymentGatewaySettings";
 import { ReservationPaymentBlock } from "./components/ReservationPaymentBlock";
+import {
+  RoomixAgentWidget,
+  type RoomixAgentWidgetContext,
+} from "./components/RoomixAgentWidget";
+import { RoomixAgentCenter } from "./components/RoomixAgentCenter";
 import type {
   ApplyRatePayload,
   CopyRatePeriodPayload,
@@ -258,8 +258,11 @@ type View =
   | "messages"
   | "platform-admin"
   | "checkin-queue"
+  | "agent-center"
   | "roomix-agents"
   | "booking-engine";
+
+type InventorySetupTab = "types" | "rooms" | "beds" | "occupancy" | "channels";
 
 const APP_ROUTE_STORAGE_KEY = "roomix.routeState";
 const APP_VIEW_QUERY_PARAM = "view";
@@ -283,6 +286,7 @@ const APP_VIEWS: View[] = [
   "messages",
   "platform-admin",
   "checkin-queue",
+  "agent-center",
   "roomix-agents",
   "booking-engine",
 ];
@@ -432,6 +436,7 @@ const TRANSLATIONS: Record<Language, any> = {
       crm: "Guests & CRM",
       automations: "Automations",
       roomsManaged: "Rooms Managed",
+      agentCenter: "Agent Center",
       roomixAgents: "Roomix Agents",
       bookingEngine: "Roomix Direct",
     },
@@ -2103,6 +2108,7 @@ const TRANSLATIONS: Record<Language, any> = {
       crm: "Hóspedes e CRM",
       automations: "Automações",
       roomsManaged: "Quartos Gerenciados",
+      agentCenter: "Agent Center",
       roomixAgents: "Agentes Roomix",
       bookingEngine: "Roomix Direct",
     },
@@ -3002,6 +3008,7 @@ const TRANSLATIONS: Record<Language, any> = {
       integrations: "Canal Manager",
       setup: "Configuración de la Propiedad",
       rates: "Tarifas y Disponibilidad",
+      agentCenter: "Agent Center",
       roomixAgents: "Agentes Roomix",
       bookingEngine: "Roomix Direct",
     },
@@ -9286,7 +9293,7 @@ const CHANNEL_ADD_ONS: { id: ChannelAddonId; label: string }[] = [
 
 const uniqueViews = (views: View[] = []) => Array.from(new Set(views));
 
-const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "roomix-agents"]);
+const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "agent-center", "roomix-agents"]);
 
 const sanitizePropertyModules = (views: View[] = []) =>
   uniqueViews(views).filter((view) => !INTERNAL_ONLY_MODULES.has(view));
@@ -9457,6 +9464,7 @@ const getProvisioningModuleOptions = (
     disabled: true,
   },
   { id: "integrations", moduleId: "integrations", label: t("sidebar.integrations"), icon: Globe },
+  { id: "agent-center", moduleId: "agent-center", label: t("sidebar.agentCenter"), icon: Activity },
   { id: "roomix-agents", moduleId: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
   { id: "booking-engine", moduleId: "booking-engine", label: t("sidebar.bookingEngine"), icon: Rocket },
 ];
@@ -9970,7 +9978,7 @@ const getAllowedViewsForUser = (property: PropertyConfig, user: StaffUser): View
   const propertyViews = getEnabledModulesForProperty(property);
   if (isPlatformRole(user.role)) {
     const internalViews = canUseInternalRoomixModules(user)
-      ? (["platform-admin", "roomix-agents"] as View[])
+      ? (["platform-admin", "agent-center", "roomix-agents"] as View[])
       : [];
     return uniqueViews([...propertyViews, ...internalViews]);
   }
@@ -17138,14 +17146,6 @@ const RomixChannel = ({
     observations: "",
     desiredChannels: ["BOOKING"] as RoomixChannelCode[],
   });
-  const [channelCredentials, setChannelCredentials] = useState<
-    Record<RoomixChannelCode, { username: string; password: string; notes: string }>
-  >({
-    BOOKING: { username: "", password: "", notes: "" },
-    AIRBNB: { username: "", password: "", notes: "" },
-    EXPEDIA: { username: "", password: "", notes: "" },
-    HOSTELWORLD: { username: "", password: "", notes: "" },
-  });
   const [listingDrafts, setListingDrafts] = useState<Record<RoomixChannelCode, ConnectionIntakeListingPayload[]>>(
     emptyListingDrafts,
   );
@@ -17545,7 +17545,22 @@ const RomixChannel = ({
     }
   };
 
+  const toIntakeChannelCode = (ent: any): RoomixChannelCode | null => {
+    const key = normalizeChannelKey(`${ent?.channelId || ""} ${ent?.channelName || ""}`);
+    if (key.includes("booking")) return "BOOKING";
+    if (key.includes("airbnb")) return "AIRBNB";
+    if (key.includes("expedia")) return "EXPEDIA";
+    if (key.includes("hostelworld")) return "HOSTELWORLD";
+    return null;
+  };
+
   const handleRequest = (ent: any) => {
+    const channelCode = toIntakeChannelCode(ent);
+    if (channelCode) {
+      setIntakeDraft((current) => ({ ...current, desiredChannels: [channelCode] }));
+      setChannelWorkspaceView("requests");
+      return;
+    }
     setRequestingChannel(ent);
   };
 
@@ -17583,17 +17598,6 @@ const RomixChannel = ({
       [channelCode]: (current[channelCode] || [createBlankListingDraft(channelCode)]).map((listing, itemIndex) =>
         itemIndex === index ? { ...listing, channelCode, [field]: value } : listing,
       ),
-    }));
-  };
-
-  const updateChannelCredential = (
-    channelCode: RoomixChannelCode,
-    field: "username" | "password" | "notes",
-    value: string,
-  ) => {
-    setChannelCredentials((current) => ({
-      ...current,
-      [channelCode]: { ...current[channelCode], [field]: value },
     }));
   };
 
@@ -17668,32 +17672,11 @@ const RomixChannel = ({
         ...intakeDraft,
         listingMappings,
       });
-      for (const channelCode of intakeDraft.desiredChannels) {
-        const credential = channelCredentials[channelCode];
-        if (credential.username || credential.password) {
-          await romixChannelService.saveIntakeCredential(
-            property.id,
-            intake.id,
-            {
-              channelCode,
-              username: credential.username,
-              password: credential.password,
-              notes: credential.notes,
-            },
-          );
-        }
-      }
-      for (const listing of listingMappings) {
-        await romixChannelService.addIntakeListing(property.id, intake.id, listing);
-      }
-      const submitted = await romixChannelService.submitConnectionIntake(property.id, intake.id);
+      const submitted =
+        String(intake.status || "").toUpperCase() === "SUBMITTED"
+          ? intake
+          : await romixChannelService.submitConnectionIntake(property.id, intake.id);
       setListingDrafts(emptyListingDrafts());
-      setChannelCredentials({
-        BOOKING: { username: "", password: "", notes: "" },
-        AIRBNB: { username: "", password: "", notes: "" },
-        EXPEDIA: { username: "", password: "", notes: "" },
-        HOSTELWORLD: { username: "", password: "", notes: "" },
-      });
       setIntakeDraft((current) => ({ ...current, observations: "", desiredChannels: ["BOOKING"] }));
       setConnectionIntakes((current) => [submitted, ...current.filter((item) => item.id !== submitted.id)]);
       setSelectedIntakeId(submitted.id);
@@ -17871,14 +17854,6 @@ const RomixChannel = ({
   const getChannelMessages = (channelCode: RoomixChannelCode) =>
     (selectedIntake?.messages || []).filter((message: any) => !message.channelCode || message.channelCode === channelCode);
 
-  const resetCredentialDrafts = () =>
-    setChannelCredentials({
-      BOOKING: { username: "", password: "", notes: "" },
-      AIRBNB: { username: "", password: "", notes: "" },
-      EXPEDIA: { username: "", password: "", notes: "" },
-      HOSTELWORLD: { username: "", password: "", notes: "" },
-    });
-
   const handleStartNewIntake = () => {
     setIntakeDraft({
       requesterName: currentUser.name || "",
@@ -17888,7 +17863,6 @@ const RomixChannel = ({
       desiredChannels: ["BOOKING"],
     });
     setListingDrafts(emptyListingDrafts());
-    resetCredentialDrafts();
     showToast("Novo rascunho de solicitação iniciado.", "info");
   };
 
@@ -17921,8 +17895,7 @@ const RomixChannel = ({
       desiredChannels,
     });
     setListingDrafts(nextDrafts);
-    resetCredentialDrafts();
-    showToast("Dados copiados para um novo rascunho. Revise credenciais antes de reenviar.", "info");
+    showToast("Dados copiados para um novo rascunho. Revise os dados do listing antes de reenviar.", "info");
   };
 
   const handleUnavailableIntakeAction = (label: string) => {
@@ -17975,9 +17948,9 @@ const RomixChannel = ({
   ];
   const workspaceTabs = [
     { id: "overview", label: "Visao geral", description: "Status e proximos passos" },
-    { id: "requests", label: "Solicitacoes", description: "Intakes e historico" },
+    { id: "requests", label: "CC - Solicitacoes", description: "Conexao de canais" },
     { id: "checklist", label: "Checklist", description: "Preflight por area" },
-    { id: "mapping", label: "Mapeamentos", description: "Canais, anuncios e quartos" },
+    { id: "mapping", label: "Mapeamento", description: "Canais, anuncios e quartos" },
     ...(isInternal
       ? [{ id: "internal", label: "Operacao interna", description: "Agentes e diagnostico" }]
       : []),
@@ -17987,6 +17960,57 @@ const RomixChannel = ({
   const externalActiveChannels = visibleEntitlements.filter(
     (ent: any) => ent.contracted && normalizeChannelKey(ent.channelId || ent.channelName) !== "romix-direct",
   );
+  const primaryNextAction = getRomixChannelDisplayValue(summary?.nextRecommendedAction);
+  const externalChannelNames =
+    externalActiveChannels.map((ent: any) => ent.channelName).filter(Boolean).join(", ") ||
+    "Nenhum canal externo ativo";
+  const normalizedChannelManagerStatus = String(summary?.channelManagerStatus || "not_connected");
+  const statusKey =
+    normalizedChannelManagerStatus === "alerts"
+      ? "withAlerts"
+      : normalizedChannelManagerStatus === "not_connected"
+        ? "notConfigured"
+        : normalizedChannelManagerStatus;
+  const summaryStatusLabel = t(`romixChannel.${statusKey}`);
+  const openIntakesCount = connectionIntakes.filter((intake) => {
+    const status = String(intake.status || "").toLowerCase();
+    return !status.includes("completed") && !status.includes("approved") && !status.includes("rejected");
+  }).length;
+  const workflowShortcuts = [
+    {
+      label: "CC - Solicitacoes",
+      description: "Criar e acompanhar conexoes de canais",
+      view: "requests",
+      icon: ClipboardList,
+    },
+    {
+      label: "Checklist",
+      description: "Preparar a propriedade por area",
+      view: "checklist",
+      icon: ClipboardCheck,
+    },
+    {
+      label: "Mapeamento",
+      description: "Relacionar canais, anuncios e quartos",
+      view: "mapping",
+      icon: Layers,
+    },
+    ...(isInternal
+      ? [
+          {
+            label: "Operacao interna",
+            description: "Agentes e diagnostico restritos",
+            view: "internal",
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
+  ] as Array<{
+    label: string;
+    description: string;
+    view: typeof channelWorkspaceView;
+    icon: typeof ClipboardList;
+  }>;
   const getPreflightGuide = (item: any) => {
     const base: Record<string, string> = {
       provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configuracoes por propriedade.",
@@ -18032,23 +18056,23 @@ const RomixChannel = ({
   if (!channelManagerIncluded && !isInternal) {
     return (
       <div className="h-full pb-20 animate-in fade-in slide-in-from-bottom-4 duration-700">
-        <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-10 text-center max-w-3xl mx-auto">
-          <div className="w-14 h-14 rounded-3xl bg-surface-muted border border-border-subtle flex items-center justify-center mx-auto mb-6 text-text-muted">
+        <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-8 text-center max-w-3xl mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-surface-muted border border-border-subtle flex items-center justify-center mx-auto mb-6 text-text-muted">
             <Lock size={24} />
           </div>
-          <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant mb-3">
+          <p className="text-xs font-black uppercase tracking-widest text-text-vibrant mb-3">
             ROOMIX Channel Manager
           </p>
           <h3 className="text-xl font-black uppercase tracking-tight text-text-main mb-3">
             Channel Manager não incluso no seu plano
           </h3>
-          <p className="text-xs font-bold text-text-muted leading-relaxed max-w-xl mx-auto mb-8">
+          <p className="text-sm font-bold text-text-muted leading-relaxed max-w-xl mx-auto mb-8">
             Para conectar Booking, Airbnb, Expedia, Hostelworld e outros canais, solicite a ativação do módulo no seu plano. Nenhum dado técnico ou credencial é necessário nesta etapa.
           </p>
           <button
             type="button"
             onClick={() => showToast("Solicitação de ativação registrada para o suporte ROOMIX.", "info")}
-            className="px-8 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95"
+            className="px-8 py-3 rounded-xl bg-text-main text-white text-xs font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95"
           >
             Solicitar ativação
           </button>
@@ -18071,120 +18095,126 @@ const RomixChannel = ({
         )}
       </AnimatePresence>
 
-      {/* Header Area */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3 mb-1">
-            <span className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl border border-text-vibrant/10 shadow-sm">
-              <Globe size={20} />
-            </span>
-            <h3 className="text-2xl font-black uppercase tracking-tight text-text-main">
-              {t("romixChannel.title")}
-            </h3>
-            {isInternal && (
-              <span className="px-2 py-0.5 bg-text-vibrant text-white text-[8px] font-black uppercase rounded-lg shadow-lg shadow-text-vibrant/20 flex items-center gap-1">
-                <Shield size={10} />
-                {t("romixChannel.superuserMode")}
+      {/* Module header */}
+      <section className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6">
+        <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl border border-text-vibrant/10">
+                <Globe size={20} />
               </span>
-            )}
+              <div className="min-w-0">
+                <p className="text-xs font-black uppercase tracking-widest text-text-vibrant">
+                  Configuracao da propriedade
+                </p>
+                <h3 className="text-2xl font-black uppercase tracking-tight text-text-main">
+                  Integracao Roomix
+                </h3>
+              </div>
+              {isInternal && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-text-vibrant text-white text-[10px] font-black uppercase rounded-lg shadow-sm">
+                  <Shield size={12} />
+                  {t("romixChannel.superuserMode")}
+                </span>
+              )}
+            </div>
+            <p className="mt-3 text-sm font-bold text-text-muted max-w-3xl leading-relaxed">
+              Conecte canais externos, organize solicitacoes e prepare mapeamentos desta propriedade sem expor credenciais ou dados tecnicos sensiveis no frontend.
+            </p>
           </div>
-          <p className="text-[10px] font-bold text-text-muted max-w-xl leading-relaxed">
-            {t("romixChannel.desc")}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            <button
+              type="button"
+              onClick={() => setChannelWorkspaceView("requests")}
+              className="inline-flex items-center gap-2 px-5 py-3 bg-text-main text-white rounded-xl text-[11px] font-black uppercase tracking-widest transition-all hover:bg-text-vibrant active:scale-95 shadow-sm"
+            >
+              <ClipboardList size={15} />
+              Abrir CC
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannelWorkspaceView("checklist")}
+              className="inline-flex items-center gap-2 px-5 py-3 bg-white border border-border-subtle rounded-xl text-[11px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted transition-all active:scale-95 shadow-sm"
+            >
+              <ClipboardCheck size={15} />
+              Checklist
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={() => setChannelWorkspaceView("requests")}
-            className="px-5 py-2.5 bg-text-main text-white rounded-xl text-[9px] font-black uppercase tracking-widest transition-all hover:bg-text-vibrant active:scale-95 shadow-sm"
-          >
-            Abrir solicitacoes
-          </button>
-          <button
-            type="button"
-            onClick={() => setChannelWorkspaceView("checklist")}
-            className="px-5 py-2.5 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted transition-all active:scale-95 shadow-sm"
-          >
-            Checklist
-          </button>
-        </div>
-      </div>
+      </section>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-4">
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
+      {/* Operational summary */}
+      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+        <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
+          <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
             {t("romixChannel.status")}
           </p>
           <div className="flex items-center gap-2">
-            <div className={`w-2 h-2 rounded-full ${
-              summary.channelManagerStatus === 'active' ? 'bg-state-paid' :
-              summary.channelManagerStatus === 'alerts' ? 'bg-state-pending' : 'bg-state-unpaid'
-            } animate-pulse`} />
-            <span className="text-xs font-black uppercase">
-              {t(`romixChannel.${
-                summary.channelManagerStatus === 'alerts'
-                  ? 'withAlerts'
-                  : summary.channelManagerStatus === 'not_connected'
-                    ? 'notConfigured'
-                    : summary.channelManagerStatus
-              }`)}
+            <div className={`w-2.5 h-2.5 rounded-full ${
+              summary.channelManagerStatus === "active"
+                ? "bg-state-paid"
+                : summary.channelManagerStatus === "alerts"
+                  ? "bg-state-pending"
+                  : "bg-state-unpaid"
+            }`} />
+            <span className="text-sm font-black uppercase text-text-main">
+              {summaryStatusLabel}
             </span>
           </div>
         </div>
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
+        <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
+          <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
             {t("romixChannel.readiness")}
           </p>
           <div className="flex items-end gap-1">
-            <span className="text-xl font-black">{summary.readinessScore}</span>
-            <span className="text-[9px] font-black text-text-muted mb-1">/ 100</span>
+            <span className="text-2xl font-black text-text-main">{visualReadinessScore}</span>
+            <span className="text-xs font-black text-text-muted mb-1">/100</span>
           </div>
         </div>
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
-            {t("romixChannel.mappedUnits")}
+        <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
+          <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
+            Solicitacoes
           </p>
-          <p className="text-xl font-black">{summary.mappedUnitsCount}</p>
+          <p className="text-2xl font-black text-text-main">{connectionIntakes.length}</p>
+          <p className="text-xs font-bold text-text-muted mt-1">{openIntakesCount} em acompanhamento</p>
         </div>
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
-            {t("romixChannel.activeChannels")}
+        <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
+          <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
+            Mapeamento
           </p>
-          <p className="text-xl font-black">{summary.activeChannels}</p>
+          <p className="text-2xl font-black text-text-main">{summary.mappedUnitsCount}</p>
+          <p className="text-xs font-bold text-text-muted mt-1">{summary.activeChannels} canal(is) ativo(s)</p>
         </div>
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
-            {t("romixChannel.lastSync")}
-          </p>
-          <p className="text-sm font-black uppercase">
-            {getRomixChannelDisplayValue(summary.lastSyncAt)}
-          </p>
-        </div>
-        <div className="p-6 bg-white border border-border-subtle rounded-[32px] shadow-sm">
-          <p className="text-[9px] font-black uppercase text-text-muted tracking-[0.2em] mb-2">
+        <button
+          type="button"
+          onClick={() => setChannelWorkspaceView("requests")}
+          className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm text-left hover:border-text-vibrant/40 hover:bg-surface-muted/20 transition-all"
+        >
+          <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
             {t("romixChannel.nextAction")}
           </p>
-          <p className="text-[9px] font-black uppercase text-text-vibrant underline underline-offset-4 cursor-pointer hover:text-text-main transition-colors">
-            {getRomixChannelDisplayValue(summary.nextRecommendedAction)}
+          <p className="text-sm font-black text-text-main leading-snug line-clamp-2">
+            {primaryNextAction}
           </p>
-        </div>
-      </div>
+        </button>
+      </section>
 
-      <div className="flex flex-wrap gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
+      <div role="tablist" aria-label="Fluxos de integracao Roomix" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
         {workspaceTabs.map((tab) => {
           const active = channelWorkspaceView === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setChannelWorkspaceView(tab.id)}
-              className={`min-w-[160px] flex-1 px-4 py-3 rounded-xl text-left transition-all ${
+              className={`min-w-0 px-4 py-3 rounded-xl text-left transition-all ${
                 active ? "bg-text-main text-white shadow-sm" : "text-text-muted hover:bg-surface-muted/50 hover:text-text-main"
               }`}
             >
-              <span className="block text-[10px] font-black uppercase tracking-widest truncate">{tab.label}</span>
-              <span className={`block text-[9px] font-bold mt-1 truncate ${active ? "text-white/60" : "text-text-muted"}`}>
+              <span className="block text-xs font-black uppercase tracking-widest truncate">{tab.label}</span>
+              <span className={`block text-xs font-bold mt-1 truncate ${active ? "text-white/65" : "text-text-muted"}`}>
                 {tab.description}
               </span>
             </button>
@@ -18194,21 +18224,21 @@ const RomixChannel = ({
 
       {channelWorkspaceView === "overview" && (
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)] gap-6 items-start">
-          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 lg:p-8 space-y-6">
+          <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6 space-y-6">
             <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
               <div className="min-w-0">
-                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-vibrant mb-2">
+                <p className="text-xs font-black uppercase tracking-widest text-text-vibrant mb-2">
                   Propriedade ativa
                 </p>
-                <h4 className="text-xl font-black uppercase tracking-tight text-text-main truncate">
+                <h4 className="text-2xl font-black uppercase tracking-tight text-text-main truncate">
                   {property.name || t("common.none")}
                 </h4>
-                <p className="text-xs font-bold text-text-muted leading-relaxed max-w-3xl mt-2">
-                  A distribuicao abaixo pertence somente a esta propriedade. Solicitacoes, checklist e mapeamentos usam quartos e tipos cadastrados nela.
+                <p className="text-sm font-bold text-text-muted leading-relaxed max-w-3xl mt-2">
+                  A distribuicao abaixo pertence somente a esta propriedade. Solicitacoes, checklist e mapeamento usam quartos e tipos cadastrados nela.
                 </p>
               </div>
-              <div className="rounded-2xl bg-text-main text-white p-4 min-w-[170px]">
-                <p className="text-[8px] font-black uppercase tracking-widest text-white/55">Prontidao</p>
+              <div className="rounded-2xl bg-text-main text-white p-4 min-w-[180px]">
+                <p className="text-xs font-black uppercase tracking-widest text-white/60">Prontidao</p>
                 <div className="flex items-end gap-2 mt-1">
                   <span className="text-4xl font-black leading-none">{visualReadinessScore}</span>
                   <span className="text-xs font-black text-white/55 mb-1">/100</span>
@@ -18220,63 +18250,67 @@ const RomixChannel = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="rounded-2xl bg-surface-muted/20 p-4">
-                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">ROOMIX Direct</p>
-                <p className="text-sm font-black text-text-main mt-2">
+              <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">ROOMIX Direct</p>
+                <p className="text-base font-black text-text-main mt-2">
                   {directChannelReady ? "Modulo nativo ativo" : "Modulo nativo pendente"}
                 </p>
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2">
+                <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
                   Canal direto da propriedade dentro da ROOMIX, separado dos canais externos.
                 </p>
               </div>
-              <div className="rounded-2xl bg-surface-muted/20 p-4">
-                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">Canais externos</p>
-                <p className="text-sm font-black text-text-main mt-2">{externalActiveChannels.length} contratado(s)</p>
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2 truncate">
-                  {externalActiveChannels.map((ent: any) => ent.channelName).join(", ") || "Nenhum canal externo ativo"}
+              <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Canais externos</p>
+                <p className="text-base font-black text-text-main mt-2">{externalActiveChannels.length} contratado(s)</p>
+                <p className="text-sm font-bold text-text-muted leading-relaxed mt-2 line-clamp-2" title={externalChannelNames}>
+                  {externalChannelNames}
                 </p>
               </div>
-              <div className="rounded-2xl bg-surface-muted/20 p-4">
-                <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">Proxima acao</p>
-                <p className="text-sm font-black text-text-main mt-2 line-clamp-2">
-                  {getRomixChannelDisplayValue(summary.nextRecommendedAction)}
+              <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Proxima acao</p>
+                <p className="text-base font-black text-text-main mt-2 line-clamp-2">
+                  {primaryNextAction}
                 </p>
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-2">
+                <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
                   Use os atalhos abaixo para continuar o fluxo.
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              {[
-                ["Solicitacoes", "Criar ou acompanhar intakes", "requests"],
-                ["Checklist", "Preparar ativacao por area", "checklist"],
-                ["Mapeamentos", "Revisar quartos e canais", "mapping"],
-                ...(isInternal ? [["Operacao interna", "Agentes e diagnostico", "internal"]] : []),
-              ].map(([label, desc, view]) => (
+              {workflowShortcuts.map(({ label, description, view, icon: Icon }) => (
                 <button
                   key={label}
                   type="button"
-                  onClick={() => setChannelWorkspaceView(view as typeof channelWorkspaceView)}
-                  className="text-left rounded-2xl border border-border-subtle bg-white px-4 py-4 hover:border-text-vibrant/40 hover:shadow-sm transition-all"
+                  onClick={() => setChannelWorkspaceView(view)}
+                  className="text-left rounded-xl border border-border-subtle bg-white px-4 py-4 hover:border-text-vibrant/40 hover:bg-surface-muted/20 transition-all"
                 >
-                  <span className="block text-[10px] font-black uppercase tracking-widest text-text-main">{label}</span>
-                  <span className="block text-[10px] font-bold text-text-muted mt-1">{desc}</span>
+                  <Icon size={16} className="text-text-vibrant mb-3" />
+                  <span className="block text-xs font-black uppercase tracking-widest text-text-main">{label}</span>
+                  <span className="block text-sm font-bold text-text-muted mt-1 leading-snug">{description}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-4">
+          <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6 space-y-4">
             <div>
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Historico recente</p>
-              <p className="text-[10px] font-bold text-text-muted mt-1">
+              <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico recente</p>
+              <p className="text-sm font-bold text-text-muted mt-1">
                 Ultimas solicitacoes desta propriedade, sem dados sensiveis.
               </p>
             </div>
             {connectionIntakes.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-border-subtle p-6 text-center">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao enviada</p>
+              <div className="rounded-xl border border-dashed border-border-subtle p-6 text-center">
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao enviada</p>
+                <button
+                  type="button"
+                  onClick={() => setChannelWorkspaceView("requests")}
+                  className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[11px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                >
+                  <Plus size={14} />
+                  Criar CC
+                </button>
               </div>
             ) : (
               <div className="space-y-3">
@@ -18288,15 +18322,15 @@ const RomixChannel = ({
                       setSelectedIntakeId(intake.id);
                       setChannelWorkspaceView("requests");
                     }}
-                    className="w-full text-left rounded-2xl bg-surface-muted/20 p-4 hover:bg-surface-muted/40 transition-all"
+                    className="w-full text-left rounded-xl bg-surface-muted/20 p-4 hover:bg-surface-muted/40 transition-all"
                   >
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-text-main">Solicitacao #{index + 1}</p>
-                      <span className={`max-w-[160px] truncate px-2.5 py-1 rounded-lg text-[7px] font-black uppercase tracking-widest ${statusVisual(intake.status)}`}>
+                      <p className="text-xs font-black uppercase tracking-widest text-text-main">CC #{index + 1}</p>
+                      <span className={`max-w-[160px] truncate px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(intake.status)}`}>
                         {safeStatusText(intake.status)}
                       </span>
                     </div>
-                    <p className="text-[10px] font-bold text-text-muted mt-2 truncate">
+                    <p className="text-sm font-bold text-text-muted mt-2 truncate">
                       {(intake.desiredChannels || []).join(", ") || "Canais nao informados"} - {formatIntakeDate(intake.createdAt)}
                     </p>
                   </button>
@@ -18309,69 +18343,78 @@ const RomixChannel = ({
 
       {channelWorkspaceView === "requests" && (
       <div className="w-full max-w-none space-y-6 overflow-visible">
-        <div className="flex flex-col 2xl:flex-row 2xl:items-start 2xl:justify-between gap-5">
-          <div className="min-w-0">
+        <div className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 flex flex-col 2xl:flex-row 2xl:items-start 2xl:justify-between gap-5">
+          <div className="min-w-0 max-w-4xl">
             <div className="flex flex-wrap items-center gap-3">
-              <h4 className="text-xl font-black uppercase tracking-tight text-text-main">
-                Solicitacao de Conexao de Canais
+              <h4 className="text-2xl font-black uppercase tracking-tight text-text-main">
+                CC - Solicitacoes de conexao
               </h4>
               {selectedIntake && (
-                <span className={`max-w-full truncate px-3 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
+                <span className={`max-w-full truncate px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
                   {safeStatusText(selectedIntake.status)}
                 </span>
               )}
             </div>
-            <p className="text-xs font-bold text-text-muted max-w-4xl leading-relaxed mt-2">
-              Solicite conexao de canais, organize multiplos anuncios por canal e acompanhe o ROOMIX Channel Manager sem expor senhas, OTPs ou tokens.
+            <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
+              Solicite conexao de canais, organize anuncios por canal e acompanhe o fluxo sem expor senhas, OTPs, tokens ou payloads tecnicos para usuarios comuns.
             </p>
           </div>
           <div className="flex flex-col items-start 2xl:items-end gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={handleStartNewIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95">
+              <button type="button" onClick={handleStartNewIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[11px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95">
                 <Plus size={14} /> Nova solicitacao
               </button>
-              <button type="button" onClick={handleDuplicateSelectedIntake} disabled={!selectedIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/70 text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-white disabled:opacity-45 disabled:cursor-not-allowed transition-all">
+              <button type="button" onClick={handleDuplicateSelectedIntake} disabled={!selectedIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-main text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-45 disabled:cursor-not-allowed transition-all">
                 <Copy size={14} /> Duplicar / refazer
               </button>
-              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edicao direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-muted text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edicao direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
                 Editar envio
               </button>
-              <button type="button" onClick={() => handleUnavailableIntakeAction("Cancelar envio")} title="Cancelar ou excluir depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-muted text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Cancelar envio")} title="Cancelar ou excluir depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
                 Cancelar envio
               </button>
-              <button type="button" onClick={() => loadConnectionData()} disabled={intakeLoading} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-60 transition-all">
+              <button type="button" onClick={() => loadConnectionData()} disabled={intakeLoading} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-vibrant text-white text-[11px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-60 transition-all">
                 <RotateCw size={14} className={intakeLoading ? "animate-spin" : ""} /> Atualizar status
               </button>
             </div>
-            <p className="text-[9px] font-bold text-text-muted max-w-xl 2xl:text-right">
+            <p className="text-xs font-bold text-text-muted max-w-xl 2xl:text-right">
               Para alterar um envio ja submetido, use Duplicar / refazer e reenvie os dados revisados.
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,0.92fr)_minmax(0,1.28fr)] gap-6 items-start">
-          <div className="min-w-0 rounded-[20px] bg-surface-muted/20 p-5 lg:p-6 space-y-5">
+          <div className="min-w-0 rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nova solicitacao</p>
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
-                  Adicione um anuncio por linha ou por quarto/tipo de quarto. Credenciais seguem apenas para o backend.
+                <p className="text-xs font-black uppercase tracking-widest text-text-main">Nova solicitacao</p>
+                <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
+                  Informe o responsavel, selecione canais e vincule os anuncios publicos aos quartos Roomix quando possivel.
                 </p>
               </div>
               <Shield size={18} className="text-text-vibrant shrink-0 opacity-70" />
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <input value={intakeDraft.requesterName} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterName: event.target.value }))} placeholder="Nome do solicitante" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
-              <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="WhatsApp" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
-              <input value={intakeDraft.requesterEmail} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterEmail: event.target.value }))} placeholder="E-mail" type="email" className="min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 md:col-span-2" />
+              <label className="min-w-0 block">
+                <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Solicitante</span>
+                <input value={intakeDraft.requesterName} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterName: event.target.value }))} placeholder="Nome do solicitante" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+              </label>
+              <label className="min-w-0 block">
+                <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">WhatsApp</span>
+                <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="DDD + numero" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+              </label>
+              <label className="min-w-0 block md:col-span-2">
+                <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">E-mail</span>
+                <input value={intakeDraft.requesterEmail} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterEmail: event.target.value }))} placeholder="email@exemplo.com" type="email" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+              </label>
             </div>
             <div>
-              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Canais desejados</p>
+              <p className="text-xs font-black uppercase tracking-widest text-text-muted mb-2">Canais desejados</p>
               <div className="grid grid-cols-2 xl:grid-cols-4 2xl:grid-cols-2 gap-2">
                 {CHANNEL_INTAKE_CODES.map((channelCode) => {
                   const checked = intakeDraft.desiredChannels.includes(channelCode);
                   return (
-                    <label key={channelCode} className={`flex items-center justify-between gap-2 px-3 py-3 rounded-2xl border text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer ${checked ? "bg-text-main text-white border-text-main shadow-sm" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/40"}`}>
+                    <label key={channelCode} className={`flex items-center justify-between gap-2 px-3 py-3 rounded-xl border text-xs font-black uppercase tracking-widest transition-all cursor-pointer ${checked ? "bg-text-main text-white border-text-main shadow-sm" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/40"}`}>
                       <span className="truncate">{channelCode}</span>
                       <input type="checkbox" checked={checked} onChange={(event) => updateDesiredChannel(channelCode, event.target.checked)} className="accent-text-vibrant" />
                     </label>
@@ -18379,41 +18422,41 @@ const RomixChannel = ({
                 })}
               </div>
             </div>
-            <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Observacoes gerais" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-2xl text-xs font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
+            <label className="block">
+              <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Observacoes</span>
+              <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Contexto operacional da conexao, sem senhas ou tokens" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
+            </label>
             <div className="space-y-4">
               {intakeDraft.desiredChannels.map((channelCode) => {
                 const drafts = listingDrafts[channelCode] || [createBlankListingDraft(channelCode)];
-                const credential = channelCredentials[channelCode];
                 const helper =
                   channelCode === "BOOKING"
-                    ? "Na Booking.com, o ID pode aparecer na extranet, configuracao do quarto ou entre parenteses."
+                    ? "Informe apenas o hotel ID/listing ID ou dados publicos do anuncio. Nao envie login ou senha de OTA neste piloto."
                     : channelCode === "AIRBNB"
                       ? "No Airbnb, use a URL publica do anuncio quando o ID nao estiver evidente."
                       : "Informe nome, ID externo, URL e vinculo ROOMIX quando disponivel.";
                 return (
-                  <div key={channelCode} className="rounded-[22px] bg-white/80 p-4 lg:p-5 space-y-4 shadow-sm shadow-black/[0.02]">
+                  <div key={channelCode} className="rounded-2xl bg-surface-muted/15 border border-border-subtle p-4 lg:p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <Globe size={15} className="text-text-vibrant" />
-                          <p className="text-[11px] font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
+                          <p className="text-sm font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
                         </div>
-                        <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1 max-w-2xl">{helper}</p>
+                        <p className="text-sm font-bold text-text-muted leading-relaxed mt-1 max-w-2xl">{helper}</p>
                       </div>
-                      <button type="button" onClick={() => addListingDraft(channelCode)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-muted/50 border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant hover:bg-white transition-all">
+                      <button type="button" onClick={() => addListingDraft(channelCode)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-border-subtle text-[11px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all">
                         <Plus size={12} /> Adicionar anuncio
                       </button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <input value={credential.username} onChange={(event) => updateChannelCredential(channelCode, "username", event.target.value)} placeholder="Usuario/e-mail da extranet" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                      <input value={credential.password} onChange={(event) => updateChannelCredential(channelCode, "password", event.target.value)} placeholder="Senha" type="password" autoComplete="new-password" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                      <input value={credential.notes} onChange={(event) => updateChannelCredential(channelCode, "notes", event.target.value)} placeholder="Observacoes de acesso" className="min-w-0 px-3 py-3 bg-surface-muted/20 border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                    <div className="rounded-xl border border-state-pending/20 bg-state-pending/10 px-4 py-3 text-sm font-bold text-text-main leading-relaxed">
+                      Piloto seguro: o SaaS envia inventario, tarifas, prontidao e dados do listing para o Channel Manager. Credenciais de OTA ficam fora deste envio.
                     </div>
                     <div className="space-y-3">
                       {drafts.map((draft, index) => (
-                        <div key={`${channelCode}-${index}`} className="rounded-2xl bg-surface-muted/10 p-4 space-y-4">
+                        <div key={`${channelCode}-${index}`} className="rounded-xl bg-white border border-border-subtle p-4 space-y-4">
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">Anuncio {index + 1}</span>
+                            <span className="text-xs font-black uppercase tracking-widest text-text-muted">Anuncio {index + 1}</span>
                             <div className="flex items-center gap-2">
                               <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anuncio">
                                 <Copy size={12} />
@@ -18424,13 +18467,13 @@ const RomixChannel = ({
                             </div>
                           </div>
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anuncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.externalListingId || ""} onChange={(event) => updateListingDraft(channelCode, index, "externalListingId", event.target.value)} placeholder={channelCode === "BOOKING" ? "ID(s) do Booking" : "ID externo"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anuncio Airbnb" : "URL do anuncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observacoes do anuncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anuncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.externalListingId || ""} onChange={(event) => updateListingDraft(channelCode, index, "externalListingId", event.target.value)} placeholder={channelCode === "BOOKING" ? "ID(s) do Booking" : "ID externo"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anuncio Airbnb" : "URL do anuncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observacoes do anuncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
                             <label className="block min-w-0">
-                              <span className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1 block">Tipo de quarto ROOMIX</span>
-                              <select value={draft.roomTypeId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomTypeId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
+                              <span className="text-xs font-black uppercase tracking-widest text-text-muted mb-1.5 block">Tipo de quarto ROOMIX</span>
+                              <select value={draft.roomTypeId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomTypeId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
                                 <option value="">Selecionar tipo de quarto</option>
                                 {roomTypes.map((roomType) => (
                                   <option key={roomType.id} value={roomType.id}>{roomType.name}</option>
@@ -18438,8 +18481,8 @@ const RomixChannel = ({
                               </select>
                             </label>
                             <label className="block min-w-0">
-                              <span className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1 block">Quarto / unidade ROOMIX</span>
-                              <select value={draft.roomId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-2xl text-[10px] font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
+                              <span className="text-xs font-black uppercase tracking-widest text-text-muted mb-1.5 block">Quarto / unidade ROOMIX</span>
+                              <select value={draft.roomId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
                                 <option value="">Selecionar unidade</option>
                                 {rooms.map((room) => (
                                   <option key={room.id} value={room.id}>{room.name || room.id}</option>
@@ -18448,10 +18491,10 @@ const RomixChannel = ({
                             </label>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className={`px-2.5 py-1 rounded-xl border text-[8px] font-black uppercase tracking-widest ${draft.roomTypeId || draft.roomId ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-state-pending/10 text-state-pending border-state-pending/20"}`}>
+                            <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-widest ${draft.roomTypeId || draft.roomId ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-state-pending/10 text-state-pending border-state-pending/20"}`}>
                               {draft.roomTypeId || draft.roomId ? "Vinculo informado" : "Vinculo pendente"}
                             </span>
-                            <button type="button" onClick={() => showToast("Revise o tipo de quarto ou unidade selecionada antes de enviar.", "info")} className="px-3 py-1.5 rounded-xl bg-white border border-border-subtle text-[8px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant">
+                            <button type="button" onClick={() => showToast("Revise o tipo de quarto ou unidade selecionada antes de enviar.", "info")} className="px-3 py-1.5 rounded-lg bg-white border border-border-subtle text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant">
                               Revisar vinculo
                             </button>
                           </div>
@@ -18463,29 +18506,29 @@ const RomixChannel = ({
               })}
             </div>
             {roomTypes.length === 0 && rooms.length === 0 && (
-              <div className="p-4 rounded-2xl border border-dashed border-border-subtle bg-white text-[10px] font-bold text-text-muted leading-relaxed">
+              <div className="p-4 rounded-xl border border-dashed border-border-subtle bg-white text-sm font-bold text-text-muted leading-relaxed">
                 Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitacao pode ser enviada, mas o mapeamento precisara ser complementado depois.
               </div>
             )}
-            <button type="button" onClick={handleSubmitConnectionIntake} disabled={submittingIntake} className="w-full py-4 bg-text-vibrant text-white rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all hover:bg-text-main active:scale-95 disabled:opacity-60 shadow-lg shadow-text-vibrant/10">
+            <button type="button" onClick={handleSubmitConnectionIntake} disabled={submittingIntake} className="w-full py-4 bg-text-vibrant text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:bg-text-main active:scale-95 disabled:opacity-60 shadow-sm">
               {submittingIntake ? t("common.loading") : "Enviar solicitacao"}
             </button>
           </div>
 
           <div className="space-y-5 min-w-0">
-            <div className="rounded-[20px] bg-surface-muted/10 p-5 lg:p-6 shadow-sm shadow-black/[0.02] space-y-5">
+            <div className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Historico de solicitacoes</p>
-                  <p className="text-[10px] font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e proximas acoes.</p>
+                  <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico de CC</p>
+                  <p className="text-sm font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e proximas acoes.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {connectionIntakes.length === 0 ? (
-                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao</span>
+                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao</span>
                   ) : (
                     connectionIntakes.map((intake, index) => (
-                      <button key={intake.id} type="button" onClick={() => setSelectedIntakeId(intake.id)} className={`max-w-[220px] px-3 py-2 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all truncate ${selectedIntake?.id === intake.id ? "bg-text-main text-white" : "bg-white/70 text-text-muted hover:bg-white hover:text-text-main"}`} title={safeStatusText(intake.status)}>
-                        #{index + 1} / {formatIntakeDate(intake.createdAt)} / {safeStatusText(intake.status)}
+                      <button key={intake.id} type="button" onClick={() => setSelectedIntakeId(intake.id)} className={`max-w-[240px] px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all truncate ${selectedIntake?.id === intake.id ? "bg-text-main text-white" : "bg-surface-muted/40 text-text-muted hover:bg-surface-muted hover:text-text-main"}`} title={safeStatusText(intake.status)}>
+                        CC #{index + 1} / {formatIntakeDate(intake.createdAt)} / {safeStatusText(intake.status)}
                       </button>
                     ))
                   )}
@@ -18504,23 +18547,23 @@ const RomixChannel = ({
                       ["Criada", formatIntakeDate(selectedIntake.createdAt)],
                       ["Atualizada", formatIntakeDate(selectedIntake.updatedAt)],
                     ].map(([label, value]) => (
-                      <div key={label} className="min-w-0 p-3 rounded-xl bg-white/60">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-1">{label}</p>
-                        <p className="text-[10px] font-black text-text-main truncate" title={String(value)}>{value}</p>
+                      <div key={label} className="min-w-0 p-3 rounded-xl bg-surface-muted/20 border border-border-subtle/50">
+                        <p className="text-xs font-black uppercase tracking-widest text-text-muted mb-1">{label}</p>
+                        <p className="text-sm font-black text-text-main truncate" title={String(value)}>{value}</p>
                       </div>
                     ))}
                   </div>
                   <div className="p-4 rounded-xl bg-text-main text-white flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-[8px] font-black uppercase tracking-widest text-white/60">Proxima acao</p>
-                      <p className="text-xs font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Analise em andamento"}>
+                      <p className="text-xs font-black uppercase tracking-widest text-white/60">Proxima acao</p>
+                      <p className="text-sm font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Analise em andamento"}>
                         {selectedIntake.nextBestAction || "Analise em andamento"}
                       </p>
                     </div>
                     {canUseInternalChannelTools && (
                       <div className="flex flex-wrap gap-2 shrink-0">
-                        <button type="button" onClick={handleExtractListingIds} className="px-3 py-2 rounded-lg bg-white/10 text-[8px] font-black uppercase tracking-widest hover:bg-white/20">Extrair IDs</button>
-                        <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-white text-text-main text-[8px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-60">
+                        <button type="button" onClick={handleExtractListingIds} className="px-3 py-2 rounded-lg bg-white/10 text-[10px] font-black uppercase tracking-widest hover:bg-white/20">Extrair IDs</button>
+                        <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-white text-text-main text-[10px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-60">
                           {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
                         </button>
                       </div>
@@ -18528,9 +18571,9 @@ const RomixChannel = ({
                   </div>
                 </>
               ) : (
-                <div className="min-h-56 flex flex-col items-center justify-center rounded-[28px] border border-dashed border-border-subtle bg-surface-muted/20 text-center p-8">
+                <div className="min-h-56 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-subtle bg-surface-muted/20 text-center p-8">
                   <ClipboardList size={24} className="text-text-muted mb-3" />
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Crie uma solicitacao para iniciar o acompanhamento.</p>
+                  <p className="text-sm font-black uppercase tracking-widest text-text-main">Crie uma solicitacao para iniciar o acompanhamento.</p>
                 </div>
               )}
             </div>
@@ -18544,18 +18587,18 @@ const RomixChannel = ({
                   const messages = getChannelMessages(channelCode);
                   const challenges = getChannelChallenges(channelCode);
                   return (
-                    <div key={channelCode} className="rounded-[20px] bg-white/80 shadow-sm shadow-black/[0.02] overflow-visible">
+                    <div key={channelCode} className="rounded-2xl bg-white border border-border-subtle shadow-sm overflow-visible">
                       <div className="p-5 lg:p-6 border-b border-border-subtle/40 bg-surface-muted/10 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-3">
                             <Globe size={18} className="text-text-vibrant shrink-0" />
                             <div className="min-w-0">
                               <p className="text-sm font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
-                              <p className="text-[10px] font-bold text-text-muted truncate">{channelListings.length} anuncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestao(oes)</p>
+                              <p className="text-sm font-bold text-text-muted truncate">{channelListings.length} anuncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestao(oes)</p>
                             </div>
                           </div>
                         </div>
-                        <span className={`px-3 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
+                        <span className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
                           {safeStatusText(selectedIntake.status)}
                         </span>
                       </div>
@@ -18568,23 +18611,23 @@ const RomixChannel = ({
                             ["OTP", challenges.length ? "Pendente" : "Sem pendencia"],
                           ].map(([label, value]) => (
                             <div key={label} className="min-w-0 p-3 rounded-xl bg-surface-muted/20">
-                              <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
-                              <p className="text-[10px] font-black text-text-main truncate" title={value}>{value}</p>
+                              <p className="text-xs font-black uppercase tracking-widest text-text-muted">{label}</p>
+                              <p className="text-sm font-black text-text-main truncate" title={value}>{value}</p>
                             </div>
                           ))}
                         </div>
                         <div>
                           <div className="flex items-center justify-between gap-3 mb-3">
                             <div className="min-w-0">
-                              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Anuncios do canal</p>
-                              <p className="text-[10px] font-bold text-text-muted mt-1">Listings enviados nesta solicitacao e o vinculo com quartos ROOMIX.</p>
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Anuncios do canal</p>
+                              <p className="text-sm font-bold text-text-muted mt-1">Listings enviados nesta solicitacao e o vinculo com quartos ROOMIX.</p>
                             </div>
-                            <button type="button" onClick={handleDuplicateSelectedIntake} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/30 text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted">
+                            <button type="button" onClick={handleDuplicateSelectedIntake} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/30 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted">
                               <Plus size={12} /> Novo envio com anuncio
                             </button>
                           </div>
                           {channelListings.length === 0 ? (
-                            <div className="p-4 rounded-xl bg-surface-muted/20 text-[11px] font-bold text-text-muted leading-relaxed">
+                            <div className="p-4 rounded-xl bg-surface-muted/20 text-sm font-bold text-text-muted leading-relaxed">
                               Nenhum anuncio foi registrado para este canal nesta solicitacao. Use um novo envio para complementar os dados com seguranca.
                             </div>
                           ) : (
@@ -18593,28 +18636,28 @@ const RomixChannel = ({
                                 const roomTypeName = listing.roomTypeName || roomTypes.find((roomType) => roomType.id === listing.roomTypeId)?.name;
                                 const roomName = listing.roomName || rooms.find((room) => room.id === listing.roomId)?.name;
                                 return (
-                                  <div key={`${channelCode}-listing-${index}`} className="min-w-0 p-4 rounded-xl bg-surface-muted/10 space-y-3">
+                                  <div key={`${channelCode}-listing-${index}`} className="min-w-0 p-4 rounded-xl bg-surface-muted/10 border border-border-subtle/50 space-y-3">
                                     <div className="flex items-start justify-between gap-3">
                                       <div className="min-w-0">
-                                        <p className="text-[11px] font-black uppercase text-text-main truncate" title={listing.listingName || listing.listingId || listing.externalListingId || "Listing"}>
+                                        <p className="text-sm font-black uppercase text-text-main truncate" title={listing.listingName || listing.listingId || listing.externalListingId || "Listing"}>
                                           {listing.listingName || listing.listingId || listing.externalListingId || "Listing sem nome"}
                                         </p>
-                                        <p className="text-[10px] font-bold text-text-muted truncate mt-1" title={listing.listingUrl || listing.externalListingId || listing.linkOrId || ""}>
+                                        <p className="text-xs font-bold text-text-muted truncate mt-1" title={listing.listingUrl || listing.externalListingId || listing.linkOrId || ""}>
                                           {listing.externalListingId || listing.listingId || listing.linkOrId || listing.listingUrl || "ID pendente"}
                                         </p>
                                       </div>
-                                      <span className={`shrink-0 px-2.5 py-1 rounded-md text-[8px] font-black uppercase ${listing.roomTypeId || listing.roomId ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
+                                      <span className={`shrink-0 px-2.5 py-1 rounded-md text-[10px] font-black uppercase ${listing.roomTypeId || listing.roomId ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
                                         {listing.roomTypeId || listing.roomId ? "Vinculado" : "Revisar"}
                                       </span>
                                     </div>
-                                    <div className="flex items-center gap-2 text-[10px] font-bold text-text-muted min-w-0">
+                                    <div className="flex items-center gap-2 text-sm font-bold text-text-muted min-w-0">
                                       <Bed size={12} className="text-text-vibrant shrink-0" />
                                       <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vinculo Roomix"}</span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
-                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anuncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vinculo</button>
-                                      <button type="button" onClick={handleDuplicateSelectedIntake} className="px-3 py-2 rounded-lg bg-white/70 text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-white">Usar em novo envio</button>
-                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anuncio")} title="Remocao de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
+                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anuncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vinculo</button>
+                                      <button type="button" onClick={handleDuplicateSelectedIntake} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-white">Usar em novo envio</button>
+                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anuncio")} title="Remocao de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
                                     </div>
                                   </div>
                                 );
@@ -18625,22 +18668,22 @@ const RomixChannel = ({
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                           <div className="rounded-xl bg-surface-muted/10 p-4">
                             <div className="mb-3">
-                              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Sugestoes de vinculo</p>
-                              <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Sugestoes de vinculo</p>
+                              <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
                                 O Channel Manager compara o anuncio do canal com quartos/tipos ROOMIX e sugere o melhor vinculo.
                               </p>
                             </div>
                             <div className="space-y-3">
                               {suggestions.length === 0 ? (
                                 <div className="rounded-xl border border-dashed border-border-subtle bg-white/60 p-4 space-y-3">
-                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">
+                                  <p className="text-sm font-bold text-text-muted leading-relaxed">
                                     Nenhuma sugestao foi gerada ainda para este canal.
                                     {canUseInternalChannelTools
                                       ? " Use Gerar sugestoes para acionar os agentes de mapeamento."
                                       : " A equipe ROOMIX gera e revisa estas sugestoes durante a analise."}
                                   </p>
                                   {canUseInternalChannelTools && (
-                                    <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant disabled:opacity-60">
+                                    <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant disabled:opacity-60">
                                       {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
                                     </button>
                                   )}
@@ -18650,28 +18693,28 @@ const RomixChannel = ({
                                   <div key={suggestion.id} className="rounded-xl bg-white/70 p-3 space-y-3">
                                     <div className="flex items-start justify-between gap-3">
                                       <div className="min-w-0">
-                                        <p className="text-[11px] font-black uppercase text-text-main truncate">{suggestion.listingName || suggestion.listingId}</p>
-                                        <p className="text-[10px] font-bold text-text-muted truncate mt-1">
+                                        <p className="text-sm font-black uppercase text-text-main truncate">{suggestion.listingName || suggestion.listingId}</p>
+                                        <p className="text-xs font-bold text-text-muted truncate mt-1">
                                           {suggestion.listingId} {"->"} {suggestion.suggestedUnitName || suggestion.suggestedUnitId}
                                         </p>
                                       </div>
-                                      <span className="shrink-0 px-2.5 py-1 rounded-md bg-text-main text-white text-[8px] font-black uppercase">
+                                      <span className="shrink-0 px-2.5 py-1 rounded-md bg-text-main text-white text-[10px] font-black uppercase">
                                         {Math.round((suggestion.confidence || 0) * 100)}%
                                       </span>
                                     </div>
-                                    <p className="text-[10px] font-bold text-text-muted leading-relaxed line-clamp-2" title={suggestion.reason}>{suggestion.reason}</p>
+                                    <p className="text-sm font-bold text-text-muted leading-relaxed line-clamp-2" title={suggestion.reason}>{suggestion.reason}</p>
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <span className={`px-2 py-1 rounded-md text-[8px] font-black uppercase ${statusVisual(suggestion.status)}`}>
+                                      <span className={`px-2 py-1 rounded-md text-[10px] font-black uppercase ${statusVisual(suggestion.status)}`}>
                                         {safeStatusText(suggestion.status || "pending")}
                                       </span>
                                       <div className="flex gap-2">
                                         {canUseInternalChannelTools && suggestion.status !== "approved" && (
-                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "approve")} className="px-3 py-2 rounded-lg bg-state-paid text-white text-[9px] font-black uppercase tracking-widest">Aprovar</button>
+                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "approve")} className="px-3 py-2 rounded-lg bg-state-paid text-white text-[10px] font-black uppercase tracking-widest">Aprovar</button>
                                         )}
                                         {canUseInternalChannelTools && suggestion.status !== "rejected" && (
-                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "reject")} className="px-3 py-2 rounded-lg bg-state-unpaid text-white text-[9px] font-black uppercase tracking-widest">Rejeitar</button>
+                                          <button type="button" onClick={() => handleMappingDecision(suggestion.id, "reject")} className="px-3 py-2 rounded-lg bg-state-unpaid text-white text-[10px] font-black uppercase tracking-widest">Rejeitar</button>
                                         )}
-                                        <button type="button" onClick={() => showToast("Solicite revisao pela equipe ROOMIX no acompanhamento da solicitacao.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[9px] font-black uppercase tracking-widest text-text-main">Pedir revisao</button>
+                                        <button type="button" onClick={() => showToast("Solicite revisao pela equipe ROOMIX no acompanhamento da solicitacao.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main">Pedir revisao</button>
                                       </div>
                                     </div>
                                   </div>
@@ -18682,26 +18725,26 @@ const RomixChannel = ({
                           <div className="rounded-xl bg-surface-muted/10 p-4 space-y-4">
                             <div>
                               <div className="mb-3">
-                                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Mensagens para o cliente</p>
-                                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                                <p className="text-sm font-black uppercase tracking-widest text-text-main">Mensagens para o cliente</p>
+                                <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
                                   Textos preparados para copiar e enviar ao responsavel quando a analise precisar de informacao adicional.
                                 </p>
                               </div>
                               <div className="space-y-3">
                                 {messages.length === 0 ? (
-                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">Nenhuma mensagem preparada para este canal.</p>
+                                  <p className="text-sm font-bold text-text-muted leading-relaxed">Nenhuma mensagem preparada para este canal.</p>
                                 ) : (
                                   messages.slice(0, 3).map((message: any) => (
                                     <div key={message.id} className="rounded-xl bg-white/70 p-3">
-                                      <p className="text-[11px] font-bold text-text-main leading-relaxed line-clamp-3" title={message.text}>{message.text}</p>
+                                      <p className="text-sm font-bold text-text-main leading-relaxed line-clamp-3" title={message.text}>{message.text}</p>
                                       <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
-                                        <span className={`px-2 py-1 rounded-md text-[8px] font-black uppercase ${statusVisual(message.status)}`}>{safeStatusText(message.status)}</span>
+                                        <span className={`px-2 py-1 rounded-md text-[10px] font-black uppercase ${statusVisual(message.status)}`}>{safeStatusText(message.status)}</span>
                                         <div className="flex gap-2">
-                                          <button type="button" onClick={() => handleCopyMessage(message.text || "")} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/40 text-[9px] font-black uppercase tracking-widest text-text-main hover:text-text-vibrant">
+                                          <button type="button" onClick={() => handleCopyMessage(message.text || "")} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-main hover:text-text-vibrant">
                                             <Copy size={12} /> Copiar
                                           </button>
                                           {canUseInternalChannelTools && (
-                                            <button type="button" onClick={() => handleMarkMessageSent(message.id)} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Marcar enviada</button>
+                                            <button type="button" onClick={() => handleMarkMessageSent(message.id)} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest">Marcar enviada</button>
                                           )}
                                         </div>
                                       </div>
@@ -18712,25 +18755,25 @@ const RomixChannel = ({
                             </div>
                             <div className="pt-4 border-t border-border-subtle">
                               <div className="mb-3">
-                                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Acesso e OTP</p>
-                                <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">
+                                <p className="text-sm font-black uppercase tracking-widest text-text-main">Acesso e OTP</p>
+                                <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
                                   Use apenas quando o canal solicitar codigo temporario. O codigo nao aparece em logs nem fica visivel depois do envio.
                                 </p>
                               </div>
                               <div className="space-y-3">
                                 {challenges.length === 0 ? (
-                                  <p className="text-[11px] font-bold text-text-muted leading-relaxed">Nenhum OTP pendente para este canal.</p>
+                                  <p className="text-sm font-bold text-text-muted leading-relaxed">Nenhum OTP pendente para este canal.</p>
                                 ) : (
                                   challenges.map((challenge: any) => (
                                     <div key={challenge.id} className="rounded-xl bg-white/70 p-3">
                                       <div className="flex items-center justify-between gap-3">
-                                        <p className="text-[11px] font-black uppercase text-text-main truncate">{safeStatusText(challenge.type || "OTP_REQUIRED")}</p>
-                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[8px] font-black uppercase">Acao necessaria</span>
+                                        <p className="text-sm font-black uppercase text-text-main truncate">{safeStatusText(challenge.type || "OTP_REQUIRED")}</p>
+                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[10px] font-black uppercase">Acao necessaria</span>
                                       </div>
-                                      <p className="text-[10px] font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o codigo recebido pelo cliente."}</p>
+                                      <p className="text-sm font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o codigo recebido pelo cliente."}</p>
                                       <div className="flex gap-2">
-                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Codigo recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-[11px] font-bold outline-none" />
-                                        <button type="button" onClick={() => handleSubmitOtp(challenge.id)} disabled={!otpDrafts[challenge.id]?.trim()} className="px-3 py-2 rounded-xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest disabled:opacity-45">Enviar OTP</button>
+                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Codigo recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-sm font-bold outline-none" />
+                                        <button type="button" onClick={() => handleSubmitOtp(challenge.id)} disabled={!otpDrafts[challenge.id]?.trim()} className="px-3 py-2 rounded-xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest disabled:opacity-45">Enviar OTP</button>
                                       </div>
                                     </div>
                                   ))
@@ -18859,20 +18902,20 @@ const RomixChannel = ({
       <div className="bg-transparent rounded-none shadow-none p-0 space-y-7 overflow-visible">
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_280px] gap-8 items-start">
           <div className="min-w-0">
-            <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant mb-2">
+            <p className="text-xs font-black uppercase tracking-widest text-text-vibrant mb-2">
               {t("romixChannel.nativeDistributionCenter")}
             </p>
             <h4 className="text-xl font-black uppercase tracking-tight text-text-main">
               {t("romixChannel.preflightChecklist")}
             </h4>
-            <p className="text-xs font-bold text-text-muted max-w-3xl leading-relaxed mt-2">
+            <p className="text-sm font-bold text-text-muted max-w-3xl leading-relaxed mt-2">
               Checklist operacional agrupado por area para preparar a propriedade antes da distribuicao nos canais.
             </p>
           </div>
-          <div className="rounded-[18px] bg-text-main text-white p-5 shadow-sm">
-            <p className="text-[9px] font-black uppercase tracking-widest text-white/60">{t("romixChannel.readiness")}</p>
+          <div className="rounded-2xl bg-text-main text-white p-5 shadow-sm">
+            <p className="text-xs font-black uppercase tracking-widest text-white/60">{t("romixChannel.readiness")}</p>
             <div className="flex items-end gap-2 mt-2">
-              <span className="text-5xl font-black italic leading-none">{visualReadinessScore}</span>
+              <span className="text-5xl font-black leading-none">{visualReadinessScore}</span>
               <span className="text-sm font-black text-white/60 mb-1">/100</span>
             </div>
             <div className="h-2 bg-white/15 rounded-full overflow-hidden mt-5">
@@ -18889,7 +18932,7 @@ const RomixChannel = ({
             ["Bloqueadores", blockedPreflightCount, "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"],
           ].map(([label, value, style]) => (
             <div key={label as string} className={`p-4 rounded-xl ${style}`}>
-              <p className="text-[8px] font-black uppercase tracking-widest opacity-75">{label}</p>
+              <p className="text-xs font-black uppercase tracking-widest opacity-75">{label}</p>
               <p className="text-2xl font-black mt-1">{value}</p>
             </div>
           ))}
@@ -18900,13 +18943,13 @@ const RomixChannel = ({
             const groupItems = actionablePreflightItems.filter((item) => group.itemIds.includes(item.id));
             const groupReady = groupItems.filter((item) => item.status === "ready" || item.status === "not_applicable").length;
             return (
-              <div key={group.id} className="rounded-[18px] bg-surface-muted/10 p-5 space-y-4">
+              <div key={group.id} className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-black uppercase tracking-widest text-text-main">{group.title}</p>
-                    <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1">{group.description}</p>
+                    <p className="text-sm font-black uppercase tracking-widest text-text-main">{group.title}</p>
+                    <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">{group.description}</p>
                   </div>
-                  <span className="shrink-0 px-3 py-1.5 rounded-lg bg-white/70 text-[8px] font-black uppercase tracking-widest text-text-muted">
+                  <span className="shrink-0 px-3 py-1.5 rounded-lg bg-surface-muted text-[10px] font-black uppercase tracking-widest text-text-muted">
                     {groupReady}/{groupItems.length}
                   </span>
                 </div>
@@ -18923,21 +18966,21 @@ const RomixChannel = ({
                               ? t("romixChannel.notConfigured")
                               : t("romixChannel.withWarnings");
                     return (
-                      <div key={item.id} className="rounded-xl bg-white/70 p-4 flex flex-col lg:flex-row lg:items-center gap-4">
+                      <div key={item.id} className="rounded-xl bg-surface-muted/15 border border-border-subtle/50 p-4 flex flex-col lg:flex-row lg:items-center gap-4">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className={`w-1.5 h-6 rounded-full ${item.status === "ready" || item.status === "not_applicable" ? "bg-state-paid" : item.status === "blocked" ? "bg-state-unpaid" : "bg-state-pending"}`} />
-                            <p className="text-[10px] font-black uppercase tracking-widest text-text-main truncate">{item.label}</p>
+                            <p className="text-xs font-black uppercase tracking-widest text-text-main truncate">{item.label}</p>
                           </div>
-                          <p className="text-[10px] font-bold text-text-muted leading-relaxed mt-1 line-clamp-2" title={item.explanation}>
+                          <p className="text-sm font-bold text-text-muted leading-relaxed mt-1 line-clamp-2" title={item.explanation}>
                             {item.explanation}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                          <span className={`px-3 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest ${statusVisual(item.status)}`}>
+                          <span className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(item.status)}`}>
                             {statusLabel}
                           </span>
-                          <button type="button" onClick={() => setPreflightFocus(item)} className="px-4 py-2 rounded-xl bg-text-main text-white text-[8px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all">
+                          <button type="button" onClick={() => setPreflightFocus(item)} className="px-4 py-2 rounded-xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all">
                             {item.status === "ready" || item.status === "not_applicable" ? t("common.viewDetails") : t("common.configure")}
                           </button>
                         </div>
@@ -18951,35 +18994,35 @@ const RomixChannel = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="p-5 rounded-[18px] bg-surface-muted/20">
+          <div className="p-5 rounded-2xl bg-white border border-border-subtle shadow-sm">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{t("romixChannel.virtualRooms")}</p>
+              <p className="text-xs font-black uppercase tracking-widest text-text-main">{t("romixChannel.virtualRooms")}</p>
               <span className="text-sm font-black text-text-main">{virtualRoomRecommendations.length}</span>
             </div>
             <div className="space-y-2">
               {virtualRoomRecommendations.length === 0 ? (
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed">{t("romixChannel.privateRoomHelper")}</p>
+                <p className="text-sm font-bold text-text-muted leading-relaxed">{t("romixChannel.privateRoomHelper")}</p>
               ) : (
                 virtualRoomRecommendations.slice(0, 3).map((item) => (
                   <div key={`${item.roomType.id}-${item.channel}`} className="flex items-center justify-between gap-2">
-                    <span className="text-[9px] font-black uppercase text-text-main truncate">{item.roomType.name}</span>
-                    <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending text-[8px] font-black uppercase">{item.shortName}</span>
+                    <span className="text-xs font-black uppercase text-text-main truncate">{item.roomType.name}</span>
+                    <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending text-[10px] font-black uppercase">{item.shortName}</span>
                   </div>
                 ))
               )}
             </div>
           </div>
-          <div className="p-5 rounded-[18px] bg-surface-muted/20">
-            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.pricingRulesPreview")}</p>
-            <div className="space-y-2 text-[10px] font-bold text-text-muted leading-relaxed">
+          <div className="p-5 rounded-2xl bg-white border border-border-subtle shadow-sm">
+            <p className="text-xs font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.pricingRulesPreview")}</p>
+            <div className="space-y-2 text-sm font-bold text-text-muted leading-relaxed">
               <p>{t("romixChannel.channelSurcharge")}: {pricingRules.length}</p>
               <p>{t("romixChannel.channelCommission")}: {t("romixChannel.manualConfigurationRequired")}</p>
               <p>{t("romixChannel.bookingBreakfastWarning")}</p>
             </div>
           </div>
-          <div className="p-5 rounded-[18px] bg-surface-muted/20">
-            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.futureReservationsValidation")}</p>
-            <p className="text-[10px] font-bold text-text-muted leading-relaxed">
+          <div className="p-5 rounded-2xl bg-white border border-border-subtle shadow-sm">
+            <p className="text-xs font-black uppercase tracking-widest text-text-main mb-3">{t("romixChannel.futureReservationsValidation")}</p>
+            <p className="text-sm font-bold text-text-muted leading-relaxed">
               {property.futureReservationsChecked ? t("romixChannel.futureReservationsChecked") : t("romixChannel.futureReservationsWarning")}
             </p>
           </div>
@@ -19052,23 +19095,23 @@ const RomixChannel = ({
 
       {isInternal && channelWorkspaceView === "internal" && (
         <div className="space-y-6">
-          <div className="bg-text-main text-white rounded-[28px] p-6 lg:p-8 shadow-sm">
+          <div className="bg-text-main text-white rounded-2xl p-5 lg:p-6 shadow-sm">
             <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-6">
               <div className="min-w-0">
-                <p className="text-[9px] font-black uppercase tracking-[0.25em] text-white/55 mb-2">Superadmin ROOMIX</p>
+                <p className="text-xs font-black uppercase tracking-widest text-white/55 mb-2">Superadmin ROOMIX</p>
                 <h4 className="text-xl font-black uppercase tracking-tight">Operacao interna</h4>
-                <p className="text-xs font-bold text-white/60 leading-relaxed max-w-3xl mt-2">
+                <p className="text-sm font-bold text-white/60 leading-relaxed max-w-3xl mt-2">
                   Diagnostico, agentes, preflight tecnico e painel avancado ficam separados da experiencia do cliente.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={handleRunDiagnostic} disabled={runningDiagnostic} className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white text-[9px] font-black uppercase tracking-widest hover:bg-white/15 disabled:opacity-60">
+                <button type="button" onClick={handleRunDiagnostic} disabled={runningDiagnostic} className="px-4 py-2.5 rounded-xl bg-white/10 border border-white/15 text-white text-[11px] font-black uppercase tracking-widest hover:bg-white/15 disabled:opacity-60">
                   {runningDiagnostic ? t("common.loading") : t("romixChannel.runDiagnostic")}
                 </button>
-                <button type="button" onClick={handleRunPreflight} disabled={runningPreflight} className="px-4 py-2.5 rounded-xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-white hover:text-text-main disabled:opacity-60">
+                <button type="button" onClick={handleRunPreflight} disabled={runningPreflight} className="px-4 py-2.5 rounded-xl bg-text-vibrant text-white text-[11px] font-black uppercase tracking-widest hover:bg-white hover:text-text-main disabled:opacity-60">
                   {runningPreflight ? t("common.loading") : t("romixChannel.runPreflight")}
                 </button>
-                <button type="button" onClick={handleOpenAdvanced} className="px-4 py-2.5 rounded-xl bg-white text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-surface-muted">
+                <button type="button" onClick={handleOpenAdvanced} className="px-4 py-2.5 rounded-xl bg-white text-text-main text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted">
                   {t("romixChannel.openAdvanced")}
                 </button>
               </div>
@@ -19085,7 +19128,7 @@ const RomixChannel = ({
                   type="button"
                   onClick={() => handleRunIntakeAgent(agentCode)}
                   disabled={agentActionLoading === agentCode}
-                  className="min-w-0 px-3 py-3 rounded-2xl bg-white/10 border border-white/15 text-white text-[8px] font-black uppercase tracking-widest hover:bg-text-vibrant hover:border-text-vibrant disabled:opacity-50 transition-all"
+                  className="min-w-0 px-3 py-3 rounded-xl bg-white/10 border border-white/15 text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant hover:border-text-vibrant disabled:opacity-50 transition-all"
                 >
                   <span className="truncate block">{agentActionLoading === agentCode ? t("common.loading") : label}</span>
                 </button>
@@ -19098,16 +19141,16 @@ const RomixChannel = ({
               ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisao"],
               ["Acoes pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Acao recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitacao"],
             ].map(([title, items, getTitle, getDetail]: any) => (
-              <div key={title} className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 space-y-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{title}</p>
+              <div key={title} className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 space-y-4">
+                <p className="text-xs font-black uppercase tracking-widest text-text-main">{title}</p>
                 {items.length === 0 ? (
-                  <p className="text-[10px] font-bold text-text-muted">Sem registros recentes.</p>
+                  <p className="text-sm font-bold text-text-muted">Sem registros recentes.</p>
                 ) : (
                   <div className="space-y-3">
                     {items.slice(0, 5).map((item: any, index: number) => (
-                      <div key={item.id || `${title}-${index}`} className="rounded-2xl bg-surface-muted/20 p-4 min-w-0">
-                        <p className="text-[9px] font-black uppercase text-text-main truncate" title={getTitle(item)}>{getTitle(item)}</p>
-                        <p className="text-[9px] font-bold text-text-muted mt-1 line-clamp-2" title={getDetail(item)}>{getDetail(item)}</p>
+                      <div key={item.id || `${title}-${index}`} className="rounded-xl bg-surface-muted/20 p-4 min-w-0">
+                        <p className="text-xs font-black uppercase text-text-main truncate" title={getTitle(item)}>{getTitle(item)}</p>
+                        <p className="text-sm font-bold text-text-muted mt-1 line-clamp-2" title={getDetail(item)}>{getDetail(item)}</p>
                       </div>
                     ))}
                   </div>
@@ -19115,14 +19158,14 @@ const RomixChannel = ({
               </div>
             ))}
           </div>
-          <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Brain status</p>
-              <p className="text-xs font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Nao informado"}</p>
+              <p className="text-xs font-black uppercase tracking-widest text-text-muted">Brain status</p>
+              <p className="text-sm font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Nao informado"}</p>
             </div>
             <div>
-              <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Uso de IA</p>
-              <p className="text-xs font-black text-text-main mt-1">
+              <p className="text-xs font-black uppercase tracking-widest text-text-muted">Uso de IA</p>
+              <p className="text-sm font-black text-text-main mt-1">
                 {agentBrainUsage?.runs ?? 0} runs / BRL {agentBrainUsage?.costBrl ?? 0}
               </p>
             </div>
@@ -19135,35 +19178,43 @@ const RomixChannel = ({
 
       {/* Channel Cards Section */}
       <div className="space-y-6">
-        <h4 className="text-[11px] font-black uppercase tracking-[0.3em] text-text-main italic border-l-4 border-text-vibrant pl-4 leading-none">
-          {t("romixChannel.contractedChannel")}
-        </h4>
+        <div className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6">
+          <p className="text-xs font-black uppercase tracking-widest text-text-vibrant mb-2">
+            Mapeamento de canais
+          </p>
+          <h4 className="text-xl font-black uppercase tracking-tight text-text-main">
+            {t("romixChannel.contractedChannel")}
+          </h4>
+          <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
+            Veja canais contratados, prontidao, sincronizacao e o vinculo com quartos desta propriedade.
+          </p>
+        </div>
         {visibleEntitlements.length === 0 && (
-          <div className="p-6 bg-surface-muted/20 border border-dashed border-border-subtle rounded-[32px] text-center">
-            <p className="text-[10px] font-black uppercase tracking-widest text-text-main mb-1">
+          <div className="p-6 bg-surface-muted/20 border border-dashed border-border-subtle rounded-2xl text-center">
+            <p className="text-sm font-black uppercase tracking-widest text-text-main mb-1">
               {t("integrations.roomixNotConfigured")}
             </p>
-            <p className="text-[10px] font-bold text-text-muted">
+            <p className="text-sm font-bold text-text-muted">
               {t("integrations.noIntegrationsConfigured")}
             </p>
           </div>
         )}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {visibleEntitlements.filter((e: any) => e.contracted).map((ent: any) => {
             const chan = channels.find(c => c.channelName === ent.channelName);
             return (
               <div
                 key={ent.channelId}
-                className="p-8 bg-white border border-border-subtle rounded-[40px] shadow-xl shadow-surface-muted/5 flex flex-col h-full group hover:border-text-vibrant/30 transition-all relative overflow-hidden"
+                className="p-5 bg-white border border-border-subtle rounded-2xl shadow-sm flex flex-col h-full group hover:border-text-vibrant/30 transition-all relative overflow-hidden"
               >
                 {ent.billingMode === 'internal' && (
-                  <div className="absolute top-0 right-0 px-3 py-1 bg-text-vibrant text-white text-[7px] font-black uppercase tracking-widest rounded-bl-xl z-20">
+                  <div className="absolute top-0 right-0 px-3 py-1 bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest rounded-bl-xl z-20">
                     {t("romixChannel.internalPreview")}
                   </div>
                 )}
-                <div className="flex items-center justify-between mb-8">
-                  <span className="text-sm font-black uppercase tracking-widest text-text-main">{ent.channelName}</span>
-                  <div className={`px-3 py-1 rounded-full text-[8px] font-black uppercase tracking-widest border ${
+                <div className="flex items-start justify-between gap-3 mb-6">
+                  <span className="text-base font-black uppercase tracking-widest text-text-main leading-tight">{ent.channelName}</span>
+                  <div className={`shrink-0 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${
                     ent.status === 'active' ? 'bg-state-paid/5 text-state-paid border-state-paid/20' :
                     ent.status === 'blocked' ? 'bg-state-unpaid/5 text-state-unpaid border-state-unpaid/20' :
                     'bg-state-pending/5 text-state-pending border-state-pending/20'
@@ -19176,10 +19227,10 @@ const RomixChannel = ({
                   {chan && (
                     <>
                       <div className="flex items-center justify-between">
-                        <span className="text-[9px] font-black uppercase text-text-muted tracking-widest">{t("romixChannel.readiness")}</span>
-                        <span className="text-xs font-black">{chan.readinessScore}%</span>
+                        <span className="text-xs font-black uppercase text-text-muted tracking-widest">{t("romixChannel.readiness")}</span>
+                        <span className="text-sm font-black">{chan.readinessScore}%</span>
                       </div>
-                      <div className="h-1 w-full bg-surface-muted rounded-full overflow-hidden">
+                      <div className="h-2 w-full bg-surface-muted rounded-full overflow-hidden">
                         <div
                           className={`h-full transition-all duration-1000 ${chan.readinessScore === 100 ? 'bg-state-paid' : 'bg-text-vibrant'}`}
                           style={{ width: `${chan.readinessScore}%` }}
@@ -19188,19 +19239,19 @@ const RomixChannel = ({
 
                       <div className="pt-4 border-t border-border-subtle/30 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-[8px] font-black uppercase text-text-muted tracking-widest">{t("romixChannel.lastHealthCheck")}</span>
-                          <span className="text-[8px] font-black uppercase text-text-main">{getRomixChannelDisplayValue(chan.lastHealthCheckAt)}</span>
+                          <span className="text-xs font-black uppercase text-text-muted tracking-widest">{t("romixChannel.lastHealthCheck")}</span>
+                          <span className="text-xs font-black uppercase text-text-main text-right">{getRomixChannelDisplayValue(chan.lastHealthCheckAt)}</span>
                         </div>
                         <div className="flex items-center justify-between">
-                          <span className="text-[8px] font-black uppercase text-text-muted tracking-widest">{t("romixChannel.lastSync")}</span>
-                          <span className="text-[8px] font-black uppercase text-text-main">{getRomixChannelDisplayValue(chan.lastSyncAt)}</span>
+                          <span className="text-xs font-black uppercase text-text-muted tracking-widest">{t("romixChannel.lastSync")}</span>
+                          <span className="text-xs font-black uppercase text-text-main text-right">{getRomixChannelDisplayValue(chan.lastSyncAt)}</span>
                         </div>
                       </div>
 
                       {chan.nextAction && ent.status !== 'active' && (
-                        <div className="p-3 bg-amber-50 border border-amber-100 rounded-2xl flex items-start gap-2">
-                          <AlertCircle size={12} className="text-amber-600 mt-0.5 shrink-0" />
-                          <p className="text-[8px] font-bold text-amber-800 leading-tight">
+                        <div className="p-3 bg-state-pending/10 border border-state-pending/20 rounded-xl flex items-start gap-2">
+                          <AlertCircle size={13} className="text-state-pending mt-0.5 shrink-0" />
+                          <p className="text-xs font-bold text-text-main leading-snug">
                             {getRomixChannelDisplayValue(chan.nextAction)}
                           </p>
                         </div>
@@ -19210,7 +19261,7 @@ const RomixChannel = ({
                   {!chan && (
                     <div className="flex flex-col items-center justify-center h-24 text-center">
                       <Clock size={20} className="text-text-muted mb-2 opacity-20" />
-                      <p className="text-[9px] font-black uppercase text-text-muted tracking-widest">
+                      <p className="text-xs font-black uppercase text-text-muted tracking-widest">
                         {t("romixChannel.configuring")}
                       </p>
                     </div>
@@ -19227,7 +19278,7 @@ const RomixChannel = ({
                         "info",
                       )
                     }
-                    className="mt-8 w-full py-3 bg-surface-muted border border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-text-vibrant hover:text-white hover:border-text-vibrant transition-all active:scale-95 shadow-sm"
+                    className="mt-8 w-full py-3 bg-surface-muted border border-border-subtle rounded-xl text-[11px] font-black uppercase tracking-widest text-text-muted hover:bg-text-vibrant hover:text-white hover:border-text-vibrant transition-all active:scale-95 shadow-sm"
                   >
                     {t("romixChannel.runDiagnostic")}
                   </button>
@@ -19241,29 +19292,29 @@ const RomixChannel = ({
       {/* Available Channels Section */}
       {visibleEntitlements.some((e: any) => !e.contracted) && (
         <div className="space-y-6 pt-6 border-t border-dashed border-border-subtle">
-          <h4 className="text-[11px] font-black uppercase tracking-[0.3em] text-text-muted leading-none">
+          <h4 className="text-xs font-black uppercase tracking-widest text-text-muted leading-none">
             {t("romixChannel.availableToAdd")}
           </h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {visibleEntitlements.filter((e: any) => !e.contracted).map((ent: any) => (
               <div
                 key={ent.channelId}
-                className="p-8 bg-surface-muted/30 border border-border-subtle border-dashed rounded-[40px] flex flex-col group hover:bg-white hover:border-text-vibrant/20 transition-all"
+                className="p-5 bg-surface-muted/30 border border-border-subtle border-dashed rounded-2xl flex flex-col group hover:bg-white hover:border-text-vibrant/20 transition-all"
               >
-                <div className="flex items-center justify-between mb-6">
-                  <span className="text-sm font-black uppercase tracking-widest text-text-muted group-hover:text-text-main">{ent.channelName}</span>
-                  <div className="px-2 py-0.5 bg-white border border-border-subtle rounded text-[7px] font-black uppercase tracking-widest text-text-muted">
+                <div className="flex items-start justify-between gap-3 mb-5">
+                  <span className="text-base font-black uppercase tracking-widest text-text-muted group-hover:text-text-main">{ent.channelName}</span>
+                  <div className="px-2 py-1 bg-white border border-border-subtle rounded-lg text-[10px] font-black uppercase tracking-widest text-text-muted">
                     {t(`romixChannel.${ent.billingMode === 'paid_addon' ? 'paidAddon' : 'includedInPlan'}`)}
                   </div>
                 </div>
-                <p className="text-[10px] font-bold text-text-muted leading-relaxed mb-8 flex-1">
+                <p className="text-sm font-bold text-text-muted leading-relaxed mb-6 flex-1">
                   {t("romixChannel.availableChannelDesc", {
                     name: ent.channelName,
                   })}
                 </p>
                 <button
                   onClick={() => handleRequest(ent)}
-                  className="w-full py-3 bg-white border border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-text-main hover:text-white transition-all active:scale-95 shadow-sm"
+                  className="w-full py-3 bg-white border border-border-subtle rounded-xl text-[11px] font-black uppercase tracking-widest text-text-main hover:bg-text-main hover:text-white transition-all active:scale-95 shadow-sm"
                 >
                   {t("romixChannel.requestChannel")}
                 </button>
@@ -19274,31 +19325,31 @@ const RomixChannel = ({
       )}
 
       {/* Pricing Rules Section */}
-      <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-8 space-y-6">
+      <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6 space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl">
               <TrendingUp size={18} />
             </div>
-            <h4 className="text-xs font-black uppercase tracking-widest text-text-main">
+            <h4 className="text-sm font-black uppercase tracking-widest text-text-main">
               {t("romixChannel.pricingRules")}
             </h4>
           </div>
-          <span className="text-[10px] font-bold text-text-muted italic">
+          <span className="text-xs font-bold text-text-muted">
             {t("romixChannel.markupGuide")}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {pricingRules.map((rule) => (
-            <div key={rule.channelCode} className="p-6 bg-surface-muted/30 rounded-3xl border border-border-subtle flex items-center justify-between group">
+            <div key={rule.channelCode} className="p-4 bg-surface-muted/30 rounded-xl border border-border-subtle flex items-center justify-between gap-4 group">
               <div>
-                <p className="text-[9px] font-black uppercase text-text-muted tracking-widest mb-1">
+                <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-1">
                   {rule.channelCode === 'ROOMIX_DIRECT'
                     ? 'Roomix Direct'
                     : (rule.channelCode || t("romixChannel.unknownChannel"))}
                 </p>
-                <p className="text-sm font-black text-text-main">
+                <p className="text-base font-black text-text-main">
                   {t("romixChannel.markupValue", {
                     value: rule.percentageValue,
                   })}
@@ -19309,9 +19360,9 @@ const RomixChannel = ({
                   type="number"
                   defaultValue={rule.percentageValue}
                   onBlur={(e) => handleUpdateMarkup(rule.channelCode, Number(e.target.value))}
-                  className="w-16 bg-white border border-border-subtle rounded-xl py-2 px-3 text-xs font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none"
+                  className="w-16 bg-white border border-border-subtle rounded-xl py-2 px-3 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none"
                 />
-                <div className="w-8 h-8 rounded-full bg-white border border-border-subtle flex items-center justify-center text-text-muted group-hover:text-text-vibrant transition-colors">
+                <div className="w-8 h-8 rounded-xl bg-white border border-border-subtle flex items-center justify-center text-text-muted group-hover:text-text-vibrant transition-colors">
                   <Percent size={14} />
                 </div>
               </div>
@@ -19321,12 +19372,12 @@ const RomixChannel = ({
       </div>
 
       {/* Unit Mapping Table */}
-      <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl overflow-hidden">
-        <div className="px-8 py-6 border-b border-border-subtle bg-surface-muted/10 flex items-center justify-between">
-          <h4 className="text-xs font-black uppercase tracking-[0.2em] text-text-main">
+      <div className="bg-white rounded-2xl border border-border-subtle shadow-sm overflow-hidden">
+        <div className="px-5 lg:px-6 py-5 border-b border-border-subtle bg-surface-muted/10 flex items-center justify-between">
+          <h4 className="text-sm font-black uppercase tracking-widest text-text-main">
             {t("romixChannel.mapping")}
           </h4>
-                  <span className="px-3 py-1 bg-white border border-border-subtle rounded-lg text-[8px] font-black uppercase tracking-[0.2em] text-text-muted shadow-sm">
+          <span className="px-3 py-1 bg-white border border-border-subtle rounded-lg text-[10px] font-black uppercase tracking-widest text-text-muted shadow-sm">
             {t("romixChannel.operationalSummary")}
           </span>
         </div>
@@ -19334,11 +19385,11 @@ const RomixChannel = ({
           <table className="w-full border-collapse">
             <thead>
               <tr className="bg-surface-muted/20">
-                <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.unit")}</th>
-                <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.type")}</th>
-                <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.pax")}</th>
+                <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.unit")}</th>
+                <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.type")}</th>
+                <th className="px-6 py-4 text-left text-xs font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">{t("romixChannel.pax")}</th>
                 {visibleEntitlements.filter((e: any) => e.contracted).map((ent: any) => (
-                  <th key={ent.channelId} className="px-8 py-4 text-center text-[9px] font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">
+                  <th key={ent.channelId} className="px-6 py-4 text-center text-xs font-black uppercase tracking-widest text-text-muted border-b border-border-subtle">
                     {ent.channelName}
                   </th>
                 ))}
@@ -19349,18 +19400,18 @@ const RomixChannel = ({
                 <tr>
                   <td
                     colSpan={Math.max(3, 3 + visibleEntitlements.filter((e: any) => e.contracted).length)}
-                    className="px-8 py-8 text-center text-[10px] font-black uppercase tracking-widest text-text-muted"
+                    className="px-8 py-8 text-center text-sm font-black uppercase tracking-widest text-text-muted"
                   >
                     {t("integrations.roomixNotConfigured")}
                   </td>
                 </tr>
               ) : mapping.map((item, idx) => (
                 <tr key={idx} className="hover:bg-surface-muted/5 transition-colors">
-                  <td className="px-8 py-5 text-xs font-black text-text-main tracking-tight uppercase">{item.unitName}</td>
-                  <td className="px-8 py-5 text-[10px] font-bold text-text-muted uppercase tracking-widest">{getRomixChannelDisplayValue(item.unitType)}</td>
-                  <td className="px-8 py-5 text-[10px] font-black text-text-main">x{item.occupancy}</td>
+                  <td className="px-6 py-5 text-sm font-black text-text-main tracking-tight uppercase">{item.unitName}</td>
+                  <td className="px-6 py-5 text-xs font-bold text-text-muted uppercase tracking-widest">{getRomixChannelDisplayValue(item.unitType)}</td>
+                  <td className="px-6 py-5 text-xs font-black text-text-main">x{item.occupancy}</td>
                   {visibleEntitlements.filter((e: any) => e.contracted).map((ent: any) => (
-                    <td key={ent.channelId} className="px-8 py-5 text-center">
+                    <td key={ent.channelId} className="px-6 py-5 text-center">
                       <ChannelStatusBadge
                         status={item.mappedChannels.includes(ent.channelName) ? "ok" : "not_configured"}
                         t={t}
@@ -19375,12 +19426,12 @@ const RomixChannel = ({
       </div>
 
       {/* Alerts Section */}
-      <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-8">
+      <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6">
         <div className="flex items-center gap-3 mb-8">
           <div className="p-2 bg-state-unpaid/10 text-state-unpaid rounded-xl">
             <AlertTriangle size={18} />
           </div>
-          <h4 className="text-xs font-black uppercase tracking-widest text-text-main">
+          <h4 className="text-sm font-black uppercase tracking-widest text-text-main">
             {t("romixChannel.alerts")}
           </h4>
         </div>
@@ -19388,7 +19439,7 @@ const RomixChannel = ({
           {alerts.map((alert) => (
             <div
               key={alert.id}
-              className={`p-5 rounded-3xl border flex items-center justify-between ${
+              className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
                 alert.severity === 'critical' ? 'bg-state-unpaid/5 border-state-unpaid/10' : 'bg-state-pending/5 border-state-pending/10'
               }`}
             >
@@ -19400,9 +19451,9 @@ const RomixChannel = ({
                 </div>
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-text-main">{alert.channel}</span>
+                    <span className="text-xs font-black uppercase tracking-widest text-text-main">{alert.channel}</span>
                     <div className="w-1 h-1 rounded-full bg-border-subtle" />
-                    <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${
+                    <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded ${
                       alert.severity === 'critical' ? 'bg-state-unpaid text-white' : 'bg-state-pending text-white'
                     }`}>
                       {t(`romixChannel.alertSeverity.${alert.severity}`)}
@@ -19422,7 +19473,7 @@ const RomixChannel = ({
                     "info",
                   )
                 }
-                className="px-6 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-main shadow-sm hover:border-text-vibrant transition-all"
+                className="px-5 py-2.5 bg-white border border-border-subtle rounded-xl text-xs font-black uppercase tracking-widest text-text-main shadow-sm hover:border-text-vibrant transition-all"
               >
                 {t("common.apply")}
               </button>
@@ -19450,7 +19501,7 @@ const ChannelStatusBadge = ({ status, t }: { status: string, t: any }) => {
   return (
     <div className="flex flex-col items-center gap-1.5 grayscale-[0.5] hover:grayscale-0 transition-all">
       <div className={`h-1.5 w-6 rounded-full ${item.color}`} />
-      <span className="text-[8px] font-black uppercase tracking-widest text-text-muted">{item.label}</span>
+      <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">{item.label}</span>
     </div>
   );
 };
@@ -19479,6 +19530,8 @@ const PropertySetup = ({
   currentUser,
   openView,
   ensurePropertyReady,
+  initialInventoryTab,
+  onInitialInventoryTabConsumed,
 }: {
   rooms: Room[];
   setRooms: React.Dispatch<React.SetStateAction<Room[]>>;
@@ -19508,11 +19561,13 @@ const PropertySetup = ({
   currentUser: StaffUser;
   openView?: (view: View) => void;
   ensurePropertyReady?: (property: PropertyConfig) => Promise<PropertyConfig>;
+  initialInventoryTab?: InventorySetupTab | null;
+  onInitialInventoryTabConsumed?: () => void;
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
   const [pendingSystemLanguage, setPendingSystemLanguage] =
     useState<Language>(() => getPropertyLanguage(property));
-  const [activeTab, setActiveTab] = useState("inventory");
+  const [activeTab, setActiveTab] = useState("general");
   const [activeIntegrationTab, setActiveIntegrationTab] = useState<
     "wubook" | "roomix"
   >("wubook");
@@ -19555,6 +19610,13 @@ const PropertySetup = ({
     deactivateOnly?: boolean;
     linkedRoomIds?: string[];
   } | null>(null);
+
+  useEffect(() => {
+    if (!initialInventoryTab) return;
+    setActiveTab("inventory");
+    setActiveInventoryTab(initialInventoryTab);
+    onInitialInventoryTabConsumed?.();
+  }, [initialInventoryTab, onInitialInventoryTabConsumed]);
 
   useEffect(() => {
     setPropertyFees(loadPropertyFeesForProperty(property.id, defaultPropertyFees));
@@ -19949,55 +20011,6 @@ const PropertySetup = ({
     [getRoomsLinkedToRoomType, occupancyPricingTargets, t],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    const defaultCategoryId = categories[0]?.id || "cat-01";
-
-    setRoomTypes([]);
-    setRooms([]);
-    const loadInventory = async (targetProperty: PropertyConfig) => {
-      try {
-        const apiRoomTypes = await inventoryApiService.listRoomTypes(targetProperty.id);
-        const apiRooms = await inventoryApiService.listRooms(targetProperty.id);
-        if (cancelled) return;
-
-        setRoomTypes(
-          apiRoomTypes.map((roomType) =>
-            mapInventoryRoomTypeToApp(roomType, targetProperty, defaultCategoryId),
-          ),
-        );
-        setRooms(apiRooms.map((room) => mapInventoryRoomToApp(room, targetProperty)));
-      } catch (error) {
-        if (cancelled) return;
-        if (isInventoryMissingPropertyError(error) && ensurePropertyReady) {
-          const readyProperty = await ensurePropertyReady(property).catch(() => null);
-          if (cancelled || !readyProperty || readyProperty.id !== property.id) return;
-          await loadInventory(readyProperty);
-          return;
-        }
-        if (isInventoryAccessError(error)) {
-          setRoomTypes([]);
-          setRooms([]);
-        }
-      }
-    };
-
-    void loadInventory(property);
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    categories,
-    ensurePropertyReady,
-    property,
-    property.id,
-    property.tenantId,
-    property.workspaceId,
-    setRoomTypes,
-    setRooms,
-  ]);
-
   const handleSavePmsSettings = () => {
     setProperty((prev) => withPropertyLanguage(prev, pendingSystemLanguage));
     handleSaveProperty();
@@ -20049,17 +20062,13 @@ const PropertySetup = ({
               ),
             );
           } catch (error) {
-            if (!shouldUseInventoryFallback(error)) {
-              showToast(
-                isInventoryAccessError(error)
-                  ? t("common.inventoryAccessDenied")
-                  : t("common.error"),
-                "warning",
-              );
-              return;
-            }
-            setRooms((prev) => prev.map((r) => (r.id === id ? nextRoom : r)));
-            showToast(t("common.inventoryFallback"), "warning");
+            showToast(
+              isInventoryAccessError(error)
+                ? t("common.inventoryAccessDenied")
+                : "Nao foi possivel atualizar esta unidade no banco. Tente novamente.",
+              "warning",
+            );
+            return;
           }
           showToast(
             room.active
@@ -20072,14 +20081,26 @@ const PropertySetup = ({
     );
   };
 
+  const getNextDraftRoomNumber = (draftRoom?: Room | null) => {
+    const reserved = new Set(
+      [...rooms, ...(draftRoom ? [draftRoom] : [])]
+        .map((room) => getRoomUnitNumber(room) || room.unitNumber || "")
+        .filter(Boolean)
+        .map((value) => value.toLowerCase()),
+    );
+    const numericValues = Array.from(reserved)
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value > 0);
+    const baseNumber = numericValues.length ? String(Math.max(...numericValues) + 1) : "101";
+    return reserveUniqueRoomUnitNumber(baseNumber, reserved);
+  };
+
   const addNewRoom = () => {
     guardAction("Create New Inventory Unit", "setup", "structural", () => {
-      const numericRoomIds = rooms
-        .map((room) => parseInt(room.id, 10))
-        .filter((id) => Number.isFinite(id));
-      const nextId = (
-        (numericRoomIds.length ? Math.max(...numericRoomIds) : 100) + 1
-      ).toString();
+      if (creatingRoomId && editingRoom) {
+        showToast("Conclua ou cancele a unidade em edicao antes de iniciar outra.", "warning");
+        return;
+      }
       const defaultRoomType: RoomType =
         roomTypes[0] ||
         withPropertyScope<RoomType>(
@@ -20098,11 +20119,10 @@ const PropertySetup = ({
           },
           property,
         );
-      if (roomTypes.length === 0) {
-        setRoomTypes((prev) => [...prev, defaultRoomType]);
-      }
+      const nextId = getNextDraftRoomNumber(editingRoom);
+      const draftId = `draft-${property.id}-${Date.now()}`;
       const newRoom: Room = {
-        id: nextId,
+        id: draftId,
         propertyId: property.id,
         workspaceId: getWorkspaceIdForProperty(property),
         tenantId: property.tenantId,
@@ -20120,38 +20140,8 @@ const PropertySetup = ({
         mappingStatus: "not_configured",
         mappingWarnings: [],
       };
-      setRooms((prev) => [...prev, newRoom]);
-      const nextUnitCapacity = Math.max(property.unitCapacity || 0, rooms.length + 1);
-      const nextBillingEstimate = buildBillingEstimate(
-        property.planTier,
-        propertyCurrency,
-        property.channelEntitlements ||
-          buildChannelEntitlements([], property.contractedChannelCount || 0),
-        {
-          unitCapacity: nextUnitCapacity,
-          bedCount: property.bedCount,
-          privateRoomCount: nextUnitCapacity,
-          unitBillingMode:
-            property.unitBillingMode ||
-            property.propertyCategoryProfile?.defaultBillingBasis ||
-            "PER_ROOM",
-          setupFee: property.billingEstimate?.setupFee,
-        },
-      );
-      setProperty((prev) =>
-        normalizePropertyProvisioning({
-          ...prev,
-          unitCapacity: nextUnitCapacity,
-          billableUnitCount: nextBillingEstimate.billableUnitCount,
-          baseIncludedUnits: nextBillingEstimate.baseIncludedUnits,
-          extraUnitPriceMonthly: nextBillingEstimate.extraUnitPriceMonthly,
-          unitMonthlyTotal: nextBillingEstimate.unitMonthlyTotal,
-          billingEstimate: nextBillingEstimate,
-        }),
-      );
       setCreatingRoomId(newRoom.id);
       setEditingRoom(prepareRoomForEditing(newRoom));
-      showToast(t("setup.roomInventory.newUnitInitialized", { id: nextId }), "success");
     });
   };
 
@@ -20270,47 +20260,6 @@ const PropertySetup = ({
     };
   };
 
-  const applyRoomTypeLocalChange = (
-    normalizedRoomType: RoomType,
-    requestedRoomNumbers: string[],
-  ) => {
-    if (roomTypes.find((rt) => rt.id === normalizedRoomType.id)) {
-      setRoomTypes((prev) =>
-        prev.map((rt) => (rt.id === normalizedRoomType.id ? normalizedRoomType : rt)),
-      );
-    } else {
-      setRoomTypes((prev) => [...prev, normalizedRoomType]);
-    }
-
-    if (requestedRoomNumbers.length > 0) {
-      setRooms((prev) => {
-        const linkedExistingNumbers = new Set<string>(
-          prev
-            .filter(
-              (room) =>
-                room.typeId === normalizedRoomType.id ||
-                room.roomTypeId === normalizedRoomType.id,
-            )
-            .map((room) => getRoomUnitNumber(room) || room.unitNumber || room.id),
-        );
-        const reservedRoomNumbers = new Set<string>(
-          prev.map((room) =>
-            (getRoomUnitNumber(room) || room.unitNumber || room.id).toLowerCase(),
-          ),
-        );
-        const nextRooms = requestedRoomNumbers
-          .filter((unitNumber) => !linkedExistingNumbers.has(unitNumber))
-          .map((unitNumber) =>
-            buildRoomFromRoomType(
-              normalizedRoomType,
-              reserveUniqueRoomUnitNumber(unitNumber, reservedRoomNumbers),
-            ),
-          );
-        return [...prev, ...nextRooms];
-      });
-    }
-  };
-
   const saveEditingRoomType = async () => {
     if (!editingRoomType) return;
 
@@ -20395,18 +20344,12 @@ const PropertySetup = ({
       showToast(t("common.saveSuccess"), "success");
       setEditingRoomType(null);
     } catch (error) {
-      if (!shouldUseInventoryFallback(error)) {
-        showToast(
-          isInventoryAccessError(error)
-            ? t("common.inventoryAccessDenied")
-            : t("common.error"),
-          "warning",
-        );
-        return;
-      }
-      applyRoomTypeLocalChange(normalizedRoomType, requestedRoomNumbers);
-      showToast(t("common.inventoryFallback"), "warning");
-      setEditingRoomType(null);
+      showToast(
+        isInventoryAccessError(error)
+          ? t("common.inventoryAccessDenied")
+          : "Nao foi possivel salvar este tipo de quarto no banco. Tente novamente.",
+        "warning",
+      );
     }
   };
 
@@ -20502,24 +20445,12 @@ const PropertySetup = ({
       setEditingRoom(null);
       setCreatingRoomId(null);
     } catch (error) {
-      if (!shouldUseInventoryFallback(error)) {
-        showToast(
-          isInventoryAccessError(error)
-            ? t("common.inventoryAccessDenied")
-            : t("common.error"),
-          "warning",
-        );
-        return;
-      }
-      setRooms((prev) => {
-        const exists = prev.some((room) => room.id === normalizedRoom.id);
-        return exists
-          ? prev.map((room) => (room.id === normalizedRoom.id ? normalizedRoom : room))
-          : [...prev, normalizedRoom];
-      });
-      showToast(t("common.inventoryFallback"), "warning");
-      setEditingRoom(null);
-      setCreatingRoomId(null);
+      showToast(
+        isInventoryAccessError(error)
+          ? t("common.inventoryAccessDenied")
+          : "Nao foi possivel salvar esta unidade no banco. Tente novamente.",
+        "warning",
+      );
     }
   };
 
@@ -20530,16 +20461,13 @@ const PropertySetup = ({
       try {
         await inventoryApiService.deleteRoom(property.id, pendingDelete.id);
       } catch (error) {
-        if (!shouldUseInventoryFallback(error)) {
-          showToast(
-            isInventoryAccessError(error)
-              ? t("common.inventoryAccessDenied")
-              : t("common.error"),
-            "warning",
-          );
-          return;
-        }
-        showToast(t("common.inventoryFallback"), "warning");
+        showToast(
+          isInventoryAccessError(error)
+            ? t("common.inventoryAccessDenied")
+            : "Nao foi possivel excluir esta unidade no banco. Tente novamente.",
+          "warning",
+        );
+        return;
       }
       setRooms((prev) => prev.filter((r) => r.id !== pendingDelete.id));
       if (creatingRoomId === pendingDelete.id) setCreatingRoomId(null);
@@ -20572,16 +20500,13 @@ const PropertySetup = ({
               ),
           );
         } catch (error) {
-          if (!shouldUseInventoryFallback(error)) {
-            showToast(
-              isInventoryAccessError(error)
-                ? t("common.inventoryAccessDenied")
-                : t("common.error"),
-              "warning",
-            );
-            return;
-          }
-          showToast(t("common.inventoryFallback"), "warning");
+          showToast(
+            isInventoryAccessError(error)
+              ? t("common.inventoryAccessDenied")
+              : "Nao foi possivel desativar este tipo de quarto no banco. Tente novamente.",
+            "warning",
+          );
+          return;
         }
         setRoomTypes((prev) =>
           prev.map((rt) => (rt.id === pendingDelete.id ? { ...rt, active: false } : rt)),
@@ -20596,16 +20521,13 @@ const PropertySetup = ({
         try {
           await inventoryApiService.deleteRoomType(property.id, pendingDelete.id);
         } catch (error) {
-          if (!shouldUseInventoryFallback(error)) {
-            showToast(
-              isInventoryAccessError(error)
-                ? t("common.inventoryAccessDenied")
-                : t("common.error"),
-              "warning",
-            );
-            return;
-          }
-          showToast(t("common.inventoryFallback"), "warning");
+          showToast(
+            isInventoryAccessError(error)
+              ? t("common.inventoryAccessDenied")
+              : "Nao foi possivel excluir este tipo de quarto no banco. Tente novamente.",
+            "warning",
+          );
+          return;
         }
         setRoomTypes((prev) => prev.filter((rt) => rt.id !== pendingDelete.id));
         setRooms((prev) => prev.filter((room) => !linkedRoomIds.has(room.id)));
@@ -25878,7 +25800,7 @@ const RateAutomationWorkspace = ({
   packages?: CommercialPackage[];
   property: PropertyConfig;
   currentUser: StaffUser;
-  onOpenInventory: () => void;
+  onOpenInventory: (target?: InventorySetupTab) => void;
   onReloadInventory: () => void;
   inventoryDataState: InventoryDataState;
   showToast: (m: string, t?: any) => void;
@@ -25922,15 +25844,20 @@ const RateAutomationWorkspace = ({
     ratesApiService.buildEmptyRatesWorkspace(property.id, { isLoading: true }),
   );
   const [ratesReloadKey, setRatesReloadKey] = useState(0);
+  const ratesRequestSequenceRef = useRef(0);
   const reloadRatesWorkspace = useCallback(() => {
     setRatesReloadKey((current) => current + 1);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const requestSequence = ratesRequestSequenceRef.current + 1;
+    ratesRequestSequenceRef.current = requestSequence;
+    const requestPropertyId = property.id;
+    const abortController = new AbortController();
     if (inventoryIsLoading || inventoryHasBlockingError || shouldHideLocalInventoryFromUser) {
       setRatesWorkspace(
-        ratesApiService.buildEmptyRatesWorkspace(property.id, {
+        ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, {
           isLoading: inventoryIsLoading,
           accessError: inventoryHasBlockingError
             ? "Nao foi possivel confirmar o inventario desta propriedade agora."
@@ -25939,20 +25866,23 @@ const RateAutomationWorkspace = ({
       );
       return () => {
         cancelled = true;
+        abortController.abort();
       };
     }
     if (!hasRoomTypePrerequisite) {
-      setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id));
+      setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId));
       return () => {
         cancelled = true;
+        abortController.abort();
       };
     }
-    setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id, { isLoading: true }));
+    setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { isLoading: true }));
     ratesApiService
-      .loadRatesWorkspace(property.id, {
+      .loadRatesWorkspace(requestPropertyId, {
         currency: ratesCurrency,
         actorName: ratesActorName,
         fallback: "none",
+        signal: abortController.signal,
         calendarFilters: {
           startDate: "2026-04-30",
           endDate: "2027-01-01",
@@ -25961,19 +25891,33 @@ const RateAutomationWorkspace = ({
         },
       })
       .then((workspace) => {
-        if (!cancelled) setRatesWorkspace(workspace);
+        if (
+          cancelled ||
+          ratesRequestSequenceRef.current !== requestSequence ||
+          workspace.propertyId !== requestPropertyId
+        ) {
+          return;
+        }
+        setRatesWorkspace(workspace);
       })
       .catch((error) => {
-        if (cancelled) return;
+        if (
+          cancelled ||
+          ratesRequestSequenceRef.current !== requestSequence ||
+          (error instanceof RatesApiError && error.code === "RATES_REQUEST_ABORTED")
+        ) {
+          return;
+        }
         const message =
           error instanceof RatesApiError && error.status
             ? `Acesso bloqueado ou rota indisponivel (${error.status}).`
             : "Nao foi possivel carregar tarifas desta propriedade.";
-        setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(property.id, { accessError: message }));
+        setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { accessError: message }));
         showToast(message, "warning");
       });
     return () => {
       cancelled = true;
+      abortController.abort();
     };
   }, [
     property.id,
@@ -25998,13 +25942,24 @@ const RateAutomationWorkspace = ({
   const rateTemplates = scopedRatesWorkspace.rateTemplates;
   const seasons = scopedRatesWorkspace.seasonCards;
   const specialPeriods = scopedRatesWorkspace.specialPeriods;
-  const hasBackendRates = scopedRatesWorkspace.source === "backend";
+  const ratesScopeConfirmed =
+    scopedRatesWorkspace.propertyId === property.id &&
+    scopedRatesWorkspace.source === "real" &&
+    scopedRatesWorkspace.meta?.propertyId === property.id &&
+    scopedRatesWorkspace.meta?.source === "real";
+  const hasRealRates = ratesScopeConfirmed && !scopedRatesWorkspace.isLoading && !scopedRatesWorkspace.accessError;
   const hasMockRatesFallback = scopedRatesWorkspace.source === "mock";
   const hasRatesAccessError = Boolean(scopedRatesWorkspace.accessError);
-  const hasEmptyBackendRates =
-    hasBackendRates && scopedRatesWorkspace.isEmpty && !scopedRatesWorkspace.isLoading && !hasRatesAccessError;
+  const hasEmptyRealRates =
+    hasRealRates && scopedRatesWorkspace.isEmpty && !scopedRatesWorkspace.isLoading && !hasRatesAccessError;
+  const canRenderRatesData = hasRealRates && !scopedRatesWorkspace.isEmpty;
+  const ratesIsStaleBlocked =
+    !scopedRatesWorkspace.isLoading &&
+    !hasRatesAccessError &&
+    scopedRatesWorkspace.source !== "empty" &&
+    !ratesScopeConfirmed;
   const shouldHideLocalRatesFromUser = hasMockRatesFallback && !canSeeTechnicalRatesState;
-  const ratesUnavailableForUser = hasRatesAccessError || shouldHideLocalRatesFromUser;
+  const ratesUnavailableForUser = hasRatesAccessError || hasMockRatesFallback || shouldHideLocalRatesFromUser || ratesIsStaleBlocked;
   const roomTypePrerequisiteMessage = "Cadastre ao menos um tipo de quarto para usar esta acao.";
   const ratesUnavailableMessage = "Nao foi possivel carregar as tarifas agora. Tente novamente.";
   const inventoryUnavailableMessage = "Nao foi possivel confirmar o inventario desta propriedade agora.";
@@ -26014,8 +25969,8 @@ const RateAutomationWorkspace = ({
       ? inventoryUnavailableMessage
       : !hasRoomTypePrerequisite
         ? roomTypePrerequisiteMessage
-        : scopedRatesWorkspace.isLoading
-          ? "Aguarde o carregamento das tarifas desta propriedade."
+          : scopedRatesWorkspace.isLoading
+            ? "Aguarde o carregamento das tarifas desta propriedade."
           : ratesUnavailableForUser
             ? ratesUnavailableMessage
             : null;
@@ -26304,6 +26259,21 @@ const RateAutomationWorkspace = ({
   const filteredCompleteTargets = rateTargets.filter((target) =>
     target.name.toLowerCase().includes(completeDraft.targetSearch.toLowerCase()),
   );
+  const getRateCellTone = (cell: RateCalendarCell) => {
+    if (cell.isMissingRate) {
+      return "border-state-unpaid/30 bg-state-unpaid/5 text-state-unpaid";
+    }
+    if (cell.sourceType === "exception" && cell.sourceLabel === "Reveillon") {
+      return "border-state-unpaid/30 bg-state-unpaid/10 text-state-unpaid";
+    }
+    if (cell.sourceType === "exception") {
+      return "border-state-pending/30 bg-state-pending/10 text-state-pending";
+    }
+    if (cell.sourceType === "season") {
+      return "border-text-vibrant/20 bg-text-vibrant/5 text-text-vibrant";
+    }
+    return "border-border-subtle bg-white text-text-main";
+  };
   const getAvailabilityOverlay = (dateIso: string) => {
     const period = specialPeriods.find((item) => dateIso >= item.start && dateIso <= item.end);
     if (period) {
@@ -26313,7 +26283,7 @@ const RateAutomationWorkspace = ({
         kind: period.packageName || "Regra",
       };
     }
-    return hasMockRatesFallback ? getPropertyScopedMockAvailabilityOverlay(property.id, dateIso) : null;
+    return null;
   };
   const findBackendCell = (targetIndex: number, dateIso: string): RateCalendarCell | undefined => {
     const target = rateTargets[targetIndex];
@@ -26324,21 +26294,18 @@ const RateAutomationWorkspace = ({
     );
   };
   const getCell = (targetIndex: number, dateIso: string) => {
-    const cell =
-      hasBackendRates
-        ? findBackendCell(targetIndex, dateIso) || {
-            date: dateIso,
-            propertyId: property.id,
-            finalAmount: null,
-            sourceType: "missing" as const,
-            sourceLabel: "Sem tarifa",
-            minNights: 1,
-            restrictions: { labels: [] },
-            hasException: false,
-            hasConflict: true,
-            isMissingRate: true,
-          }
-        : getMockCalendarCell(property.id, targetIndex, dateIso);
+    const cell = findBackendCell(targetIndex, dateIso) || {
+      date: dateIso,
+      propertyId: property.id,
+      finalAmount: null,
+      sourceType: "missing" as const,
+      sourceLabel: "Sem tarifa",
+      minNights: 1,
+      restrictions: { labels: [] },
+      hasException: false,
+      hasConflict: true,
+      isMissingRate: true,
+    };
     const source =
       cell.sourceType === "missing"
         ? "Sem tarifa"
@@ -26351,7 +26318,7 @@ const RateAutomationWorkspace = ({
       value: cell.finalAmount || 0,
       source,
       detail: cell.isMissingRate ? "Precisa configurar" : cell.sourceLabel,
-      tone: getMockCellTone(cell),
+      tone: getRateCellTone(cell),
     };
   };
   const parseRateAmount = (value: string | number | undefined, fallback = 0) => {
@@ -26398,8 +26365,8 @@ const RateAutomationWorkspace = ({
     localPreview: () => void,
     pendingKind: "apply" | "copy",
   ) => {
-    if (!hasBackendRates) {
-      localPreview();
+    if (!hasRealRates) {
+      showToast("Aguarde uma resposta real da propriedade ativa antes de preparar tarifas.", "warning");
       return;
     }
     try {
@@ -26525,7 +26492,7 @@ const RateAutomationWorkspace = ({
       showToast(rateActionBlockMessage, "warning");
       return;
     }
-    if (hasBackendRates && pendingBackendAction) {
+    if (hasRealRates && pendingBackendAction) {
       try {
         if (pendingBackendAction.kind === "copy" && pendingBackendAction.payload.actionType === "copy_period") {
           const { actionType: _actionType, ...payload } = pendingBackendAction.payload;
@@ -26555,23 +26522,7 @@ const RateAutomationWorkspace = ({
       }
       return;
     }
-    const id = `mock-rate-${Date.now()}`;
-    setPendingChanges((current) => [{ id, summary: `${preview.title}: ${preview.nights} noites` }, ...current].slice(0, 4));
-    setHistory((current) => [
-      {
-        id,
-        actor: property.ownerUser?.name || "Operador ROOMIX",
-        when: "Agora",
-        action: preview.title,
-        period: preview.period,
-        target: preview.targetLabel,
-        origin: preview.source,
-      },
-      ...current,
-    ]);
-    setPreview(null);
-    setPendingBackendAction(null);
-    showToast("Dados locais de teste atualizados. Nenhuma tarifa real foi alterada.", "success");
+    showToast("Nao ha uma acao real de tarifas pronta para confirmar nesta propriedade.", "warning");
   };
   const getTemplateIdByName = (name: string) => {
     const normalized = name.toLowerCase();
@@ -26896,7 +26847,7 @@ const RateAutomationWorkspace = ({
               <h2 className="text-base font-black uppercase tracking-tight text-text-main">{t("rates.title")}</h2>
               {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
                 <span className="px-2.5 py-1 rounded-lg bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest">
-                  Dados locais de teste
+                  Origem local bloqueada
                 </span>
               )}
             </div>
@@ -26914,7 +26865,7 @@ const RateAutomationWorkspace = ({
               <span className="px-3 py-2 rounded-xl bg-white border border-border-subtle">{scopedRooms.length} unidade(s)</span>
               {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
                 <span className="px-3 py-2 rounded-xl bg-text-vibrant/10 border border-text-vibrant/20 text-text-vibrant">
-                  Dados locais de teste
+                  Origem local bloqueada
                 </span>
               )}
             </div>
@@ -26981,12 +26932,10 @@ const RateAutomationWorkspace = ({
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
                   <p className="text-[10px] font-black uppercase tracking-widest text-text-main">
-                    {canSeeTechnicalRatesState ? "Dados locais de teste" : "Tarifas indisponiveis"}
+                    Tarifas indisponiveis
                   </p>
                   <p className="text-[11px] font-bold text-text-muted mt-1">
-                    {canSeeTechnicalRatesState
-                      ? `Usando dados locais separados para ${property.name}.`
-                      : "Nao foi possivel carregar as tarifas agora. Tente novamente."}
+                    A origem local/mock foi bloqueada. Recarregue para buscar dados reais da propriedade ativa.
                   </p>
                   {canSeeTechnicalRatesState && scopedRatesWorkspace.fallbackReason && (
                     <p className="text-[9px] font-bold text-text-muted/70 mt-1 truncate">{scopedRatesWorkspace.fallbackReason}</p>
@@ -27064,10 +27013,10 @@ const RateAutomationWorkspace = ({
               <div className="mt-6 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={onOpenInventory}
+                  onClick={() => onOpenInventory("types")}
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
                 >
-                  <Bed size={15} /> Ir para Inventario
+                  <Bed size={15} /> Ir para Tipos de quarto
                 </button>
                 <button
                   type="button"
@@ -27077,6 +27026,18 @@ const RateAutomationWorkspace = ({
                   Lancar tarifa
                 </button>
               </div>
+            </section>
+          </div>
+        ) : scopedRatesWorkspace.isLoading ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Carregando tarifas</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                Confirmando tarifas da propriedade ativa
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                Nenhum valor sera exibido ate a API retornar dados reais com a mesma propriedade selecionada.
+              </p>
             </section>
           </div>
         ) : ratesUnavailableForUser ? (
@@ -27098,7 +27059,7 @@ const RateAutomationWorkspace = ({
               </button>
             </section>
           </div>
-        ) : hasEmptyBackendRates ? (
+        ) : hasEmptyRealRates ? (
           <div className="max-w-[980px] mx-auto">
             <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
               <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Primeira configuracao de tarifas</p>
@@ -27110,17 +27071,27 @@ const RateAutomationWorkspace = ({
               </p>
               {!hasRoomsConfigured && (
                 <p className="mt-3 text-[11px] font-bold text-state-pending">
-                  Nenhuma unidade cadastrada. Voce ainda pode preparar tarifas por categoria.
+                  Nenhuma unidade cadastrada. Cadastre quartos/unidades antes de operar reservas com disponibilidade confiavel.
                 </p>
               )}
               <div className="mt-6 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => runRateAction(() => openLaunchPanel("quick"))}
-                  className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
-                >
-                  Criar primeira tarifa
-                </button>
+                {!hasRoomsConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInventory("rooms")}
+                    className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                  >
+                    Ir para Quartos/Unidades
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => runRateAction(() => openLaunchPanel("quick"))}
+                    className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                  >
+                    Ir para Tarifas/Calendario
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => runRateAction(() => openLaunchPanel("complete"))}
@@ -27128,16 +27099,26 @@ const RateAutomationWorkspace = ({
                 >
                   Configurar por periodo
                 </button>
-                {canSeeTechnicalRatesState && (
-                  <button
-                    type="button"
-                    onClick={() => setRatesWorkspace(ratesApiService.buildMockRatesWorkspace(property.id, ratesCurrency, ratesActorName, "Dados locais de teste acionados manualmente."))}
-                    className="px-5 py-3 rounded-2xl bg-text-vibrant/10 text-text-vibrant text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant/15 transition-all"
-                  >
-                    Usar dados locais de teste
-                  </button>
-                )}
               </div>
+            </section>
+          </div>
+        ) : !canRenderRatesData ? (
+          <div className="max-w-[980px] mx-auto">
+            <section className="rounded-[28px] border border-state-unpaid/20 bg-white p-8 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Origem bloqueada</p>
+              <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
+                As tarifas nao foram renderizadas
+              </h3>
+              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
+                A resposta nao confirmou dados reais para a propriedade ativa. Recarregue para buscar novamente sem reaproveitar estado antigo.
+              </p>
+              <button
+                type="button"
+                onClick={reloadRatesWorkspace}
+                className="mt-6 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+              >
+                Recarregar
+              </button>
             </section>
           </div>
         ) : (
@@ -28540,7 +28521,7 @@ const RatesAvailabilityView = ({
   setAdjustmentPresets: React.Dispatch<React.SetStateAction<AdjustmentPreset[]>>;
   property: PropertyConfig;
   currentUser: StaffUser;
-  onOpenInventory: () => void;
+  onOpenInventory: (target?: InventorySetupTab) => void;
   onReloadInventory: () => void;
   inventoryDataState: InventoryDataState;
   auditLog: AuditRecord[];
@@ -33403,6 +33384,66 @@ const OperationalPulse = ({
     [formatCurrency, property],
   );
   const [activeTab, setActiveTab] = useState("general");
+  const scopedRooms = useMemo(
+    () => (Array.isArray(rooms) ? rooms.filter((room: Room) => isItemForProperty(room, property)) : []),
+    [rooms, property.id, property.workspaceId],
+  );
+  const scopedBookings = useMemo(
+    () =>
+      Array.isArray(bookings)
+        ? bookings.filter((booking: Booking) => isItemForProperty(booking, property))
+        : [],
+    [bookings, property.id, property.workspaceId],
+  );
+  const pulseMetrics = useMemo(() => {
+    const parseBookingDate = (value: Date | string | number | null | undefined) => {
+      const date = value instanceof Date ? value : value ? new Date(value) : null;
+      return date && !Number.isNaN(date.getTime()) ? date : null;
+    };
+    const today = new Date();
+    const todayTime = getDateOnlyTime(today);
+    const revenueBookings = scopedBookings.filter((booking: Booking) => {
+      if (booking.status === "cancelled") return false;
+      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
+      return Number.isFinite(total) && total > 0;
+    });
+    const revenue = revenueBookings.reduce((sum: number, booking: Booking) => {
+      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
+      return sum + (Number.isFinite(total) ? total : 0);
+    }, 0);
+    const soldNights = revenueBookings.reduce(
+      (sum: number, booking: Booking) => sum + Math.max(1, Number(booking.duration || 1)),
+      0,
+    );
+    const coveredNights = new Set<string>();
+    revenueBookings.forEach((booking: Booking) => {
+      const start = parseBookingDate(booking.start);
+      if (!start) return;
+      const duration = Math.max(1, Number(booking.duration || 1));
+      for (let offset = 0; offset < duration; offset += 1) {
+        coveredNights.add(ADD_DAYS(start, offset).toISOString().slice(0, 10));
+      }
+    });
+    const availableRoomNights = scopedRooms.length * coveredNights.size;
+    const expectedCheckins = scopedBookings.filter((booking: Booking) => {
+      if (booking.status === "cancelled") return false;
+      const checkIn = parseBookingDate(booking.start);
+      return checkIn ? getDateOnlyTime(checkIn) === todayTime : false;
+    });
+
+    return {
+      adr: soldNights > 0 ? revenue / soldNights : null,
+      revpar: availableRoomNights > 0 ? revenue / availableRoomNights : null,
+      activeBookings: scopedBookings.filter(
+        (booking: Booking) => booking.status !== "cancelled" && booking.status !== "checked_out",
+      ).length,
+      expectedCheckins: expectedCheckins.length,
+      pendingCheckins: expectedCheckins.filter((booking: Booking) => {
+        const status = booking.fnrhStatus?.status;
+        return !booking.documentId || status === "not_ready" || status === "pending_guest_data" || status === "rejected" || status === "failed";
+      }).length,
+    };
+  }, [scopedBookings, scopedRooms]);
 
   const tabs = [
     { id: "general", label: t("analytics.tabs.general"), icon: LayoutDashboard },
@@ -33468,12 +33509,15 @@ const OperationalPulse = ({
                     {t("analytics.metrics.adr")}
                   </span>
                 </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {formatPropertyCurrency(345.5)}
+                <h3
+                  className={`font-black tracking-tighter ${
+                    pulseMetrics.adr === null ? "text-base text-text-muted" : "text-2xl text-text-main"
+                  }`}
+                >
+                  {pulseMetrics.adr === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.adr)}
                 </h3>
-                <div className="mt-2 flex items-center gap-1 text-[10px] font-bold text-state-paid">
-                  <ArrowUpRight size={12} />
-                  +4.2% {t("analytics.metrics.vsPrevMonth")}
+                <div className="mt-2 text-[10px] font-bold text-text-muted">
+                  Sem base comparativa validada
                 </div>
               </div>
               {/* More cards... */}
@@ -33484,12 +33528,15 @@ const OperationalPulse = ({
                     {t("analytics.metrics.revpar")}
                   </span>
                 </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {formatPropertyCurrency(289.1)}
+                <h3
+                  className={`font-black tracking-tighter ${
+                    pulseMetrics.revpar === null ? "text-base text-text-muted" : "text-2xl text-text-main"
+                  }`}
+                >
+                  {pulseMetrics.revpar === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.revpar)}
                 </h3>
-                <div className="mt-2 flex items-center gap-1 text-[10px] font-bold text-state-paid">
-                  <ArrowUpRight size={12} />
-                  +1.8% {t("analytics.metrics.vsPrevMonth")}
+                <div className="mt-2 text-[10px] font-bold text-text-muted">
+                  Sem base comparativa validada
                 </div>
               </div>
               <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
@@ -33500,7 +33547,7 @@ const OperationalPulse = ({
                   </span>
                 </div>
                 <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {bookings.filter(b => b.status === "confirmed").length}
+                  {pulseMetrics.activeBookings}
                 </h3>
                 <div className="mt-2 text-[10px] font-bold text-text-muted">
                   {t("analytics.metrics.currentlyActive")}
@@ -33514,10 +33561,10 @@ const OperationalPulse = ({
                   </span>
                 </div>
                 <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {bookings.filter(b => b.status === "confirmed" && new Date(b.start).toDateString() === new Date().toDateString()).length}
+                  {pulseMetrics.expectedCheckins}
                 </h3>
                 <div className="mt-2 text-[10px] font-bold text-state-unpaid">
-                  {bookings.filter(b => b.status === "confirmed" && !b.documentVerified).length} {t("analytics.metrics.checkinsPending")}
+                  {pulseMetrics.pendingCheckins} {t("analytics.metrics.checkinsPending")}
                 </div>
               </div>
             </div>
@@ -36862,6 +36909,7 @@ const MessagesView = ({
   setLogs,
   lang,
   property,
+  currentUser,
   showToast,
   isReadOnly,
   guardAction = (n, m, s, cb) => cb(),
@@ -36874,6 +36922,7 @@ const MessagesView = ({
   setLogs: React.Dispatch<React.SetStateAction<DeliveryLog[]>>;
   lang: Language;
   property?: PropertyConfig;
+  currentUser: StaffUser;
   showToast: (m: string, t?: any) => void;
   isReadOnly?: boolean;
   guardAction?: (
@@ -36894,8 +36943,10 @@ const MessagesView = ({
   const [officialVariables, setOfficialVariables] = useState<CommunicationTemplateVariable[]>([]);
   const [communicationEvents, setCommunicationEvents] = useState<CommunicationEventType[]>([]);
   const [communicationOutbox, setCommunicationOutbox] = useState<CommunicationOutboxApiRecord[]>([]);
+  const [automationStatus, setAutomationStatus] = useState<CommunicationAutomationStatus | null>(null);
   const [templatePreview, setTemplatePreview] = useState<CommunicationPreview | null>(null);
   const [communicationLoading, setCommunicationLoading] = useState(false);
+  const [drainRunning, setDrainRunning] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [langFilter, setLangFilter] = useState("all");
@@ -36906,6 +36957,54 @@ const MessagesView = ({
     typeof templateLimit === "number" && templates.length >= templateLimit;
   const isAutomationLimitReached =
     typeof automationLimit === "number" && automations.length >= automationLimit;
+  const canRunCommunicationDrain = canUseInternalRoomixModules(currentUser);
+  const formatAutomationStatusDate = useCallback(
+    (value?: string | null) => {
+      if (!value) return "Ainda não executado";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "Ainda não executado";
+      return new Intl.DateTimeFormat(lang, {
+        dateStyle: "short",
+        timeStyle: "short",
+      }).format(date);
+    },
+    [lang],
+  );
+  const outboxStatusCount = useCallback(
+    (status: CommunicationOutboxApiRecord["status"]) => automationStatus?.outboxByStatus?.[status] || 0,
+    [automationStatus],
+  );
+  const pendingOutboxCount = outboxStatusCount("pending") + outboxStatusCount("ready");
+  const disabledOutboxCount = outboxStatusCount("disabled") + outboxStatusCount("disabled_provider");
+  const failedOutboxCount = outboxStatusCount("failed");
+  const automationStatusItems = [
+    {
+      label: "Scheduler automático",
+      value: automationStatus?.workerEnabled ? "Ativo" : "Desligado",
+      tone: automationStatus?.workerEnabled ? "text-state-paid" : "text-text-muted",
+    },
+    {
+      label: "Último processamento",
+      value: formatAutomationStatusDate(automationStatus?.lastDrainAt),
+      tone: "text-text-main",
+    },
+    {
+      label: "E-mail",
+      value: automationStatus?.channels.email.realSendEnabled
+        ? "Envio real liberado"
+        : automationStatus?.channels.email.configured
+          ? "Provedor sem envio real"
+          : "Sem provedor configurado",
+      tone: automationStatus?.channels.email.realSendEnabled ? "text-state-paid" : "text-text-muted",
+    },
+    { label: "WhatsApp", value: "Em preparação", tone: "text-text-muted" },
+    { label: "Push", value: "Futuro app mobile", tone: "text-text-muted" },
+    {
+      label: "Outbox",
+      value: `${pendingOutboxCount} pend. | ${disabledOutboxCount} desab. | ${failedOutboxCount} falhas`,
+      tone: failedOutboxCount > 0 ? "text-state-unpaid" : "text-text-main",
+    },
+  ];
 
   useEffect(() => {
     if (!property?.id) return;
@@ -36916,8 +37015,17 @@ const MessagesView = ({
       communicationAutomationService.listTemplates(property.id),
       communicationAutomationService.listAutomations(property.id),
       communicationAutomationService.listOutbox(property.id),
+      communicationAutomationService.getAutomationStatus(property.id).catch((error) => {
+        if (
+          error instanceof CommunicationAutomationApiError &&
+          (error.status === 403 || error.status === 404)
+        ) {
+          return null;
+        }
+        throw error;
+      }),
     ])
-      .then(([catalog, apiTemplates, apiAutomations, apiOutbox]) => {
+      .then(([catalog, apiTemplates, apiAutomations, apiOutbox, apiStatus]) => {
         if (cancelled) return;
         setOfficialVariables(catalog.variables);
         setCommunicationEvents(catalog.events);
@@ -36930,6 +37038,7 @@ const MessagesView = ({
         setTemplates(mappedTemplates);
         setAutomations(mappedAutomations);
         setCommunicationOutbox(apiOutbox);
+        setAutomationStatus(apiStatus);
         setLogs(apiOutbox.map((item) => mapCommunicationOutboxToDeliveryLog(item, mappedTemplates, property)));
       })
       .catch((error) => {
@@ -37088,6 +37197,48 @@ const MessagesView = ({
     }
   }, [editingTemplate, property?.id, showToast, t]);
 
+  const runCommunicationDrain = useCallback(async () => {
+    if (!property?.id || !canRunCommunicationDrain) return;
+    setDrainRunning(true);
+    try {
+      const summary = await communicationAutomationService.drainAutomations({
+        batchSize: automationStatus?.batchSize,
+        lookaheadHours: automationStatus?.lookaheadHours,
+      });
+      const [apiOutbox, apiStatus] = await Promise.all([
+        communicationAutomationService.listOutbox(property.id),
+        communicationAutomationService.getAutomationStatus(property.id),
+      ]);
+      setCommunicationOutbox(apiOutbox);
+      setLogs(apiOutbox.map((item) => mapCommunicationOutboxToDeliveryLog(item, templates, property)));
+      setAutomationStatus({
+        ...apiStatus,
+        lastDrainAt: apiStatus.lastDrainAt || summary.finishedAt,
+        lastDrainResult: summary,
+      });
+      showToast(
+        `Verificacao concluida: ${summary.emitted} eventos, ${summary.duplicates} duplicados, ${summary.failed} falhas.`,
+        summary.failed > 0 ? "warning" : "success",
+      );
+    } catch (error) {
+      if (error instanceof CommunicationAutomationApiError && error.status === 403) {
+        showToast("Apenas superadmin pode executar a verificacao agora.", "error");
+      } else {
+        showToast("Nao foi possivel executar a verificacao das automacoes.", "error");
+      }
+    } finally {
+      setDrainRunning(false);
+    }
+  }, [
+    automationStatus?.batchSize,
+    automationStatus?.lookaheadHours,
+    canRunCommunicationDrain,
+    property,
+    setLogs,
+    showToast,
+    templates,
+  ]);
+
   const [viewStyle, setViewStyle] = useState<"grid" | "list">("list");
   const [isCodeMode, setIsCodeMode] = useState(false);
   const [editorTab, setEditorTab] = useState<"content" | "settings">("content");
@@ -37138,7 +37289,7 @@ const MessagesView = ({
       conditions: automation.conditions || {},
     };
     const saved = automations.some((item) => item.id === automation.id)
-      ? await communicationAutomationService.updateAutomation(property.id, automation.id, payload)
+    ? await communicationAutomationService.updateAutomation(property.id, automation.id, payload)
       : await communicationAutomationService.createAutomation(property.id, payload);
     return mapCommunicationAutomationToApp(saved, property);
   };
@@ -37178,117 +37329,182 @@ const MessagesView = ({
     { value: "other", label: t("messages.categories.other") },
   ];
 
+  const templateVariableCatalog = useMemo<CommunicationTemplateVariable[]>(
+    () =>
+      officialVariables.length > 0
+        ? officialVariables
+        : [
+            { key: "guest_name", label: "Hospede", description: "", category: "guest" },
+            { key: "booking_id", label: "Reserva", description: "", category: "reservation" },
+            { key: "reservation_id", label: "ID da reserva", description: "", category: "reservation" },
+            { key: "property_name", label: "Propriedade", description: "", category: "property" },
+            { key: "room_name", label: "Unidade", description: "", category: "property" },
+            { key: "room_type_name", label: "Tipo de unidade", description: "", category: "property" },
+            { key: "check_in_date", label: "Check-in", description: "", category: "reservation" },
+            { key: "check_out_date", label: "Check-out", description: "", category: "reservation" },
+            { key: "total_amount", label: "Valor total", description: "", category: "payment" },
+            { key: "payment_due_at", label: "Vencimento", description: "", category: "payment" },
+          ],
+    [officialVariables],
+  );
+
+  const groupedTemplateVariables = useMemo(
+    () =>
+      templateVariableCatalog.reduce(
+        (groups, variable) => {
+          const group = groups[variable.category] || [];
+          group.push(variable);
+          return { ...groups, [variable.category]: group };
+        },
+        {} as Record<CommunicationTemplateVariable["category"], CommunicationTemplateVariable[]>,
+      ),
+    [templateVariableCatalog],
+  );
+
   return (
-    <div className="h-full flex flex-col bg-surface-base">
-      {/* Header / Tabs */}
-      <div className="px-8 py-5 bg-white border-b border-border-subtle flex items-center justify-between sticky top-0 z-40">
-        <div className="flex items-center gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-10 h-10 rounded-xl bg-text-vibrant/10 flex items-center justify-center text-text-vibrant">
-              <MessageSquare size={20} />
+    <div className="h-full flex flex-col bg-surface-base overflow-auto custom-scrollbar">
+      {/* Header + Tabs (single band, not sticky) */}
+      <div className="px-6 md:px-8 py-4 bg-white border-b border-border-subtle">
+        <div className="max-w-[1700px] mx-auto">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Title */}
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-text-vibrant/10 flex items-center justify-center text-text-vibrant shrink-0">
+                <MessageSquare size={18} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-black uppercase tracking-tight text-text-main leading-none">
+                  {t("messages.title")}
+                </h3>
+                <p className="text-[11px] font-bold text-text-muted mt-0.5 truncate">
+                  {property?.name || t("messages.definedProtocols")} · {filteredTemplates.length}{" "}
+                  {t("messages.definedProtocols")}
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-lg font-black uppercase tracking-tight text-text-main leading-none">
-                {t("messages.title")}
-              </h3>
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-text-muted mt-1 font-mono">
-                {t("topNav.notifications")}
-              </p>
+
+            {/* Tabs + action */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="tablist"
+                aria-label={t("messages.title")}
+              >
+                {[
+                  { id: "templates", label: t("messages.templates"), icon: FileText },
+                  { id: "automations", label: t("messages.automations"), icon: Zap },
+                  { id: "logs", label: t("messages.logs"), icon: HistoryIcon },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tab.id}
+                    onClick={() => setActiveTab(tab.id as any)}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition-all ${
+                      activeTab === tab.id
+                        ? "border-text-vibrant bg-text-vibrant/5 text-text-vibrant shadow-sm"
+                        : "border-border-subtle bg-surface-muted/40 text-text-muted hover:border-border-strong hover:text-text-main"
+                    }`}
+                  >
+                    <tab.icon size={13} />
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === "templates" && (
+                <button
+                  onClick={() => {
+                    if (isTemplateLimitReached) {
+                      showToast(t("messages.limitReached"), "warning");
+                      return;
+                    }
+                    setEditingTemplate({
+                      id: `tpl-${Math.random().toString(36).substr(2, 4)}`,
+                      title: "",
+                      type: "other",
+                      lang,
+                      subject: "",
+                      body: "",
+                      active: true,
+                      variables: ["guest_name", "property_name"],
+                      eventType: "reservation.confirmed",
+                    })
+                  }}
+                  className="px-4 py-1.5 bg-text-main text-white rounded-lg text-xs font-bold uppercase tracking-wide shadow-md shadow-black/10 hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-1.5"
+                >
+                  <Plus size={13} /> {t("messages.newTemplate")}
+                </button>
+              )}
             </div>
           </div>
+        </div>
+      </div>
 
-          <div className="h-8 w-px bg-border-subtle" />
+      {/* Status Summary — compact inline strip */}
+      <div className="px-6 md:px-8 py-2.5 bg-surface-muted/30 border-b border-border-subtle">
+        <div className="max-w-[1700px] mx-auto flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-5">
+          {/* Label + events */}
+          <div className="flex items-center gap-2 shrink-0">
+            <Activity size={14} className="text-text-vibrant" />
+            <span className="text-xs font-bold uppercase tracking-wide text-text-main">Status</span>
+            <span className="text-[11px] font-medium text-text-muted">
+              · {automationStatus?.recentEventsCount || 0} eventos recentes
+            </span>
+          </div>
 
-          <div className="flex bg-surface-muted p-0.5 rounded-xl border border-border-subtle shadow-inner">
-            {[
-              {
-                id: "templates",
-                label: t("messages.templates"),
-                icon: FileText,
-              },
-              {
-                id: "automations",
-                label: t("messages.automations"),
-                icon: Zap,
-              },
-              { id: "logs", label: t("messages.logs"), icon: HistoryIcon },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeTab === tab.id ? "bg-white shadow-sm text-text-vibrant" : "text-text-muted hover:text-text-main"}`}
-              >
-                <tab.icon size={12} />
-                {tab.label}
-              </button>
+          {/* Channel statuses — inline text, no cards */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
+            {automationStatusItems.map((item) => (
+              <span key={item.label} className="flex items-center gap-1 text-[11px] leading-tight whitespace-nowrap">
+                <span className="font-bold uppercase tracking-wide text-text-muted">{item.label}:</span>
+                <span className={`font-bold ${item.tone}`}>{item.value}</span>
+              </span>
             ))}
           </div>
-        </div>
 
-        {activeTab === "templates" && (
-          <div className="flex items-center gap-3">
-            <div className="flex border border-border-subtle rounded-lg p-0.5 bg-surface-muted mr-3">
-              <button
-                onClick={() => setViewStyle("grid")}
-                className={`p-1.5 rounded-md transition-all ${viewStyle === "grid" ? "bg-white shadow-sm text-text-main" : "text-text-muted hover:text-text-main"}`}
-              >
-                <LayoutGrid size={14} />
-              </button>
-              <button
-                onClick={() => setViewStyle("list")}
-                className={`p-1.5 rounded-md transition-all ${viewStyle === "list" ? "bg-white shadow-sm text-text-main" : "text-text-muted hover:text-text-main"}`}
-              >
-                <Menu size={14} />
-              </button>
-            </div>
+          {/* Drain button */}
+          {canRunCommunicationDrain && (
             <button
-              onClick={() => {
-                if (isTemplateLimitReached) {
-                  showToast(t("messages.limitReached"), "warning");
-                  return;
-                }
-                setEditingTemplate({
-                  id: `tpl-${Math.random().toString(36).substr(2, 4)}`,
-                  title: "",
-                  type: "other",
-                  lang,
-                  subject: "",
-                  body: "",
-                  active: true,
-                  variables: ["guest_name", "property_name"],
-                  eventType: "reservation.confirmed",
-                })
-              }}
-              className="px-6 py-2.5 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-black/10 hover:-translate-y-0.5 transition-all active:scale-95 flex items-center gap-2"
+              type="button"
+              onClick={runCommunicationDrain}
+              disabled={drainRunning}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-text-main text-white text-[11px] font-bold uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed hover:-translate-y-0.5 transition-all"
             >
-              <Plus size={14} /> {t("messages.newTemplate")}
+              <RefreshCw size={12} className={drainRunning ? "animate-spin" : ""} />
+              {drainRunning ? "Processando" : "Verificar"}
             </button>
-          </div>
-        )}
+          )}
+        </div>
+
+        {/* Secondary info line */}
+        <div className="max-w-[1700px] mx-auto mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+          {automationStatus?.lastDrainResult && (
+            <span className="font-medium text-text-muted">
+              Último: {automationStatus.lastDrainResult.emitted} eventos · {automationStatus.lastDrainResult.duplicates} dup. · {automationStatus.lastDrainResult.failed} falhas
+            </span>
+          )}
+          {communicationLoading && (
+            <span className="font-bold text-text-vibrant flex items-center gap-1">
+              <RefreshCw size={10} className="animate-spin" /> Sincronizando
+            </span>
+          )}
+          <span className="font-medium text-amber-600/80 flex items-center gap-1">
+            <AlertCircle size={10} /> Mantenha variáveis como {"{{guest_name}}"} e {"{{booking_id}}"} nos modelos.
+          </span>
+        </div>
       </div>
 
-      <div className="px-8 py-3 bg-surface-muted/20 border-b border-border-subtle flex flex-wrap items-center gap-3">
-        <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-bold text-text-muted">
-          Evite apagar variáveis como {"{{guest_name}}"} ou {"{{booking_id}}"}, pois elas personalizam a mensagem.
-        </div>
-        <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted">
-          WhatsApp automático — em preparação
-        </div>
-        {communicationLoading && (
-          <div className="px-3 py-2 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-vibrant">
-            Sincronizando automações
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1 overflow-auto custom-scrollbar p-6">
-        <div className="max-w-[1500px] mx-auto">
+      {/* Content area — natural flow, no inner overflow */}
+      <div className="p-4 md:p-6">
+        <div className="max-w-[1700px] mx-auto">
           {activeTab === "templates" && (
             <div className="space-y-6">
               {/* Template Controls */}
-              <div className="flex items-center justify-between gap-4 bg-white border border-border-subtle rounded-2xl p-3 shadow-sm">
-                <div className="flex items-center gap-4 flex-1">
-                  <div className="relative flex-1 max-w-xs">
+              <div className="flex flex-col gap-3 bg-white border border-border-subtle rounded-2xl p-3 shadow-sm xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex flex-1 flex-col gap-3 lg:flex-row lg:items-center">
+                  <div className="relative flex-1 min-w-[220px]">
                     <Search
                       size={14}
                       className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted/40"
@@ -37301,30 +37517,48 @@ const MessagesView = ({
                       className="w-full bg-surface-muted border border-border-subtle rounded-xl py-2 pl-9 pr-4 text-xs font-bold outline-none focus:bg-white transition-all shadow-inner"
                     />
                   </div>
-                  <div className="h-6 w-px bg-border-subtle" />
                   <RoomixSelect
                     value={typeFilter}
                     onChange={(v) => setTypeFilter(v)}
                     options={TEMPLATE_CATEGORIES}
-                    className="w-52"
+                    className="w-full lg:w-56"
                     icon={Filter}
                     lang={lang}
                   />
-                  <div className="h-6 w-px bg-border-subtle" />
-                  <div className="flex gap-1 p-1 bg-surface-muted rounded-lg border border-border-subtle shadow-inner">
+                  <div className="flex flex-wrap gap-1 p-1 bg-surface-muted rounded-lg border border-border-subtle shadow-inner">
                     {["all", "pt-BR", "en", "es"].map((l) => (
                       <button
                         key={l}
                         onClick={() => setLangFilter(l)}
-                        className={`px-3 py-1 rounded-md text-[9px] font-black uppercase tracking-widest transition-all ${langFilter === l ? "bg-white shadow-sm text-text-vibrant" : "text-text-muted hover:text-text-main"}`}
+                        className={`px-3 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${langFilter === l ? "bg-white shadow-sm text-text-vibrant" : "text-text-muted hover:text-text-main"}`}
                       >
                         {l === "all" ? t("messages.universal") : l}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 px-4 text-[10px] font-black uppercase text-text-muted/60 font-mono">
-                  {filteredTemplates.length} {t("messages.definedProtocols")}
+                <div className="flex flex-wrap items-center justify-between gap-3 xl:justify-end">
+                  <div className="flex border border-border-subtle rounded-lg p-0.5 bg-surface-muted">
+                    <button
+                      type="button"
+                      aria-label="Visualizar em cards"
+                      onClick={() => setViewStyle("grid")}
+                      className={`p-2 rounded-md transition-all ${viewStyle === "grid" ? "bg-white shadow-sm text-text-main" : "text-text-muted hover:text-text-main"}`}
+                    >
+                      <LayoutGrid size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Visualizar em lista"
+                      onClick={() => setViewStyle("list")}
+                      className={`p-2 rounded-md transition-all ${viewStyle === "list" ? "bg-white shadow-sm text-text-main" : "text-text-muted hover:text-text-main"}`}
+                    >
+                      <Menu size={14} />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 px-2 text-xs font-bold uppercase text-text-muted/70 font-mono">
+                    {filteredTemplates.length} {t("messages.definedProtocols")}
+                  </div>
                 </div>
               </div>
 
@@ -37344,7 +37578,7 @@ const MessagesView = ({
                             <FileText size={16} />
                           </div>
                           <div
-                            className={`px-2 py-0.5 rounded-md text-[8px] font-black uppercase tracking-widest border ${template.active ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-text-muted/10 text-text-muted border-border-subtle"}`}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide border ${template.active ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-text-muted/10 text-text-muted border-border-subtle"}`}
                           >
                             {template.active
                               ? t("common.active")
@@ -37354,24 +37588,26 @@ const MessagesView = ({
                         <h4 className="text-lg font-black uppercase tracking-tight text-text-main leading-tight mb-1 truncate">
                           {template.title}
                         </h4>
-                        <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest truncate">
+                        <p className="text-[11px] font-medium text-text-muted uppercase tracking-wide truncate">
                           {template.subject}
                         </p>
                       </div>
                       <div className="p-6 pt-2 grow">
-                        <div className="p-4 bg-surface-muted/40 rounded-2xl border border-dashed border-border-subtle text-[10px] font-medium text-text-muted leading-relaxed line-clamp-3 h-20">
+                        <div className="p-4 bg-surface-muted/40 rounded-xl border border-dashed border-border-subtle text-xs font-medium text-text-muted leading-relaxed line-clamp-3 h-20">
                           {template.body}
                         </div>
                       </div>
                       <div className="mt-auto p-4 border-t border-border-subtle bg-surface-muted/10 flex items-center justify-between">
                         <button
                           onClick={() => setEditingTemplate(template)}
-                          className="text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:underline"
+                          className="text-[11px] font-bold uppercase tracking-wide text-text-vibrant hover:underline"
                         >
                           {t("messages.editDetail")}
                         </button>
                         <div className="flex gap-2">
                           <button
+                            type="button"
+                            aria-label="Preview"
                             onClick={() =>
                               showToast(t("messages.previewGenerated"), "info")
                             }
@@ -37380,6 +37616,8 @@ const MessagesView = ({
                             <Eye size={14} />
                           </button>
                           <button
+                            type="button"
+                            aria-label={t("common.delete")}
                             onClick={() => deleteTemplate(template.id)}
                             className="p-1.5 hover:bg-white rounded-lg transition-all text-text-muted hover:text-state-unpaid"
                           >
@@ -37395,25 +37633,25 @@ const MessagesView = ({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="bg-surface-muted/30 border-b border-border-subtle">
-                        <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-8 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.typeStrategy")}
                         </th>
-                        <th className="px-6 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-6 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.protocolTitle")}
                         </th>
-                        <th className="px-6 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-6 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("common.lang")}
                         </th>
-                        <th className="px-4 py-4 text-center text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-4 py-4 text-center text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.autoSend")}
                         </th>
-                        <th className="px-6 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-6 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.creationUser")}
                         </th>
-                        <th className="px-6 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-6 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("common.status")}
                         </th>
-                        <th className="px-8 py-4 text-right text-[9px] font-black uppercase tracking-widest text-text-muted pr-12">
+                        <th className="px-8 py-4 text-right text-[11px] font-bold uppercase tracking-wide text-text-muted pr-12">
                           {t("common.actions")}
                         </th>
                       </tr>
@@ -37429,7 +37667,7 @@ const MessagesView = ({
                               <div className="w-8 h-8 rounded-lg bg-surface-muted/60 flex items-center justify-center text-text-vibrant border border-border-subtle shadow-inner">
                                 <Zap size={14} />
                               </div>
-                              <span className="text-[9px] font-black uppercase tracking-widest text-text-main">
+                              <span className="text-[11px] font-bold uppercase tracking-wide text-text-main">
                                 {getTemplateTypeLabel(template.type)}
                               </span>
                             </div>
@@ -37439,12 +37677,12 @@ const MessagesView = ({
                               <p className="text-sm font-black uppercase tracking-tight text-text-main">
                                 {template.title}
                               </p>
-                              <p className="text-[10px] font-bold text-text-muted uppercase tracking-tight mt-0.5 max-w-xs truncate">
+                              <p className="text-xs font-medium text-text-muted uppercase tracking-tight mt-0.5 max-w-xs truncate">
                                 {template.subject}
                               </p>
                             </div>
                           </td>
-                          <td className="px-6 py-5 text-[9px] font-black uppercase text-text-muted">
+                          <td className="px-6 py-5 text-[11px] font-bold uppercase text-text-muted">
                             <span className="px-2 py-1 bg-surface-muted border border-border-subtle rounded-md font-mono">
                               {template.lang}
                             </span>
@@ -37470,14 +37708,14 @@ const MessagesView = ({
                           </td>
                           <td className="px-6 py-5">
                             <div className="flex items-center gap-3">
-                              <div className="w-6 h-6 rounded-full bg-surface-muted border border-border-subtle flex items-center justify-center text-[8px] font-bold">
+                              <div className="w-6 h-6 rounded-full bg-surface-muted border border-border-subtle flex items-center justify-center text-[10px] font-bold">
                                 RX
                               </div>
                               <div>
-                                <p className="text-[9px] font-black uppercase text-text-main font-mono">
+                                <p className="text-[11px] font-bold uppercase text-text-main font-mono">
                                   22/04/24
                                 </p>
-                                <p className="text-[8px] font-bold text-text-muted uppercase tracking-tighter">
+                                <p className="text-xs font-medium text-text-muted uppercase tracking-tight">
                                   {t("messages.systemDefault")}
                                 </p>
                               </div>
@@ -37485,7 +37723,7 @@ const MessagesView = ({
                           </td>
                           <td className="px-6 py-5">
                             <div
-                              className={`flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest ${template.active ? "text-state-paid" : "text-text-muted"}`}
+                              className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide ${template.active ? "text-state-paid" : "text-text-muted"}`}
                             >
                               <div
                                 className={`w-1.5 h-1.5 rounded-full ${template.active ? "bg-state-paid shadow-[0_0_8px_rgba(34,197,94,0.4)]" : "bg-text-muted"}`}
@@ -37496,29 +37734,35 @@ const MessagesView = ({
                             </div>
                           </td>
                           <td className="px-8 py-5 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex flex-wrap items-center justify-end gap-2">
                               <button
+                                type="button"
                                 onClick={() => setEditingTemplate(template)}
-                                className="p-2 border border-border-subtle rounded-lg hover:border-text-vibrant hover:text-text-vibrant transition-all shadow-sm bg-white text-text-muted"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 border border-border-subtle rounded-lg hover:border-text-vibrant hover:text-text-vibrant transition-all shadow-sm bg-white text-text-muted text-[11px] font-bold uppercase tracking-wide"
                               >
                                 <Settings size={14} />
+                                {t("messages.editDetail")}
                               </button>
                               <button
+                                type="button"
                                 onClick={() =>
                                   showToast(
                                     t("messages.dispatchingPacket"),
                                     "info",
                                   )
                                 }
-                                className="p-2 border border-border-subtle rounded-lg hover:border-amber-500 hover:text-amber-500 transition-all shadow-sm bg-white text-text-muted"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 border border-border-subtle rounded-lg hover:border-amber-500 hover:text-amber-500 transition-all shadow-sm bg-white text-text-muted text-[11px] font-bold uppercase tracking-wide"
                               >
                                 <Zap size={14} />
+                                Preview
                               </button>
                               <button
+                                type="button"
                                 onClick={() => deleteTemplate(template.id)}
-                                className="p-2 border border-border-subtle rounded-lg hover:border-state-unpaid hover:text-state-unpaid transition-all shadow-sm bg-white text-text-muted"
+                                className="inline-flex items-center gap-1.5 px-3 py-2 border border-border-subtle rounded-lg hover:border-state-unpaid hover:text-state-unpaid transition-all shadow-sm bg-white text-text-muted text-[11px] font-bold uppercase tracking-wide"
                               >
                                 <Trash2 size={14} />
+                                {t("common.delete")}
                               </button>
                             </div>
                           </td>
@@ -37539,7 +37783,7 @@ const MessagesView = ({
                     <h3 className="text-sm font-black uppercase tracking-widest text-text-main">
                       {t("messages.activeTriggers")}
                     </h3>
-                    <p className="text-[10px] font-bold text-text-muted mt-1 uppercase tracking-tight opacity-60">
+                    <p className="text-xs font-medium text-text-muted mt-1 uppercase tracking-tight opacity-60">
                       {t("messages.triggerSequence")}
                     </p>
                   </div>
@@ -37561,7 +37805,7 @@ const MessagesView = ({
                         recipientType: "guest",
                       })
                     }}
-                    className="px-5 py-2.5 bg-text-vibrant text-white rounded-xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-text-vibrant/20 hover:-translate-y-0.5 transition-all active:scale-95"
+                    className="px-5 py-2.5 bg-text-vibrant text-white rounded-lg text-xs font-bold uppercase tracking-wide shadow-lg shadow-text-vibrant/20 hover:-translate-y-0.5 transition-all active:scale-95"
                   >
                     {t("messages.newAutomation")}
                   </button>
@@ -37583,14 +37827,14 @@ const MessagesView = ({
                           </div>
                           <div>
                             <div className="flex items-center gap-3 mb-1">
-                              <span className="px-2 py-0.5 bg-text-main text-white text-[8px] font-black uppercase tracking-widest rounded shadow-sm">
+                              <span className="px-2 py-0.5 bg-text-main text-white text-[10px] font-bold uppercase tracking-wide rounded shadow-sm">
                                 #{auto.id}
                               </span>
                               <h4 className="text-base font-black uppercase tracking-tight">
                                 {template?.title || t("messages.unknownTemplate")}
                               </h4>
                             </div>
-                            <div className="flex items-center gap-4 text-[9px] font-bold text-text-muted uppercase tracking-widest">
+                            <div className="flex items-center gap-4 text-[11px] font-medium text-text-muted uppercase tracking-wide">
                               <span className="flex items-center gap-1.5">
                                 <Zap size={10} className="text-amber-500" />{" "}
                                 {t("messages.trigger")}:{" "}
@@ -37616,11 +37860,11 @@ const MessagesView = ({
 
                         <div className="flex items-center gap-6">
                           <div className="text-right">
-                            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1 opacity-50">
+                            <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-1 opacity-50">
                               {t("messages.engineStatus")}
                             </p>
                             <div
-                              className={`flex items-center gap-1.5 justify-end font-black uppercase text-[10px] ${auto.active ? "text-state-paid" : "text-text-muted"}`}
+                              className={`flex items-center gap-1.5 justify-end font-bold uppercase text-xs ${auto.active ? "text-state-paid" : "text-text-muted"}`}
                             >
                               {auto.active ? t("messages.syncStatus") : t("messages.paused")}
                               <div
@@ -37665,10 +37909,10 @@ const MessagesView = ({
                 <div className="absolute top-0 right-0 p-4 opacity-5">
                   <Zap size={80} />
                 </div>
-                <h4 className="text-[11px] font-black uppercase tracking-widest text-text-main mb-2">
+                <h4 className="text-xs font-bold uppercase tracking-wide text-text-main mb-2">
                   {t("messages.strategicEngine")}
                 </h4>
-                <p className="text-[10px] font-medium text-text-muted max-w-sm mx-auto leading-relaxed">
+                <p className="text-xs font-medium text-text-muted max-w-sm mx-auto leading-relaxed">
                   {t("messages.strategicEngineDesc")}
                 </p>
               </div>
@@ -37683,7 +37927,7 @@ const MessagesView = ({
                     <h3 className="text-sm font-black uppercase tracking-widest text-text-main">
                       {t("messages.dispatchLog")}
                     </h3>
-                    <div className="px-3 py-1 bg-white border border-border-subtle rounded-full text-[9px] font-black uppercase tracking-widest text-text-vibrant shadow-sm">
+                    <div className="px-3 py-1 bg-white border border-border-subtle rounded-full text-[11px] font-bold uppercase tracking-wide text-text-vibrant shadow-sm">
                       {t("messages.realTimeStream")}
                     </div>
                   </div>
@@ -37699,7 +37943,7 @@ const MessagesView = ({
                     <div className="h-4 w-px bg-border-subtle" />
                     <button
                       onClick={purgeLogs}
-                      className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted hover:border-text-vibrant transition-all active:scale-95"
+                      className="px-6 py-2.5 bg-white border border-border-subtle rounded-lg text-xs font-bold uppercase tracking-wide text-text-muted hover:border-text-vibrant transition-all active:scale-95"
                     >
                       {t("messages.purgeLogs")}
                     </button>
@@ -37710,19 +37954,19 @@ const MessagesView = ({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="bg-surface-muted/30 border-b border-border-subtle">
-                        <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-8 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.idProtocol")}
                         </th>
-                        <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-8 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.recipientContext")}
                         </th>
-                        <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-8 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.templateStrategy")}
                         </th>
-                        <th className="px-8 py-4 text-left text-[9px] font-black uppercase tracking-widest text-text-muted">
+                        <th className="px-8 py-4 text-left text-[11px] font-bold uppercase tracking-wide text-text-muted">
                           {t("messages.channel")}
                         </th>
-                        <th className="px-8 py-4 text-right text-[9px] font-black uppercase tracking-widest text-text-muted pr-12">
+                        <th className="px-8 py-4 text-right text-[11px] font-bold uppercase tracking-wide text-text-muted pr-12">
                           {t("messages.statusIsoV")}
                         </th>
                       </tr>
@@ -37732,7 +37976,7 @@ const MessagesView = ({
                         <tr>
                           <td
                             colSpan={5}
-                            className="px-8 py-20 text-center text-text-muted uppercase text-[10px] font-black tracking-widest"
+                            className="px-8 py-20 text-center text-text-muted uppercase text-xs font-bold tracking-wide"
                           >
                             {t("messages.noRecords")}
                           </td>
@@ -37745,7 +37989,7 @@ const MessagesView = ({
                           >
                             <td className="px-8 py-4">
                               <div className="flex items-center gap-3">
-                                <span className="text-[10px] font-black font-mono text-text-muted p-2 bg-surface-muted rounded-xl border border-border-subtle">
+                                <span className="text-xs font-bold font-mono text-text-muted p-2 bg-surface-muted rounded-lg border border-border-subtle">
                                   {log.reservationId}
                                 </span>
                                 <div
@@ -37764,7 +38008,7 @@ const MessagesView = ({
                                 <p className="text-sm font-black uppercase tracking-tight text-text-main">
                                   {log.guestName}
                                 </p>
-                                <p className="text-[10px] font-bold text-text-muted tracking-tight mt-0.5">
+                                <p className="text-xs font-medium text-text-muted tracking-tight mt-0.5">
                                   {log.recipient}
                                 </p>
                               </div>
@@ -37787,7 +38031,7 @@ const MessagesView = ({
                                     className="text-text-vibrant"
                                   />
                                 )}
-                                <span className="text-[10px] font-black uppercase text-text-muted tracking-widest">
+                                <span className="text-xs font-bold uppercase text-text-muted tracking-wide">
                                   {t(`messages.channels.${log.channel}`)}
                                 </span>
                               </div>
@@ -37795,11 +38039,11 @@ const MessagesView = ({
                             <td className="px-8 py-4 text-right pr-12">
                               <div className="flex flex-col items-end">
                                 <span
-                                  className={`text-[10px] font-black uppercase tracking-[0.2em] mb-1 ${log.status === "delivered" ? "text-state-paid" : log.status === "failed" ? "text-state-unpaid" : "text-state-pending"}`}
+                                  className={`text-xs font-bold uppercase tracking-wider mb-1 ${log.status === "delivered" ? "text-state-paid" : log.status === "failed" ? "text-state-unpaid" : "text-state-pending"}`}
                                 >
                                   {t(`messages.${log.status}`)}
                                 </span>
-                                <span className="text-[9px] font-bold text-text-muted font-mono">
+                                <span className="text-[11px] font-medium text-text-muted font-mono">
                                   {log.timestamp.toLocaleString()}
                                 </span>
                               </div>
@@ -37826,7 +38070,7 @@ const MessagesView = ({
           <motion.div
             initial={{ opacity: 0, scale: 0.98, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="relative bg-white w-full max-w-5xl rounded-[32px] shadow-3xl overflow-hidden border border-border-strong flex flex-col max-h-[92vh]"
+            className="relative bg-white w-full max-w-[min(1500px,calc(100vw-2rem))] rounded-2xl shadow-3xl overflow-hidden border border-border-strong flex flex-col max-h-[92vh]"
           >
             <div className="px-8 py-6 bg-white border-b border-border-subtle flex items-center justify-between shrink-0">
               <div className="flex items-center gap-4">
@@ -37837,7 +38081,7 @@ const MessagesView = ({
                   <h3 className="text-xl font-black uppercase tracking-tight text-text-main">
                     {t("messages.protocolStudio")}
                   </h3>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mt-0.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mt-0.5">
                     {t("messages.templateArchitecture")}
                   </p>
                 </div>
@@ -37846,13 +38090,13 @@ const MessagesView = ({
                 <div className="flex bg-surface-muted p-0.5 rounded-lg border border-border-subtle mr-2">
                   <button
                     onClick={() => setEditorTab("content")}
-                    className={`px-4 py-1.5 rounded-md text-[9px] font-black uppercase tracking-widest transition-all ${editorTab === "content" ? "bg-white shadow-sm text-text-main" : "text-text-muted"}`}
+                    className={`px-4 py-1.5 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${editorTab === "content" ? "bg-white shadow-sm text-text-main" : "text-text-muted"}`}
                   >
                     {t("messages.content")}
                   </button>
                   <button
                     onClick={() => setEditorTab("settings")}
-                    className={`px-4 py-1.5 rounded-md text-[9px] font-black uppercase tracking-widest transition-all ${editorTab === "settings" ? "bg-white shadow-sm text-text-main" : "text-text-muted"}`}
+                    className={`px-4 py-1.5 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${editorTab === "settings" ? "bg-white shadow-sm text-text-main" : "text-text-muted"}`}
                   >
                     {t("messages.logicConfig")}
                   </button>
@@ -37868,39 +38112,37 @@ const MessagesView = ({
 
             <div className="flex-1 overflow-hidden flex divide-x divide-border-subtle">
               {/* Left Column: Context & Library */}
-              <div className="w-72 bg-surface-muted/20 p-6 overflow-y-auto custom-scrollbar space-y-8 hidden md:block">
+              <div className="w-64 bg-surface-muted/20 p-5 overflow-y-auto custom-scrollbar space-y-6 hidden md:block">
                 <div className="space-y-4">
-                  <h5 className="text-[9px] font-black uppercase tracking-widest text-text-muted pl-1 border-l-2 border-text-vibrant">
+                  <h5 className="text-[11px] font-bold uppercase tracking-wide text-text-muted pl-1 border-l-2 border-text-vibrant">
                     {t("messages.personalizationAnchors")}
                   </h5>
-                  <div className="grid grid-cols-1 gap-2">
-                    {[
-                      ...(officialVariables.length > 0
-                        ? officialVariables.map((variable) => variable.key)
-                        : [
-                            "guest_name",
-                            "booking_id",
-                            "reservation_id",
-                            "property_name",
-                            "room_name",
-                            "room_type_name",
-                            "check_in_date",
-                            "check_out_date",
-                            "total_amount",
-                            "payment_due_at",
-                          ]),
-                    ].map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => insertAtCursor(`{{${v}}}`)}
-                        className="w-full text-left p-2.5 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:border-text-vibrant hover:text-text-main transition-all group"
-                      >
-                        <span className="text-text-vibrant mr-1">@</span>
-                        {v}
-                      </button>
+                  <div className="space-y-4">
+                    {(Object.entries(groupedTemplateVariables) as Array<
+                      [CommunicationTemplateVariable["category"], CommunicationTemplateVariable[]]
+                    >).map(([category, variables]) => (
+                      <div key={category} className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-text-muted">
+                          {category}
+                        </p>
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {variables.map((variable) => (
+                            <button
+                              key={variable.key}
+                              type="button"
+                              onClick={() => insertAtCursor(`{{${variable.key}}}`)}
+                              title={variable.description || variable.label}
+                              className="w-full text-left px-3 py-2 bg-white border border-border-subtle rounded-lg text-[11px] font-bold uppercase tracking-tight text-text-muted hover:border-text-vibrant hover:text-text-main transition-all group"
+                            >
+                              <span className="text-text-vibrant mr-1">@</span>
+                              {variable.key}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     ))}
                   </div>
-                  <p className="text-[8px] font-bold text-text-muted leading-relaxed px-1">
+                  <p className="text-[10px] font-medium text-text-muted leading-relaxed px-1">
                     {t("messages.anchorHint")}
                   </p>
                 </div>
@@ -37908,7 +38150,7 @@ const MessagesView = ({
                 <div className="h-px bg-border-subtle" />
 
                 <div className="space-y-4">
-                  <h5 className="text-[9px] font-black uppercase tracking-widest text-text-muted pl-1 border-l-2 border-amber-500">
+                  <h5 className="text-[11px] font-bold uppercase tracking-wide text-text-muted pl-1 border-l-2 border-amber-500">
                     {t("messages.ctaComponents")}
                   </h5>
                   <div className="space-y-2">
@@ -37916,7 +38158,7 @@ const MessagesView = ({
                       onClick={() =>
                         insertAtCursor("\n\n[WHATSAPP_BUTTON:Verify Stay]\n")
                       }
-                      className="w-full flex items-center gap-2 p-3 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-[#25D366] hover:bg-[#25D366] hover:text-white transition-all shadow-sm"
+                      className="w-full flex items-center gap-2 p-3 bg-white border border-border-subtle rounded-xl text-[11px] font-bold uppercase tracking-wide text-[#25D366] hover:bg-[#25D366] hover:text-white transition-all shadow-sm"
                     >
                       <MessageSquare size={14} /> {t("messages.whatsappLink")}
                     </button>
@@ -37926,7 +38168,7 @@ const MessagesView = ({
                           "\n\n[CTA_BUTTON:Check-in Online|{{checkin_link}}]\n",
                         )
                       }
-                      className="w-full flex items-center gap-2 p-3 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:bg-text-vibrant hover:text-white transition-all shadow-sm"
+                      className="w-full flex items-center gap-2 p-3 bg-white border border-border-subtle rounded-xl text-[11px] font-bold uppercase tracking-wide text-text-vibrant hover:bg-text-vibrant hover:text-white transition-all shadow-sm"
                     >
                       <ExternalLink size={14} /> {t("messages.globalLink")}
                     </button>
@@ -37937,10 +38179,11 @@ const MessagesView = ({
               {/* Main Editor Area */}
               <div className="flex-1 flex flex-col bg-white">
                 {editorTab === "content" ? (
-                  <div className="flex-1 flex flex-col p-8 gap-6 overflow-y-auto custom-scrollbar">
+                  <div className="flex-1 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-6 p-6 overflow-y-auto custom-scrollbar">
+                    <div className="min-w-0 flex flex-col gap-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       <div className="space-y-2">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                        <label className="text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                           {t("messages.internalTitle")}
                         </label>
                         <input
@@ -37956,7 +38199,7 @@ const MessagesView = ({
                         />
                       </div>
                       <div className="space-y-2">
-                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                        <label className="text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                           {t("messages.templateSubject")}
                         </label>
                         <input
@@ -37974,7 +38217,7 @@ const MessagesView = ({
                     </div>
 
                     <div className="flex-1 flex flex-col space-y-2">
-                      <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                         <span>{t("messages.contentArchitecture")}</span>
                         <button
                           onClick={() => setIsCodeMode(!isCodeMode)}
@@ -38063,59 +38306,61 @@ const MessagesView = ({
                           }
                         />
                       </div>
-                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        <div className="p-4 bg-surface-muted/30 border border-border-subtle rounded-2xl">
-                          <div className="flex items-center justify-between mb-3">
-                            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                              Preview renderizado
-                            </p>
-                            <button
-                              onClick={generateTemplatePreview}
-                              className="px-3 py-1.5 bg-white border border-border-subtle rounded-lg text-[9px] font-black uppercase tracking-widest text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-1.5"
-                            >
-                              <Eye size={12} /> Preview
-                            </button>
-                          </div>
-                          <p className="text-[10px] font-black uppercase tracking-tight text-text-main mb-2">
-                            {templatePreview?.subject || editingTemplate.subject || "Assunto"}
-                          </p>
-                          <pre className="whitespace-pre-wrap text-[10px] font-medium leading-relaxed text-text-muted max-h-40 overflow-auto custom-scrollbar">
-                            {templatePreview?.body || "Gere o preview para ver as variaveis resolvidas pelo backend."}
-                          </pre>
-                        </div>
-                        <div className="p-4 bg-white border border-border-subtle rounded-2xl">
-                          <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-3">
-                            Alertas de variaveis
-                          </p>
-                          {templatePreview?.warnings?.length ? (
-                            <div className="space-y-2">
-                              {templatePreview.warnings.map((warning) => (
-                                <div key={warning.code} className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
-                                  <p className="text-[9px] font-black uppercase tracking-widest">{warning.code}</p>
-                                  <p className="text-[10px] font-bold mt-1">{warning.message}</p>
-                                  <p className="text-[9px] font-mono mt-1">{warning.variables.join(", ")}</p>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-[10px] font-medium text-text-muted leading-relaxed">
-                              Variaveis desconhecidas aparecem aqui no preview e nao bloqueiam a reserva.
-                            </p>
-                          )}
-                        </div>
-                      </div>
                     </div>
+                    </div>
+                    <aside className="space-y-4">
+                      <div className="p-4 bg-surface-muted/30 border border-border-subtle rounded-2xl">
+                        <div className="flex items-center justify-between mb-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted">
+                            Preview renderizado
+                          </p>
+                          <button
+                            type="button"
+                            onClick={generateTemplatePreview}
+                            className="px-3 py-1.5 bg-white border border-border-subtle rounded-lg text-[11px] font-bold uppercase tracking-wide text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-1.5"
+                          >
+                            <Eye size={12} /> Preview
+                          </button>
+                        </div>
+                        <p className="text-xs font-bold uppercase tracking-tight text-text-main mb-2">
+                          {templatePreview?.subject || editingTemplate.subject || "Assunto"}
+                        </p>
+                        <pre className="min-h-[260px] max-h-[44vh] whitespace-pre-wrap overflow-auto custom-scrollbar rounded-xl border border-border-subtle bg-white p-4 text-xs font-medium leading-relaxed text-text-muted">
+                          {templatePreview?.body || "Gere o preview para ver as variaveis resolvidas pelo backend."}
+                        </pre>
+                      </div>
+                      <div className="p-4 bg-white border border-border-subtle rounded-2xl">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-3">
+                          Alertas de variaveis
+                        </p>
+                        {templatePreview?.warnings?.length ? (
+                          <div className="space-y-2">
+                            {templatePreview.warnings.map((warning) => (
+                              <div key={warning.code} className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-800">
+                                <p className="text-[11px] font-bold uppercase tracking-wide">{warning.code}</p>
+                                <p className="text-xs font-medium mt-1">{warning.message}</p>
+                                <p className="text-[11px] font-mono mt-1">{warning.variables.join(", ")}</p>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs font-medium text-text-muted leading-relaxed">
+                            Variaveis desconhecidas aparecem aqui no preview e nao bloqueiam a reserva.
+                          </p>
+                        )}
+                      </div>
+                    </aside>
                   </div>
                 ) : (
                   <div className="p-8 space-y-10 overflow-y-auto custom-scrollbar">
                     <div className="grid grid-cols-2 gap-10">
                       <div className="space-y-6">
-                        <h6 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                        <h6 className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                           {t("messages.dispatchClassification")}
                         </h6>
                         <div className="grid grid-cols-1 gap-4">
                           <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                               {t("messages.templateType")}
                             </label>
                             <RoomixSelect
@@ -38134,7 +38379,7 @@ const MessagesView = ({
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                               Evento da reserva
                             </label>
                             <RoomixSelect
@@ -38154,7 +38399,7 @@ const MessagesView = ({
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-0.5">
+                            <label className="text-[11px] font-bold uppercase tracking-wide text-text-muted ml-0.5">
                               {t("messages.languageTarget")}
                             </label>
                             <RoomixSelect
@@ -38187,16 +38432,16 @@ const MessagesView = ({
                       </div>
 
                       <div className="space-y-6">
-                        <h6 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                        <h6 className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                           {t("messages.automationStatus")}
                         </h6>
                         <div className="p-6 bg-surface-muted/30 border border-border-subtle rounded-2xl space-y-6">
                           <div className="flex items-center justify-between">
                             <div>
-                              <p className="text-[10px] font-black uppercase tracking-tight text-text-main">
+                              <p className="text-xs font-bold uppercase tracking-tight text-text-main">
                                 {t("messages.productionActive")}
                               </p>
-                              <p className="text-[8px] font-bold text-text-muted uppercase">
+                              <p className="text-[10px] font-medium text-text-muted uppercase">
                                 {t("messages.enabledTemplatesAuto")}
                               </p>
                             </div>
@@ -38216,10 +38461,10 @@ const MessagesView = ({
                           </div>
                           <div className="h-px bg-border-subtle" />
                           <div className="space-y-2">
-                            <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-2">
+                            <p className="text-[10px] font-bold uppercase tracking-wide text-text-muted mb-2">
                               {t("messages.protocolId")}
                             </p>
-                            <code className="text-[10px] font-black bg-white px-3 py-1 rounded border border-border-subtle text-text-main">
+                            <code className="text-xs font-bold bg-white px-3 py-1 rounded border border-border-subtle text-text-main">
                               {editingTemplate.id}
                             </code>
                           </div>
@@ -38229,15 +38474,17 @@ const MessagesView = ({
                   </div>
                 )}
 
-                <div className="mt-auto px-8 py-6 bg-surface-muted/10 border-t border-border-subtle flex items-center justify-between">
+                <div className="mt-auto px-6 py-4 bg-surface-muted/10 border-t border-border-subtle flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <button
+                    type="button"
                     onClick={() => setEditingTemplate(null)}
-                    className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted transition-all"
+                    className="px-5 py-2.5 bg-white border border-border-subtle rounded-xl text-xs font-bold uppercase tracking-wide text-text-muted hover:bg-surface-muted transition-all"
                   >
                     {t("messages.discardPlans")}
                   </button>
-                  <div className="flex gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row">
                     <button
+                      type="button"
                       onClick={() =>
                         guardAction(
                           "Gerar preview",
@@ -38248,11 +38495,12 @@ const MessagesView = ({
                           },
                         )
                       }
-                      className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-2"
+                      className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-xs font-bold uppercase tracking-wide text-text-vibrant hover:border-text-vibrant transition-all flex items-center gap-2"
                     >
                       <Eye size={14} /> Gerar preview
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         guardAction(
                           t("messages.commitProtocol"),
@@ -38287,7 +38535,7 @@ const MessagesView = ({
                           },
                         );
                       }}
-                      className="px-10 py-2.5 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-[0.2em] shadow-xl shadow-black/10 hover:-translate-y-0.5 transition-all outline-none"
+                      className="px-8 py-2.5 bg-text-main text-white rounded-xl text-xs font-bold uppercase tracking-wide shadow-xl shadow-black/10 hover:-translate-y-0.5 transition-all outline-none"
                     >
                       {t("messages.commitProtocol")}
                     </button>
@@ -38301,7 +38549,7 @@ const MessagesView = ({
 
       {/* Automation Modal */}
       {editingAutomation && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-3 sm:p-4">
           <div
             className="absolute inset-0 bg-text-main/60 backdrop-blur-md"
             onClick={() => setEditingAutomation(null)}
@@ -38309,9 +38557,9 @@ const MessagesView = ({
           <motion.div
             initial={{ opacity: 0, scale: 0.98, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="relative bg-white w-full max-w-2xl rounded-[32px] shadow-3xl overflow-hidden border border-border-strong flex flex-col"
+            className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border-strong bg-white shadow-3xl sm:rounded-[28px]"
           >
-            <div className="px-8 py-6 bg-white border-b border-border-subtle flex items-center justify-between">
+            <div className="shrink-0 px-5 py-4 sm:px-8 sm:py-6 bg-white border-b border-border-subtle flex items-center justify-between gap-4">
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 bg-amber-500/10 rounded-xl flex items-center justify-center text-amber-500 font-black shadow-inner">
                   <Zap size={20} />
@@ -38320,7 +38568,7 @@ const MessagesView = ({
                   <h3 className="text-xl font-black uppercase tracking-tight text-text-main">
                     {t("messages.automationLogic")}
                   </h3>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mt-0.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mt-0.5">
                     {t("messages.triggerSequence")}
                   </p>
                 </div>
@@ -38333,9 +38581,9 @@ const MessagesView = ({
               </button>
             </div>
 
-            <div className="p-8 space-y-8">
+            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:p-8 space-y-6 sm:space-y-8">
               <div className="space-y-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                   1. {t("messages.templateStrategy")}
                 </label>
                 <RoomixSelect
@@ -38356,10 +38604,10 @@ const MessagesView = ({
               </div>
 
               <div className="space-y-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                   2. {t("messages.triggerEvent")}
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {(communicationEvents.length > 0
                     ? communicationEvents
                     : ["reservation.created", "reservation.payment_pending", "reservation.payment_confirmed", "reservation.checkin_due", "reservation.checkout_due"]
@@ -38376,7 +38624,7 @@ const MessagesView = ({
                       className={`p-4 rounded-2xl border text-left transition-all flex items-center gap-3 ${editingAutomation.eventType === eventType ? "bg-text-vibrant/5 border-text-vibrant text-text-vibrant shadow-sm ring-1 ring-text-vibrant" : "bg-surface-muted/50 border-border-subtle text-text-muted hover:border-text-main"}`}
                     >
                       <Zap size={18} />
-                      <span className="text-[10px] font-black uppercase tracking-widest leading-tight">
+                      <span className="text-xs font-bold uppercase tracking-wide leading-tight">
                         {eventType}
                       </span>
                     </button>
@@ -38386,7 +38634,7 @@ const MessagesView = ({
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                  <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                     Canal
                   </label>
                   <RoomixSelect
@@ -38407,7 +38655,7 @@ const MessagesView = ({
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                  <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                     Publico
                   </label>
                   <RoomixSelect
@@ -38428,7 +38676,7 @@ const MessagesView = ({
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                  <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                     Condicao
                   </label>
                   <input
@@ -38454,12 +38702,12 @@ const MessagesView = ({
               </div>
 
               <div className="space-y-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
+                <label className="text-xs font-bold uppercase tracking-wide text-text-vibrant">
                   3. {t("messages.executionTiming")}
                 </label>
-                <div className="p-6 bg-surface-muted/30 border border-border-subtle rounded-2xl flex items-center gap-6">
+                <div className="p-4 sm:p-6 bg-surface-muted/30 border border-border-subtle rounded-2xl flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
                   <div className="flex-1 space-y-2">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted">
                       {t("reservation.id")} / {t("common.amount")}
                     </p>
                     <input
@@ -38475,7 +38723,7 @@ const MessagesView = ({
                     />
                   </div>
                   <div className="flex-1 space-y-2">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted">
                       {t("messages.offset")}
                     </p>
                     <RoomixSelect
@@ -38498,10 +38746,10 @@ const MessagesView = ({
               </div>
             </div>
 
-            <div className="px-8 py-6 bg-surface-muted/10 border-t border-border-subtle flex items-center justify-between">
+            <div className="shrink-0 px-5 py-4 sm:px-8 sm:py-6 bg-surface-muted/10 border-t border-border-subtle flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button
                 onClick={() => setEditingAutomation(null)}
-                className="px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted"
+                className="w-full sm:w-auto px-6 py-2.5 bg-white border border-border-subtle rounded-xl text-xs font-bold uppercase tracking-wide text-text-muted"
               >
                 {t("common.cancel")}
               </button>
@@ -38543,7 +38791,7 @@ const MessagesView = ({
                     },
                   );
                 }}
-                className="px-8 py-2.5 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest"
+                className="w-full sm:w-auto px-8 py-2.5 bg-text-main text-white rounded-xl text-xs font-bold uppercase tracking-wide"
               >
                 {t("messages.saveRule")}
               </button>
@@ -38727,118 +38975,140 @@ const HousekeepingView = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-surface-muted/20">
-      {/* KPI Header - Refined spacing */}
-      <div className="px-10 py-4 bg-white border-b border-border-subtle grid grid-cols-2 lg:grid-cols-4 gap-8 relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-state-unpaid via-state-pending to-state-paid opacity-30" />
-        {[
-          {
-            label: t("housekeeping.dirty"),
-            value: stats.dirty,
-            color: "text-state-unpaid",
-            icon: AlertCircle,
-            bg: "bg-state-unpaid/5",
-          },
-          {
-            label: t("housekeeping.inProgress"),
-            value: stats.inProgress,
-            color: "text-state-pending",
-            icon: Clock,
-            bg: "bg-state-pending/5",
-          },
-          {
-            label: t("housekeeping.inspected"),
-            value: stats.inspected,
-            color: "text-state-inhouse",
-            icon: CheckCircle2,
-            bg: "bg-state-inhouse/5",
-          },
-          {
-            label: t("housekeeping.priority"),
-            value: rooms.filter((r) => r.priority === "high").length,
-            color: "text-text-vibrant",
-            icon: Zap,
-            bg: "bg-text-vibrant/5",
-          },
-        ].map((stat, i) => (
-          <div key={i} className="flex items-center gap-4">
-            <div
-              className={`w-9 h-9 rounded-xl ${stat.bg} ${stat.color} flex items-center justify-center shrink-0 border border-current/10`}
-            >
-              <stat.icon size={18} strokeWidth={2.5} />
-            </div>
-            <div>
-              <p className="text-[9px] font-black uppercase tracking-[0.2em] text-text-muted leading-none mb-0.5">
-                {stat.label}
-              </p>
-              <p className="text-lg font-black tracking-tight leading-none">
-                {stat.value}
-              </p>
-            </div>
+    <div className="bg-surface-muted/20">
+      <div className="px-6 md:px-8 lg:px-10 py-5 bg-white border-b border-border-subtle">
+        <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h2 className="text-xl font-black uppercase tracking-tight text-text-main">
+              {t("housekeeping.title")}
+            </h2>
+            <p className="text-xs font-bold text-text-muted mt-1">
+              {property.name} — {t("housekeeping.board")}
+            </p>
           </div>
-        ))}
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-text-muted">
+            <ClipboardCheck size={16} className="text-text-vibrant" />
+            {pendingCleaningTasks.length} {t("housekeeping.pendingTasks")}
+          </div>
+        </div>
       </div>
 
-      {/* Control Bar - Compact */}
-      <div className="px-10 py-2 border-b border-border-subtle bg-surface-base flex items-center justify-between gap-4 sticky top-0 z-30 shadow-sm">
-        <div className="flex items-center gap-6">
-          <div className="hidden sm:flex border border-border-subtle rounded-xl overflow-hidden p-0.5 bg-surface-muted shadow-inner">
+      <div className="px-6 md:px-8 lg:px-10 py-4 bg-white border-b border-border-subtle">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            {
+              label: t("housekeeping.dirty"),
+              value: stats.dirty,
+              color: "text-state-unpaid",
+              icon: AlertCircle,
+              bg: "bg-state-unpaid/5",
+            },
+            {
+              label: t("housekeeping.inProgress"),
+              value: stats.inProgress,
+              color: "text-state-pending",
+              icon: Clock,
+              bg: "bg-state-pending/5",
+            },
+            {
+              label: t("housekeeping.inspected"),
+              value: stats.inspected,
+              color: "text-state-inhouse",
+              icon: CheckCircle2,
+              bg: "bg-state-inhouse/5",
+            },
+            {
+              label: t("housekeeping.priority"),
+              value: rooms.filter((r) => r.priority === "high").length,
+              color: "text-text-vibrant",
+              icon: Zap,
+              bg: "bg-text-vibrant/5",
+            },
+          ].map((stat, i) => (
+            <div
+              key={i}
+              className="flex items-center gap-3 rounded-lg border border-border-subtle bg-surface-muted/20 px-4 py-3"
+            >
+              <div
+                className={`w-9 h-9 rounded-lg ${stat.bg} ${stat.color} flex items-center justify-center shrink-0 border border-current/10`}
+              >
+                <stat.icon size={18} strokeWidth={2.5} />
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted leading-none mb-1">
+                  {stat.label}
+                </p>
+                <p className="text-lg font-black tracking-tight leading-none">
+                  {stat.value}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="px-6 md:px-8 lg:px-10 py-3 border-b border-border-subtle bg-surface-base">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
             {(
               ["all", "dirty", "in-progress", "clean", "inspected"] as const
             ).map((f) => (
               <button
                 key={f}
+                type="button"
                 onClick={() => setFilter(f)}
-                className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${filter === f ? "bg-white shadow-sm text-text-vibrant" : "text-text-muted hover:text-text-main"}`}
+                className={`min-h-10 rounded-lg border px-4 py-2 text-xs font-bold uppercase tracking-wide transition-all ${
+                  filter === f
+                    ? "bg-white border-text-vibrant text-text-vibrant shadow-sm"
+                    : "bg-surface-muted/40 text-text-muted border-border-subtle hover:border-border-strong hover:text-text-main"
+                }`}
               >
                 {f === "all"
                   ? t("map.all")
                   : t(`housekeeping.${f === "in-progress" ? "inProgress" : f}`)}
               </button>
             ))}
-          </div>
-          <div className="h-4 w-px bg-border-subtle hidden sm:block" />
-          <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted">
-            <LayoutGrid size={12} className="text-text-vibrant" />
-            <span>
+            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-white px-3 py-2 text-xs font-bold text-text-muted">
+              <LayoutGrid size={14} className="text-text-vibrant" />
               {t("housekeeping.unitsFound", { count: filteredRooms.length })}
-            </span>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-3 flex-1 max-w-xs">
-          <div className="relative w-full">
-            <Search
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted/40"
-              size={12}
-            />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={`${t("common.search")} ID...`}
-              className="w-full bg-surface-muted/50 border border-border-subtle rounded-xl py-1 pl-8 pr-4 text-[10px] font-bold focus:ring-2 ring-text-vibrant/5 outline-none focus:bg-white transition-all shadow-inner"
-            />
+          <div className="flex items-center gap-3 xl:w-[420px]">
+            <div className="relative flex-1">
+              <Search
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted/40"
+                size={14}
+              />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`${t("common.search")} ID...`}
+                className="w-full bg-white border border-border-subtle rounded-lg py-2.5 pl-9 pr-4 text-sm font-medium focus:ring-2 ring-text-vibrant/10 outline-none focus:bg-white transition-all"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => showToast(t("common.success"), "success")}
+              className="px-4 py-2.5 bg-white rounded-lg border border-border-subtle transition-all hover:shadow-md active:scale-95 text-text-muted hover:text-text-vibrant text-xs font-bold uppercase tracking-wide"
+            >
+              {t("common.export")}
+            </button>
           </div>
-          <button
-            onClick={() => showToast(t("common.success"), "success")}
-            className="p-1 px-2 hover:bg-white rounded-lg border border-border-subtle transition-all hover:shadow-md active:scale-95 text-text-muted hover:text-text-vibrant text-[9px] font-black uppercase tracking-widest"
-          >
-            {t("common.export")}
-          </button>
         </div>
       </div>
 
       {pendingCleaningTasks.length > 0 && (
         <div className="px-6 md:px-8 lg:px-10 py-4 bg-white border-b border-border-subtle">
-          <div className="max-w-[1700px] mx-auto">
+          <div className="max-w-none">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <ClipboardCheck size={14} className="text-text-vibrant" />
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">
+                <p className="text-xs font-bold uppercase tracking-wide text-text-main">
                   {t("housekeeping.pendingTasks")}
                 </p>
               </div>
-              <span className="px-2.5 py-1 rounded-lg bg-state-unpaid/10 text-state-unpaid text-[8px] font-black uppercase tracking-widest">
+              <span className="px-2.5 py-1 rounded-md bg-state-unpaid/10 text-state-unpaid text-[11px] font-bold uppercase">
                 {pendingCleaningTasks.length}
               </span>
             </div>
@@ -38846,13 +39116,13 @@ const HousekeepingView = ({
               {pendingCleaningTasks.slice(0, 6).map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border-subtle bg-surface-muted/30"
+                  className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border-subtle bg-surface-muted/30"
                 >
                   <div className="min-w-0">
-                    <p className="text-[10px] font-black uppercase tracking-tight text-text-main truncate">
+                    <p className="text-xs font-bold uppercase tracking-tight text-text-main truncate">
                       {task.roomName || task.roomId}
                     </p>
-                    <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest truncate">
+                    <p className="text-[11px] font-medium text-text-muted truncate">
                       {t("housekeeping.taskFromCheckout")} - {task.reservationId}
                     </p>
                   </div>
@@ -38860,7 +39130,7 @@ const HousekeepingView = ({
                     type="button"
                     disabled={isReadOnly}
                     onClick={() => updateStatus(task.roomId, "clean")}
-                    className={`px-3 py-2 rounded-lg text-[8px] font-black uppercase tracking-widest transition-all ${
+                    className={`px-3 py-2 rounded-md text-[11px] font-bold uppercase tracking-wide transition-all ${
                       isReadOnly
                         ? "bg-surface-muted text-text-muted cursor-not-allowed"
                         : "bg-text-main text-white hover:bg-text-vibrant"
@@ -38876,15 +39146,15 @@ const HousekeepingView = ({
       )}
 
       {/* Room Grid - Better width usage */}
-      <div className="flex-1 overflow-auto p-6 md:p-8 custom-scrollbar">
-        <div className="max-w-[1700px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
+      <div className="p-6 md:p-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-5">
           {filteredRooms.map((room) => (
             <motion.div
               layout
               key={room.id}
-              className="bg-white rounded-[32px] border border-border-subtle shadow-sm flex flex-col group hover:shadow-2xl hover:border-text-vibrant/20 transition-all relative"
+              className="bg-white rounded-xl border border-border-subtle shadow-sm flex flex-col group hover:shadow-lg hover:border-text-vibrant/20 transition-all relative overflow-hidden"
             >
-              <div className="p-6 pb-2 flex-1 rounded-t-[32px]">
+              <div className="p-5 pb-3 flex-1">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-3">
                     {getRoomUnitNumber(room) ? (
@@ -38892,16 +39162,16 @@ const HousekeepingView = ({
                         {getRoomUnitNumber(room)}
                       </span>
                     ) : (
-                      <span className="w-12 h-12 rounded-2xl bg-surface-muted border border-border-subtle text-text-vibrant flex items-center justify-center text-[12px] font-black">
+                      <span className="w-12 h-12 rounded-xl bg-surface-muted border border-border-subtle text-text-vibrant flex items-center justify-center text-xs font-black">
                         {getRoomInitials(room)}
                       </span>
                     )}
                     <div className="flex flex-col">
-                      <span className="text-[8px] font-black uppercase tracking-[0.2em] text-text-muted leading-tight mb-0.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted leading-tight mb-0.5">
                         {getLocalizedRoomLabel(room.category, t) ||
                           t("reservation.unit")}
                       </span>
-                      <span className="text-[10px] font-bold text-text-vibrant leading-tight uppercase tracking-tight truncate max-w-[80px]">
+                      <span className="text-xs font-bold text-text-vibrant leading-tight uppercase tracking-tight truncate max-w-[100px]">
                         {getRoomDisplayReference(room) ||
                           getLocalizedRoomLabel(room.type, t) ||
                           room.typeId}
@@ -38922,19 +39192,19 @@ const HousekeepingView = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 mb-4">
-                  <div className="p-3 bg-surface-muted/30 rounded-2xl border border-border-subtle group-hover:bg-white transition-colors">
-                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-0.5">
+                  <div className="p-3 bg-surface-muted/30 rounded-lg border border-border-subtle group-hover:bg-white transition-colors">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-text-muted mb-0.5">
                       {t("housekeeping.status")}
                     </p>
-                    <p className="text-[10px] font-black uppercase tracking-tight text-text-main truncate">
+                    <p className="text-xs font-bold uppercase tracking-tight text-text-main truncate">
                       {t(`housekeeping.${room.status}`)}
                     </p>
                   </div>
-                  <div className="p-3 bg-surface-muted/30 rounded-2xl border border-border-subtle group-hover:bg-white transition-colors">
-                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted mb-0.5">
+                  <div className="p-3 bg-surface-muted/30 rounded-lg border border-border-subtle group-hover:bg-white transition-colors">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-text-muted mb-0.5">
                       {t("housekeeping.occupancy")}
                     </p>
-                    <p className="text-[10px] font-black uppercase tracking-tight text-text-main truncate">
+                    <p className="text-xs font-bold uppercase tracking-tight text-text-main truncate">
                       {t(`housekeeping.${room.occupancy}`)}
                     </p>
                   </div>
@@ -38942,17 +39212,17 @@ const HousekeepingView = ({
 
                 <div className="mb-4">
                   <div className="flex items-center justify-between mb-1.5">
-                    <p className="text-[9px] font-black uppercase tracking-[0.1em] text-text-muted flex items-center gap-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted flex items-center gap-1.5">
                       <MessageSquare size={10} className="text-text-vibrant" />{" "}
                       {t("housekeeping.insight")}
                     </p>
                     {room.priority === "high" && (
-                      <span className="text-[7px] font-black uppercase bg-state-unpaid/10 text-state-unpaid px-1.5 py-0.5 rounded-md tracking-widest">
+                      <span className="text-[9px] font-bold uppercase bg-state-unpaid/10 text-state-unpaid px-2 py-0.5 rounded-md tracking-wide">
                         {t("housekeeping.urgent")}
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] font-bold text-text-main leading-relaxed italic bg-surface-muted/20 p-3 rounded-xl border border-dashed border-border-subtle group-hover:bg-text-vibrant/[0.01] transition-colors line-clamp-2">
+                  <p className="text-xs font-medium text-text-main leading-relaxed italic bg-surface-muted/20 p-3 rounded-lg border border-dashed border-border-subtle group-hover:bg-text-vibrant/[0.01] transition-colors line-clamp-2 min-h-[58px]">
                     "{getHousekeepingNote(room.notes)}"
                   </p>
                 </div>
@@ -38960,12 +39230,12 @@ const HousekeepingView = ({
                 <div className="flex items-center justify-between pt-4 border-t border-dashed border-border-subtle">
                   <div className="flex items-center gap-2">
                     {room.priority === "high" ? (
-                      <div className="flex items-center gap-1 px-2 py-1 bg-state-unpaid/5 text-state-unpaid rounded-xl text-[8px] font-black uppercase tracking-widest border border-state-unpaid/10">
+                      <div className="flex items-center gap-1 px-2 py-1 bg-state-unpaid/5 text-state-unpaid rounded-md text-[10px] font-bold uppercase tracking-wide border border-state-unpaid/10">
                         <Zap size={10} fill="currentColor" />{" "}
                         {t("housekeeping.priority")}
                       </div>
                     ) : (
-                      <div className="flex items-center gap-1 px-2 py-1 bg-surface-muted text-text-muted rounded-xl text-[8px] font-black uppercase tracking-widest border border-border-subtle">
+                      <div className="flex items-center gap-1 px-2 py-1 bg-surface-muted text-text-muted rounded-md text-[10px] font-bold uppercase tracking-wide border border-border-subtle">
                         <Clock size={10} /> {t("housekeeping.normal")}
                       </div>
                     )}
@@ -38989,7 +39259,7 @@ const HousekeepingView = ({
                 </div>
               </div>
 
-              <div className="px-5 py-3 bg-surface-muted/50 border-t border-border-subtle flex items-center justify-between gap-2.5 group-hover:bg-surface-muted transition-colors rounded-b-[32px] overflow-visible z-10">
+              <div className="px-4 py-3 bg-surface-muted/40 border-t border-border-subtle flex items-center justify-between gap-2.5 group-hover:bg-surface-muted transition-colors overflow-visible z-10">
                 <div className="flex-1 min-w-0">
                   <RoomixSelect
                     value={room.status}
@@ -39004,7 +39274,7 @@ const HousekeepingView = ({
                 </div>
                 <button
                   onClick={() => updateStatus(room.id, "inspected")}
-                  className="px-4 py-2.5 bg-text-main text-white text-[9px] font-black uppercase tracking-widest rounded-[1.125rem] hover:bg-black transition-all shadow-lg shadow-black/5 active:scale-95 shrink-0"
+                  className="px-4 py-2.5 bg-text-main text-white text-[11px] font-bold uppercase tracking-wide rounded-lg hover:bg-black transition-all shadow-lg shadow-black/5 active:scale-95 shrink-0"
                 >
                   {t("common.inspect")}
                 </button>
@@ -41089,6 +41359,7 @@ const PlatformAdminView = ({
     id: string;
     name: string;
   } | null>(null);
+
   const [commercialRequests, setCommercialRequests] = useState<CommercialRequest[]>([]);
   const [commercialRequestsLoading, setCommercialRequestsLoading] = useState(false);
   const [updatingCommercialRequestId, setUpdatingCommercialRequestId] = useState<string | null>(null);
@@ -42227,6 +42498,15 @@ const Sidebar = ({
             ]
           : []),
         { id: "integrations", label: t("sidebar.integrations"), icon: Globe },
+        ...(canOpenInternalModules
+          ? [
+              {
+                id: "agent-center",
+                label: t("sidebar.agentCenter"),
+                icon: Activity,
+              },
+            ]
+          : []),
         { id: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
         { id: "setup", label: t("sidebar.setup"), icon: Settings },
       ],
@@ -45474,6 +45754,11 @@ export default function App() {
     }
   });
   const [networkScopeNoticeView, setNetworkScopeNoticeView] = useState<View | null>(null);
+  const [preferredInventorySetupTab, setPreferredInventorySetupTab] =
+    useState<InventorySetupTab | null>(null);
+  const clearPreferredInventorySetupTab = useCallback(() => {
+    setPreferredInventorySetupTab(null);
+  }, []);
   const setProperty: React.Dispatch<React.SetStateAction<PropertyConfig>> =
     useCallback((updater) => {
       setPropertyState((prev) => {
@@ -46046,7 +46331,7 @@ export default function App() {
   );
 
   const ensureInventoryProperty = useCallback(
-    async (targetProperty: PropertyConfig = property) => {
+    async (targetProperty: PropertyConfig) => {
       try {
         await inventoryApiService.getProperty(targetProperty.id);
         return targetProperty;
@@ -46057,7 +46342,7 @@ export default function App() {
         throw error;
       }
     },
-    [materializeInventoryProperty, property],
+    [materializeInventoryProperty],
   );
 
   const ensureCurrentInventoryProperty = useCallback(
@@ -46145,7 +46430,6 @@ export default function App() {
   }, [
     authStatus,
     categories,
-    property,
     property.id,
     property.tenantId,
     property.workspaceId,
@@ -47116,7 +47400,9 @@ export default function App() {
     };
   }, [
     authStatus,
-    property,
+    property.id,
+    property.tenantId,
+    property.workspaceId,
     showToast,
     t,
   ]);
@@ -47780,6 +48066,14 @@ export default function App() {
     [activeScope, property],
   );
 
+  const openPropertyInventorySetup = useCallback(
+    (target: InventorySetupTab = "rooms") => {
+      setPreferredInventorySetupTab(target);
+      handleSetView("setup");
+    },
+    [handleSetView],
+  );
+
   const activeItem = useMemo(
     () => NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === view),
     [view],
@@ -47796,6 +48090,59 @@ export default function App() {
     typeof window === "undefined"
       ? "motor-1-classico"
       : new URLSearchParams(window.location.search).get("template") || "motor-1-classico";
+
+  const roomixAgentWidgetContext = useMemo<RoomixAgentWidgetContext>(() => {
+    const route =
+      typeof window === "undefined"
+        ? `/${view}`
+        : `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const selectedEntity =
+      selectedFullBooking
+        ? {
+            type: "reservation",
+            id: selectedFullBooking.id,
+            label: selectedFullBooking.reservationCode || selectedFullBooking.id,
+          }
+        : activeScope === "NETWORK"
+          ? {
+              type: "network_scope",
+              id: activeOrganizationId || undefined,
+              label: `${selectedNetworkPropertyIds.length} properties selected`,
+            }
+          : {
+              type: "property",
+              id: property.id,
+              label: property.name,
+            };
+
+    return {
+      route,
+      view,
+      userRole: currentUser.role,
+      accountId:
+        currentUser.organizationId ||
+        property.organizationId ||
+        activeOrganizationId ||
+        undefined,
+      propertyId: property.id,
+      propertyName: property.name,
+      selectedEntity,
+      language: lang,
+      readOnly: true,
+    };
+  }, [
+    activeOrganizationId,
+    activeScope,
+    currentUser.organizationId,
+    currentUser.role,
+    lang,
+    property.id,
+    property.name,
+    property.organizationId,
+    selectedFullBooking,
+    selectedNetworkPropertyIds.length,
+    view,
+  ]);
 
   if (authStatus === "checking") {
     return <AuthLoadingScreen />;
@@ -47919,7 +48266,7 @@ export default function App() {
             unitCount: enrichedRooms.filter((room) => isItemForProperty(room, property)).length,
           }}
         />
-        <main className="flex-1 overflow-hidden relative flex flex-col">
+        <main className="flex-1 overflow-auto relative flex flex-col">
           <motion.div
             key={view}
             initial={{ opacity: 0, scale: 0.99 }}
@@ -48131,7 +48478,7 @@ export default function App() {
                         adjustmentPresets={adjustmentPresets}
                         setAdjustmentPresets={setAdjustmentPresets}
                         currentUser={currentUser}
-                        onOpenInventory={() => handleSetView("inventory")}
+                        onOpenInventory={() => openPropertyInventorySetup("rooms")}
                         onReloadInventory={() => setInventoryReloadKey((current) => current + 1)}
                         inventoryDataState={inventoryDataState}
                         auditLog={auditLog}
@@ -48169,7 +48516,7 @@ export default function App() {
                           setAdjustmentPresets={setAdjustmentPresets}
                           property={property}
                           currentUser={currentUser}
-                          onOpenInventory={() => handleSetView("inventory")}
+                          onOpenInventory={(target) => openPropertyInventorySetup(target || "rooms")}
                           onReloadInventory={() => setInventoryReloadKey((current) => current + 1)}
                           inventoryDataState={inventoryDataState}
                           auditLog={auditLog}
@@ -48201,6 +48548,7 @@ export default function App() {
                         setLogs={setDeliveryLogs}
                         lang={lang}
                         property={property}
+                        currentUser={currentUser}
                         showToast={showToast}
                         isReadOnly={isReadOnly}
                         guardAction={guardAction}
@@ -48227,6 +48575,14 @@ export default function App() {
                         showToast={showToast}
                         lang={lang}
                         isReadOnly={isReadOnly}
+                      />
+                    </div>
+                  )}
+                  {view === "agent-center" && (
+                    <div className="roomix-standardized h-full min-h-0">
+                      <RoomixAgentCenter
+                        lang={lang}
+                        showToast={showToast}
                       />
                     </div>
                   )}
@@ -48281,6 +48637,8 @@ export default function App() {
                           currentUser={currentUser}
                           openView={handleSetView}
                           ensurePropertyReady={ensureInventoryProperty}
+                          initialInventoryTab={preferredInventorySetupTab}
+                          onInitialInventoryTabConsumed={clearPreferredInventorySetupTab}
                         />
                       </div>
                     </SecureModuleLoader>
@@ -48310,6 +48668,7 @@ export default function App() {
                     view !== "setup" &&
                     view !== "rates" &&
                     view !== "integrations" &&
+                    view !== "agent-center" &&
                     view !== "roomix-agents" &&
                     view !== "booking-engine" &&
                     view !== "messages" &&
@@ -48358,6 +48717,12 @@ export default function App() {
           </motion.div>
         </main>
       </div>
+
+      <RoomixAgentWidget
+        context={roomixAgentWidgetContext}
+        lang={lang}
+        enabled={authStatus === "authenticated"}
+      />
 
       <AnimatePresence>
         {showUpgradeModal && (

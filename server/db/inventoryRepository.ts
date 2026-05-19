@@ -37,8 +37,25 @@ export type RoomTypeRecord = {
   capacityChildren: number;
   maxOccupancy: number;
   baseOccupancy: number;
+  isShared: boolean;
+  defaultSalesBase: "per-room" | "per-bed";
+  bedCount: number;
   status: "active" | "inactive";
   roomCount: number;
+};
+
+export type BedRecord = {
+  id: string;
+  tenantId: string;
+  organizationId: string;
+  propertyId: string;
+  roomId: string;
+  roomTypeId: string;
+  label: string;
+  status: "active" | "inactive" | "maintenance" | "blocked";
+  occupancy: "vacant" | "occupied";
+  active: boolean;
+  order: number;
 };
 
 export type RoomRecord = {
@@ -54,6 +71,10 @@ export type RoomRecord = {
   housekeepingStatus: "clean" | "dirty" | "cleaning" | "inspected";
   maintenanceStatus: "ok" | "needs_attention" | "out_of_order";
   isActive: boolean;
+  isShared: boolean;
+  capacity: number;
+  defaultSalesBase: "per-room" | "per-bed";
+  beds: BedRecord[];
 };
 
 export type RoomTypeInput = {
@@ -63,6 +84,11 @@ export type RoomTypeInput = {
   capacityChildren?: unknown;
   maxOccupancy?: unknown;
   baseOccupancy?: unknown;
+  isShared?: unknown;
+  isPrivateRoom?: unknown;
+  defaultSalesBase?: unknown;
+  pricingUnit?: unknown;
+  bedCount?: unknown;
   status?: unknown;
 };
 
@@ -88,6 +114,7 @@ export type RoomInput = {
   housekeepingStatus?: unknown;
   maintenanceStatus?: unknown;
   isActive?: unknown;
+  beds?: unknown;
 };
 
 type PropertyRow = {
@@ -117,8 +144,25 @@ type RoomTypeRow = {
   capacity_children: number;
   max_occupancy: number;
   base_occupancy: number;
+  is_shared?: boolean | number;
+  default_sales_base?: "per-room" | "per-bed";
+  bed_count?: number | string;
   status: "active" | "inactive";
   room_count?: number | string;
+};
+
+type BedRow = {
+  id: string;
+  tenant_id: string;
+  organization_id: string;
+  property_id: string;
+  room_id: string;
+  room_type_id: string;
+  label: string;
+  status: "active" | "inactive" | "maintenance" | "blocked";
+  occupancy: "vacant" | "occupied";
+  is_active: boolean | number;
+  sort_order: number | string;
 };
 
 type RoomRow = {
@@ -134,6 +178,10 @@ type RoomRow = {
   housekeeping_status: "clean" | "dirty" | "cleaning" | "inspected";
   maintenance_status: "ok" | "needs_attention" | "out_of_order";
   is_active: boolean | number;
+  is_shared?: boolean | number;
+  default_sales_base?: "per-room" | "per-bed";
+  room_type_max_occupancy?: number | string;
+  room_type_bed_count?: number | string;
 };
 
 const toPlanTier = (planCode?: string | null) => {
@@ -189,11 +237,40 @@ const roomTypeFromRow = (row: RoomTypeRow): RoomTypeRecord => ({
   capacityChildren: Number(row.capacity_children),
   maxOccupancy: Number(row.max_occupancy),
   baseOccupancy: Number(row.base_occupancy),
+  isShared: row.is_shared === true || row.is_shared === 1,
+  defaultSalesBase:
+    row.default_sales_base === "per-bed" || row.is_shared === true || row.is_shared === 1
+      ? "per-bed"
+      : "per-room",
+  bedCount: Math.max(0, Number(row.bed_count || 0)),
   status: row.status,
   roomCount: Number(row.room_count || 0),
 });
 
-const roomFromRow = (row: RoomRow): RoomRecord => ({
+const bedFromRow = (row: BedRow): BedRecord => ({
+  id: row.id,
+  tenantId: row.tenant_id,
+  organizationId: row.organization_id,
+  propertyId: row.property_id,
+  roomId: row.room_id,
+  roomTypeId: row.room_type_id,
+  label: row.label,
+  status: row.status,
+  occupancy: row.occupancy,
+  active: row.is_active === true || row.is_active === 1,
+  order: Number(row.sort_order || 1),
+});
+
+const roomFromRow = (row: RoomRow, beds: BedRecord[] = []): RoomRecord => {
+  const isShared = row.is_shared === true || row.is_shared === 1;
+  const capacity = Math.max(
+    1,
+    Number(row.room_type_bed_count || 0) ||
+      Number(row.room_type_max_occupancy || 0) ||
+      (isShared ? beds.length : 1),
+  );
+
+  return {
   id: row.id,
   tenantId: row.tenant_id,
   organizationId: row.organization_id,
@@ -206,7 +283,12 @@ const roomFromRow = (row: RoomRow): RoomRecord => ({
   housekeepingStatus: row.housekeeping_status,
   maintenanceStatus: row.maintenance_status,
   isActive: row.is_active === true || row.is_active === 1,
-});
+  isShared,
+  capacity,
+  defaultSalesBase: isShared || row.default_sales_base === "per-bed" ? "per-bed" : "per-room",
+  beds: beds.sort((a, b) => a.order - b.order),
+  };
+};
 
 const cleanOptionalText = (value: unknown) => {
   if (value === undefined || value === null) return null;
@@ -244,6 +326,8 @@ const cleanPropertyTime = (value: unknown, fallback: string) => {
 
 const cleanPropertyLocale = (value: unknown) => cleanOptionalText(value) || "pt-BR";
 
+
+
 const normalizePropertyInput = (input: PropertyInput) => {
   const name = cleanRequiredText(input.name, "PROPERTY_NAME_REQUIRED");
   return {
@@ -264,6 +348,16 @@ const readInt = (value: unknown, fallback: number, code: string, min = 0) => {
   return raw;
 };
 
+const readBoolean = (value: unknown, fallback = false) => {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value === 1;
+  const normalized = String(value).trim().toLowerCase();
+  if (["true", "1", "yes", "sim"].includes(normalized)) return true;
+  if (["false", "0", "no", "nao", "não"].includes(normalized)) return false;
+  return fallback;
+};
+
 const readStatus = <T extends string>(value: unknown, allowed: readonly T[], fallback: T, code: string) => {
   if (value === undefined || value === null || value === "") return fallback;
   if (allowed.includes(value as T)) return value as T;
@@ -273,19 +367,51 @@ const readStatus = <T extends string>(value: unknown, allowed: readonly T[], fal
 const normalizeRoomTypeInput = (input: RoomTypeInput, existing?: RoomTypeRecord) => {
   const name =
     input.name === undefined && existing ? existing.name : cleanRequiredText(input.name, "ROOM_TYPE_NAME_REQUIRED");
-  const capacityAdults = readInt(input.capacityAdults, existing?.capacityAdults ?? 2, "ROOM_TYPE_CAPACITY_INVALID");
-  const capacityChildren = readInt(input.capacityChildren, existing?.capacityChildren ?? 0, "ROOM_TYPE_CAPACITY_INVALID");
-  const maxOccupancy = readInt(input.maxOccupancy, existing?.maxOccupancy ?? capacityAdults + capacityChildren, "ROOM_TYPE_OCCUPANCY_INVALID", 1);
-  const baseOccupancy = readInt(input.baseOccupancy, existing?.baseOccupancy ?? Math.min(maxOccupancy, Math.max(1, capacityAdults)), "ROOM_TYPE_OCCUPANCY_INVALID", 1);
-  if (baseOccupancy > maxOccupancy) throw new SecurityError(400, "ROOM_TYPE_OCCUPANCY_INVALID");
+  const privateInput = input.isPrivateRoom === undefined ? undefined : readBoolean(input.isPrivateRoom, true);
+  const sharedInput = input.isShared === undefined ? undefined : readBoolean(input.isShared, false);
+  const isShared =
+    privateInput !== undefined
+      ? !privateInput
+      : sharedInput !== undefined
+        ? sharedInput
+        : existing?.isShared ?? false;
+  const requestedSalesBase = cleanOptionalText(input.defaultSalesBase ?? input.pricingUnit);
+  const defaultSalesBase =
+    isShared || requestedSalesBase === "per-bed" ? "per-bed" : "per-room";
+  const rawCapacityAdults = readInt(input.capacityAdults, existing?.capacityAdults ?? 2, "ROOM_TYPE_CAPACITY_INVALID");
+  const capacityChildren = isShared
+    ? 0
+    : readInt(input.capacityChildren, existing?.capacityChildren ?? 0, "ROOM_TYPE_CAPACITY_INVALID");
+  const requestedBedCount = readInt(input.bedCount, existing?.bedCount ?? 0, "ROOM_TYPE_CAPACITY_INVALID");
+  const maxOccupancy = readInt(
+    input.maxOccupancy,
+    existing?.maxOccupancy ?? rawCapacityAdults + capacityChildren,
+    "ROOM_TYPE_OCCUPANCY_INVALID",
+    1,
+  );
+  const sharedCapacity = Math.max(1, requestedBedCount || maxOccupancy || rawCapacityAdults || existing?.bedCount || 1);
+  const capacityAdults = isShared ? sharedCapacity : rawCapacityAdults;
+  const baseOccupancy = isShared
+    ? 1
+    : readInt(
+        input.baseOccupancy,
+        existing?.baseOccupancy ?? Math.min(maxOccupancy, Math.max(1, capacityAdults)),
+        "ROOM_TYPE_OCCUPANCY_INVALID",
+        1,
+      );
+  const normalizedMaxOccupancy = isShared ? sharedCapacity : maxOccupancy;
+  if (baseOccupancy > normalizedMaxOccupancy) throw new SecurityError(400, "ROOM_TYPE_OCCUPANCY_INVALID");
 
   return {
     name,
     description: input.description === undefined && existing ? existing.description : cleanOptionalText(input.description),
     capacityAdults,
     capacityChildren,
-    maxOccupancy,
+    maxOccupancy: normalizedMaxOccupancy,
     baseOccupancy,
+    isShared,
+    defaultSalesBase,
+    bedCount: isShared ? sharedCapacity : 0,
     status: readStatus(input.status, ["active", "inactive"] as const, existing?.status ?? "active", "ROOM_TYPE_STATUS_INVALID"),
   };
 };
@@ -317,7 +443,36 @@ const normalizeRoomInput = (input: RoomInput, existing?: RoomRecord) => ({
     "ROOM_MAINTENANCE_STATUS_INVALID",
   ),
   isActive: input.isActive === undefined && existing ? existing.isActive : input.isActive !== false,
+  beds: Array.isArray(input.beds) ? input.beds : undefined,
 });
+
+const normalizeBedInput = (input: unknown, fallbackOrder: number) => {
+  const source = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const label = cleanOptionalText(source.label ?? source.name) || `Cama ${fallbackOrder}`;
+  const rawStatus = source.status === "out-of-service" ? "inactive" : source.status === "clean" ? "active" : source.status;
+  const status = readStatus(
+    rawStatus,
+    ["active", "inactive", "maintenance", "blocked"] as const,
+    "active",
+    "BED_STATUS_INVALID",
+  );
+  const occupancy = readStatus(
+    source.occupancy,
+    ["vacant", "occupied"] as const,
+    "vacant",
+    "BED_OCCUPANCY_INVALID",
+  );
+  const order = readInt(source.order, fallbackOrder, "BED_ORDER_INVALID", 1);
+  const id = cleanOptionalText(source.id);
+  return {
+    id,
+    label,
+    status,
+    occupancy,
+    isActive: readBoolean(source.active ?? source.isActive, true),
+    order,
+  };
+};
 
 const sqlitePropertyWhere = (context: AuthContext) =>
   context.canAccessAllProperties || context.securityRole === "SUPER_ADMIN_ROOMIX"
@@ -409,13 +564,160 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
     getPropertyRow(context, propertyId);
     const row = db
       .prepare(
-        `SELECT * FROM rooms
-         WHERE id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL
+        `SELECT r.*, rt.is_shared, rt.default_sales_base,
+           rt.max_occupancy AS room_type_max_occupancy,
+           rt.bed_count AS room_type_bed_count
+         FROM rooms r
+         LEFT JOIN room_types rt
+           ON rt.id = r.room_type_id
+          AND rt.property_id = r.property_id
+          AND rt.tenant_id = r.tenant_id
+          AND rt.organization_id = r.organization_id
+          AND rt.deleted_at IS NULL
+         WHERE r.id = ? AND r.property_id = ? AND r.tenant_id = ? AND r.deleted_at IS NULL
          LIMIT 1`,
       )
       .get(roomId, propertyId, context.tenantId) as RoomRow | undefined;
     if (!row) throw new SecurityError(404, "ROOM_NOT_FOUND");
     return row;
+  };
+
+  const listBedRowsForRoom = (propertyId: string, roomId: string) =>
+    (
+      db
+        .prepare(
+          `SELECT * FROM room_beds
+           WHERE property_id = ? AND room_id = ? AND deleted_at IS NULL
+           ORDER BY sort_order ASC, label ASC`,
+        )
+        .all(propertyId, roomId) as BedRow[]
+    ).map(bedFromRow);
+
+  const listBedRowsForRooms = (propertyId: string, roomIds: string[]) => {
+    if (roomIds.length === 0) return new Map<string, BedRecord[]>();
+    const placeholders = roomIds.map(() => "?").join(", ");
+    const rows = db
+      .prepare(
+        `SELECT * FROM room_beds
+         WHERE property_id = ? AND room_id IN (${placeholders}) AND deleted_at IS NULL
+         ORDER BY room_id ASC, sort_order ASC, label ASC`,
+      )
+      .all(propertyId, ...roomIds) as BedRow[];
+    const byRoom = new Map<string, BedRecord[]>();
+    rows.forEach((row) => {
+      const current = byRoom.get(row.room_id) || [];
+      current.push(bedFromRow(row));
+      byRoom.set(row.room_id, current);
+    });
+    return byRoom;
+  };
+
+  const hasActiveReservationForBed = (propertyId: string, bedId: string) => {
+    const existing = db
+      .prepare(
+        `SELECT id FROM reservations
+         WHERE property_id = ? AND bed_id = ? AND deleted_at IS NULL
+           AND status NOT IN ('cancelled', 'no_show', 'checked_out')
+         LIMIT 1`,
+      )
+      .get(propertyId, bedId);
+    return Boolean(existing);
+  };
+
+  const syncRoomBeds = (
+    property: PropertyRow,
+    room: RoomRow,
+    roomType: RoomTypeRow,
+    requestedBeds?: unknown[],
+  ) => {
+    const timestamp = nowIso();
+    const existingRows = db
+      .prepare(
+        `SELECT * FROM room_beds
+         WHERE property_id = ? AND room_id = ? AND deleted_at IS NULL
+         ORDER BY sort_order ASC, label ASC`,
+      )
+      .all(property.id, room.id) as BedRow[];
+    const existingById = new Map(existingRows.map((row) => [row.id, row]));
+    const shared = roomType.is_shared === true || roomType.is_shared === 1;
+
+    if (!shared) {
+      for (const bed of existingRows) {
+        if (hasActiveReservationForBed(property.id, bed.id)) continue;
+        db.prepare(
+          `UPDATE room_beds
+           SET deleted_at = ?, updated_at = ?, is_active = 0
+           WHERE id = ? AND property_id = ? AND tenant_id = ?`,
+        ).run(timestamp, timestamp, bed.id, property.id, property.tenant_id);
+      }
+      return;
+    }
+
+    const desiredCount = Math.max(
+      1,
+      requestedBeds?.length || Number(roomType.bed_count || 0) || Number(roomType.max_occupancy || 1),
+    );
+    const normalizedRequestedBeds =
+      requestedBeds && requestedBeds.length > 0
+        ? requestedBeds.map((bed, index) => normalizeBedInput(bed, index + 1))
+        : Array.from({ length: desiredCount }, (_, index) => normalizeBedInput({}, index + 1));
+    const touchedIds = new Set<string>();
+
+    normalizedRequestedBeds.forEach((bed, index) => {
+      const existing = bed.id ? existingById.get(bed.id) : undefined;
+      const bedId = existing?.id || crypto.randomUUID();
+      touchedIds.add(bedId);
+      if (existing) {
+        db.prepare(
+          `UPDATE room_beds
+           SET room_type_id = ?, label = ?, status = ?, occupancy = ?, is_active = ?, sort_order = ?, updated_at = ?
+           WHERE id = ? AND property_id = ? AND room_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+        ).run(
+          room.room_type_id,
+          bed.label,
+          bed.status,
+          bed.occupancy,
+          bed.isActive ? 1 : 0,
+          bed.order || index + 1,
+          timestamp,
+          bedId,
+          property.id,
+          room.id,
+          property.tenant_id,
+        );
+        return;
+      }
+      db.prepare(
+        `INSERT INTO room_beds (
+          id, tenant_id, organization_id, property_id, room_id, room_type_id, label,
+          status, occupancy, is_active, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        bedId,
+        property.tenant_id,
+        property.organization_id,
+        property.id,
+        room.id,
+        room.room_type_id,
+        bed.label,
+        bed.status,
+        bed.occupancy,
+        bed.isActive ? 1 : 0,
+        bed.order || index + 1,
+        timestamp,
+        timestamp,
+      );
+    });
+
+    for (const existing of existingRows) {
+      if (touchedIds.has(existing.id)) continue;
+      if (hasActiveReservationForBed(property.id, existing.id)) continue;
+      db.prepare(
+        `UPDATE room_beds
+         SET deleted_at = ?, updated_at = ?, is_active = 0
+         WHERE id = ? AND property_id = ? AND room_id = ? AND tenant_id = ?`,
+      ).run(timestamp, timestamp, existing.id, property.id, room.id, property.tenant_id);
+    }
   };
 
   const ensureRoomNumberAvailable = (propertyId: string, number: string, exceptRoomId?: string) => {
@@ -539,8 +841,8 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       return propertyFromRow(
         db
           .prepare(
-            `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
-              p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
+          p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
               (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
              FROM properties p
              WHERE p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
@@ -572,8 +874,9 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       db.prepare(
         `INSERT INTO room_types (
           id, tenant_id, organization_id, property_id, name, description, capacity_adults,
-          capacity_children, max_occupancy, base_occupancy, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          capacity_children, max_occupancy, base_occupancy, is_shared, default_sales_base,
+          bed_count, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         property.tenant_id,
@@ -585,6 +888,9 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         data.capacityChildren,
         data.maxOccupancy,
         data.baseOccupancy,
+        data.isShared ? 1 : 0,
+        data.defaultSalesBase,
+        data.bedCount,
         data.status,
         nowIso(),
         nowIso(),
@@ -597,7 +903,8 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       db.prepare(
         `UPDATE room_types
          SET name = ?, description = ?, capacity_adults = ?, capacity_children = ?,
-             max_occupancy = ?, base_occupancy = ?, status = ?, updated_at = ?
+             max_occupancy = ?, base_occupancy = ?, is_shared = ?, default_sales_base = ?,
+             bed_count = ?, status = ?, updated_at = ?
          WHERE id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
       ).run(
         data.name,
@@ -606,12 +913,31 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         data.capacityChildren,
         data.maxOccupancy,
         data.baseOccupancy,
+        data.isShared ? 1 : 0,
+        data.defaultSalesBase,
+        data.bedCount,
         data.status,
         nowIso(),
         roomTypeId,
         propertyId,
         context.tenantId,
       );
+      const roomRows = db
+        .prepare(
+          `SELECT r.*, rt.is_shared, rt.default_sales_base,
+             rt.max_occupancy AS room_type_max_occupancy,
+             rt.bed_count AS room_type_bed_count
+           FROM rooms r
+           JOIN room_types rt
+             ON rt.id = r.room_type_id
+            AND rt.property_id = r.property_id
+            AND rt.tenant_id = r.tenant_id
+            AND rt.organization_id = r.organization_id
+           WHERE r.room_type_id = ? AND r.property_id = ? AND r.tenant_id = ? AND r.deleted_at IS NULL`,
+        )
+        .all(roomTypeId, propertyId, context.tenantId) as RoomRow[];
+      const roomTypeRow = getRoomTypeRow(context, propertyId, roomTypeId);
+      for (const room of roomRows) syncRoomBeds(getPropertyRow(context, propertyId), room, roomTypeRow);
       return roomTypeFromRow(getRoomTypeRow(context, propertyId, roomTypeId));
     },
     async deleteRoomType(context, propertyId, roomTypeId) {
@@ -622,6 +948,11 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         db.prepare(
           `UPDATE rooms
            SET deleted_at = ?, updated_at = ?, status = 'inactive', is_active = 0
+           WHERE room_type_id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+        ).run(deletedAt, deletedAt, roomTypeId, propertyId, context.tenantId);
+        db.prepare(
+          `UPDATE room_beds
+           SET deleted_at = ?, updated_at = ?, is_active = 0
            WHERE room_type_id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
         ).run(deletedAt, deletedAt, roomTypeId, propertyId, context.tenantId);
         db.prepare(
@@ -638,22 +969,35 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
     },
     async listRooms(context, propertyId) {
       getPropertyRow(context, propertyId);
-      return (
+      const rows = (
         db
           .prepare(
-            `SELECT * FROM rooms
-             WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL
-             ORDER BY number ASC`,
+            `SELECT r.*, rt.is_shared, rt.default_sales_base,
+               rt.max_occupancy AS room_type_max_occupancy,
+               rt.bed_count AS room_type_bed_count
+             FROM rooms r
+             LEFT JOIN room_types rt
+               ON rt.id = r.room_type_id
+              AND rt.property_id = r.property_id
+              AND rt.tenant_id = r.tenant_id
+              AND rt.organization_id = r.organization_id
+              AND rt.deleted_at IS NULL
+             WHERE r.property_id = ? AND r.tenant_id = ? AND r.deleted_at IS NULL
+             ORDER BY r.number ASC`,
           )
           .all(propertyId, context.tenantId) as RoomRow[]
-      ).map(roomFromRow);
+      );
+      const bedsByRoom = listBedRowsForRooms(propertyId, rows.map((row) => row.id));
+      return rows.map((row) => roomFromRow(row, bedsByRoom.get(row.id) || []));
     },
     async createRoom(context, propertyId, input) {
       const property = getPropertyRow(context, propertyId);
       const data = normalizeRoomInput(input);
-      getRoomTypeRow(context, propertyId, data.roomTypeId);
+      const roomType = getRoomTypeRow(context, propertyId, data.roomTypeId);
       ensureRoomNumberAvailable(propertyId, data.number);
       const id = crypto.randomUUID();
+      db.exec("BEGIN;");
+      try {
       db.prepare(
         `INSERT INTO rooms (
           id, tenant_id, organization_id, property_id, room_type_id, number, name, floor,
@@ -675,13 +1019,23 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         nowIso(),
         nowIso(),
       );
-      return roomFromRow(getRoomRow(context, propertyId, id));
+        const row = getRoomRow(context, propertyId, id);
+        syncRoomBeds(property, row, roomType, data.beds);
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
+      return roomFromRow(getRoomRow(context, propertyId, id), listBedRowsForRoom(propertyId, id));
     },
     async updateRoom(context, propertyId, roomId, input) {
       const existing = roomFromRow(getRoomRow(context, propertyId, roomId));
       const data = normalizeRoomInput(input, existing);
-      getRoomTypeRow(context, propertyId, data.roomTypeId);
+      const property = getPropertyRow(context, propertyId);
+      const roomType = getRoomTypeRow(context, propertyId, data.roomTypeId);
       ensureRoomNumberAvailable(propertyId, data.number, roomId);
+      db.exec("BEGIN;");
+      try {
       db.prepare(
         `UPDATE rooms
          SET room_type_id = ?, number = ?, name = ?, floor = ?, status = ?, housekeeping_status = ?,
@@ -701,16 +1055,35 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         propertyId,
         context.tenantId,
       );
-      return roomFromRow(getRoomRow(context, propertyId, roomId));
+        const row = getRoomRow(context, propertyId, roomId);
+        syncRoomBeds(property, row, roomType, data.beds);
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
+      return roomFromRow(getRoomRow(context, propertyId, roomId), listBedRowsForRoom(propertyId, roomId));
     },
     async deleteRoom(context, propertyId, roomId) {
       getRoomRow(context, propertyId, roomId);
       const deletedAt = nowIso();
+      db.exec("BEGIN;");
+      try {
       db.prepare(
         `UPDATE rooms
          SET deleted_at = ?, updated_at = ?, status = 'inactive', is_active = 0
          WHERE id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
       ).run(deletedAt, deletedAt, roomId, propertyId, context.tenantId);
+      db.prepare(
+        `UPDATE room_beds
+         SET deleted_at = ?, updated_at = ?, is_active = 0
+         WHERE room_id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+      ).run(deletedAt, deletedAt, roomId, propertyId, context.tenantId);
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
       return { id: roomId, deleted: true };
     },
   };
@@ -764,14 +1137,159 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
   const getRoomRow = async (context: AuthContext, propertyId: string, roomId: string) => {
     await getPropertyRow(context, propertyId);
     const result = await pool.query<RoomRow>(
-      `SELECT * FROM rooms
-       WHERE id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL
+      `SELECT r.*, rt.is_shared, rt.default_sales_base,
+         rt.max_occupancy AS room_type_max_occupancy,
+         rt.bed_count AS room_type_bed_count
+       FROM rooms r
+       LEFT JOIN room_types rt
+         ON rt.id = r.room_type_id
+        AND rt.property_id = r.property_id
+        AND rt.tenant_id = r.tenant_id
+        AND rt.organization_id = r.organization_id
+        AND rt.deleted_at IS NULL
+       WHERE r.id = $1 AND r.property_id = $2 AND r.tenant_id = $3 AND r.deleted_at IS NULL
        LIMIT 1`,
       [roomId, propertyId, context.tenantId],
     );
     const row = result.rows[0];
     if (!row) throw new SecurityError(404, "ROOM_NOT_FOUND");
     return row;
+  };
+
+  const listBedRowsForRoom = async (propertyId: string, roomId: string) => {
+    const result = await pool.query<BedRow>(
+      `SELECT * FROM room_beds
+       WHERE property_id = $1 AND room_id = $2 AND deleted_at IS NULL
+       ORDER BY sort_order ASC, label ASC`,
+      [propertyId, roomId],
+    );
+    return result.rows.map(bedFromRow);
+  };
+
+  const listBedRowsForRooms = async (propertyId: string, roomIds: string[]) => {
+    if (roomIds.length === 0) return new Map<string, BedRecord[]>();
+    const result = await pool.query<BedRow>(
+      `SELECT * FROM room_beds
+       WHERE property_id = $1 AND room_id = ANY($2::text[]) AND deleted_at IS NULL
+       ORDER BY room_id ASC, sort_order ASC, label ASC`,
+      [propertyId, roomIds],
+    );
+    const byRoom = new Map<string, BedRecord[]>();
+    result.rows.forEach((row) => {
+      const current = byRoom.get(row.room_id) || [];
+      current.push(bedFromRow(row));
+      byRoom.set(row.room_id, current);
+    });
+    return byRoom;
+  };
+
+  const hasActiveReservationForBed = async (propertyId: string, bedId: string) => {
+    const result = await pool.query<{ id: string }>(
+      `SELECT id FROM reservations
+       WHERE property_id = $1 AND bed_id = $2 AND deleted_at IS NULL
+         AND status NOT IN ('cancelled', 'no_show', 'checked_out')
+       LIMIT 1`,
+      [propertyId, bedId],
+    );
+    return Boolean(result.rows[0]);
+  };
+
+  const syncRoomBeds = async (
+    client: { query: RoomixPostgresPool["query"] },
+    property: PropertyRow,
+    room: RoomRow,
+    roomType: RoomTypeRow,
+    requestedBeds?: unknown[],
+  ) => {
+    const existingResult = await client.query<BedRow>(
+      `SELECT * FROM room_beds
+       WHERE property_id = $1 AND room_id = $2 AND deleted_at IS NULL
+       ORDER BY sort_order ASC, label ASC`,
+      [property.id, room.id],
+    );
+    const existingRows = existingResult.rows;
+    const existingById = new Map(existingRows.map((row) => [row.id, row]));
+    const shared = roomType.is_shared === true || roomType.is_shared === 1;
+
+    if (!shared) {
+      for (const bed of existingRows) {
+        if (await hasActiveReservationForBed(property.id, bed.id)) continue;
+        await client.query(
+          `UPDATE room_beds
+           SET deleted_at = now(), updated_at = now(), is_active = false
+           WHERE id = $1 AND property_id = $2 AND tenant_id = $3`,
+          [bed.id, property.id, property.tenant_id],
+        );
+      }
+      return;
+    }
+
+    const desiredCount = Math.max(
+      1,
+      requestedBeds?.length || Number(roomType.bed_count || 0) || Number(roomType.max_occupancy || 1),
+    );
+    const normalizedRequestedBeds =
+      requestedBeds && requestedBeds.length > 0
+        ? requestedBeds.map((bed, index) => normalizeBedInput(bed, index + 1))
+        : Array.from({ length: desiredCount }, (_, index) => normalizeBedInput({}, index + 1));
+    const touchedIds = new Set<string>();
+
+    for (const [index, bed] of normalizedRequestedBeds.entries()) {
+      const existing = bed.id ? existingById.get(bed.id) : undefined;
+      const bedId = existing?.id || crypto.randomUUID();
+      touchedIds.add(bedId);
+      if (existing) {
+        await client.query(
+          `UPDATE room_beds
+           SET room_type_id = $1, label = $2, status = $3, occupancy = $4,
+               is_active = $5, sort_order = $6, updated_at = now()
+           WHERE id = $7 AND property_id = $8 AND room_id = $9 AND tenant_id = $10 AND deleted_at IS NULL`,
+          [
+            room.room_type_id,
+            bed.label,
+            bed.status,
+            bed.occupancy,
+            bed.isActive,
+            bed.order || index + 1,
+            bedId,
+            property.id,
+            room.id,
+            property.tenant_id,
+          ],
+        );
+        continue;
+      }
+      await client.query(
+        `INSERT INTO room_beds (
+          id, tenant_id, organization_id, property_id, room_id, room_type_id, label,
+          status, occupancy, is_active, sort_order
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [
+          bedId,
+          property.tenant_id,
+          property.organization_id,
+          property.id,
+          room.id,
+          room.room_type_id,
+          bed.label,
+          bed.status,
+          bed.occupancy,
+          bed.isActive,
+          bed.order || index + 1,
+        ],
+      );
+    }
+
+    for (const existing of existingRows) {
+      if (touchedIds.has(existing.id)) continue;
+      if (await hasActiveReservationForBed(property.id, existing.id)) continue;
+      await client.query(
+        `UPDATE room_beds
+         SET deleted_at = now(), updated_at = now(), is_active = false
+         WHERE id = $1 AND property_id = $2 AND room_id = $3 AND tenant_id = $4`,
+        [existing.id, property.id, room.id, property.tenant_id],
+      );
+    }
   };
 
   const ensureRoomNumberAvailable = async (propertyId: string, number: string, exceptRoomId?: string) => {
@@ -919,8 +1437,9 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       await pool.query(
         `INSERT INTO room_types (
           id, tenant_id, organization_id, property_id, name, description, capacity_adults,
-          capacity_children, max_occupancy, base_occupancy, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          capacity_children, max_occupancy, base_occupancy, is_shared, default_sales_base,
+          bed_count, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           id,
           property.tenant_id,
@@ -932,6 +1451,9 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           data.capacityChildren,
           data.maxOccupancy,
           data.baseOccupancy,
+          data.isShared,
+          data.defaultSalesBase,
+          data.bedCount,
           data.status,
         ],
       );
@@ -943,8 +1465,9 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       await pool.query(
         `UPDATE room_types
          SET name = $1, description = $2, capacity_adults = $3, capacity_children = $4,
-             max_occupancy = $5, base_occupancy = $6, status = $7, updated_at = now()
-         WHERE id = $8 AND property_id = $9 AND tenant_id = $10 AND deleted_at IS NULL`,
+             max_occupancy = $5, base_occupancy = $6, is_shared = $7,
+             default_sales_base = $8, bed_count = $9, status = $10, updated_at = now()
+         WHERE id = $11 AND property_id = $12 AND tenant_id = $13 AND deleted_at IS NULL`,
         [
           data.name,
           data.description,
@@ -952,12 +1475,31 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           data.capacityChildren,
           data.maxOccupancy,
           data.baseOccupancy,
+          data.isShared,
+          data.defaultSalesBase,
+          data.bedCount,
           data.status,
           roomTypeId,
           propertyId,
           context.tenantId,
         ],
       );
+      const property = await getPropertyRow(context, propertyId);
+      const roomTypeRow = await getRoomTypeRow(context, propertyId, roomTypeId);
+      const roomRows = await pool.query<RoomRow>(
+        `SELECT r.*, rt.is_shared, rt.default_sales_base,
+           rt.max_occupancy AS room_type_max_occupancy,
+           rt.bed_count AS room_type_bed_count
+         FROM rooms r
+         JOIN room_types rt
+           ON rt.id = r.room_type_id
+          AND rt.property_id = r.property_id
+          AND rt.tenant_id = r.tenant_id
+          AND rt.organization_id = r.organization_id
+         WHERE r.room_type_id = $1 AND r.property_id = $2 AND r.tenant_id = $3 AND r.deleted_at IS NULL`,
+        [roomTypeId, propertyId, context.tenantId],
+      );
+      for (const room of roomRows.rows) await syncRoomBeds(pool, property, room, roomTypeRow);
       return roomTypeFromRow(await getRoomTypeRow(context, propertyId, roomTypeId));
     },
     async deleteRoomType(context, propertyId, roomTypeId) {
@@ -968,6 +1510,12 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
         await client.query(
           `UPDATE rooms
            SET deleted_at = now(), updated_at = now(), status = 'inactive', is_active = false
+           WHERE room_type_id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
+          [roomTypeId, propertyId, context.tenantId],
+        );
+        await client.query(
+          `UPDATE room_beds
+           SET deleted_at = now(), updated_at = now(), is_active = false
            WHERE room_type_id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
           [roomTypeId, propertyId, context.tenantId],
         );
@@ -989,75 +1537,170 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
     async listRooms(context, propertyId) {
       await getPropertyRow(context, propertyId);
       const result = await pool.query<RoomRow>(
-        `SELECT * FROM rooms
-         WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL
-         ORDER BY number ASC`,
+        `SELECT r.*, rt.is_shared, rt.default_sales_base,
+           rt.max_occupancy AS room_type_max_occupancy,
+           rt.bed_count AS room_type_bed_count
+         FROM rooms r
+         LEFT JOIN room_types rt
+           ON rt.id = r.room_type_id
+          AND rt.property_id = r.property_id
+          AND rt.tenant_id = r.tenant_id
+          AND rt.organization_id = r.organization_id
+          AND rt.deleted_at IS NULL
+         WHERE r.property_id = $1 AND r.tenant_id = $2 AND r.deleted_at IS NULL
+         ORDER BY r.number ASC`,
         [propertyId, context.tenantId],
       );
-      return result.rows.map(roomFromRow);
+      const bedsByRoom = await listBedRowsForRooms(propertyId, result.rows.map((row) => row.id));
+      return result.rows.map((row) => roomFromRow(row, bedsByRoom.get(row.id) || []));
     },
     async createRoom(context, propertyId, input) {
       const property = await getPropertyRow(context, propertyId);
       const data = normalizeRoomInput(input);
-      await getRoomTypeRow(context, propertyId, data.roomTypeId);
+      const roomType = await getRoomTypeRow(context, propertyId, data.roomTypeId);
       await ensureRoomNumberAvailable(propertyId, data.number);
       const id = crypto.randomUUID();
-      await pool.query(
-        `INSERT INTO rooms (
-          id, tenant_id, organization_id, property_id, room_type_id, number, name, floor,
-          status, housekeeping_status, maintenance_status, is_active
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-          id,
-          property.tenant_id,
-          property.organization_id,
-          property.id,
-          data.roomTypeId,
-          data.number,
-          data.name,
-          data.floor,
-          data.status,
-          data.housekeepingStatus,
-          data.maintenanceStatus,
-          data.isActive,
-        ],
-      );
-      return roomFromRow(await getRoomRow(context, propertyId, id));
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO rooms (
+            id, tenant_id, organization_id, property_id, room_type_id, number, name, floor,
+            status, housekeeping_status, maintenance_status, is_active
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            id,
+            property.tenant_id,
+            property.organization_id,
+            property.id,
+            data.roomTypeId,
+            data.number,
+            data.name,
+            data.floor,
+            data.status,
+            data.housekeepingStatus,
+            data.maintenanceStatus,
+            data.isActive,
+          ],
+        );
+        await syncRoomBeds(
+          client,
+          property,
+          {
+            id,
+            tenant_id: property.tenant_id,
+            organization_id: property.organization_id,
+            property_id: property.id,
+            room_type_id: data.roomTypeId,
+            number: data.number,
+            name: data.name,
+            floor: data.floor,
+            status: data.status,
+            housekeeping_status: data.housekeepingStatus,
+            maintenance_status: data.maintenanceStatus,
+            is_active: data.isActive,
+            is_shared: roomType.is_shared,
+            default_sales_base: roomType.default_sales_base,
+            room_type_max_occupancy: roomType.max_occupancy,
+            room_type_bed_count: roomType.bed_count,
+          },
+          roomType,
+          data.beds,
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return roomFromRow(await getRoomRow(context, propertyId, id), await listBedRowsForRoom(propertyId, id));
     },
     async updateRoom(context, propertyId, roomId, input) {
       const existing = roomFromRow(await getRoomRow(context, propertyId, roomId));
       const data = normalizeRoomInput(input, existing);
-      await getRoomTypeRow(context, propertyId, data.roomTypeId);
+      const property = await getPropertyRow(context, propertyId);
+      const roomType = await getRoomTypeRow(context, propertyId, data.roomTypeId);
       await ensureRoomNumberAvailable(propertyId, data.number, roomId);
-      await pool.query(
-        `UPDATE rooms
-         SET room_type_id = $1, number = $2, name = $3, floor = $4, status = $5, housekeeping_status = $6,
-             maintenance_status = $7, is_active = $8, updated_at = now()
-         WHERE id = $9 AND property_id = $10 AND tenant_id = $11 AND deleted_at IS NULL`,
-        [
-          data.roomTypeId,
-          data.number,
-          data.name,
-          data.floor,
-          data.status,
-          data.housekeepingStatus,
-          data.maintenanceStatus,
-          data.isActive,
-          roomId,
-          propertyId,
-          context.tenantId,
-        ],
-      );
-      return roomFromRow(await getRoomRow(context, propertyId, roomId));
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `UPDATE rooms
+           SET room_type_id = $1, number = $2, name = $3, floor = $4, status = $5, housekeeping_status = $6,
+               maintenance_status = $7, is_active = $8, updated_at = now()
+           WHERE id = $9 AND property_id = $10 AND tenant_id = $11 AND deleted_at IS NULL`,
+          [
+            data.roomTypeId,
+            data.number,
+            data.name,
+            data.floor,
+            data.status,
+            data.housekeepingStatus,
+            data.maintenanceStatus,
+            data.isActive,
+            roomId,
+            propertyId,
+            context.tenantId,
+          ],
+        );
+        await syncRoomBeds(
+          client,
+          property,
+          {
+            id: roomId,
+            tenant_id: property.tenant_id,
+            organization_id: property.organization_id,
+            property_id: property.id,
+            room_type_id: data.roomTypeId,
+            number: data.number,
+            name: data.name,
+            floor: data.floor,
+            status: data.status,
+            housekeeping_status: data.housekeepingStatus,
+            maintenance_status: data.maintenanceStatus,
+            is_active: data.isActive,
+            is_shared: roomType.is_shared,
+            default_sales_base: roomType.default_sales_base,
+            room_type_max_occupancy: roomType.max_occupancy,
+            room_type_bed_count: roomType.bed_count,
+          },
+          roomType,
+          data.beds,
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return roomFromRow(await getRoomRow(context, propertyId, roomId), await listBedRowsForRoom(propertyId, roomId));
     },
     async deleteRoom(context, propertyId, roomId) {
       await getRoomRow(context, propertyId, roomId);
-      await pool.query(
-        `UPDATE rooms
-         SET deleted_at = now(), updated_at = now(), status = 'inactive', is_active = false
-         WHERE id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
-        [roomId, propertyId, context.tenantId],
-      );
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `UPDATE rooms
+           SET deleted_at = now(), updated_at = now(), status = 'inactive', is_active = false
+           WHERE id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
+          [roomId, propertyId, context.tenantId],
+        );
+        await client.query(
+          `UPDATE room_beds
+           SET deleted_at = now(), updated_at = now(), is_active = false
+           WHERE room_id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL`,
+          [roomId, propertyId, context.tenantId],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
       return { id: roomId, deleted: true };
     },
   };

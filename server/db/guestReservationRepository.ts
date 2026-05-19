@@ -50,6 +50,7 @@ export type ReservationRecord = {
   propertyId: string;
   guestId: string;
   roomId: string;
+  bedId: string | null;
   roomTypeId: string;
   reservationCode: string;
   checkInDate: string;
@@ -92,6 +93,8 @@ export type ReservationInput = {
   guest_id?: unknown;
   roomId?: unknown;
   room_id?: unknown;
+  bedId?: unknown;
+  bed_id?: unknown;
   roomTypeId?: unknown;
   room_type_id?: unknown;
   reservationCode?: unknown;
@@ -161,6 +164,7 @@ type RoomTypeRow = {
   tenant_id: string;
   organization_id: string;
   property_id: string;
+  is_shared?: boolean | number;
 };
 
 type RoomRow = {
@@ -169,6 +173,7 @@ type RoomRow = {
   organization_id: string;
   property_id: string;
   room_type_id: string;
+  is_shared?: boolean | number;
   status: "active" | "inactive" | "maintenance" | "blocked";
   maintenance_status: "ok" | "needs_attention" | "out_of_order";
   is_active: boolean | number;
@@ -181,6 +186,7 @@ type ReservationRow = {
   property_id: string;
   guest_id: string;
   room_id: string;
+  bed_id?: string | null;
   room_type_id: string;
   reservation_code: string;
   check_in_date: string | Date;
@@ -413,6 +419,7 @@ const reservationFromRow = (row: ReservationRow): ReservationRecord => ({
   propertyId: row.property_id,
   guestId: row.guest_id,
   roomId: row.room_id,
+  bedId: row.bed_id || null,
   roomTypeId: row.room_type_id,
   reservationCode: row.reservation_code,
   checkInDate: dateOnly(row.check_in_date),
@@ -513,6 +520,10 @@ const normalizeReservationInput = (input: ReservationInput, existing?: Reservati
       getInput(source, "roomId", "room_id") === undefined && existing
         ? existing.roomId
         : cleanRequiredText(getInput(source, "roomId", "room_id"), "RESERVATION_ROOM_REQUIRED"),
+    bedId:
+      getInput(source, "bedId", "bed_id") === undefined && existing
+        ? existing.bedId
+        : cleanOptionalText(getInput(source, "bedId", "bed_id")),
     roomTypeId:
       getInput(source, "roomTypeId", "room_type_id") === undefined && existing
         ? existing.roomTypeId
@@ -678,7 +689,7 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
   const getRoomTypeRow = (context: AuthContext, propertyId: string, roomTypeId: string) => {
     const row = db
       .prepare(
-        `SELECT id, tenant_id, organization_id, property_id
+        `SELECT id, tenant_id, organization_id, property_id, is_shared
          FROM room_types
          WHERE id = ? AND property_id = ? AND tenant_id = ? AND status = 'active' AND deleted_at IS NULL
          LIMIT 1`,
@@ -691,9 +702,16 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
   const getRoomRow = (context: AuthContext, propertyId: string, roomId: string) => {
     const row = db
       .prepare(
-        `SELECT id, tenant_id, organization_id, property_id, room_type_id, status, maintenance_status, is_active
-         FROM rooms
-         WHERE id = ? AND property_id = ? AND tenant_id = ? AND deleted_at IS NULL
+        `SELECT r.id, r.tenant_id, r.organization_id, r.property_id, r.room_type_id,
+           rt.is_shared, r.status, r.maintenance_status, r.is_active
+         FROM rooms r
+         JOIN room_types rt
+           ON rt.id = r.room_type_id
+          AND rt.property_id = r.property_id
+          AND rt.tenant_id = r.tenant_id
+          AND rt.organization_id = r.organization_id
+          AND rt.deleted_at IS NULL
+         WHERE r.id = ? AND r.property_id = ? AND r.tenant_id = ? AND r.deleted_at IS NULL
          LIMIT 1`,
       )
       .get(roomId, propertyId, context.tenantId) as RoomRow | undefined;
@@ -703,12 +721,27 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
 
   const validateReservationLinks = (context: AuthContext, propertyId: string, data: ReturnType<typeof normalizeReservationInput>) => {
     getGuestRow(context, propertyId, data.guestId);
-    getRoomTypeRow(context, propertyId, data.roomTypeId);
+    const roomType = getRoomTypeRow(context, propertyId, data.roomTypeId);
     const room = getRoomRow(context, propertyId, data.roomId);
     if (room.room_type_id !== data.roomTypeId) throw new SecurityError(400, "ROOM_TYPE_MISMATCH");
     if (room.status !== "active" || room.is_active === 0 || room.is_active === false || room.maintenance_status === "out_of_order") {
       throw new SecurityError(409, "ROOM_UNAVAILABLE");
     }
+    const isShared = room.is_shared === true || room.is_shared === 1 || roomType.is_shared === true || roomType.is_shared === 1;
+    if (isShared) {
+      if (!data.bedId) throw new SecurityError(400, "RESERVATION_BED_REQUIRED");
+      const bed = db
+        .prepare(
+          `SELECT id FROM room_beds
+           WHERE id = ? AND room_id = ? AND room_type_id = ? AND property_id = ?
+             AND tenant_id = ? AND deleted_at IS NULL AND is_active = 1
+           LIMIT 1`,
+        )
+        .get(data.bedId, data.roomId, data.roomTypeId, propertyId, context.tenantId);
+      if (!bed) throw new SecurityError(404, "BED_NOT_FOUND");
+      return;
+    }
+    if (data.bedId) throw new SecurityError(400, "RESERVATION_BED_NOT_ALLOWED");
   };
 
   const ensureNoReservationConflict = (
@@ -725,6 +758,10 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
          WHERE tenant_id = ?
            AND property_id = ?
            AND room_id = ?
+           AND (
+             (? IS NULL AND bed_id IS NULL)
+             OR (? IS NOT NULL AND (bed_id = ? OR bed_id IS NULL))
+           )
            AND deleted_at IS NULL
            AND status IN (${placeholders})
            AND check_in_date < ?
@@ -736,6 +773,9 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
         context.tenantId,
         propertyId,
         data.roomId,
+        data.bedId,
+        data.bedId,
+        data.bedId,
         ...blockingReservationStatuses,
         data.checkOutDate,
         data.checkInDate,
@@ -881,12 +921,12 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
       const id = crypto.randomUUID();
       db.prepare(
         `INSERT INTO reservations (
-          id, tenant_id, organization_id, property_id, guest_id, room_id, room_type_id,
+          id, tenant_id, organization_id, property_id, guest_id, room_id, bed_id, room_type_id,
           reservation_code, check_in_date, check_out_date, status, source, adults, children,
           total_amount, paid_amount, payment_status, payment_due_at, payment_confirmed_at,
           payment_confirmed_by_user_id, cancellation_reason, cancelled_at, cancelled_by,
           manual_payment_method, manual_payment_reference, metadata, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         property.tenant_id,
@@ -894,6 +934,7 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
         property.id,
         data.guestId,
         data.roomId,
+        data.bedId,
         data.roomTypeId,
         data.reservationCode,
         data.checkInDate,
@@ -928,7 +969,7 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
       ensureNoReservationConflict(context, propertyId, data, reservationId);
       db.prepare(
         `UPDATE reservations
-         SET guest_id = ?, room_id = ?, room_type_id = ?, reservation_code = ?,
+         SET guest_id = ?, room_id = ?, bed_id = ?, room_type_id = ?, reservation_code = ?,
              check_in_date = ?, check_out_date = ?, status = ?, source = ?,
              adults = ?, children = ?, total_amount = ?, paid_amount = ?, payment_status = ?,
              payment_due_at = ?, payment_confirmed_at = ?, payment_confirmed_by_user_id = ?,
@@ -938,6 +979,7 @@ export const createSqliteGuestReservationStore = (db = openRoomixDatabase()): Gu
       ).run(
         data.guestId,
         data.roomId,
+        data.bedId,
         data.roomTypeId,
         data.reservationCode,
         data.checkInDate,
@@ -1087,7 +1129,7 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
 
   const getRoomTypeRow = async (context: AuthContext, propertyId: string, roomTypeId: string) => {
     const result = await pool.query<RoomTypeRow>(
-      `SELECT id, tenant_id, organization_id, property_id
+      `SELECT id, tenant_id, organization_id, property_id, is_shared
        FROM room_types
        WHERE id = $1 AND property_id = $2 AND tenant_id = $3 AND status = 'active' AND deleted_at IS NULL
        LIMIT 1`,
@@ -1100,9 +1142,15 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
 
   const getRoomRow = async (context: AuthContext, propertyId: string, roomId: string) => {
     const result = await pool.query<RoomRow>(
-      `SELECT id, tenant_id, organization_id, property_id, room_type_id, status, maintenance_status, is_active
-       FROM rooms
-       WHERE id = $1 AND property_id = $2 AND tenant_id = $3 AND deleted_at IS NULL
+      `SELECT r.id, r.tenant_id, r.organization_id, r.property_id, r.room_type_id,
+              rt.is_shared, r.status, r.maintenance_status, r.is_active
+       FROM rooms r
+       JOIN room_types rt
+         ON rt.id = r.room_type_id
+        AND rt.property_id = r.property_id
+        AND rt.tenant_id = r.tenant_id
+        AND rt.deleted_at IS NULL
+       WHERE r.id = $1 AND r.property_id = $2 AND r.tenant_id = $3 AND r.deleted_at IS NULL
        LIMIT 1`,
       [roomId, propertyId, context.tenantId],
     );
@@ -1113,12 +1161,26 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
 
   const validateReservationLinks = async (context: AuthContext, propertyId: string, data: ReturnType<typeof normalizeReservationInput>) => {
     await getGuestRow(context, propertyId, data.guestId);
-    await getRoomTypeRow(context, propertyId, data.roomTypeId);
+    const roomType = await getRoomTypeRow(context, propertyId, data.roomTypeId);
     const room = await getRoomRow(context, propertyId, data.roomId);
     if (room.room_type_id !== data.roomTypeId) throw new SecurityError(400, "ROOM_TYPE_MISMATCH");
     if (room.status !== "active" || room.is_active === false || room.is_active === 0 || room.maintenance_status === "out_of_order") {
       throw new SecurityError(409, "ROOM_UNAVAILABLE");
     }
+    const isShared = room.is_shared === true || room.is_shared === 1 || roomType.is_shared === true || roomType.is_shared === 1;
+    if (isShared) {
+      if (!data.bedId) throw new SecurityError(400, "RESERVATION_BED_REQUIRED");
+      const bed = await pool.query<{ id: string }>(
+        `SELECT id FROM room_beds
+         WHERE id = $1 AND room_id = $2 AND room_type_id = $3 AND property_id = $4
+           AND tenant_id = $5 AND deleted_at IS NULL AND is_active = true
+         LIMIT 1`,
+        [data.bedId, data.roomId, data.roomTypeId, propertyId, context.tenantId],
+      );
+      if (!bed.rows[0]) throw new SecurityError(404, "BED_NOT_FOUND");
+      return;
+    }
+    if (data.bedId) throw new SecurityError(400, "RESERVATION_BED_NOT_ALLOWED");
   };
 
   const ensureNoReservationConflict = async (
@@ -1133,16 +1195,21 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
        WHERE tenant_id = $1
          AND property_id = $2
          AND room_id = $3
+         AND (
+           ($4::text IS NULL AND bed_id IS NULL)
+           OR ($4::text IS NOT NULL AND (bed_id = $4::text OR bed_id IS NULL))
+         )
          AND deleted_at IS NULL
-         AND status = ANY($4::text[])
-         AND check_in_date < $5::date
-         AND check_out_date > $6::date
-         AND ($7::text IS NULL OR id <> $7)
+         AND status = ANY($5::text[])
+         AND check_in_date < $6::date
+         AND check_out_date > $7::date
+         AND ($8::text IS NULL OR id <> $8)
        LIMIT 1`,
       [
         context.tenantId,
         propertyId,
         data.roomId,
+        data.bedId,
         [...blockingReservationStatuses],
         data.checkOutDate,
         data.checkInDate,
@@ -1280,12 +1347,12 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
       const id = crypto.randomUUID();
       await pool.query(
         `INSERT INTO reservations (
-          id, tenant_id, organization_id, property_id, guest_id, room_id, room_type_id,
+          id, tenant_id, organization_id, property_id, guest_id, room_id, bed_id, room_type_id,
           reservation_code, check_in_date, check_out_date, status, source, adults, children,
           total_amount, paid_amount, payment_status, payment_due_at, payment_confirmed_at,
           payment_confirmed_by_user_id, cancellation_reason, cancelled_at, cancelled_by,
           manual_payment_method, manual_payment_reference, metadata, notes
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10::date, $11, $12, $13, $14, $15, $16, $17, $18::timestamptz, $19::timestamptz, $20, $21, $22::timestamptz, $23, $24, $25, $26::jsonb, $27)`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11::date, $12, $13, $14, $15, $16, $17, $18, $19::timestamptz, $20::timestamptz, $21, $22, $23::timestamptz, $24, $25, $26, $27::jsonb, $28)`,
         [
           id,
           property.tenant_id,
@@ -1293,6 +1360,7 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
           property.id,
           data.guestId,
           data.roomId,
+          data.bedId,
           data.roomTypeId,
           data.reservationCode,
           data.checkInDate,
@@ -1326,19 +1394,20 @@ export const createPostgresGuestReservationStore = (pool = openPostgresPool()): 
       await ensureNoReservationConflict(context, propertyId, data, reservationId);
       await pool.query(
         `UPDATE reservations
-         SET guest_id = $1, room_id = $2, room_type_id = $3, reservation_code = $4,
-             check_in_date = $5::date, check_out_date = $6::date, status = $7, source = $8,
-             adults = $9, children = $10, total_amount = $11, paid_amount = $12,
-             payment_status = $13, payment_due_at = $14::timestamptz,
-             payment_confirmed_at = $15::timestamptz, payment_confirmed_by_user_id = $16,
-             cancellation_reason = $17, cancelled_at = $18::timestamptz, cancelled_by = $19,
-             manual_payment_method = $20, manual_payment_reference = $21, metadata = $22::jsonb,
-             notes = $23,
+         SET guest_id = $1, room_id = $2, bed_id = $3, room_type_id = $4, reservation_code = $5,
+             check_in_date = $6::date, check_out_date = $7::date, status = $8, source = $9,
+             adults = $10, children = $11, total_amount = $12, paid_amount = $13,
+             payment_status = $14, payment_due_at = $15::timestamptz,
+             payment_confirmed_at = $16::timestamptz, payment_confirmed_by_user_id = $17,
+             cancellation_reason = $18, cancelled_at = $19::timestamptz, cancelled_by = $20,
+             manual_payment_method = $21, manual_payment_reference = $22, metadata = $23::jsonb,
+             notes = $24,
              updated_at = now()
-         WHERE id = $24 AND property_id = $25 AND tenant_id = $26 AND deleted_at IS NULL`,
+         WHERE id = $25 AND property_id = $26 AND tenant_id = $27 AND deleted_at IS NULL`,
         [
           data.guestId,
           data.roomId,
+          data.bedId,
           data.roomTypeId,
           data.reservationCode,
           data.checkInDate,

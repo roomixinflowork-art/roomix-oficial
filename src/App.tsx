@@ -4104,6 +4104,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.backendInvalidDates": "Check-out date must be after check-in.",
     "reservation.backendRoomUnavailable": "This room is not available for reservation.",
     "reservation.backendLinkedDataInvalid": "Guest, room or room type is invalid for this property.",
+    "reservation.bedRequired": "Select a bed to reserve this shared room.",
+    "reservation.bedNotAllowed": "Beds can only be used in shared rooms.",
+    "reservation.bedUnavailable": "This bed is not available for this property.",
     "reservation.pastDateWarning": "This date has already passed. Confirm that you want to register a retroactive reservation.",
     "reservation.unitRelocated": "Unit relocated successfully.",
     "reservation.relocationTriggered": "Relocation flow opened.",
@@ -5092,6 +5095,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.backendInvalidDates": "A data de saída deve ser posterior à entrada.",
     "reservation.backendRoomUnavailable": "Este quarto não está disponível para reserva.",
     "reservation.backendLinkedDataInvalid": "Hóspede, quarto ou tipo de quarto inválido para esta propriedade.",
+    "reservation.bedRequired": "Selecione uma cama para reservar este quarto compartilhado.",
+    "reservation.bedNotAllowed": "Camas só podem ser usadas em quartos compartilhados.",
+    "reservation.bedUnavailable": "Cama indisponível para esta propriedade.",
     "reservation.pastDateWarning": "Esta data já passou. Confira se deseja registrar uma reserva retroativa.",
     "reservation.unitRelocated": "Unidade realocada com sucesso.",
     "reservation.relocationTriggered": "Fluxo de realocação aberto.",
@@ -5727,7 +5733,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "rates.airbnbConnection": "Conexao Airbnb",
     "common.included": "incluidas",
     "common.yes": "Sim",
-    "common.no": "Nao",
+    "common.no": "Não",
     "platform.status.active": "Ativo",
     "platform.status.trial": "Teste",
     "platform.status.suspended": "Suspenso",
@@ -6152,6 +6158,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.backendInvalidDates": "La fecha de salida debe ser posterior a la entrada.",
     "reservation.backendRoomUnavailable": "Esta habitación no está disponible para reserva.",
     "reservation.backendLinkedDataInvalid": "Huésped, habitación o tipo de habitación inválido para esta propiedad.",
+    "reservation.bedRequired": "Selecciona una cama para reservar esta habitación compartida.",
+    "reservation.bedNotAllowed": "Las camas solo se pueden usar en habitaciones compartidas.",
+    "reservation.bedUnavailable": "Cama no disponible para esta propiedad.",
     "reservation.pastDateWarning": "Esta fecha ya pasó. Confirma si quieres registrar una reserva retroactiva.",
     "reservation.unitRelocated": "Unidad reubicada con éxito.",
     "reservation.relocationTriggered": "Flujo de reubicación abierto.",
@@ -11886,10 +11895,10 @@ const normalizeRoomTypeModel = (roomType: RoomType): RoomType => {
     : 1;
   const maxOccupancy = Math.max(
     baseOccupancy,
-    Number(roomType.maxCapacity) ||
+    Number(roomType.maxOccupancy) ||
+      Number(roomType.maxCapacity) ||
       Number(roomType.totalCapacity) ||
       Number(roomType.capacidadeMaxima) ||
-      Number(roomType.maxOccupancy) ||
       baseOccupancy,
   );
   const channelShortName =
@@ -11919,7 +11928,7 @@ const normalizeRoomTypeModel = (roomType: RoomType): RoomType => {
     maxCapacity: maxOccupancy,
     totalCapacity: maxOccupancy,
     capacidadeMaxima: maxOccupancy,
-    bedCount: roomType.bedCount ?? maxOccupancy,
+    bedCount: isPrivateRoom ? 0 : maxOccupancy,
     defaultMealPlan: roomType.defaultMealPlan || "no_meals",
     occupancyPricingEnabled: isPrivateRoom,
     channelMappingStatus: roomType.channelMappingStatus || "not_configured",
@@ -12010,27 +12019,37 @@ const mapInventoryRoomTypeToApp = (
   roomType: InventoryApiRoomType,
   property: PropertyConfig,
   defaultCategoryId = "cat-01",
-): RoomType =>
-  normalizeRoomTypeModel(
+): RoomType => {
+  const isShared =
+    roomType.isShared === true ||
+    roomType.defaultSalesBase === "per-bed" ||
+    (Number(roomType.bedCount || 0) > 0 && Number(roomType.maxOccupancy || 0) > 1);
+  const maxOccupancy = Math.max(1, Number(roomType.maxOccupancy || 1));
+  const baseOccupancy = isShared
+    ? 1
+    : Math.min(maxOccupancy, Math.max(1, Number(roomType.baseOccupancy || 1)));
+  const bedCount = isShared ? Math.max(1, Number(roomType.bedCount || maxOccupancy)) : 0;
+
+  return normalizeRoomTypeModel(
     withPropertyScope<RoomType>(
       {
         id: roomType.id,
         name: roomType.name,
         categoryId: defaultCategoryId,
-        isPrivateRoom: true,
-        isShared: false,
+        isPrivateRoom: !isShared,
+        isShared,
         isSuite: false,
         genderRule: "mixed",
-        defaultSalesBase: "per-room",
-        saleBase: roomType.baseOccupancy,
-        baseOccupancy: roomType.baseOccupancy,
-        baseDeVenda: roomType.baseOccupancy,
-        defaultOccupancy: roomType.baseOccupancy,
-        maxOccupancy: roomType.maxOccupancy,
-        maxCapacity: roomType.maxOccupancy,
-        totalCapacity: roomType.maxOccupancy,
-        capacidadeMaxima: roomType.maxOccupancy,
-        bedCount: roomType.maxOccupancy,
+        defaultSalesBase: isShared ? "per-bed" : "per-room",
+        saleBase: baseOccupancy,
+        baseOccupancy,
+        baseDeVenda: baseOccupancy,
+        defaultOccupancy: baseOccupancy,
+        maxOccupancy,
+        maxCapacity: maxOccupancy,
+        totalCapacity: maxOccupancy,
+        capacidadeMaxima: maxOccupancy,
+        bedCount,
         notes: roomType.description || "",
         active: roomType.status === "active",
         channelIds: {},
@@ -12040,16 +12059,19 @@ const mapInventoryRoomTypeToApp = (
       property,
     ),
   );
+};
 
 const mapAppRoomTypeToInventoryPayload = (
   roomType: RoomType,
 ): InventoryApiRoomTypePayload => {
   const normalized = normalizeRoomTypeModel(roomType);
   const maxOccupancy = Math.max(1, Number(normalized.maxOccupancy) || 1);
+  const isShared = !isRoomTypePrivate(normalized);
   const baseOccupancy = Math.min(
     maxOccupancy,
-    Math.max(1, Number(normalized.defaultOccupancy) || Number(normalized.baseOccupancy) || 1),
+    isShared ? 1 : Math.max(1, Number(normalized.defaultOccupancy) || Number(normalized.baseOccupancy) || 1),
   );
+  const bedCount = isShared ? maxOccupancy : 0;
 
   return {
     name: normalized.name.trim() || normalized.id,
@@ -12058,6 +12080,11 @@ const mapAppRoomTypeToInventoryPayload = (
     capacityChildren: 0,
     maxOccupancy,
     baseOccupancy,
+    isShared,
+    isPrivateRoom: !isShared,
+    defaultSalesBase: isShared ? "per-bed" : "per-room",
+    pricingUnit: isShared ? "bed" : "room",
+    bedCount,
     status: normalized.active === false ? "inactive" : "active",
   };
 };
@@ -12073,6 +12100,26 @@ const mapInventoryRoomToApp = (
       : room.housekeepingStatus === "cleaning"
         ? "in-progress"
         : room.housekeepingStatus;
+  const isShared = room.isShared || room.defaultSalesBase === "per-bed" || (room.beds?.length || 0) > 0;
+  const beds: Bed[] = (room.beds || []).map((bed, index) =>
+    withPropertyScope<Bed>(
+      {
+        id: bed.id,
+        label: bed.label || bed.code || bed.id,
+        name: bed.label || bed.code || bed.id,
+        status:
+          bed.status === "maintenance" || bed.status === "blocked" || bed.status === "inactive"
+            ? "out-of-service"
+            : "clean",
+        occupancy: "vacant",
+        active: (bed.isActive ?? bed.active) !== false && bed.status !== "inactive",
+        order: Number(bed.position ?? bed.order ?? index + 1),
+        mappingStatus: "not_configured",
+        mappingWarnings: [],
+      },
+      property,
+    ),
+  );
 
   return withPropertyScope<Room>(
     {
@@ -12094,6 +12141,9 @@ const mapInventoryRoomToApp = (
       mappingWarnings: [],
       occupancy: "vacant",
       priority: "normal",
+      isShared,
+      capacity: isShared ? Math.max(1, Number(room.capacity || beds.length || 1)) : undefined,
+      beds,
     },
     property,
   );
@@ -12122,6 +12172,16 @@ const mapAppRoomToInventoryPayload = (room: Room): InventoryApiRoomPayload => {
     housekeepingStatus,
     maintenanceStatus: isUnavailable ? "out_of_order" : "ok",
     isActive: room.active !== false,
+    beds: (room.beds || []).map((bed, index) => ({
+      id: bed.id,
+      label: bed.label || bed.name || `Cama ${index + 1}`,
+      name: bed.name || bed.label || `Cama ${index + 1}`,
+      code: bed.channelShortName || null,
+      position: Number(bed.order || index + 1),
+      status: bed.active === false || bed.status === "out-of-service" ? "inactive" : "active",
+      isActive: bed.active !== false,
+      active: bed.active !== false,
+    })),
   };
 };
 
@@ -12317,6 +12377,7 @@ const mapReservationApiToBooking = (
       {
         id: reservation.id,
         roomId: reservation.roomId,
+        bedId: reservation.bedId || undefined,
         guestId: reservation.guestId,
         reservationCode: reservation.reservationCode,
         guest: guestContact.guest || reservation.reservationCode,
@@ -12398,6 +12459,7 @@ const mapBookingToReservationApiPayload = (
   return {
     guestId,
     roomId: booking.roomId,
+    bedId: booking.bedId || null,
     roomTypeId,
     reservationCode: booking.id.startsWith("RES-") ? booking.id : undefined,
     checkInDate,
@@ -12433,6 +12495,9 @@ const getReservationApiErrorMessage = (
     if (error.code === "RESERVATION_DATES_INVALID") return t("reservation.backendInvalidDates");
     if (error.code === "RESERVATION_CHECKIN_DUPLICATE") return t("reservation.checkinAlreadyDone");
     if (error.code === "RESERVATION_PAYMENT_DUPLICATE") return t("reservation.alreadyPaid");
+    if (error.code === "RESERVATION_BED_REQUIRED") return t("reservation.bedRequired") || "Selecione uma cama para reservar este quarto compartilhado.";
+    if (error.code === "RESERVATION_BED_NOT_ALLOWED") return t("reservation.bedNotAllowed") || "Camas só podem ser usadas em quartos compartilhados.";
+    if (error.code === "BED_NOT_FOUND") return t("reservation.bedUnavailable") || "Cama indisponível para esta propriedade.";
     if (error.code === "ROOM_UNAVAILABLE") return t("reservation.backendRoomUnavailable");
     if (
       error.code === "GUEST_NOT_FOUND" ||
@@ -13116,7 +13181,7 @@ const getRateSyncOutboxForProperty = (
 ) => entries.filter((entry) => isItemForProperty(entry, property));
 
 const FNRH_STATUS_LABELS: Record<FnrhReservationStatusValue, string> = {
-  not_ready: "Nao pronto",
+  not_ready: "Não pronto",
   pending_guest_data: "Dados pendentes",
   ready: "Pronto para envio",
   queued: "Enfileirado",
@@ -13128,23 +13193,23 @@ const FNRH_STATUS_LABELS: Record<FnrhReservationStatusValue, string> = {
 };
 
 const FNRH_MISSING_FIELD_LABELS: Record<string, string> = {
-  "guest.full_name": "nome do hospede",
+  "guest.full_name": "nome do hóspede",
   "guest.document_type": "tipo de documento",
-  "guest.document_number": "numero do documento",
-  "guest.country": "pais/nacionalidade",
+  "guest.document_number": "número do documento",
+  "guest.country": "país/nacionalidade",
   "reservation.check_in_date": "data de check-in",
   "reservation.check_out_date": "data de check-out",
-  "settings.enabled": "FNRH habilitada em homologacao",
-    "settings.production_blocked": "produção bloqueada",
+  "settings.enabled": "FNRH habilitada em homologação",
+  "settings.production_blocked": "produção bloqueada",
   "settings.cadastur_regular": "Cadastur regular",
-  "settings.cadastur_number": "numero Cadastur",
-  "settings.responsible_name": "responsavel FNRH",
-  "settings.responsible_cpf": "CPF do responsavel",
-  "settings.api_key": "chave API de homologacao",
+  "settings.cadastur_number": "número Cadastur",
+  "settings.responsible_name": "responsável FNRH",
+  "settings.responsible_cpf": "CPF do responsável",
+  "settings.api_key": "chave API de homologação",
 };
 
 const getFnrhStatusLabel = (status?: FnrhReservationStatusValue) =>
-  status ? FNRH_STATUS_LABELS[status] || status : "Nao pronto";
+  status ? FNRH_STATUS_LABELS[status] || status : "Não pronto";
 
 const getFnrhStatusBadgeClass = (status?: FnrhReservationStatusValue) => {
   if (status === "accepted" || status === "ready") return "bg-state-paid/10 text-state-paid border-state-paid/20";
@@ -20241,6 +20306,8 @@ const PropertySetup = ({
       priority: "normal",
       notes: "",
       active: true,
+      isShared: !isRoomTypePrivate(roomType),
+      capacity: !isRoomTypePrivate(roomType) ? Math.max(1, roomType.maxOccupancy || 1) : roomType.defaultOccupancy,
       channelEnabled: false,
       mappingStatus: "not_configured",
       mappingWarnings: [],
@@ -20265,13 +20332,22 @@ const PropertySetup = ({
     if (!editingRoomType) return;
 
     const normalizedRoomType = normalizeRoomTypeModel(editingRoomType);
-    const draftUnitNumbers = skipUnits
+    const isSharedRoomType = !isRoomTypePrivate(normalizedRoomType);
+    const effectiveSkipUnits = skipUnits && !isSharedRoomType;
+    const draftUnitNumbers = effectiveSkipUnits
       ? []
       : unitDrafts
           .map((u, i) => u.name.trim() || t("setup.roomType.unitLabel", { index: i + 1 }))
           .filter((name, idx, arr) => arr.indexOf(name) === idx);
     const legacyNumbers = parseRoomTypeRoomDraft();
-    const requestedRoomNumbers = [...new Set([...draftUnitNumbers, ...legacyNumbers])];
+    let requestedRoomNumbers = [...new Set([...draftUnitNumbers, ...legacyNumbers])];
+    if (isSharedRoomType && requestedRoomNumbers.length === 0) {
+      requestedRoomNumbers = [
+        normalizedRoomType.shortName ||
+          normalizedRoomType.name ||
+          t("setup.roomType.unitLabel", { index: 1 }),
+      ];
+    }
     const existingRoomType = roomTypes.find((rt) => rt.id === normalizedRoomType.id);
     const defaultCategoryId = categories[0]?.id || "cat-01";
 
@@ -20307,6 +20383,13 @@ const PropertySetup = ({
           .filter(isLinkedToCurrentType)
           .map((room) => getRoomUnitNumber(room) || room.unitNumber || room.id),
       );
+      if (!isRoomTypePrivate(savedRoomType) && linkedExistingNumbers.size === 0 && requestedRoomNumbers.length === 0) {
+        requestedRoomNumbers = [
+          savedRoomType.shortName ||
+            savedRoomType.name ||
+            t("setup.roomType.unitLabel", { index: 1 }),
+        ];
+      }
       const reservedRoomNumbers = new Set<string>(
         rooms
           .filter((room) => !isLinkedToCurrentType(room))
@@ -20317,7 +20400,7 @@ const PropertySetup = ({
       const roomsToCreate = requestedRoomNumbers
         .filter((unitNumber) => !linkedExistingNumbers.has(unitNumber))
         .map((unitNumber) => reserveUniqueRoomUnitNumber(unitNumber, reservedRoomNumbers));
-      const apiRooms = await Promise.all(
+      await Promise.all(
         roomsToCreate.map((unitNumber) =>
           inventoryApiService.createRoom(
             inventoryProperty.id,
@@ -20336,22 +20419,66 @@ const PropertySetup = ({
         }
         return [...withoutDraft, savedRoomType];
       });
-      if (apiRooms.length > 0) {
-        setRooms((prev) => [
-          ...prev,
-          ...apiRooms.map((room) => mapInventoryRoomToApp(room, inventoryProperty)),
-        ]);
-      }
+      const refreshedRooms = await inventoryApiService.listRooms(inventoryProperty.id);
+      setRooms(refreshedRooms.map((room) => mapInventoryRoomToApp(room, inventoryProperty)));
       showToast(t("common.saveSuccess"), "success");
       setEditingRoomType(null);
     } catch (error) {
       showToast(
         isInventoryAccessError(error)
           ? t("common.inventoryAccessDenied")
-          : "Nao foi possivel salvar este tipo de quarto no banco. Tente novamente.",
+          : "Não foi possível salvar este tipo de quarto no banco. Tente novamente.",
         "warning",
       );
     }
+  };
+
+  const persistRoomInventoryState = async (room: Room, successMessage?: string) => {
+    const inventoryProperty = ensurePropertyReady
+      ? await ensurePropertyReady(property)
+      : property;
+    const scopedRoom = withPropertyScope(
+      {
+        ...room,
+        roomTypeId: room.roomTypeId || room.typeId,
+        typeId: room.typeId || room.roomTypeId || "",
+      },
+      inventoryProperty,
+    );
+    const apiRoom = await inventoryApiService.updateRoom(
+      inventoryProperty.id,
+      scopedRoom.id,
+      mapAppRoomToInventoryPayload(scopedRoom),
+    );
+    const savedRoom = mapInventoryRoomToApp(apiRoom, inventoryProperty);
+    setRooms((prev) => prev.map((item) => (item.id === room.id || item.id === savedRoom.id ? savedRoom : item)));
+    if (successMessage) showToast(successMessage, "success");
+    return savedRoom;
+  };
+
+  const updateRoomBedsAndPersist = (
+    roomId: string,
+    updater: (beds: Bed[]) => Bed[],
+    successMessage?: string,
+  ) => {
+    const currentRoom = rooms.find((room) => room.id === roomId);
+    if (!currentRoom) return;
+    const nextRoom = {
+      ...currentRoom,
+      beds: updater([...(currentRoom.beds || [])]).map((bed, index) => ({
+        ...bed,
+        order: bed.order ?? index + 1,
+      })),
+    };
+    setRooms((prev) => prev.map((room) => (room.id === roomId ? nextRoom : room)));
+    void persistRoomInventoryState(nextRoom, successMessage).catch((error) => {
+      showToast(
+        isInventoryAccessError(error)
+          ? t("common.inventoryAccessDenied")
+          : "Não foi possível salvar as camas desta unidade. Tente novamente.",
+        "warning",
+      );
+    });
   };
 
   const saveEditingRoom = async () => {
@@ -20465,7 +20592,7 @@ const PropertySetup = ({
         showToast(
           isInventoryAccessError(error)
             ? t("common.inventoryAccessDenied")
-            : "Nao foi possivel excluir esta unidade no banco. Tente novamente.",
+            : "Não foi possível excluir esta unidade no banco. Tente novamente.",
           "warning",
         );
         return;
@@ -20504,7 +20631,7 @@ const PropertySetup = ({
           showToast(
             isInventoryAccessError(error)
               ? t("common.inventoryAccessDenied")
-              : "Nao foi possivel desativar este tipo de quarto no banco. Tente novamente.",
+              : "Não foi possível desativar este tipo de quarto no banco. Tente novamente.",
             "warning",
           );
           return;
@@ -20525,7 +20652,7 @@ const PropertySetup = ({
           showToast(
             isInventoryAccessError(error)
               ? t("common.inventoryAccessDenied")
-              : "Nao foi possivel excluir este tipo de quarto no banco. Tente novamente.",
+              : "Não foi possível excluir este tipo de quarto no banco. Tente novamente.",
             "warning",
           );
           return;
@@ -20538,21 +20665,29 @@ const PropertySetup = ({
         );
       }
     } else if (pendingDelete.entity === "bed" && pendingDelete.parentId) {
-      setRooms((prev) =>
-        prev.map((r) => {
-          if (r.id === pendingDelete.parentId && r.beds) {
-            return {
-              ...r,
-              beds: r.beds.filter((b) => b.id !== pendingDelete.id),
-            };
-          }
-          return r;
-        }),
-      );
-      showToast(
-        t("setup.dna.bedRemoved", { name: pendingDelete.name }),
-        "success",
-      );
+      const currentRoom = rooms.find((room) => room.id === pendingDelete.parentId);
+      if (!currentRoom) {
+        setPendingDelete(null);
+        return;
+      }
+      const nextRoom = {
+        ...currentRoom,
+        beds: (currentRoom.beds || []).filter((bed) => bed.id !== pendingDelete.id),
+      };
+      try {
+        await persistRoomInventoryState(
+          nextRoom,
+          t("setup.dna.bedRemoved", { name: pendingDelete.name }),
+        );
+      } catch (error) {
+        showToast(
+          isInventoryAccessError(error)
+            ? t("common.inventoryAccessDenied")
+            : "Não foi possível remover esta cama no banco. Tente novamente.",
+          "warning",
+        );
+        return;
+      }
     }
 
     setPendingDelete(null);
@@ -20678,6 +20813,15 @@ const PropertySetup = ({
     if (!editingRoomType) return;
     const currentBase = Math.max(1, Number(editingRoomType.defaultOccupancy) || 1);
     const nextBase = isPrivateRoom ? currentBase : 1;
+    const nextCapacity = Math.max(
+      nextBase,
+      Number(editingRoomType.maxOccupancy) ||
+        Number(editingRoomType.bedCount) ||
+        nextBase,
+    );
+    if (!isPrivateRoom) {
+      setSkipUnits(false);
+    }
     setEditingRoomType(
       normalizeRoomTypeModel({
         ...editingRoomType,
@@ -20685,7 +20829,11 @@ const PropertySetup = ({
         isShared: !isPrivateRoom,
         defaultSalesBase: isPrivateRoom ? "per-room" : "per-bed",
         defaultOccupancy: nextBase,
-        maxOccupancy: Math.max(nextBase, Number(editingRoomType.maxOccupancy) || nextBase),
+        maxOccupancy: nextCapacity,
+        maxCapacity: nextCapacity,
+        totalCapacity: nextCapacity,
+        capacidadeMaxima: nextCapacity,
+        bedCount: isPrivateRoom ? 0 : nextCapacity,
       }),
     );
   };
@@ -22151,7 +22299,7 @@ const PropertySetup = ({
                     {rooms
                       .filter((r) => {
                         const rt = roomTypes.find((t) => t.id === r.typeId);
-                        return rt?.isShared;
+                        return r.isShared || rt?.isShared;
                       })
                       .map((r) => (
                         <div
@@ -22171,48 +22319,36 @@ const PropertySetup = ({
                             </div>
                             <button
                               onClick={() => {
-                                setRooms((prev) =>
-                                  prev.map((rn) => {
-                                    if (rn.id === r.id) {
-                                      const currentBeds = rn.beds || [];
-                                      const maxOrder =
-                                        currentBeds.length > 0
-                                          ? Math.max(
-                                              ...currentBeds.map(
-                                                (b) =>
-                                                  b.order ??
-                                                  currentBeds.indexOf(b),
-                                              ),
-                                            )
-                                          : 0;
-                                      const newBed: Bed = {
-                                        id: `b-${Date.now()}`,
-                                        label: t(
-                                          "setup.roomInventory.bedLabel",
-                                          { count: currentBeds.length + 1 },
-                                        ),
-                                        name: t(
-                                          "setup.roomInventory.bedLabel",
-                                          { count: currentBeds.length + 1 },
-                                        ),
-                                        status: "clean",
-                                        occupancy: "vacant",
-                                        active: true,
-                                        order: maxOrder + 1,
-                                      };
-                                      return {
-                                        ...rn,
-                                        beds: [...currentBeds, newBed],
-                                      };
-                                    }
-                                    return rn;
-                                  }),
-                                );
-                                showToast(
+                                updateRoomBedsAndPersist(
+                                  r.id,
+                                  (currentBeds) => {
+                                    const maxOrder =
+                                      currentBeds.length > 0
+                                        ? Math.max(
+                                            ...currentBeds.map(
+                                              (bed, index) => bed.order ?? index + 1,
+                                            ),
+                                          )
+                                        : 0;
+                                    const nextIndex = currentBeds.length + 1;
+                                    const newBed: Bed = {
+                                      id: `bed-${Date.now()}`,
+                                      label: t("setup.roomInventory.bedLabel", {
+                                        count: nextIndex,
+                                      }),
+                                      name: t("setup.roomInventory.bedLabel", {
+                                        count: nextIndex,
+                                      }),
+                                      status: "clean",
+                                      occupancy: "vacant",
+                                      active: true,
+                                      order: maxOrder + 1,
+                                    };
+                                    return [...currentBeds, newBed];
+                                  },
                                   t("setup.roomInventory.newBedAdded", {
                                     id: r.id,
                                   }),
-                                  "success",
                                 );
                               }}
                               className="w-10 h-10 rounded-2xl bg-surface-muted flex items-center justify-center text-text-muted hover:bg-text-vibrant hover:text-white transition-all shadow-sm active:scale-95"
@@ -22260,36 +22396,40 @@ const PropertySetup = ({
                                           }),
                                         );
                                       }}
+                                      onBlur={(e) => {
+                                        const label = e.currentTarget.value.trim();
+                                        updateRoomBedsAndPersist(r.id, (beds) =>
+                                          beds.map((item) =>
+                                            item.id === bed.id
+                                              ? {
+                                                  ...item,
+                                                  label: label || item.label || item.name || bed.id,
+                                                  name: label || item.name || item.label || bed.id,
+                                                }
+                                              : item,
+                                          ),
+                                        );
+                                      }}
                                       className="bg-transparent border-none outline-none w-full text-[10px] font-black uppercase text-text-main truncate placeholder:text-text-muted/40"
                                     />
                                   </div>
                                   <div className="flex items-center gap-1 opacity-20 group-hover/bed:opacity-100 transition-opacity shrink-0">
                                     {bedIndex > 0 && (
                                       <button
-                                        title="Move Up"
+                                        title="Mover para cima"
                                         onClick={() => {
-                                          setRooms((prev) =>
-                                            prev.map((rn) => {
-                                              if (rn.id === r.id && rn.beds) {
-                                                const newBeds = rn.beds
-                                                  .map((b, i) => ({
-                                                    ...b,
-                                                    order: b.order ?? i,
-                                                  }))
-                                                  .sort(
-                                                    (a, b) => a.order - b.order,
-                                                  );
-                                                const targetOrder =
-                                                  newBeds[bedIndex - 1].order;
-                                                newBeds[bedIndex - 1].order =
-                                                  newBeds[bedIndex].order;
-                                                newBeds[bedIndex].order =
-                                                  targetOrder;
-                                                return { ...rn, beds: newBeds };
-                                              }
-                                              return rn;
-                                            }),
-                                          );
+                                          updateRoomBedsAndPersist(r.id, (beds) => {
+                                            const newBeds = beds
+                                              .map((item, index) => ({
+                                                ...item,
+                                                order: item.order ?? index + 1,
+                                              }))
+                                              .sort((a, b) => (a.order || 0) - (b.order || 0));
+                                            const targetOrder = newBeds[bedIndex - 1].order;
+                                            newBeds[bedIndex - 1].order = newBeds[bedIndex].order;
+                                            newBeds[bedIndex].order = targetOrder;
+                                            return newBeds;
+                                          });
                                         }}
                                         className="p-1.5 hover:bg-surface-muted rounded-lg text-text-muted hover:text-text-main transition-colors"
                                       >
@@ -22301,23 +22441,15 @@ const PropertySetup = ({
                                     )}
                                     <button
                                       onClick={() => {
-                                        setRooms((prev) =>
-                                          prev.map((rn) => {
-                                            if (rn.id === r.id && rn.beds) {
-                                              return {
-                                                ...rn,
-                                                beds: rn.beds.map((b) =>
-                                                  b.id === bed.id
-                                                    ? {
-                                                        ...b,
-                                                        active: !b.active,
-                                                      }
-                                                    : b,
-                                                ),
-                                              };
-                                            }
-                                            return rn;
-                                          }),
+                                        updateRoomBedsAndPersist(r.id, (beds) =>
+                                          beds.map((item) =>
+                                            item.id === bed.id
+                                              ? {
+                                                  ...item,
+                                                  active: !item.active,
+                                                }
+                                              : item,
+                                          ),
                                         );
                                       }}
                                       className={`p-1.5 rounded-lg ${bed.active ? "hover:bg-yellow-50 text-text-muted hover:text-yellow-600" : "bg-surface-muted text-text-muted"}`}
@@ -22346,43 +22478,30 @@ const PropertySetup = ({
                               ))}
                             <button
                               onClick={() => {
-                                setRooms((prev) =>
-                                  prev.map((rn) => {
-                                    if (rn.id === r.id) {
-                                      const existingBeds = rn.beds || [];
-                                      const nextOrder =
-                                        existingBeds.length > 0
-                                          ? Math.max(
-                                              ...existingBeds.map(
-                                                (b) => b.order || 0,
-                                              ),
-                                            ) + 1
-                                          : 1;
-                                      const nextLetter = String.fromCharCode(
-                                        65 + existingBeds.length,
-                                      );
-                                      const newBed: Bed = {
-                                        id: `${r.id}-${nextLetter.toLowerCase()}`,
-                                        name: `${nextLetter}`,
-                                        label: `${nextLetter}`,
-                                        status: "clean",
-                                        occupancy: "vacant",
-                                        active: true,
-                                        order: nextOrder,
-                                      };
-                                      return {
-                                        ...rn,
-                                        beds: [...existingBeds, newBed],
-                                      };
-                                    }
-                                    return rn;
-                                  }),
-                                );
-                                showToast(
+                                updateRoomBedsAndPersist(
+                                  r.id,
+                                  (existingBeds) => {
+                                    const nextOrder =
+                                      existingBeds.length > 0
+                                        ? Math.max(...existingBeds.map((bed) => bed.order || 0)) + 1
+                                        : 1;
+                                    const nextLabel = t("setup.roomInventory.bedLabel", {
+                                      count: existingBeds.length + 1,
+                                    });
+                                    const newBed: Bed = {
+                                      id: `${r.id}-bed-${Date.now()}`,
+                                      name: nextLabel,
+                                      label: nextLabel,
+                                      status: "clean",
+                                      occupancy: "vacant",
+                                      active: true,
+                                      order: nextOrder,
+                                    };
+                                    return [...existingBeds, newBed];
+                                  },
                                   t("setup.roomInventory.newBedAdded", {
                                     id: r.displayName || r.id,
                                   }),
-                                  "success",
                                 );
                               }}
                               className="w-full p-3 bg-dashed-border border border-dashed border-border-subtle rounded-2xl text-[9px] font-black uppercase tracking-widest text-text-muted hover:bg-white hover:text-text-vibrant transition-all"
@@ -22396,7 +22515,7 @@ const PropertySetup = ({
 
                   {rooms.filter((r) => {
                     const rt = roomTypes.find((t) => t.id === r.typeId);
-                    return rt?.isShared;
+                    return r.isShared || rt?.isShared;
                   }).length === 0 && (
                     <div className="p-16 border border-dashed border-border-subtle rounded-[48px] bg-surface-muted/30">
                       <p className="text-sm font-bold text-text-muted italic">
@@ -24672,17 +24791,22 @@ const PropertySetup = ({
                     min={editingRoomTypeIsPrivate ? editingRoomType.defaultOccupancy : 1}
                     inputMode="numeric"
                     value={editingRoomType.maxOccupancy || ""}
-                    onChange={(e) =>
-                      setEditingRoomType({
-                        ...editingRoomType,
-                        maxOccupancy:
-                          e.target.value === "" ? 0 : Number(e.target.value),
-                      })
+                      onChange={(e) =>
+                      {
+                        const nextCapacity = e.target.value === "" ? 0 : Number(e.target.value);
+                        setEditingRoomType({
+                          ...editingRoomType,
+                          maxOccupancy: nextCapacity,
+                          maxCapacity: nextCapacity,
+                          totalCapacity: nextCapacity,
+                          capacidadeMaxima: nextCapacity,
+                          bedCount: editingRoomTypeIsPrivate ? 0 : nextCapacity,
+                        });
+                      }
                     }
                     onBlur={(e) =>
-                      setEditingRoomType({
-                        ...editingRoomType,
-                        maxOccupancy: Math.max(
+                      {
+                        const nextCapacity = Math.max(
                           editingRoomTypeIsPrivate
                             ? editingRoomType.defaultOccupancy || 1
                             : 1,
@@ -24690,8 +24814,16 @@ const PropertySetup = ({
                             (editingRoomTypeIsPrivate
                               ? editingRoomType.defaultOccupancy || 1
                               : 1),
-                        ),
-                      })
+                        );
+                        setEditingRoomType({
+                          ...editingRoomType,
+                          maxOccupancy: nextCapacity,
+                          maxCapacity: nextCapacity,
+                          totalCapacity: nextCapacity,
+                          capacidadeMaxima: nextCapacity,
+                          bedCount: editingRoomTypeIsPrivate ? 0 : nextCapacity,
+                        });
+                      }
                     }
                     className="w-full bg-amber-50/50 border border-amber-200 rounded-2xl py-2.5 px-4 text-sm font-bold outline-none h-[42px] focus:ring-2 focus:ring-amber-500/20"
                     placeholder={t("setup.roomType.maxCapPlaceholder")}
@@ -24720,12 +24852,14 @@ const PropertySetup = ({
                 <label className="flex items-center gap-3 p-3 bg-surface-muted/50 rounded-2xl border border-border-subtle cursor-pointer hover:bg-surface-muted transition-colors">
                   <input
                     type="checkbox"
-                    checked={skipUnits}
+                    checked={editingRoomTypeIsPrivate ? skipUnits : false}
+                    disabled={!editingRoomTypeIsPrivate}
                     onChange={(e) => {
+                      if (!editingRoomTypeIsPrivate) return;
                       setSkipUnits(e.target.checked);
                       if (e.target.checked) setUnitDrafts([]);
                     }}
-                    className="w-4 h-4 rounded accent-text-vibrant"
+                    className="w-4 h-4 rounded accent-text-vibrant disabled:cursor-not-allowed disabled:opacity-50"
                   />
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-widest text-text-main">
@@ -47569,12 +47703,21 @@ export default function App() {
     return rooms.map((room) => {
       const rt = roomTypes.find((t) => t.id === room.typeId);
       const cat = categories.find((c) => c.id === rt?.categoryId);
+      const isShared = room.isShared || rt?.isShared || false;
+      const sharedCapacity = Math.max(
+        1,
+        Number(room.beds?.length || 0) ||
+          Number(room.capacity || 0) ||
+          Number(rt?.bedCount || 0) ||
+          Number(rt?.maxOccupancy || 0) ||
+          1,
+      );
       return {
         ...room,
         type: rt?.name || "Unknown",
         category: cat?.name || "Unknown",
-        capacity: rt?.defaultOccupancy || 0,
-        isShared: rt?.isShared || false,
+        capacity: isShared ? sharedCapacity : rt?.maxOccupancy || rt?.defaultOccupancy || room.capacity || 0,
+        isShared,
       } as Room & {
         type: string;
         category: string;

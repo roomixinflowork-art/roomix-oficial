@@ -2718,7 +2718,14 @@ async function startServer() {
       } catch (error) {
         if (
           error instanceof SecurityError &&
-          ["RESERVATION_DATE_CONFLICT", "ROOM_UNAVAILABLE", "ROOM_TYPE_MISMATCH"].includes(error.code)
+          [
+            "RESERVATION_DATE_CONFLICT",
+            "ROOM_UNAVAILABLE",
+            "ROOM_TYPE_MISMATCH",
+            "RESERVATION_BED_REQUIRED",
+            "RESERVATION_BED_NOT_ALLOWED",
+            "BED_NOT_FOUND",
+          ].includes(error.code)
         ) {
           await recordPersistentAudit(req, "reservation_create_blocked", "reservation", undefined, {
             code: error.code,

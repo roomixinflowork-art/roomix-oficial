@@ -23,6 +23,7 @@ export type ReservationApiReservation = {
   propertyId: string;
   guestId: string;
   roomId: string;
+  bedId: string | null;
   roomTypeId: string;
   reservationCode: string;
   checkInDate: string;
@@ -49,6 +50,7 @@ export type ReservationApiReservation = {
 export type ReservationApiPayload = {
   guestId: string;
   roomId: string;
+  bedId?: string | null;
   roomTypeId: string;
   reservationCode?: string;
   checkInDate: string;

@@ -44,6 +44,7 @@
     "communication:automations:test": "tsx scripts/communication-automations-smoke.ts",
     "communication:automations:drain": "tsx scripts/communication-automations-drain.ts",
     "billing:test": "tsx scripts/billing-smoke.ts",
+    "shared-rooms:test": "tsx scripts/shared-rooms-beds-smoke.ts",
     "operational:hardening:test": "tsx scripts/operational-hardening-smoke.ts",
     "fnrh:test": "tsx scripts/fnrh-smoke.ts",
     "fnrh:staging:qa-user": "tsx scripts/fnrh-staging-qa-user.ts",

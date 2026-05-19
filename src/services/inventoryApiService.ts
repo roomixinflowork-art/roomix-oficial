@@ -25,8 +25,27 @@ export type InventoryApiRoomType = {
   capacityChildren: number;
   maxOccupancy: number;
   baseOccupancy: number;
+  isShared: boolean;
+  defaultSalesBase: "per-room" | "per-bed";
+  bedCount: number;
   status: "active" | "inactive";
   roomCount: number;
+};
+
+export type InventoryApiBed = {
+  id: string;
+  tenantId: string;
+  organizationId: string;
+  propertyId: string;
+  roomId: string;
+  roomTypeId: string;
+  label: string;
+  code: string | null;
+  position?: number;
+  order?: number;
+  status: "active" | "inactive" | "maintenance" | "blocked";
+  isActive?: boolean;
+  active?: boolean;
 };
 
 export type InventoryApiRoom = {
@@ -42,6 +61,10 @@ export type InventoryApiRoom = {
   housekeepingStatus: "clean" | "dirty" | "cleaning" | "inspected";
   maintenanceStatus: "ok" | "needs_attention" | "out_of_order";
   isActive: boolean;
+  isShared: boolean;
+  capacity: number;
+  defaultSalesBase: "per-room" | "per-bed";
+  beds: InventoryApiBed[];
 };
 
 export type InventoryApiRoomTypePayload = {
@@ -51,6 +74,11 @@ export type InventoryApiRoomTypePayload = {
   capacityChildren: number;
   maxOccupancy: number;
   baseOccupancy: number;
+  isShared?: boolean;
+  isPrivateRoom?: boolean;
+  defaultSalesBase?: "per-room" | "per-bed";
+  pricingUnit?: "room" | "bed";
+  bedCount?: number;
   status: "active" | "inactive";
 };
 
@@ -77,6 +105,17 @@ export type InventoryApiRoomPayload = {
   housekeepingStatus: "clean" | "dirty" | "cleaning" | "inspected";
   maintenanceStatus: "ok" | "needs_attention" | "out_of_order";
   isActive: boolean;
+  beds?: Array<{
+    id?: string;
+    label?: string;
+    name?: string;
+    code?: string | null;
+    position?: number;
+    order?: number;
+    status?: "active" | "inactive" | "maintenance" | "blocked";
+    isActive?: boolean;
+    active?: boolean;
+  }>;
 };
 
 export class InventoryApiError extends Error {
@@ -159,6 +198,7 @@ export const inventoryApiService = {
     });
     return data.property;
   },
+
 
   async listRoomTypes(propertyId: string) {
     const data = await requestJson<{ roomTypes: InventoryApiRoomType[] }>(

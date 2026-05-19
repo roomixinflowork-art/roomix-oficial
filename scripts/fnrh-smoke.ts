@@ -332,6 +332,109 @@ try {
   });
   await expectJson(viewerRetry, 403, "viewer cannot retry FNRH submission");
 
+  const adminRetry = await expectJson<{
+    result: { queued: boolean; dryRun: true; statusRecord: { status: string }; log: { id: string; responseSummary: { realSubmission?: boolean } } };
+  }>(
+    await api("/api/properties/prop-qa-alpha/reservations/res-qa-alpha-101-confirmed/fnrh/retry", {
+      method: "POST",
+      headers: adminJsonHeaders,
+      body: JSON.stringify({}),
+    }),
+    200,
+    "admin retry remains dry-run",
+  );
+  assert.equal(adminRetry.result.dryRun, true);
+  assert.equal(adminRetry.result.queued, true);
+  assert.equal(adminRetry.result.log.responseSummary.realSubmission, false);
+
+  const monitor = await expectJson<{
+    monitor: {
+      rows: Array<{
+        propertyId?: string;
+        reservationId: string;
+        status: string;
+        latestLogId: string | null;
+        retryScheduled: boolean;
+        hasRequestResponse: boolean;
+        message: string | null;
+      }>;
+      total: number;
+      applicable: boolean;
+      environment: string;
+    };
+  }>(
+    await api("/api/properties/prop-qa-alpha/fnrh/monitor?dateFrom=2000-01-01&dateTo=2099-12-31&pageSize=50", {
+      headers: adminHeaders,
+    }),
+    200,
+    "list FNRH monitor",
+  );
+  assert.equal(monitor.monitor.environment, "sandbox");
+  assert.equal(monitor.monitor.applicable, true);
+  assert(monitor.monitor.total >= 2, "monitor must include evaluated reservations");
+  assert(
+    monitor.monitor.rows.some((row) => row.reservationId === missingReservation.reservation.id && row.status === "pending_guest_data"),
+    "monitor must include missing-data reservation",
+  );
+  assert(
+    monitor.monitor.rows.some((row) => row.reservationId === "res-qa-alpha-101-confirmed" && row.status === "queued"),
+    "monitor must include queued reservation",
+  );
+  const monitorJson = JSON.stringify(monitor);
+  assert(!monitorJson.includes(fnrhApiKey), "monitor must not include API key");
+  assert(!monitorJson.includes(responsibleCpf), "monitor must not include full responsible CPF");
+  assert(!monitorJson.includes("12345678900"), "monitor must not include full document number");
+
+  const queuedMonitor = await expectJson<{ monitor: { rows: Array<{ status: string }> } }>(
+    await api("/api/properties/prop-qa-alpha/fnrh/monitor?status=queued", { headers: adminHeaders }),
+    200,
+    "monitor filter by queued status",
+  );
+  assert(queuedMonitor.monitor.rows.length >= 1, "queued filter must return queued rows");
+  assert(queuedMonitor.monitor.rows.every((row) => row.status === "queued"), "queued filter must only return queued statuses");
+
+  const pendingMonitor = await expectJson<{ monitor: { rows: Array<{ reservationId: string; status: string; message: string | null }> } }>(
+    await api("/api/properties/prop-qa-alpha/fnrh/monitor?status=pending_guest_data", { headers: adminHeaders }),
+    200,
+    "monitor filter by pending data",
+  );
+  assert(
+    pendingMonitor.monitor.rows.some((row) => row.reservationId === missingReservation.reservation.id && row.message),
+    "pending filter must surface missing-data message",
+  );
+
+  const rescheduledMonitor = await expectJson<{ monitor: { rows: Array<{ reservationId: string; retryScheduled: boolean }> } }>(
+    await api("/api/properties/prop-qa-alpha/fnrh/monitor?status=rescheduled", { headers: adminHeaders }),
+    200,
+    "monitor filter by rescheduled",
+  );
+  assert(
+    rescheduledMonitor.monitor.rows.some((row) => row.reservationId === "res-qa-alpha-101-confirmed" && row.retryScheduled),
+    "rescheduled filter must include retry row",
+  );
+
+  const viewerMonitor = await expectJson<{ monitor: { rows: Array<{ reservationId: string }> } }>(
+    await api("/api/properties/prop-qa-alpha/fnrh/monitor", { headers: { cookie: viewer.cookie } }),
+    200,
+    "viewer can read FNRH monitor",
+  );
+  assert(viewerMonitor.monitor.rows.length >= 1, "viewer monitor read should return scoped rows");
+
+  const betaMonitor = await api("/api/properties/prop-qa-beta/fnrh/monitor", { headers: adminHeaders });
+  await expectJson(betaMonitor, 403, "admin alpha cannot read beta FNRH monitor");
+
+  const detailLogId = monitor.monitor.rows.find((row) => row.latestLogId)?.latestLogId || adminRetry.result.log.id;
+  const logDetail = await expectJson<{ log: Record<string, unknown> }>(
+    await api(`/api/properties/prop-qa-alpha/fnrh/logs/${detailLogId}`, { headers: adminHeaders }),
+    200,
+    "FNRH log detail is available",
+  );
+  const detailJson = JSON.stringify(logDetail);
+  assert(!detailJson.includes(fnrhApiKey), "log detail must not include API key");
+  assert(!detailJson.includes(responsibleCpf), "log detail must not include full responsible CPF");
+  assert(!detailJson.includes("12345678900"), "log detail must not include full document number");
+  assert(logDetail.log.request && logDetail.log.response, "log detail must return sanitized request and response");
+
   const logs = await expectJson<{ logs: Array<Record<string, unknown>> }>(
     await api("/api/properties/prop-qa-alpha/fnrh/logs", { headers: adminHeaders }),
     200,

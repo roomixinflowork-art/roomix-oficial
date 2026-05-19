@@ -172,6 +172,9 @@ import {
   fnrhService,
   type FnrhCadasturStatus,
   type FnrhEnvironment,
+  type FnrhLogDetail,
+  type FnrhMonitorResult,
+  type FnrhMonitorStatusFilter,
   type FnrhReservationStatus,
   type FnrhReservationStatusValue,
   type FnrhSettings,
@@ -19572,6 +19575,19 @@ const ChannelStatusBadge = ({ status, t }: { status: string, t: any }) => {
   );
 };
 
+const FNRH_MONITOR_STATUS_FILTERS: Array<{ value: FnrhMonitorStatusFilter; label: string }> = [
+  { value: "all", label: "Todos" },
+  { value: "to_send", label: "A enviar" },
+  { value: "queued", label: "Enfileirado" },
+  { value: "sent", label: "Enviado" },
+  { value: "accepted", label: "Aceito" },
+  { value: "failed", label: "Falha" },
+  { value: "rejected", label: "Rejeitado" },
+  { value: "pending_guest_data", label: "Pendente de dados" },
+  { value: "rescheduled", label: "Reagendado" },
+  { value: "skipped", label: "Ignorado" },
+];
+
 const PropertySetup = ({
   rooms,
   setRooms,
@@ -19751,10 +19767,19 @@ const PropertySetup = ({
   const [fnrhSettings, setFnrhSettings] = useState<FnrhSettings | null>(null);
   const [fnrhStatuses, setFnrhStatuses] = useState<FnrhReservationStatus[]>([]);
   const [fnrhLogs, setFnrhLogs] = useState<FnrhSubmissionLog[]>([]);
+  const [fnrhMonitor, setFnrhMonitor] = useState<FnrhMonitorResult | null>(null);
+  const [fnrhMonitorFilters, setFnrhMonitorFilters] = useState({
+    dateFrom: "",
+    dateTo: "",
+    status: "all" as FnrhMonitorStatusFilter,
+  });
+  const [fnrhLogDetail, setFnrhLogDetail] = useState<FnrhLogDetail | null>(null);
+  const [fnrhLogDetailLoading, setFnrhLogDetailLoading] = useState(false);
+  const [fnrhRetryingReservationId, setFnrhRetryingReservationId] = useState<string | null>(null);
   const [fnrhLoading, setFnrhLoading] = useState(false);
   const [fnrhSaving, setFnrhSaving] = useState(false);
   const [fnrhTesting, setFnrhTesting] = useState(false);
-  const [fnrhView, setFnrhView] = useState<"pending" | "logs">("pending");
+  const [fnrhView, setFnrhView] = useState<"monitor" | "logs">("monitor");
   const [fnrhDraft, setFnrhDraft] = useState({
     enabled: false,
     environment: "disabled" as FnrhEnvironment,
@@ -19782,27 +19807,30 @@ const PropertySetup = ({
   const refreshFnrhCompliance = useCallback(async () => {
     setFnrhLoading(true);
     try {
-      const [settings, statuses, logs] = await Promise.all([
+      const [settings, statuses, logs, monitor] = await Promise.all([
         fnrhService.getSettings(property.id),
         fnrhService.listReservationStatuses(property.id).catch(() => []),
         fnrhService.listLogs(property.id).catch(() => []),
+        fnrhService.listMonitor(property.id, { ...fnrhMonitorFilters, pageSize: 50 }).catch(() => null),
       ]);
       setFnrhSettings(settings);
       setFnrhStatuses(statuses);
       setFnrhLogs(logs);
+      setFnrhMonitor(monitor);
       applyFnrhSettingsToDraft(settings);
     } catch (error) {
       if (error instanceof FnrhApiError && (error.status === 403 || error.status === 404)) {
         setFnrhSettings(null);
         setFnrhStatuses([]);
         setFnrhLogs([]);
+        setFnrhMonitor(null);
         return;
       }
-      showToast("Nao foi possivel carregar a configuracao FNRH.", "warning");
+      showToast("Não foi possível carregar a configuração FNRH.", "warning");
     } finally {
       setFnrhLoading(false);
     }
-  }, [applyFnrhSettingsToDraft, property.id, showToast]);
+  }, [applyFnrhSettingsToDraft, fnrhMonitorFilters, property.id, showToast]);
 
   useEffect(() => {
     if (activeTab !== "compliance") return;
@@ -19828,10 +19856,10 @@ const PropertySetup = ({
       });
       setFnrhSettings(saved);
       applyFnrhSettingsToDraft(saved);
-      showToast("Configuracao FNRH salva em modo seguro.", "success");
+      showToast("Configuração FNRH salva em modo seguro.", "success");
     } catch (error) {
       const code = error instanceof FnrhApiError ? error.code : "";
-      showToast(code === "FNRH_PRODUCTION_BLOCKED" ? "Producao FNRH bloqueada nesta etapa." : "Nao foi possivel salvar FNRH.", "error");
+      showToast(code === "FNRH_PRODUCTION_BLOCKED" ? "Produção FNRH bloqueada nesta etapa." : "Não foi possível salvar FNRH.", "error");
     } finally {
       setFnrhSaving(false);
     }
@@ -19849,28 +19877,90 @@ const PropertySetup = ({
       setFnrhLogs((previous) => [result.log, ...previous.filter((item) => item.id !== result.log.id)]);
       showToast(
         result.status === "success"
-          ? "Teste FNRH em homologacao concluido sem chamada externa."
+          ? "Teste FNRH em homologação concluído sem chamada externa."
           : result.status === "skipped"
-            ? "FNRH esta desativado para esta propriedade."
-            : "Configuracao FNRH incompleta para homologacao.",
+            ? "FNRH está desativado para esta propriedade."
+            : "Configuração FNRH incompleta para homologação.",
         result.status === "success" ? "success" : result.status === "skipped" ? "info" : "warning",
       );
     } catch {
-      showToast("Nao foi possivel testar a configuracao FNRH.", "error");
+      showToast("Não foi possível testar a configuração FNRH.", "error");
     } finally {
       setFnrhTesting(false);
     }
   }, [isReadOnly, property.id, showToast, t]);
+
+  const handleOpenFnrhLogDetail = useCallback(async (logId: string | null) => {
+    if (!logId) return;
+    setFnrhLogDetailLoading(true);
+    try {
+      const detail = await fnrhService.getLogDetail(property.id, logId);
+      setFnrhLogDetail(detail);
+    } catch {
+      showToast("Não foi possível abrir a requisição/resposta FNRH.", "error");
+    } finally {
+      setFnrhLogDetailLoading(false);
+    }
+  }, [property.id, showToast]);
+
+  const handleRetryFnrhSubmission = useCallback(async (reservationId: string, canRetry: boolean) => {
+    if (isReadOnly) {
+      showToast(t("network.readOnly"), "warning");
+      return;
+    }
+    if (!canRetry) {
+      showToast("Este registro não permite reagendamento no estado atual.", "warning");
+      return;
+    }
+    setFnrhRetryingReservationId(reservationId);
+    try {
+      const result = await fnrhService.retryReservation(property.id, reservationId);
+      setFnrhStatuses((previous) => [
+        result.statusRecord,
+        ...previous.filter((item) => item.id !== result.statusRecord.id),
+      ]);
+      setFnrhLogs((previous) => [result.log, ...previous.filter((item) => item.id !== result.log.id)]);
+      await refreshFnrhCompliance();
+      showToast(
+        result.queued
+          ? "Envio FNRH reagendado em homologação, sem chamada externa."
+          : "Reenvio mantido em pendência porque faltam dados obrigatórios.",
+        result.queued ? "success" : "warning",
+      );
+    } catch {
+      showToast("Não foi possível reagendar o envio FNRH.", "error");
+    } finally {
+      setFnrhRetryingReservationId(null);
+    }
+  }, [isReadOnly, property.id, refreshFnrhCompliance, showToast, t]);
+
+  const handleCopyFnrhPayload = useCallback(async () => {
+    if (!fnrhLogDetail) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify({
+        request: fnrhLogDetail.request,
+        response: fnrhLogDetail.response,
+        error: {
+          code: fnrhLogDetail.errorCode,
+          message: fnrhLogDetail.errorMessage,
+        },
+      }, null, 2));
+      showToast("Payload sanitizado copiado.", "success");
+    } catch {
+      showToast("Não foi possível copiar o payload sanitizado.", "warning");
+    }
+  }, [fnrhLogDetail, showToast]);
+
   const pendingFnrhStatuses = useMemo(
     () => fnrhStatuses.filter((status) => ["pending_guest_data", "not_ready", "failed", "rejected"].includes(status.status)),
     [fnrhStatuses],
   );
   const fnrhGeneralStatus = !fnrhSettings?.enabled || fnrhSettings.environment === "disabled"
-    ? "Nao configurado"
+    ? "Não configurado"
     : fnrhSettings.cadasturStatus !== "regular" || !fnrhSettings.hasApiKey
-      ? "Em configuracao"
+      ? "Em configuração"
       : fnrhSettings.environment === "sandbox"
-        ? "Pronto para homologacao"
+        ? "Pronto para homologação"
         : "Ativo";
 
   const TABS = [
@@ -21137,14 +21227,14 @@ const PropertySetup = ({
                         Compliance / FNRH Digital
                       </h3>
                       <p className="text-xs font-bold text-text-muted mt-1 max-w-2xl">
-                        Configuracao por propriedade para homologacao. A Roomix nao chama a API real da FNRH e nao envia dados ao Ministerio do Turismo nesta etapa.
+                        Configuração por propriedade para homologação. A Roomix não chama a API real da FNRH e não envia dados ao Ministério do Turismo nesta etapa.
                       </p>
                     </div>
                   </div>
                   <span className={`px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border ${
-                    fnrhGeneralStatus === "Pronto para homologacao"
+                    fnrhGeneralStatus === "Pronto para homologação"
                       ? "bg-state-paid/10 text-state-paid border-state-paid/20"
-                      : fnrhGeneralStatus === "Em configuracao"
+                      : fnrhGeneralStatus === "Em configuração"
                         ? "bg-state-pending/10 text-state-pending border-state-pending/20"
                         : "bg-surface-muted text-text-muted border-border-subtle"
                   }`}>
@@ -21157,7 +21247,7 @@ const PropertySetup = ({
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                          Numero Cadastur
+                          Número Cadastur
                         </label>
                         <input
                           value={fnrhDraft.cadasturNumber}
@@ -21185,26 +21275,26 @@ const PropertySetup = ({
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                          Responsavel FNRH
+                          Responsável FNRH
                         </label>
                         <input
                           value={fnrhDraft.fnrhResponsibleName}
                           onChange={(event) => setFnrhDraft((previous) => ({ ...previous, fnrhResponsibleName: event.target.value }))}
                           disabled={isReadOnly}
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
-                          placeholder="Nome do responsavel"
+                          placeholder="Nome do responsável"
                         />
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                          CPF do responsavel
+                          CPF do responsável
                         </label>
                         <input
                           value={fnrhDraft.fnrhResponsibleCpf}
                           onChange={(event) => setFnrhDraft((previous) => ({ ...previous, fnrhResponsibleCpf: event.target.value }))}
                           disabled={isReadOnly}
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
-                          placeholder={fnrhSettings?.fnrhResponsibleCpfMasked || "CPF salvo com protecao"}
+                          placeholder={fnrhSettings?.fnrhResponsibleCpfMasked || "CPF salvo com proteção"}
                         />
                       </div>
                     </div>
@@ -21225,13 +21315,13 @@ const PropertySetup = ({
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
                         >
                           <option value="disabled">Desativado</option>
-                          <option value="sandbox">Homologacao</option>
+                          <option value="sandbox">Homologação</option>
                           <option value="production" disabled>Produção bloqueada</option>
                         </select>
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                          Versao API
+                          Versão API
                         </label>
                         <input
                           value={fnrhDraft.apiVersion}
@@ -21250,7 +21340,7 @@ const PropertySetup = ({
                           disabled={isReadOnly}
                           type="password"
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
-                          placeholder={fnrhSettings?.hasApiKey ? "Chave cadastrada" : "Chave de homologacao"}
+                          placeholder={fnrhSettings?.hasApiKey ? "Chave cadastrada" : "Chave de homologação"}
                         />
                       </div>
                     </div>
@@ -21264,21 +21354,21 @@ const PropertySetup = ({
                           disabled={isReadOnly || fnrhDraft.environment === "disabled"}
                           className="w-4 h-4"
                         />
-                        Habilitar homologacao
+                        Habilitar homologação
                       </label>
                       <button
                         onClick={handleSaveFnrhSettings}
                         disabled={isReadOnly || fnrhSaving}
                         className="px-5 py-3 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all disabled:opacity-50"
                       >
-                        {fnrhSaving ? "Salvando" : "Salvar configuracao"}
+                        {fnrhSaving ? "Salvando" : "Salvar configuração"}
                       </button>
                       <button
                         onClick={handleTestFnrhConnection}
                         disabled={isReadOnly || fnrhTesting}
                         className="px-5 py-3 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all disabled:opacity-50"
                       >
-                        {fnrhTesting ? "Testando" : "Testar configuracao"}
+                        {fnrhTesting ? "Testando" : "Testar configuração"}
                       </button>
                     </div>
                   </div>
@@ -21286,92 +21376,250 @@ const PropertySetup = ({
                   <div className="space-y-3">
                     <div className="p-4 rounded-2xl border border-border-subtle bg-surface-muted/30">
                       <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">
-                        Integracao
+                        Integração
                       </p>
                       <div className="space-y-2 text-xs font-bold text-text-main">
                         <div className="flex justify-between gap-3"><span>Ambiente</span><span>{fnrhSettings?.environment || "disabled"}</span></div>
-                        <div className="flex justify-between gap-3"><span>Chave API</span><span>{fnrhSettings?.hasApiKey ? "sim" : "nao"}</span></div>
-                        <div className="flex justify-between gap-3"><span>CPF</span><span>{fnrhSettings?.fnrhResponsibleCpfMasked || "nao informado"}</span></div>
-                        <div className="flex justify-between gap-3"><span>Ultima verificacao</span><span>{fnrhSettings?.lastConnectionTestAt ? new Date(fnrhSettings.lastConnectionTestAt).toLocaleString("pt-BR") : "Ainda nao executado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Chave API</span><span>{fnrhSettings?.hasApiKey ? "sim" : "não"}</span></div>
+                        <div className="flex justify-between gap-3"><span>CPF</span><span>{fnrhSettings?.fnrhResponsibleCpfMasked || "não informado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Última verificação</span><span>{fnrhSettings?.lastConnectionTestAt ? new Date(fnrhSettings.lastConnectionTestAt).toLocaleString("pt-BR") : "Ainda não executado"}</span></div>
                       </div>
                     </div>
                     <div className="p-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 text-[10px] font-bold text-state-pending leading-relaxed">
-                      Producao real permanece bloqueada. A liberacao futura depende de homologacao, Cadastur regular e aprovacao humana.
+                      Produção real permanece bloqueada. A liberação futura depende de homologação, Cadastur regular e aprovação humana.
                     </div>
                   </div>
                 </div>
               </section>
 
-              <section className="bg-white p-5 rounded-[24px] border border-border-subtle shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                  <div className="flex items-center gap-2">
+              <section className="bg-white p-5 rounded-[22px] border border-border-subtle shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h4 className="text-sm font-black text-text-main">Monitor FNRH Digital</h4>
+                    <p className="text-xs font-bold text-text-muted mt-1">
+                      Acompanhe fichas por reserva, status, última tentativa e payload sanitizado.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
-                      onClick={() => setFnrhView("pending")}
-                      className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border ${fnrhView === "pending" ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}
+                      onClick={() => setFnrhView("monitor")}
+                      className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest border ${fnrhView === "monitor" ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}
                     >
-                      Ver reservas pendentes
+                      Monitor de fichas
                     </button>
                     <button
                       onClick={() => setFnrhView("logs")}
-                      className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border ${fnrhView === "logs" ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}
+                      className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest border ${fnrhView === "logs" ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}
                     >
-                      Ver logs
+                      Logs técnicos
+                    </button>
+                    <button
+                      onClick={() => void refreshFnrhCompliance()}
+                      className="p-2.5 rounded-xl border border-border-subtle text-text-muted hover:text-text-vibrant hover:border-text-vibrant transition-all"
+                      aria-label="Atualizar monitor FNRH"
+                    >
+                      <RefreshCw size={15} />
                     </button>
                   </div>
-                  <button
-                    onClick={() => void refreshFnrhCompliance()}
-                    className="p-2 rounded-xl border border-border-subtle text-text-muted hover:text-text-vibrant hover:border-text-vibrant transition-all"
-                  >
-                    <RefreshCw size={15} />
-                  </button>
                 </div>
-                {fnrhView === "pending" ? (
-                  <div className="space-y-2">
-                    {pendingFnrhStatuses.length === 0 ? (
-                      <p className="text-xs font-bold text-text-muted py-3">
-                        Nenhuma reserva pendente avaliada ainda.
-                      </p>
+                {fnrhView === "monitor" ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_1.2fr_auto] gap-3 p-4 rounded-2xl border border-border-subtle bg-surface-muted/25">
+                      <label className="space-y-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">De</span>
+                        <input
+                          type="date"
+                          value={fnrhMonitorFilters.dateFrom}
+                          onChange={(event) => setFnrhMonitorFilters((previous) => ({ ...previous, dateFrom: event.target.value }))}
+                          className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-3 text-sm font-bold text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                        />
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Até</span>
+                        <input
+                          type="date"
+                          value={fnrhMonitorFilters.dateTo}
+                          onChange={(event) => setFnrhMonitorFilters((previous) => ({ ...previous, dateTo: event.target.value }))}
+                          className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-3 text-sm font-bold text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                        />
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted">Status</span>
+                        <select
+                          value={fnrhMonitorFilters.status}
+                          onChange={(event) => setFnrhMonitorFilters((previous) => ({ ...previous, status: event.target.value as FnrhMonitorStatusFilter }))}
+                          className="w-full bg-white border border-border-subtle rounded-xl py-2.5 px-3 text-sm font-bold text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                        >
+                          {FNRH_MONITOR_STATUS_FILTERS.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        onClick={() => void refreshFnrhCompliance()}
+                        className="self-end px-5 py-3 bg-text-main text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all"
+                      >
+                        Filtrar
+                      </button>
+                    </div>
+
+                    {!fnrhMonitor?.applicable ? (
+                      <div className="p-5 rounded-2xl border border-border-subtle bg-surface-muted/20">
+                        <p className="text-sm font-black text-text-main">FNRH não aplicável ou não configurado</p>
+                        <p className="text-xs font-bold text-text-muted mt-1">
+                          Habilite homologação FNRH para esta propriedade quando a jurisdição exigir ficha nacional de registro.
+                        </p>
+                      </div>
+                    ) : fnrhMonitor.rows.length === 0 ? (
+                      <div className="p-5 rounded-2xl border border-dashed border-border-subtle bg-surface-muted/20">
+                        <p className="text-sm font-black text-text-main">Nenhuma ficha encontrada para o filtro atual</p>
+                        <p className="text-xs font-bold text-text-muted mt-1">
+                          Ao validar, enfileirar ou reagendar uma reserva, ela aparecerá aqui com status operacional.
+                        </p>
+                      </div>
                     ) : (
-                      pendingFnrhStatuses.slice(0, 8).map((status) => {
-                        const booking = bookings.find((item) => item.id === status.reservationId);
-                        return (
-                          <div key={status.id} className="p-3 rounded-2xl border border-border-subtle bg-surface-muted/20 flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                              <p className="text-xs font-black text-text-main">{booking?.guest || status.reservationId}</p>
-                              <p className="text-[10px] font-bold text-text-muted mt-1">
-                                {status.missingFields.slice(0, 4).map(formatFnrhMissingField).join(", ") || "Sem detalhes pendentes"}
-                              </p>
-                            </div>
-                            <span className={`px-3 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${getFnrhStatusBadgeClass(status.status)}`}>
-                              {getFnrhStatusLabel(status.status)}
-                            </span>
-                          </div>
-                        );
-                      })
+                      <div className="overflow-x-auto rounded-2xl border border-border-subtle">
+                        <table className="min-w-full divide-y divide-border-subtle text-left">
+                          <thead className="bg-surface-muted/50">
+                            <tr>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">Reserva</th>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">Status</th>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">Última tentativa</th>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">ID FNRH</th>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">Mensagem</th>
+                              <th className="px-4 py-3 text-[10px] font-black uppercase tracking-widest text-text-muted">Ações</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border-subtle bg-white">
+                            {fnrhMonitor.rows.map((row) => (
+                              <tr key={row.id} className="align-top">
+                                <td className="px-4 py-3">
+                                  <p className="text-sm font-black text-text-main">{row.reservationNumber || row.reservationId}</p>
+                                  <p className="text-xs font-bold text-text-muted">{row.guestName || "Hóspede não informado"}</p>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className={`inline-flex px-3 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${getFnrhStatusBadgeClass(row.status)}`}>
+                                    {row.retryScheduled ? "Reagendado" : getFnrhStatusLabel(row.status)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-xs font-bold text-text-muted">
+                                  {row.lastAttemptAt ? new Date(row.lastAttemptAt).toLocaleString("pt-BR") : "Ainda sem tentativa"}
+                                </td>
+                                <td className="px-4 py-3 text-xs font-bold text-text-muted">
+                                  {row.fnrhExternalId || row.protocolNumber || "Não gerado"}
+                                </td>
+                                <td className="px-4 py-3 text-xs font-bold text-text-muted max-w-xs">
+                                  {row.message || "Sem mensagem de erro."}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="flex flex-wrap gap-2">
+                                    <button
+                                      onClick={() => void handleOpenFnrhLogDetail(row.latestLogId)}
+                                      disabled={!row.hasRequestResponse || fnrhLogDetailLoading}
+                                      className="px-3 py-2 rounded-xl border border-border-subtle bg-white text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant disabled:opacity-40"
+                                    >
+                                      Requisição / resposta
+                                    </button>
+                                    <button
+                                      onClick={() => void handleRetryFnrhSubmission(row.reservationId, row.canRetry)}
+                                      disabled={isReadOnly || !row.canRetry || fnrhRetryingReservationId === row.reservationId}
+                                      className="px-3 py-2 rounded-xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-black disabled:opacity-40"
+                                    >
+                                      {fnrhRetryingReservationId === row.reservationId ? "Reagendando" : "Reagendar envio"}
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
+                    <p className="text-xs font-bold text-text-muted">
+                      Total no filtro: {fnrhMonitor?.total || 0}. Produção bloqueada; o retry registra dry-run e não chama API externa.
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-2">
                     {fnrhLogs.length === 0 ? (
                       <p className="text-xs font-bold text-text-muted py-3">Nenhum log FNRH registrado.</p>
                     ) : (
-                      fnrhLogs.slice(0, 8).map((log) => (
+                      fnrhLogs.slice(0, 12).map((log) => (
                         <div key={log.id} className="p-3 rounded-2xl border border-border-subtle bg-surface-muted/20 flex flex-wrap items-center justify-between gap-3">
                           <div>
                             <p className="text-xs font-black text-text-main uppercase tracking-tight">{log.action}</p>
-                            <p className="text-[10px] font-bold text-text-muted mt-1">
-                              {new Date(log.createdAt).toLocaleString("pt-BR")} - {log.environment} - sem payload sensivel
+                            <p className="text-[11px] font-bold text-text-muted mt-1">
+                              {new Date(log.createdAt).toLocaleString("pt-BR")} - {log.environment} - payload sanitizado
                             </p>
                           </div>
-                          <span className={`px-3 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${log.status === "success" ? "bg-state-paid/10 text-state-paid border-state-paid/20" : log.status === "failed" ? "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20" : "bg-surface-muted text-text-muted border-border-subtle"}`}>
-                            {log.status}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => void handleOpenFnrhLogDetail(log.id)}
+                              className="px-3 py-2 rounded-xl border border-border-subtle bg-white text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant"
+                            >
+                              Ver detalhe
+                            </button>
+                            <span className={`px-3 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${log.status === "success" ? "bg-state-paid/10 text-state-paid border-state-paid/20" : log.status === "failed" ? "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20" : "bg-surface-muted text-text-muted border-border-subtle"}`}>
+                              {log.status}
+                            </span>
+                          </div>
                         </div>
                       ))
                     )}
                   </div>
                 )}
               </section>
+
+              {fnrhLogDetail && createPortal(
+                <div className="fixed inset-0 z-[1000] bg-black/45 backdrop-blur-sm flex items-center justify-center p-4">
+                  <div className="w-full max-w-5xl max-h-[88vh] overflow-hidden rounded-[24px] bg-white border border-border-subtle shadow-2xl flex flex-col">
+                    <div className="p-5 border-b border-border-subtle flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">FNRH Digital</p>
+                        <h4 className="text-lg font-black text-text-main mt-1">Requisição / resposta sanitizada</h4>
+                        <p className="text-xs font-bold text-text-muted mt-1">
+                          {fnrhLogDetail.reservationNumber || fnrhLogDetail.reservationId || "Sem reserva vinculada"} - {new Date(fnrhLogDetail.createdAt).toLocaleString("pt-BR")} - {fnrhLogDetail.environment}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => void handleCopyFnrhPayload()}
+                          className="px-4 py-2 rounded-xl border border-border-subtle bg-white text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant"
+                        >
+                          Copiar payload sanitizado
+                        </button>
+                        <button
+                          onClick={() => setFnrhLogDetail(null)}
+                          className="p-2 rounded-xl border border-border-subtle text-text-muted hover:text-text-main"
+                          aria-label="Fechar detalhe FNRH"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Request</p>
+                        <pre className="max-h-[46vh] overflow-auto rounded-2xl bg-[#0f172a] p-4 text-xs leading-relaxed text-slate-100 font-mono">
+                          {JSON.stringify(fnrhLogDetail.request, null, 2)}
+                        </pre>
+                      </div>
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Response / erro</p>
+                        <pre className="max-h-[46vh] overflow-auto rounded-2xl bg-[#0f172a] p-4 text-xs leading-relaxed text-slate-100 font-mono">
+                          {JSON.stringify({
+                            response: fnrhLogDetail.response,
+                            errorCode: fnrhLogDetail.errorCode,
+                            errorMessage: fnrhLogDetail.errorMessage,
+                            status: fnrhLogDetail.status,
+                          }, null, 2)}
+                        </pre>
+                      </div>
+                    </div>
+                  </div>
+                </div>,
+                document.body,
+              )}
             </div>
           )}
           {activeTab === "general" && (
@@ -21647,7 +21895,7 @@ const PropertySetup = ({
                       <img
                         src={property.logo}
                         alt="Logo"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-3"
                       />
                     ) : (
                       <>

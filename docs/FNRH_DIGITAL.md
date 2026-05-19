@@ -39,7 +39,9 @@ Protected routes:
 - `PATCH /api/properties/:propertyId/fnrh/settings`
 - `POST /api/properties/:propertyId/fnrh/test-connection`
 - `GET /api/properties/:propertyId/fnrh/reservations`
+- `GET /api/properties/:propertyId/fnrh/monitor`
 - `GET /api/properties/:propertyId/fnrh/logs`
+- `GET /api/properties/:propertyId/fnrh/logs/:logId`
 - `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/queue`
 - `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/retry`
 
@@ -87,6 +89,23 @@ Required data checked by the first readiness evaluator:
 
 Request and response summaries are sanitized before persistence. API keys, CPF, full document numbers, secrets, tokens, cookies, and credentials are never stored in FNRH logs.
 
+## Operational Monitor
+
+The property settings area includes a `Monitor FNRH Digital` view for operators to diagnose and follow submissions without calling the real government API.
+
+The monitor is property-scoped and supports:
+
+- period filters (`dateFrom`, `dateTo`)
+- status filters (`to_send`, `queued`, `sent`, `accepted`, `failed`, `rejected`, `pending_guest_data`, `rescheduled`, `skipped`)
+- reservation context
+- latest attempt time
+- FNRH external/protocol identifiers when present
+- operational message for missing data or errors
+- retry/reagendar in sandbox/dry-run
+- sanitized request/response detail modal
+
+The log detail endpoint returns only sanitized summaries. It never returns API keys, CPF, full document numbers, credentials, tokens, cookies, or raw official payloads.
+
 ## Dry-Run Behavior
 
 `testFNRHConnection` validates local sandbox configuration only. It records a `connection_test` log with `externalCall=false`.
@@ -105,8 +124,11 @@ Property Settings now include a compact `Compliance / FNRH Digital` section:
 - API key registered yes/no
 - last connection test
 - save/test buttons
-- pending reservation statuses
-- sanitized logs
+- monitor filters by period and status
+- operational table for reservation status and latest attempt
+- retry/reagendar action in dry-run
+- request/response modal with sanitized payloads
+- sanitized technical logs
 
 Reservation details show a small FNRH Digital status block and friendly missing-field labels. It is informational only.
 
@@ -134,6 +156,11 @@ Reservation details show a small FNRH Digital status block and friendly missing-
 - missing reservation data becomes `pending_guest_data`
 - queue dry-run never calls a real API
 - logs are sanitized
+- monitor is property-scoped
+- monitor filters by period/status
+- request/response detail is sanitized
+- viewer reads the monitor but cannot retry
+- retry creates dry-run log/reagendamento without external submission
 
 ## Staging QA Validation
 

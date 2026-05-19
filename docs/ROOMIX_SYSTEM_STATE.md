@@ -109,7 +109,7 @@ Implemented:
 - property/reservation/guest-scoped `fnrh_reservation_status`
 - sanitized `fnrh_submission_logs`
 - backend repository/service in `server/fnrh/`
-- protected FNRH settings, status, logs, queue, retry and connection-test APIs
+- protected FNRH settings, status, monitor, logs, queue, retry and connection-test APIs
 - `compliance:diagnose` permission for platform diagnostics
 - encrypted CPF/API key storage using field encryption
 - API key never returned to the frontend
@@ -119,6 +119,7 @@ Implemented:
 - dry-run FNRH queue/retry with no external submission
 - check-in readiness evaluation that warns but does not block
 - compact property settings UI section for Compliance / FNRH Digital
+- operational Monitor FNRH Digital with period/status filters, retry dry-run, and sanitized request/response modal
 - reservation detail status block with friendly missing-field labels
 
 Routes:
@@ -127,11 +128,13 @@ Routes:
 - `PATCH /api/properties/:propertyId/fnrh/settings`
 - `POST /api/properties/:propertyId/fnrh/test-connection`
 - `GET /api/properties/:propertyId/fnrh/reservations`
+- `GET /api/properties/:propertyId/fnrh/monitor`
 - `GET /api/properties/:propertyId/fnrh/logs`
+- `GET /api/properties/:propertyId/fnrh/logs/:logId`
 - `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/queue`
 - `POST /api/properties/:propertyId/reservations/:reservationId/fnrh/retry`
 
-Validation: `npm run fnrh:test` covers viewer/admin/owner permissions, API key hiding, CPF masking, property isolation, sandbox connection dry-run logs, production blocking, pending guest data, dry-run queue, and sanitized logs.
+Validation: `npm run fnrh:test` covers viewer/admin/owner permissions, API key hiding, CPF masking, property isolation, sandbox connection dry-run logs, production blocking, pending guest data, dry-run queue, monitor filters, sanitized log detail, and retry dry-run without external submission.
 
 Documentation: see [FNRH_DIGITAL.md](FNRH_DIGITAL.md).
 

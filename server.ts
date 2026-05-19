@@ -2823,6 +2823,23 @@ async function startServer() {
   );
 
   app.get(
+    "/api/properties/:propertyId/fnrh/monitor",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:read", "compliance:read"]),
+    asyncRoute(async (req, res) => {
+      const monitor = await getFnrhStore().listFNRHMonitor(req.security!, req.params.propertyId, {
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
+        status: req.query.status,
+        reservationId: req.query.reservationId,
+        page: req.query.page,
+        pageSize: req.query.pageSize,
+      });
+      res.json({ monitor });
+    }),
+  );
+
+  app.get(
     "/api/properties/:propertyId/fnrh/logs",
     requireDbPropertyAccess,
     requireDbAnyPermission(["settings:read", "compliance:read"]),
@@ -2830,6 +2847,16 @@ async function startServer() {
       const limit = Number(req.query.limit || 100);
       const logs = await getFnrhStore().listFNRHLogs(req.security!, req.params.propertyId, limit);
       res.json({ logs });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/fnrh/logs/:logId",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["settings:read", "compliance:read"]),
+    asyncRoute(async (req, res) => {
+      const log = await getFnrhStore().getFNRHLogDetail(req.security!, req.params.propertyId, req.params.logId);
+      res.json({ log });
     }),
   );
 

@@ -29,6 +29,18 @@ export type FnrhReservationStatusValue =
   | "skipped";
 export type FnrhLogAction = "validate" | "queue" | "submit" | "retry" | "skip" | "connection_test";
 export type FnrhLogStatus = "success" | "failed" | "skipped";
+export type FnrhMonitorStatusFilter =
+  | "all"
+  | "to_send"
+  | "queued"
+  | "sent"
+  | "accepted"
+  | "failed"
+  | "rejected"
+  | "pending_guest_data"
+  | "rescheduled"
+  | "skipped"
+  | "not_ready";
 
 export type FnrhSettingsInput = {
   enabled?: unknown;
@@ -108,6 +120,51 @@ export type FnrhSubmissionLogRecord = {
   errorMessage: string | null;
   createdByUserId: string | null;
   createdAt: string;
+};
+
+export type FnrhMonitorFilters = {
+  dateFrom?: unknown;
+  dateTo?: unknown;
+  status?: unknown;
+  reservationId?: unknown;
+  page?: unknown;
+  pageSize?: unknown;
+};
+
+export type FnrhMonitorRow = {
+  id: string;
+  reservationId: string;
+  reservationNumber: string | null;
+  guestName: string | null;
+  status: FnrhReservationStatusValue;
+  sentAt: string | null;
+  lastAttemptAt: string | null;
+  fnrhExternalId: string | null;
+  protocolNumber: string | null;
+  message: string | null;
+  canRetry: boolean;
+  retryScheduled: boolean;
+  hasRequestResponse: boolean;
+  latestLogId: string | null;
+  environment: FnrhEnvironment;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type FnrhMonitorResult = {
+  rows: FnrhMonitorRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  environment: FnrhEnvironment;
+  applicable: boolean;
+};
+
+export type FnrhLogDetailRecord = FnrhSubmissionLogRecord & {
+  reservationNumber: string | null;
+  guestName: string | null;
+  request: Record<string, unknown>;
+  response: Record<string, unknown>;
 };
 
 export type FnrhReadinessResult = {
@@ -195,6 +252,20 @@ type FnrhLogRow = {
   created_at: string | Date;
 };
 
+type FnrhMonitorDbRow = FnrhStatusRow & {
+  reservation_code: string | null;
+  guest_full_name: string | null;
+  latest_log_id: string | null;
+  latest_log_action: FnrhLogAction | null;
+  latest_log_status: FnrhLogStatus | null;
+  latest_log_environment: FnrhEnvironment | null;
+};
+
+type FnrhLogDetailDbRow = FnrhLogRow & {
+  reservation_code: string | null;
+  guest_full_name: string | null;
+};
+
 type ReservationGuestRow = {
   reservation_id: string;
   tenant_id: string;
@@ -238,12 +309,27 @@ export type FnrhStore = {
   ): Promise<FnrhReadinessResult>;
   listFNRHReservationStatuses(context: AuthContext, propertyId: string, limit?: number): Promise<FnrhReservationStatusRecord[]>;
   listFNRHLogs(context: AuthContext, propertyId: string, limit?: number): Promise<FnrhSubmissionLogRecord[]>;
+  listFNRHMonitor(context: AuthContext, propertyId: string, filters?: FnrhMonitorFilters): Promise<FnrhMonitorResult>;
+  getFNRHLogDetail(context: AuthContext, propertyId: string, logId: string): Promise<FnrhLogDetailRecord>;
   queueFNRHSubmission(context: AuthContext, propertyId: string, reservationId: string, createdByUserId?: string): Promise<FnrhQueueResult>;
   retryFNRHSubmission(context: AuthContext, propertyId: string, reservationId: string, createdByUserId?: string): Promise<FnrhQueueResult>;
 };
 
 const allowedEnvironments: readonly FnrhEnvironment[] = ["disabled", "sandbox", "production"];
 const allowedCadasturStatuses: readonly FnrhCadasturStatus[] = ["unknown", "pending", "regular", "irregular"];
+const allowedMonitorStatusFilters: readonly FnrhMonitorStatusFilter[] = [
+  "all",
+  "to_send",
+  "queued",
+  "sent",
+  "accepted",
+  "failed",
+  "rejected",
+  "pending_guest_data",
+  "rescheduled",
+  "skipped",
+  "not_ready",
+];
 
 const nowIso = () => new Date().toISOString();
 
@@ -417,6 +503,119 @@ const toLogRecord = (row: FnrhLogRow): FnrhSubmissionLogRecord => ({
   createdByUserId: row.created_by_user_id || null,
   createdAt: toIso(row.created_at) || nowIso(),
 });
+
+const cleanMonitorDate = (value: unknown, code: string) => {
+  if (value === undefined || value === null || value === "") return undefined;
+  const text = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new SecurityError(400, code);
+  return text;
+};
+
+const readPositiveInteger = (value: unknown, fallback: number, min: number, max: number) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(Math.max(Math.floor(parsed), min), max);
+};
+
+const normalizeMonitorFilters = (filters: FnrhMonitorFilters = {}) => {
+  const dateFrom = cleanMonitorDate(filters.dateFrom, "FNRH_MONITOR_DATE_FROM_INVALID");
+  const dateTo = cleanMonitorDate(filters.dateTo, "FNRH_MONITOR_DATE_TO_INVALID");
+  if (dateFrom && dateTo && dateFrom > dateTo) throw new SecurityError(400, "FNRH_MONITOR_DATE_RANGE_INVALID");
+
+  const status = readAllowed(
+    filters.status,
+    allowedMonitorStatusFilters,
+    "all",
+    "FNRH_MONITOR_STATUS_INVALID",
+  );
+  const reservationId =
+    filters.reservationId === undefined || filters.reservationId === null || filters.reservationId === ""
+      ? undefined
+      : String(filters.reservationId).trim();
+  if (reservationId && reservationId.length > 120) throw new SecurityError(400, "FNRH_MONITOR_RESERVATION_INVALID");
+
+  return {
+    dateFrom,
+    dateTo,
+    status,
+    reservationId,
+    page: readPositiveInteger(filters.page, 1, 1, 500),
+    pageSize: readPositiveInteger(filters.pageSize, 25, 1, 100),
+  };
+};
+
+const statusValuesForMonitorFilter = (status: FnrhMonitorStatusFilter): FnrhReservationStatusValue[] | null => {
+  switch (status) {
+    case "to_send":
+      return ["ready"];
+    case "rescheduled":
+      return null;
+    case "all":
+      return null;
+    case "skipped":
+      return ["skipped"];
+    default:
+      return [status as FnrhReservationStatusValue];
+  }
+};
+
+const formatMissingField = (field: string) => {
+  const map: Record<string, string> = {
+    "guest.full_name": "nome do hospede",
+    "guest.document_type": "tipo de documento",
+    "guest.document_number": "numero do documento",
+    "guest.country": "pais do hospede",
+    "reservation.check_in_date": "data de entrada",
+    "reservation.check_out_date": "data de saida",
+    "settings.enabled": "FNRH habilitado",
+    "settings.production_blocked": "producao FNRH bloqueada",
+    "settings.cadastur_regular": "Cadastur regular",
+    "settings.cadastur_number": "numero Cadastur",
+    "settings.responsible_name": "responsavel FNRH",
+    "settings.responsible_cpf": "CPF do responsavel",
+    "settings.api_key": "API key FNRH",
+  };
+  return map[field] || field;
+};
+
+const toMonitorRow = (row: FnrhMonitorDbRow, environment: FnrhEnvironment): FnrhMonitorRow => {
+  const missingFields = parseJsonArray(row.missing_fields_json);
+  const retryScheduled = row.latest_log_action === "retry" && row.latest_log_status === "success";
+  const sentAt = ["sent", "accepted"].includes(row.status) ? toIso(row.accepted_at || row.last_attempt_at) : null;
+  const message =
+    row.last_error_message ||
+    (missingFields.length > 0 ? `Pendencias: ${missingFields.map(formatMissingField).join(", ")}` : null);
+  return {
+    id: row.id,
+    reservationId: row.reservation_id,
+    reservationNumber: row.reservation_code || null,
+    guestName: row.guest_full_name || null,
+    status: row.status,
+    sentAt,
+    lastAttemptAt: toIso(row.last_attempt_at),
+    fnrhExternalId: row.fnrh_external_id || null,
+    protocolNumber: row.protocol_number || null,
+    message,
+    canRetry: environment !== "production" && !["accepted", "sent", "skipped"].includes(row.status),
+    retryScheduled,
+    hasRequestResponse: Boolean(row.latest_log_id),
+    latestLogId: row.latest_log_id || null,
+    environment: row.latest_log_environment || environment,
+    createdAt: toIso(row.created_at) || nowIso(),
+    updatedAt: toIso(row.updated_at) || nowIso(),
+  };
+};
+
+const toLogDetailRecord = (row: FnrhLogDetailDbRow): FnrhLogDetailRecord => {
+  const base = toLogRecord(row);
+  return {
+    ...base,
+    reservationNumber: row.reservation_code || null,
+    guestName: row.guest_full_name || null,
+    request: base.requestSummary,
+    response: base.responseSummary,
+  };
+};
 
 const sqlitePropertyWhere = (context: AuthContext) =>
   context.canAccessAllProperties || context.securityRole === "SUPER_ADMIN_ROOMIX"
@@ -810,6 +1009,129 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
     return { statusRecord: queuedStatus, missingFields: [], dryRun: true, queued: true, log };
   };
 
+  const buildMonitorWhere = (property: PropertyRow, filters: ReturnType<typeof normalizeMonitorFilters>) => {
+    const where = ["s.property_id = ?", "s.tenant_id = ?", "s.organization_id = ?"];
+    const params: Array<string | number> = [property.id, property.tenant_id, property.organization_id];
+    if (filters.dateFrom) {
+      where.push("date(COALESCE(s.last_attempt_at, s.updated_at, s.created_at)) >= date(?)");
+      params.push(filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      where.push("date(COALESCE(s.last_attempt_at, s.updated_at, s.created_at)) <= date(?)");
+      params.push(filters.dateTo);
+    }
+    if (filters.reservationId) {
+      where.push("s.reservation_id = ?");
+      params.push(filters.reservationId);
+    }
+    if (filters.status === "rescheduled") {
+      where.push(
+        `EXISTS (
+          SELECT 1 FROM fnrh_submission_logs retry_log
+          WHERE retry_log.property_id = s.property_id
+            AND retry_log.reservation_id = s.reservation_id
+            AND retry_log.action = 'retry'
+            AND retry_log.status = 'success'
+        )`,
+      );
+    } else {
+      const statuses = statusValuesForMonitorFilter(filters.status);
+      if (statuses?.length) {
+        where.push(`s.status IN (${statuses.map(() => "?").join(", ")})`);
+        params.push(...statuses);
+      }
+    }
+    return { sql: where.join(" AND "), params };
+  };
+
+  const listMonitor = (context: AuthContext, propertyId: string, inputFilters: FnrhMonitorFilters = {}) => {
+    const property = getPropertyRow(context, propertyId);
+    const settings = getSettingsPrivate(context, propertyId).public;
+    const filters = normalizeMonitorFilters(inputFilters);
+    const where = buildMonitorWhere(property, filters);
+    const totalRow = db
+      .prepare(`SELECT COUNT(*) AS total FROM fnrh_reservation_status s WHERE ${where.sql}`)
+      .get(...where.params) as { total: number } | undefined;
+    const rows = db
+      .prepare(
+        `SELECT
+          s.*,
+          r.reservation_code,
+          g.full_name AS guest_full_name,
+          latest.id AS latest_log_id,
+          latest.action AS latest_log_action,
+          latest.status AS latest_log_status,
+          latest.environment AS latest_log_environment
+        FROM fnrh_reservation_status s
+        LEFT JOIN reservations r
+          ON r.id = s.reservation_id
+         AND r.property_id = s.property_id
+         AND r.tenant_id = s.tenant_id
+         AND r.organization_id = s.organization_id
+         AND r.deleted_at IS NULL
+        LEFT JOIN guests g
+          ON g.id = s.guest_id
+         AND g.property_id = s.property_id
+         AND g.tenant_id = s.tenant_id
+         AND g.deleted_at IS NULL
+        LEFT JOIN fnrh_submission_logs latest
+          ON latest.id = (
+            SELECT latest_inner.id
+            FROM fnrh_submission_logs latest_inner
+            WHERE latest_inner.property_id = s.property_id
+              AND latest_inner.tenant_id = s.tenant_id
+              AND latest_inner.organization_id = s.organization_id
+              AND latest_inner.reservation_id = s.reservation_id
+            ORDER BY latest_inner.created_at DESC
+            LIMIT 1
+          )
+        WHERE ${where.sql}
+        ORDER BY COALESCE(s.last_attempt_at, s.updated_at, s.created_at) DESC
+        LIMIT ? OFFSET ?`,
+      )
+      .all(...where.params, filters.pageSize, (filters.page - 1) * filters.pageSize) as FnrhMonitorDbRow[];
+    return {
+      rows: rows.map((row) => toMonitorRow(row, settings.environment)),
+      page: filters.page,
+      pageSize: filters.pageSize,
+      total: Number(totalRow?.total || 0),
+      environment: settings.environment,
+      applicable: settings.enabled || settings.environment !== "disabled",
+    };
+  };
+
+  const getLogDetail = (context: AuthContext, propertyId: string, logId: string) => {
+    if (!logId) throw new SecurityError(400, "FNRH_LOG_REQUIRED");
+    const property = getPropertyRow(context, propertyId);
+    const row = db
+      .prepare(
+        `SELECT
+          l.*,
+          r.reservation_code,
+          g.full_name AS guest_full_name
+        FROM fnrh_submission_logs l
+        LEFT JOIN reservations r
+          ON r.id = l.reservation_id
+         AND r.property_id = l.property_id
+         AND r.tenant_id = l.tenant_id
+         AND r.organization_id = l.organization_id
+         AND r.deleted_at IS NULL
+        LEFT JOIN guests g
+          ON g.id = COALESCE(l.guest_id, r.guest_id)
+         AND g.property_id = l.property_id
+         AND g.tenant_id = l.tenant_id
+         AND g.deleted_at IS NULL
+        WHERE l.id = ?
+          AND l.property_id = ?
+          AND l.tenant_id = ?
+          AND l.organization_id = ?
+        LIMIT 1`,
+      )
+      .get(logId, property.id, property.tenant_id, property.organization_id) as FnrhLogDetailDbRow | undefined;
+    if (!row) throw new SecurityError(404, "FNRH_LOG_NOT_FOUND");
+    return toLogDetailRecord(row);
+  };
+
   return {
     provider: "sqlite",
     async close() {
@@ -950,6 +1272,12 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
         )
         .all(property.id, property.tenant_id, property.organization_id, Math.min(Math.max(Number(limit) || 100, 1), 500)) as FnrhLogRow[];
       return rows.map(toLogRecord);
+    },
+    async listFNRHMonitor(context, propertyId, filters) {
+      return listMonitor(context, propertyId, filters);
+    },
+    async getFNRHLogDetail(context, propertyId, logId) {
+      return getLogDetail(context, propertyId, logId);
     },
     async queueFNRHSubmission(context, propertyId, reservationId, createdByUserId) {
       return queueOrRetry(context, propertyId, reservationId, "queue", createdByUserId);
@@ -1202,6 +1530,134 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
     return { statusRecord: queuedStatus, missingFields: [], dryRun: true, queued: true, log };
   };
 
+  const buildMonitorWhere = (property: PropertyRow, filters: ReturnType<typeof normalizeMonitorFilters>) => {
+    const params: unknown[] = [];
+    const add = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    const where = [
+      `s.property_id = ${add(property.id)}`,
+      `s.tenant_id = ${add(property.tenant_id)}`,
+      `s.organization_id = ${add(property.organization_id)}`,
+    ];
+    if (filters.dateFrom) {
+      where.push(`COALESCE(s.last_attempt_at, s.updated_at, s.created_at)::date >= ${add(filters.dateFrom)}::date`);
+    }
+    if (filters.dateTo) {
+      where.push(`COALESCE(s.last_attempt_at, s.updated_at, s.created_at)::date <= ${add(filters.dateTo)}::date`);
+    }
+    if (filters.reservationId) {
+      where.push(`s.reservation_id = ${add(filters.reservationId)}`);
+    }
+    if (filters.status === "rescheduled") {
+      where.push(
+        `EXISTS (
+          SELECT 1 FROM fnrh_submission_logs retry_log
+          WHERE retry_log.property_id = s.property_id
+            AND retry_log.reservation_id = s.reservation_id
+            AND retry_log.action = 'retry'
+            AND retry_log.status = 'success'
+        )`,
+      );
+    } else {
+      const statuses = statusValuesForMonitorFilter(filters.status);
+      if (statuses?.length) {
+        where.push(`s.status = ANY(${add(statuses)}::text[])`);
+      }
+    }
+    return { sql: where.join(" AND "), params, add };
+  };
+
+  const listMonitor = async (context: AuthContext, propertyId: string, inputFilters: FnrhMonitorFilters = {}) => {
+    const property = await getPropertyRow(context, propertyId);
+    const settings = (await getSettingsPrivate(context, propertyId)).public;
+    const filters = normalizeMonitorFilters(inputFilters);
+    const where = buildMonitorWhere(property, filters);
+    const totalResult = await pool.query<{ total: string }>(
+      `SELECT COUNT(*)::text AS total FROM fnrh_reservation_status s WHERE ${where.sql}`,
+      where.params,
+    );
+    const limitToken = where.add(filters.pageSize);
+    const offsetToken = where.add((filters.page - 1) * filters.pageSize);
+    const result = await pool.query<FnrhMonitorDbRow>(
+      `SELECT
+        s.*,
+        r.reservation_code,
+        g.full_name AS guest_full_name,
+        latest.id AS latest_log_id,
+        latest.action AS latest_log_action,
+        latest.status AS latest_log_status,
+        latest.environment AS latest_log_environment
+      FROM fnrh_reservation_status s
+      LEFT JOIN reservations r
+        ON r.id = s.reservation_id
+       AND r.property_id = s.property_id
+       AND r.tenant_id = s.tenant_id
+       AND r.organization_id = s.organization_id
+       AND r.deleted_at IS NULL
+      LEFT JOIN guests g
+        ON g.id = s.guest_id
+       AND g.property_id = s.property_id
+       AND g.tenant_id = s.tenant_id
+       AND g.deleted_at IS NULL
+      LEFT JOIN LATERAL (
+        SELECT latest_inner.id, latest_inner.action, latest_inner.status, latest_inner.environment, latest_inner.created_at
+        FROM fnrh_submission_logs latest_inner
+        WHERE latest_inner.property_id = s.property_id
+          AND latest_inner.tenant_id = s.tenant_id
+          AND latest_inner.organization_id = s.organization_id
+          AND latest_inner.reservation_id = s.reservation_id
+        ORDER BY latest_inner.created_at DESC
+        LIMIT 1
+      ) latest ON TRUE
+      WHERE ${where.sql}
+      ORDER BY COALESCE(s.last_attempt_at, s.updated_at, s.created_at) DESC
+      LIMIT ${limitToken} OFFSET ${offsetToken}`,
+      where.params,
+    );
+    return {
+      rows: result.rows.map((row) => toMonitorRow(row, settings.environment)),
+      page: filters.page,
+      pageSize: filters.pageSize,
+      total: Number(totalResult.rows[0]?.total || 0),
+      environment: settings.environment,
+      applicable: settings.enabled || settings.environment !== "disabled",
+    };
+  };
+
+  const getLogDetail = async (context: AuthContext, propertyId: string, logId: string) => {
+    if (!logId) throw new SecurityError(400, "FNRH_LOG_REQUIRED");
+    const property = await getPropertyRow(context, propertyId);
+    const result = await pool.query<FnrhLogDetailDbRow>(
+      `SELECT
+        l.*,
+        r.reservation_code,
+        g.full_name AS guest_full_name
+      FROM fnrh_submission_logs l
+      LEFT JOIN reservations r
+        ON r.id = l.reservation_id
+       AND r.property_id = l.property_id
+       AND r.tenant_id = l.tenant_id
+       AND r.organization_id = l.organization_id
+       AND r.deleted_at IS NULL
+      LEFT JOIN guests g
+        ON g.id = COALESCE(l.guest_id, r.guest_id)
+       AND g.property_id = l.property_id
+       AND g.tenant_id = l.tenant_id
+       AND g.deleted_at IS NULL
+      WHERE l.id = $1
+        AND l.property_id = $2
+        AND l.tenant_id = $3
+        AND l.organization_id = $4
+      LIMIT 1`,
+      [logId, property.id, property.tenant_id, property.organization_id],
+    );
+    const row = result.rows[0];
+    if (!row) throw new SecurityError(404, "FNRH_LOG_NOT_FOUND");
+    return toLogDetailRecord(row);
+  };
+
   return {
     provider: "postgres",
     async close() {
@@ -1339,6 +1795,12 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
         [property.id, property.tenant_id, property.organization_id, Math.min(Math.max(Number(limit) || 100, 1), 500)],
       );
       return result.rows.map(toLogRecord);
+    },
+    async listFNRHMonitor(context, propertyId, filters) {
+      return listMonitor(context, propertyId, filters);
+    },
+    async getFNRHLogDetail(context, propertyId, logId) {
+      return getLogDetail(context, propertyId, logId);
     },
     async queueFNRHSubmission(context, propertyId, reservationId, createdByUserId) {
       return queueOrRetry(context, propertyId, reservationId, "queue", createdByUserId);

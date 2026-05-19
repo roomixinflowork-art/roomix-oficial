@@ -11,6 +11,18 @@ export type FnrhReservationStatusValue =
   | "failed"
   | "skipped";
 export type FnrhLogStatus = "success" | "failed" | "skipped";
+export type FnrhMonitorStatusFilter =
+  | "all"
+  | "to_send"
+  | "queued"
+  | "sent"
+  | "accepted"
+  | "failed"
+  | "rejected"
+  | "pending_guest_data"
+  | "rescheduled"
+  | "skipped"
+  | "not_ready";
 
 export type FnrhSettings = {
   id: string | null;
@@ -79,6 +91,51 @@ export type FnrhSubmissionLog = {
   createdAt: string;
 };
 
+export type FnrhMonitorRow = {
+  id: string;
+  reservationId: string;
+  reservationNumber: string | null;
+  guestName: string | null;
+  status: FnrhReservationStatusValue;
+  sentAt: string | null;
+  lastAttemptAt: string | null;
+  fnrhExternalId: string | null;
+  protocolNumber: string | null;
+  message: string | null;
+  canRetry: boolean;
+  retryScheduled: boolean;
+  hasRequestResponse: boolean;
+  latestLogId: string | null;
+  environment: FnrhEnvironment;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type FnrhMonitorResult = {
+  rows: FnrhMonitorRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  environment: FnrhEnvironment;
+  applicable: boolean;
+};
+
+export type FnrhLogDetail = FnrhSubmissionLog & {
+  reservationNumber: string | null;
+  guestName: string | null;
+  request: Record<string, unknown>;
+  response: Record<string, unknown>;
+};
+
+export type FnrhMonitorFilters = {
+  dateFrom?: string;
+  dateTo?: string;
+  status?: FnrhMonitorStatusFilter;
+  reservationId?: string;
+  page?: number;
+  pageSize?: number;
+};
+
 export type FnrhConnectionTestResult = {
   status: FnrhLogStatus;
   message: string;
@@ -139,6 +196,18 @@ const requestJson = async <T>(url: string, init: RequestInit = {}): Promise<T> =
 const fnrhPath = (propertyId: string, suffix = "") =>
   `/api/properties/${encodeURIComponent(propertyId)}/fnrh${suffix}`;
 
+const monitorQuery = (filters: FnrhMonitorFilters = {}) => {
+  const params = new URLSearchParams();
+  if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
+  if (filters.dateTo) params.set("dateTo", filters.dateTo);
+  if (filters.status && filters.status !== "all") params.set("status", filters.status);
+  if (filters.reservationId) params.set("reservationId", filters.reservationId);
+  if (filters.page) params.set("page", String(filters.page));
+  if (filters.pageSize) params.set("pageSize", String(filters.pageSize));
+  const query = params.toString();
+  return query ? `?${query}` : "";
+};
+
 export const fnrhService = {
   async getSettings(propertyId: string) {
     const data = await requestJson<{ settings: FnrhSettings }>(fnrhPath(propertyId, "/settings"));
@@ -171,6 +240,20 @@ export const fnrhService = {
   async listLogs(propertyId: string) {
     const data = await requestJson<{ logs: FnrhSubmissionLog[] }>(fnrhPath(propertyId, "/logs"));
     return data.logs;
+  },
+
+  async listMonitor(propertyId: string, filters: FnrhMonitorFilters = {}) {
+    const data = await requestJson<{ monitor: FnrhMonitorResult }>(
+      fnrhPath(propertyId, `/monitor${monitorQuery(filters)}`),
+    );
+    return data.monitor;
+  },
+
+  async getLogDetail(propertyId: string, logId: string) {
+    const data = await requestJson<{ log: FnrhLogDetail }>(
+      fnrhPath(propertyId, `/logs/${encodeURIComponent(logId)}`),
+    );
+    return data.log;
   },
 
   async queueReservation(propertyId: string, reservationId: string) {

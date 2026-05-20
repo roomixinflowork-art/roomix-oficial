@@ -8,6 +8,8 @@ Operational hardening now also covers route refresh persistence, client-safe ope
 
 Plano/Faturas now has a property-scoped billing visibility layer with plan summary, add-ons, next invoice preview and invoice history.
 
+Property branding now persists the active property's sidebar logo, display name and fallback accent color without changing the Roomix design system or themes.
+
 The system is still staging-safe:
 
 - no real OTA activation was added
@@ -100,6 +102,29 @@ Safety:
 Validation: `npm run billing:test`.
 
 Documentation: see [BILLING_AND_PLANS.md](BILLING_AND_PLANS.md).
+
+## Branding / Property Sidebar
+
+Implemented:
+
+- property-scoped branding fields on `properties`: `brand_logo_url` and `brand_color`
+- protected property identity update through `PATCH /api/properties/:propertyId`
+- sidebar brand rendering from the active property instead of fixed Roomix text
+- image-safe fallback to a property monogram when no logo exists or the image fails to load
+- save flow in Configuracao da Propriedade updates the active property state immediately and remains durable after refresh
+
+Safety:
+
+- update route requires authenticated property access and `settings:write`
+- owner/admin users can only update properties granted by backend access checks
+- viewer users remain read-only for writes
+- frontend-provided tenant/organization values are ignored
+- logo persistence accepts HTTPS image URLs or small image data URLs only; unsafe schemes are rejected
+- the official Roomix fallback remains available when no property brand is present
+
+Validation: `npm run branding:test`.
+
+Documentation: see [BRANDING_AND_PROPERTY_SIDEBAR.md](BRANDING_AND_PROPERTY_SIDEBAR.md).
 
 ## Compliance / FNRH Digital
 

@@ -24,6 +24,8 @@ export type InventoryProperty = {
   checkInTime: string;
   checkOutTime: string;
   planTier?: string;
+  logo?: string | null;
+  propertyColor?: string | null;
 };
 
 export type RoomTypeRecord = {
@@ -103,6 +105,10 @@ export type PropertyInput = {
   locale?: unknown;
   checkInTime?: unknown;
   checkOutTime?: unknown;
+  logo?: unknown;
+  brandLogoUrl?: unknown;
+  propertyColor?: unknown;
+  brandColor?: unknown;
 };
 
 export type RoomInput = {
@@ -131,6 +137,8 @@ type PropertyRow = {
   check_in_time?: string;
   check_out_time?: string;
   plan_code?: string;
+  brand_logo_url?: string | null;
+  brand_color?: string | null;
 };
 
 type RoomTypeRow = {
@@ -198,6 +206,7 @@ export type InventoryStore = {
   listProperties(context: AuthContext): Promise<InventoryProperty[]>;
   getProperty(context: AuthContext, propertyId: string): Promise<InventoryProperty>;
   createProperty(context: AuthContext, input: PropertyInput): Promise<InventoryProperty>;
+  updateProperty(context: AuthContext, propertyId: string, input: PropertyInput): Promise<InventoryProperty>;
   listRoomTypes(context: AuthContext, propertyId: string): Promise<RoomTypeRecord[]>;
   createRoomType(context: AuthContext, propertyId: string, input: RoomTypeInput): Promise<RoomTypeRecord>;
   updateRoomType(context: AuthContext, propertyId: string, roomTypeId: string, input: RoomTypeInput): Promise<RoomTypeRecord>;
@@ -224,6 +233,8 @@ const propertyFromRow = (row: PropertyRow): InventoryProperty => ({
   checkInTime: row.check_in_time || "14:00",
   checkOutTime: row.check_out_time || "11:00",
   planTier: toPlanTier(row.plan_code),
+  logo: row.brand_logo_url || null,
+  propertyColor: row.brand_color || null,
 });
 
 const roomTypeFromRow = (row: RoomTypeRow): RoomTypeRecord => ({
@@ -326,19 +337,69 @@ const cleanPropertyTime = (value: unknown, fallback: string) => {
 
 const cleanPropertyLocale = (value: unknown) => cleanOptionalText(value) || "pt-BR";
 
+const firstDefined = (...values: unknown[]) => values.find((value) => value !== undefined);
 
+const cleanPropertyLogo = (value: unknown, fallback: string | null = null) => {
+  if (value === undefined) return fallback;
+  if (value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (text.length > 400_000) throw new SecurityError(400, "PROPERTY_LOGO_TOO_LARGE");
+  if (/^https:\/\/[^\s<>"']{1,2048}$/i.test(text)) return text;
+  if (/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(text)) return text;
+  throw new SecurityError(400, "PROPERTY_LOGO_INVALID");
+};
 
-const normalizePropertyInput = (input: PropertyInput) => {
-  const name = cleanRequiredText(input.name, "PROPERTY_NAME_REQUIRED");
+const cleanPropertyBrandColor = (value: unknown, fallback: string | null = null) => {
+  if (value === undefined) return fallback;
+  if (value === null) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (!/^#[0-9A-F]{6}$/i.test(text)) throw new SecurityError(400, "PROPERTY_BRAND_COLOR_INVALID");
+  return text.toUpperCase();
+};
+
+const normalizePropertyInput = (input: PropertyInput, existing?: PropertyRow) => {
+  const name =
+    input.name === undefined && existing
+      ? existing.name
+      : cleanRequiredText(input.name, "PROPERTY_NAME_REQUIRED");
+  const codeInput = input.propertyCode ?? input.code;
   return {
     requestedId: normalizeRequestedPropertyId(input.sourcePropertyId ?? input.id),
     name,
-    code: normalizePropertyCode(input.propertyCode ?? input.code, name),
-    timezone: cleanOptionalText(input.timezone) || "America/Sao_Paulo",
-    currency: cleanOptionalText(input.currency) || "BRL",
-    locale: cleanPropertyLocale(input.locale),
-    checkInTime: cleanPropertyTime(input.checkInTime, "14:00"),
-    checkOutTime: cleanPropertyTime(input.checkOutTime, "11:00"),
+    code:
+      codeInput === undefined && existing
+        ? existing.code
+        : normalizePropertyCode(codeInput, name),
+    timezone:
+      input.timezone === undefined && existing
+        ? existing.timezone
+        : cleanOptionalText(input.timezone) || "America/Sao_Paulo",
+    currency:
+      input.currency === undefined && existing
+        ? existing.currency
+        : cleanOptionalText(input.currency) || "BRL",
+    locale:
+      input.locale === undefined && existing
+        ? existing.locale || "pt-BR"
+        : cleanPropertyLocale(input.locale),
+    checkInTime:
+      input.checkInTime === undefined && existing
+        ? existing.check_in_time || "14:00"
+        : cleanPropertyTime(input.checkInTime, "14:00"),
+    checkOutTime:
+      input.checkOutTime === undefined && existing
+        ? existing.check_out_time || "11:00"
+        : cleanPropertyTime(input.checkOutTime, "11:00"),
+    logo: cleanPropertyLogo(
+      firstDefined(input.logo, input.brandLogoUrl),
+      existing?.brand_logo_url || null,
+    ),
+    brandColor: cleanPropertyBrandColor(
+      firstDefined(input.propertyColor, input.brandColor),
+      existing?.brand_color || null,
+    ),
   };
 };
 
@@ -523,6 +584,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       .prepare(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.brand_logo_url, p.brand_color,
           (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
          FROM properties p
          WHERE p.id = ? AND p.tenant_id = ? AND p.status = 'active' AND p.deleted_at IS NULL
@@ -774,6 +836,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           .prepare(
             `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
               p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+              p.brand_logo_url, p.brand_color,
               (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
              FROM properties p
              WHERE ${where.sql}
@@ -796,8 +859,9 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         db.prepare(
           `INSERT INTO properties (
             id, tenant_id, organization_id, workspace_id, name, code, status,
-            timezone, currency, locale, check_in_time, check_out_time, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
+            timezone, currency, locale, check_in_time, check_out_time,
+            brand_logo_url, brand_color, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           context.tenantId,
@@ -810,6 +874,8 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           data.locale,
           data.checkInTime,
           data.checkOutTime,
+          data.logo,
+          data.brandColor,
           timestamp,
           timestamp,
         );
@@ -843,6 +909,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           .prepare(
           `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.brand_logo_url, p.brand_color,
               (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
              FROM properties p
              WHERE p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
@@ -850,6 +917,32 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           )
           .get(id, context.tenantId) as PropertyRow,
       );
+    },
+    async updateProperty(context, propertyId, input) {
+      const existing = getPropertyRow(context, propertyId);
+      const data = normalizePropertyInput(input, existing);
+      const timestamp = nowIso();
+      db.prepare(
+        `UPDATE properties
+         SET name = ?, code = ?, timezone = ?, currency = ?, locale = ?,
+             check_in_time = ?, check_out_time = ?, brand_logo_url = ?,
+             brand_color = ?, updated_at = ?
+         WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
+      ).run(
+        data.name,
+        data.code,
+        data.timezone,
+        data.currency,
+        data.locale,
+        data.checkInTime,
+        data.checkOutTime,
+        data.logo,
+        data.brandColor,
+        timestamp,
+        propertyId,
+        context.tenantId,
+      );
+      return propertyFromRow(getPropertyRow(context, propertyId));
     },
     async listRoomTypes(context, propertyId) {
       getPropertyRow(context, propertyId);
@@ -1095,6 +1188,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
     const propertyResult = await pool.query<PropertyRow>(
       `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
         p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+        p.brand_logo_url, p.brand_color,
         (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
        FROM properties p
        WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'active' AND p.deleted_at IS NULL
@@ -1341,6 +1435,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       const result = await pool.query<PropertyRow>(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.brand_logo_url, p.brand_color,
           (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
          FROM properties p
          WHERE ${where.sql}
@@ -1363,8 +1458,9 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
         await client.query(
           `INSERT INTO properties (
             id, tenant_id, organization_id, workspace_id, name, code, status,
-            timezone, currency, locale, check_in_time, check_out_time
-          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11)`,
+            timezone, currency, locale, check_in_time, check_out_time,
+            brand_logo_url, brand_color
+          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13)`,
           [
             id,
             context.tenantId,
@@ -1377,6 +1473,8 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
             data.locale,
             data.checkInTime,
             data.checkOutTime,
+            data.logo,
+            data.brandColor,
           ],
         );
         await client.query(
@@ -1408,6 +1506,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       const result = await pool.query<PropertyRow>(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.brand_logo_url, p.brand_color,
           (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
          FROM properties p
          WHERE p.id = $1 AND p.tenant_id = $2 AND p.deleted_at IS NULL
@@ -1415,6 +1514,31 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
         [id, context.tenantId],
       );
       return propertyFromRow(result.rows[0]);
+    },
+    async updateProperty(context, propertyId, input) {
+      const existing = await getPropertyRow(context, propertyId);
+      const data = normalizePropertyInput(input, existing);
+      await pool.query(
+        `UPDATE properties
+         SET name = $1, code = $2, timezone = $3, currency = $4, locale = $5,
+             check_in_time = $6, check_out_time = $7, brand_logo_url = $8,
+             brand_color = $9, updated_at = now()
+         WHERE id = $10 AND tenant_id = $11 AND deleted_at IS NULL`,
+        [
+          data.name,
+          data.code,
+          data.timezone,
+          data.currency,
+          data.locale,
+          data.checkInTime,
+          data.checkOutTime,
+          data.logo,
+          data.brandColor,
+          propertyId,
+          context.tenantId,
+        ],
+      );
+      return propertyFromRow(await getPropertyRow(context, propertyId));
     },
     async listRoomTypes(context, propertyId) {
       await getPropertyRow(context, propertyId);

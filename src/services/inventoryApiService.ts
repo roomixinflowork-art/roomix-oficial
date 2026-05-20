@@ -12,6 +12,8 @@ export type InventoryApiProperty = {
   checkInTime: string;
   checkOutTime: string;
   planTier?: "Starter" | "Growth" | "Evolution" | "Enterprise";
+  logo?: string | null;
+  propertyColor?: string | null;
 };
 
 export type InventoryApiRoomType = {
@@ -94,6 +96,8 @@ export type InventoryApiPropertyPayload = {
   city?: string | null;
   state?: string | null;
   country?: string | null;
+  logo?: string | null;
+  propertyColor?: string | null;
 };
 
 export type InventoryApiRoomPayload = {
@@ -199,6 +203,13 @@ export const inventoryApiService = {
     return data.property;
   },
 
+  async updateProperty(propertyId: string, payload: InventoryApiPropertyPayload) {
+    const data = await requestJson<{ property: InventoryApiProperty }>(propertyPath(propertyId), {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    return data.property;
+  },
 
   async listRoomTypes(propertyId: string) {
     const data = await requestJson<{ roomTypes: InventoryApiRoomType[] }>(

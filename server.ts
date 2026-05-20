@@ -2382,6 +2382,26 @@ async function startServer() {
     }),
   );
 
+  app.patch(
+    "/api/properties/:propertyId",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const property = await getInventoryStore().updateProperty(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+      );
+      await recordPersistentAudit(req, "property_branding_updated", "property", property.id, {
+        propertyId: property.id,
+      });
+      recordAuditEvent(req, "property_branding_updated", "property", property.id, {
+        propertyId: property.id,
+      });
+      res.json({ property });
+    }),
+  );
+
   app.post(
     "/api/properties",
     requireDbPermission("properties:create"),

@@ -1,0 +1,2 @@
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS brand_logo_url TEXT;
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS brand_color TEXT;

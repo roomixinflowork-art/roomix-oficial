@@ -4144,6 +4144,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.brandingUI.logoUploadTriggered": "Logo upload triggered.",
     "setup.brandingUI.logoPreviewReady": "Logo preview ready. Save changes to persist.",
     "setup.brandingUI.logoInvalidFile": "Select an image file to upload a logo.",
+    "setup.brandingUI.logoTooLarge": "Use a logo up to 300 KB for the sidebar.",
     "setup.brandingUI.colorUsageHelper": "These colors will be used in property visual elements, interface details and direct engine materials when applicable.",
     "setup.brandingUI.themeMode": "Theme",
     "setup.brandingUI.lightTheme": "Light theme",
@@ -5134,6 +5135,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.brandingUI.logoUploadTriggered": "Upload de logo acionado.",
     "setup.brandingUI.logoPreviewReady": "Prévia do logo pronta. Salve as alterações para persistir.",
     "setup.brandingUI.logoInvalidFile": "Selecione um arquivo de imagem para enviar o logo.",
+    "setup.brandingUI.logoTooLarge": "Use um logo de até 300 KB para a barra lateral.",
     "setup.brandingUI.colorUsageHelper": "Estas cores serão usadas em elementos visuais da propriedade, detalhes da interface e materiais do motor direto quando aplicável.",
     "setup.brandingUI.themeMode": "Tema",
     "setup.brandingUI.lightTheme": "Tema claro",
@@ -6197,6 +6199,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "setup.brandingUI.logoUploadTriggered": "Carga de logo activada.",
     "setup.brandingUI.logoPreviewReady": "Vista previa del logo lista. Guarda los cambios para persistir.",
     "setup.brandingUI.logoInvalidFile": "Selecciona un archivo de imagen para subir el logo.",
+    "setup.brandingUI.logoTooLarge": "Usa un logo de hasta 300 KB para la barra lateral.",
     "setup.brandingUI.colorUsageHelper": "Estos colores se usarán en elementos visuales de la propiedad, detalles de la interfaz y materiales del motor directo cuando aplique.",
     "setup.brandingUI.themeMode": "Tema",
     "setup.brandingUI.lightTheme": "Tema claro",
@@ -8978,6 +8981,8 @@ const withPropertyLanguage = (
 
 const getPropertyCurrency = (property?: PropertyConfig | null) =>
   property?.currency || property?.preferences?.currency || property?.billingEstimate?.currency || "USD";
+
+const MAX_BRAND_LOGO_FILE_BYTES = 300 * 1024;
 
 const getCurrencySymbol = (currency?: string) => {
   switch (currency) {
@@ -11977,10 +11982,19 @@ const mapInventoryPropertyToApp = (
     currency: apiProperty.currency,
     checkInTime: apiProperty.checkInTime,
     checkOutTime: apiProperty.checkOutTime,
+    logo: apiProperty.logo ?? template.logo ?? null,
+    propertyColor:
+      apiProperty.propertyColor ||
+      template.propertyColor ||
+      template.preferences?.lineColor,
     preferences: {
       ...template.preferences,
       timezone: apiProperty.timezone,
       currency: apiProperty.currency,
+      lineColor:
+        apiProperty.propertyColor ||
+        template.preferences?.lineColor ||
+        template.propertyColor,
       defaultLanguage: normalizeLanguage(apiProperty.locale),
       systemLanguage: normalizeLanguage(apiProperty.locale),
     },
@@ -12001,6 +12015,8 @@ const buildInventoryPropertyPayload = (
   city: property.city || null,
   state: null,
   country: property.country || null,
+  logo: property.logo || null,
+  propertyColor: property.preferences?.lineColor || property.propertyColor || null,
 });
 
 const SEEDED_PROPERTY_IDS = new Set(MANAGED_PROPERTIES.map((item) => item.id));
@@ -20886,6 +20902,11 @@ const PropertySetup = ({
     if (!file) return;
     if (!file.type.startsWith("image/")) {
       showToast(t("setup.brandingUI.logoInvalidFile"), "error");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > MAX_BRAND_LOGO_FILE_BYTES) {
+      showToast(t("setup.brandingUI.logoTooLarge"), "error");
       event.target.value = "";
       return;
     }
@@ -42690,6 +42711,61 @@ const PlatformAdminView = ({
 
 // --- Global Layout Components ---
 
+const getPropertyBrandName = (property?: PropertyConfig | null) =>
+  (property?.name || property?.propertyName || "Roomix").trim() || "Roomix";
+
+const getPropertyBrandInitials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("") || "R";
+
+const PropertyBrandMark = ({
+  logo,
+  name,
+  color,
+}: {
+  logo?: string | null;
+  name: string;
+  color: string;
+}) => {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const normalizedColor = normalizeAccentColor(color);
+  const initials = getPropertyBrandInitials(name);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [logo]);
+
+  if (logo && !logoFailed) {
+    return (
+      <div className="w-9 h-9 rounded-lg border border-border-subtle bg-surface-raised flex items-center justify-center overflow-hidden shadow-sm">
+        <img
+          src={logo}
+          alt={`${name} logo`}
+          className="max-w-[2rem] max-h-[2rem] object-contain"
+          onError={() => setLogoFailed(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="w-9 h-9 rounded-lg flex items-center justify-center text-sm font-black shadow-sm border border-border-subtle"
+      style={{
+        backgroundColor: normalizedColor,
+        color: getColorLuminance(normalizedColor) > 0.72 ? "#111111" : "#FFFFFF",
+      }}
+      aria-hidden="true"
+    >
+      {initials}
+    </div>
+  );
+};
+
 const Sidebar = ({
   activeView,
   setView,
@@ -42715,6 +42791,9 @@ const Sidebar = ({
 
   const allowedViews = getAllowedViewsForUser(property, currentUser);
   const canOpenInternalModules = canUseInternalRoomixModules(currentUser);
+  const brandName = getPropertyBrandName(property);
+  const brandColor = property.propertyColor || property.preferences?.lineColor || "#1877F2";
+  const brandLogo = property.logo || null;
 
   const translatedNavGroups = [
     {
@@ -42782,24 +42861,35 @@ const Sidebar = ({
       className={`${isCollapsed ? "w-20" : "w-72"} bg-surface-base border-r border-border-subtle flex flex-col transition-all duration-300 z-[60]`}
     >
       <div
-        className={`p-6 h-20 flex items-center ${isCollapsed ? "justify-center" : "justify-between"}`}
+        className={`p-5 h-20 flex items-center ${isCollapsed ? "justify-center" : "justify-between"}`}
       >
-        {!isCollapsed && (
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-text-main flex items-center justify-center text-white font-black shadow-lg">
-              H
+        {isCollapsed ? (
+          <button
+            type="button"
+            onClick={toggle}
+            className="rounded-xl focus:outline-none focus:ring-2 focus:ring-text-vibrant/30"
+            aria-label={`${t("common.actions")}: ${brandName}`}
+            title={brandName}
+          >
+            <PropertyBrandMark logo={brandLogo} name={brandName} color={brandColor} />
+          </button>
+        ) : (
+          <>
+            <div className="flex items-center gap-3 min-w-0">
+              <PropertyBrandMark logo={brandLogo} name={brandName} color={brandColor} />
+              <span className="text-lg font-black tracking-tight uppercase text-text-main truncate max-w-[10.5rem]">
+                {brandName}
+              </span>
             </div>
-            <span className="text-xl font-black tracking-tighter uppercase text-text-main">
-              Roomix
-            </span>
-          </div>
+            <button
+              onClick={toggle}
+              className="p-2 rounded-xl border border-border-subtle hover:bg-surface-muted transition-all active:scale-95"
+              aria-label={t("common.close")}
+            >
+              <ChevronLeft size={16} />
+            </button>
+          </>
         )}
-        <button
-          onClick={toggle}
-          className={`p-2 rounded-xl border border-border-subtle hover:bg-surface-muted transition-all active:scale-95 ${isCollapsed ? "mt-2" : ""}`}
-        >
-          {isCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-        </button>
       </div>
 
       <div className="flex-1 overflow-auto custom-scrollbar px-3 space-y-8 mt-4">
@@ -47888,9 +47978,46 @@ export default function App() {
 
   const handleSaveProperty = () => {
     guardAction("Update Property Identity", "setup", "structural", () => {
-      // In a real app, this would be an API call
-      showToast(t("setup.saveChangesSuccess") || "Property identity updated", "success");
-      logAudit("update", "pricing", `Updated property localization and identity`);
+      void (async () => {
+        try {
+          const targetProperty = await ensureInventoryProperty(property);
+          const scopedProperty =
+            targetProperty.id === property.id
+              ? property
+              : normalizePropertyProvisioning({
+                  ...property,
+                  id: targetProperty.id,
+                  propertyId: targetProperty.id,
+                  tenantId: targetProperty.tenantId,
+                  organizationId: targetProperty.organizationId,
+                  workspaceId: targetProperty.workspaceId,
+                });
+          const apiProperty = await inventoryApiService.updateProperty(
+            targetProperty.id,
+            buildInventoryPropertyPayload(scopedProperty),
+          );
+          const savedProperty = mapInventoryPropertyToApp(apiProperty, scopedProperty);
+          setProperties((current) =>
+            current.some((item) => item.id === savedProperty.id)
+              ? current.map((item) => (item.id === savedProperty.id ? savedProperty : item))
+              : [savedProperty, ...current],
+          );
+          setPropertyState(savedProperty);
+          setActivePropertyId(savedProperty.id);
+          setActiveOrganizationId(getOrganizationIdForProperty(savedProperty));
+          showToast(t("setup.saveChangesSuccess") || "Property identity updated", "success");
+          logAudit("update", "pricing", `Updated property localization and identity`);
+        } catch (error) {
+          const code = error instanceof InventoryApiError ? error.code || error.message : "";
+          const message =
+            code === "PROPERTY_LOGO_TOO_LARGE"
+              ? t("setup.brandingUI.logoTooLarge")
+              : isInventoryAccessError(error)
+                ? t("common.inventoryAccessDenied")
+                : "Não foi possível salvar a marca desta propriedade.";
+          showToast(message, "error");
+        }
+      })();
     });
   };
 

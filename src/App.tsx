@@ -208,6 +208,7 @@ import {
 import {
   RatesApiError,
   ratesApiService,
+  type RatesPartialError,
   type RatesWorkspaceViewData,
 } from "./services/ratesApiService";
 import {
@@ -26284,7 +26285,18 @@ const RateAutomationWorkspace = ({
         abortController.abort();
       };
     }
-    setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { isLoading: true }));
+    setRatesWorkspace((current) =>
+      current.propertyId === requestPropertyId &&
+      current.source === "real" &&
+      current.meta?.propertyId === requestPropertyId &&
+      !current.isEmpty
+        ? {
+            ...current,
+            isLoading: true,
+            partialErrors: [],
+          }
+        : ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { isLoading: true }),
+    );
     ratesApiService
       .loadRatesWorkspace(requestPropertyId, {
         currency: ratesCurrency,
@@ -26318,9 +26330,32 @@ const RateAutomationWorkspace = ({
         }
         const message =
           error instanceof RatesApiError && error.status
-            ? `Acesso bloqueado ou rota indisponivel (${error.status}).`
+            ? `Acesso bloqueado ou rota indisponível (${error.status}).`
             : "Não foi possível carregar tarifas desta propriedade.";
-        setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { accessError: message }));
+        const reloadError: RatesPartialError = {
+          endpoint: "rate-workspace",
+          message,
+          status: error instanceof RatesApiError ? error.status : undefined,
+          code: error instanceof RatesApiError ? error.code : undefined,
+        };
+        setRatesWorkspace((current) => {
+          const canKeepCurrentWorkspace =
+            current.propertyId === requestPropertyId &&
+            current.source === "real" &&
+            current.meta?.propertyId === requestPropertyId &&
+            !current.isEmpty;
+          if (!canKeepCurrentWorkspace) {
+            return ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { accessError: message });
+          }
+          return {
+            ...current,
+            isLoading: false,
+            partialErrors: [
+              ...(current.partialErrors || []).filter((item) => item.endpoint !== reloadError.endpoint),
+              reloadError,
+            ],
+          };
+        });
         showToast(message, "warning");
       });
     return () => {
@@ -26356,6 +26391,14 @@ const RateAutomationWorkspace = ({
     scopedRatesWorkspace.meta?.propertyId === property.id &&
     scopedRatesWorkspace.meta?.source === "real";
   const hasRealRates = ratesScopeConfirmed && !scopedRatesWorkspace.isLoading && !scopedRatesWorkspace.accessError;
+  const ratesPartialErrors = scopedRatesWorkspace.partialErrors || [];
+  const hasRatesPartialErrors = hasRealRates && ratesPartialErrors.length > 0;
+  const ratesPartialErrorSummary = ratesPartialErrors.some((item) => item.endpoint === "rate-restrictions")
+    ? "Mínimos e restrições não atualizaram completamente, mas o calendário segue disponível com as tarifas carregadas."
+    : "Parte dos dados auxiliares de tarifas não atualizou, mas o calendário principal continua disponível.";
+  const ratesPartialTechnicalSummary = ratesPartialErrors
+    .map((item) => `${item.endpoint}${item.status ? ` ${item.status}` : ""}${item.code ? ` ${item.code}` : ""}`)
+    .join(" • ");
   const hasMockRatesFallback = scopedRatesWorkspace.source === "mock";
   const hasRatesAccessError = Boolean(scopedRatesWorkspace.accessError);
   const hasEmptyRealRates =
@@ -27643,7 +27686,7 @@ const RateAutomationWorkspace = ({
       </div>
 
       <div className="flex-1 overflow-auto custom-scrollbar px-4 lg:px-6 py-4">
-        {hasRoomTypePrerequisite && !inventoryIsLoading && !inventoryUnavailableForUser && (scopedRatesWorkspace.isLoading || hasMockRatesFallback || hasRatesAccessError) && (
+        {hasRoomTypePrerequisite && !inventoryIsLoading && !inventoryUnavailableForUser && (scopedRatesWorkspace.isLoading || hasMockRatesFallback || hasRatesAccessError || hasRatesPartialErrors) && (
           <div className="max-w-[1900px] mx-auto mb-4 rounded-xl border border-border-subtle bg-white p-4 shadow-sm">
             {scopedRatesWorkspace.isLoading && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -27688,6 +27731,27 @@ const RateAutomationWorkspace = ({
                 </div>
                 <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-lg bg-surface-muted text-text-main text-xs font-black uppercase tracking-wider hover:bg-white">
                   Recarregar
+                </button>
+              </div>
+            )}
+
+            {!scopedRatesWorkspace.isLoading && !hasRatesAccessError && hasRatesPartialErrors && (
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-state-pending">
+                    Atualização parcial
+                  </p>
+                  <p className="text-sm font-semibold text-text-muted mt-1">
+                    {ratesPartialErrorSummary}
+                  </p>
+                  {canSeeTechnicalRatesState && ratesPartialTechnicalSummary && (
+                    <p className="text-[10px] font-bold text-text-muted/70 mt-1 truncate">
+                      {ratesPartialTechnicalSummary}
+                    </p>
+                  )}
+                </div>
+                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-lg bg-surface-muted text-text-main text-xs font-black uppercase tracking-wider hover:bg-white">
+                  Recarregar dados auxiliares
                 </button>
               </div>
             )}
@@ -44915,23 +44979,6 @@ const TopNav = ({
           </AnimatePresence>
         </div>
 
-        {view === "rates" && ratesModuleSummary && (
-          <div className="hidden xl:flex items-center gap-4 min-w-0 border-l border-border-subtle pl-5">
-            <span className="w-1.5 h-8 bg-text-vibrant rounded-full shrink-0" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-sm font-black uppercase tracking-tight text-text-main truncate">{t("rates.title")}</h1>
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[8px] font-black uppercase tracking-widest text-text-muted">
-                <span className="hidden 2xl:inline text-[10px] normal-case tracking-normal font-bold truncate max-w-[360px]">
-                  Reutilize tarifas, copie periodos e visualize o impacto antes de alterar varias datas.
-                </span>
-                <span className="px-2 py-1 rounded-lg bg-white border border-border-subtle">{ratesModuleSummary.categoryCount} categoria(s)</span>
-                <span className="px-2 py-1 rounded-lg bg-white border border-border-subtle">{ratesModuleSummary.unitCount} unidade(s)</span>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="flex items-center gap-5 shrink-0">

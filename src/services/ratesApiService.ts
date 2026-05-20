@@ -67,6 +67,13 @@ export interface RatesRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface RatesPartialError {
+  endpoint: string;
+  message: string;
+  status?: number;
+  code?: string;
+}
+
 export interface RatesWorkspaceViewData {
   propertyId: string;
   tenantId?: string;
@@ -79,6 +86,7 @@ export interface RatesWorkspaceViewData {
   isEmpty: boolean;
   fallbackReason?: string;
   accessError?: string;
+  partialErrors?: RatesPartialError[];
   templates: RateTemplate[];
   seasons: Season[];
   restrictions: RateRestriction[];
@@ -220,6 +228,16 @@ const withFallback = async <T>(
   }
 };
 
+const toRatesPartialError = (endpoint: string, error: unknown): RatesPartialError => ({
+  endpoint,
+  message: error instanceof Error ? error.message : "Não foi possível carregar uma parte das tarifas.",
+  status: error instanceof RatesApiError ? error.status : undefined,
+  code: error instanceof RatesApiError ? error.code : undefined,
+});
+
+const canTreatAsPartialRatesError = (error: unknown) =>
+  !(error instanceof RatesApiError) || error.fallbackAllowed;
+
 const assertRatesResponseMeta = (
   meta: RatesResponseMeta | undefined,
   requestedPropertyId: string,
@@ -268,6 +286,7 @@ const workspaceFromBackend = ({
   exceptions,
   calendarCells,
   history,
+  partialErrors = [],
 }: {
   propertyId: string;
   meta: RatesResponseMeta;
@@ -277,6 +296,7 @@ const workspaceFromBackend = ({
   exceptions: RateException[];
   calendarCells: RateCalendarCell[];
   history: RateChangeHistory[];
+  partialErrors?: RatesPartialError[];
 }): RatesWorkspaceViewData => ({
   propertyId,
   tenantId: meta.tenantId,
@@ -286,7 +306,8 @@ const workspaceFromBackend = ({
     seasons.length === 0 &&
     restrictions.length === 0 &&
     exceptions.length === 0 &&
-    history.length === 0
+    history.length === 0 &&
+    !calendarCells.some((cell) => !cell.isMissingRate || cell.finalAmount !== null || cell.sourceType !== "missing")
       ? "empty"
       : "loaded",
   loadedAt: meta.generatedAt,
@@ -298,7 +319,9 @@ const workspaceFromBackend = ({
     seasons.length === 0 &&
     restrictions.length === 0 &&
     exceptions.length === 0 &&
-    history.length === 0,
+    history.length === 0 &&
+    !calendarCells.some((cell) => !cell.isMissingRate || cell.finalAmount !== null || cell.sourceType !== "missing"),
+  partialErrors,
   templates,
   seasons,
   restrictions,
@@ -398,7 +421,8 @@ export const ratesApiService = {
         startDate: calendarDatesMock[0]?.iso || "2026-04-30",
         endDate: calendarDatesMock[calendarDatesMock.length - 1]?.iso || "2027-01-01",
       };
-      const [templates, seasons, restrictions, exceptions, calendarCells, history] = await Promise.all([
+      const [templatesResult, seasonsResult, restrictionsResult, exceptionsResult, calendarCellsResult, historyResult] =
+        await Promise.allSettled([
         this.listRateTemplatesScoped(propertyId, options.currency || DEFAULT_CURRENCY, {
           signal: options.signal,
         }),
@@ -410,6 +434,19 @@ export const ratesApiService = {
           signal: options.signal,
         }),
       ]);
+      const partialErrors: RatesPartialError[] = [];
+      const takeResult = <T>(result: PromiseSettledResult<T>, endpoint: string, fallback: T, critical = false): T => {
+        if (result.status === "fulfilled") return result.value;
+        if (critical || !canTreatAsPartialRatesError(result.reason)) throw result.reason;
+        partialErrors.push(toRatesPartialError(endpoint, result.reason));
+        return fallback;
+      };
+      const templates = takeResult(templatesResult, "rate-templates", { items: [], meta: undefined as never });
+      const seasons = takeResult(seasonsResult, "seasons", { items: [], meta: undefined as never });
+      const restrictions = takeResult(restrictionsResult, "rate-restrictions", { items: [], meta: undefined as never });
+      const exceptions = takeResult(exceptionsResult, "rate-exceptions", { items: [], meta: undefined as never });
+      const calendarCells = takeResult(calendarCellsResult, "rate-calendar", { items: [], meta: undefined as never }, true);
+      const history = takeResult(historyResult, "rate-history", { items: [], meta: undefined as never });
 
       return workspaceFromBackend({
         propertyId,
@@ -426,6 +463,7 @@ export const ratesApiService = {
         exceptions: exceptions.items,
         calendarCells: calendarCells.items,
         history: history.items,
+        partialErrors,
       });
     } catch (error) {
       if (options.fallback !== "mock" || !shouldUseRatesMockFallback(error)) {

@@ -105,7 +105,7 @@ const assertItemsScoped = (items: any[], propertyId: string, label: string) => {
   }
 };
 
-const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mismatch-item") => {
+const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mismatch-item" | "restrictions-fail") => {
   const meta = {
     propertyId: mode === "mismatch-meta" ? "prop-qa-beta" : "prop-qa-alpha",
     tenantId: "tenant-roomix-qa",
@@ -136,7 +136,10 @@ const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mi
       });
     }
     if (url.includes("seasons")) return Response.json({ meta: payloadMeta, seasons: [] });
-    if (url.includes("rate-restrictions")) return Response.json({ meta: payloadMeta, rateRestrictions: [] });
+    if (url.includes("rate-restrictions")) {
+      if (mode === "restrictions-fail") return Response.json({ error: "RATE_RESTRICTIONS_UNAVAILABLE" }, { status: 500 });
+      return Response.json({ meta: payloadMeta, rateRestrictions: [] });
+    }
     if (url.includes("rate-exceptions")) return Response.json({ meta: payloadMeta, rateExceptions: [] });
     if (url.includes("rate-calendar")) return Response.json({ meta: payloadMeta, cells: [] });
     if (url.includes("rate-history")) return Response.json({ meta: payloadMeta, history: [] });
@@ -224,6 +227,55 @@ try {
     assertItemsScoped(payload[key] || [], "prop-qa-alpha", label);
   }
 
+  const createdRestrictionResponse = await api("/api/properties/prop-qa-alpha/rate-restrictions", {
+    method: "POST",
+    headers: { ...superHeaders, "content-type": "application/json" },
+    body: JSON.stringify({
+      startDate: "2026-12-20",
+      endDate: "2026-12-24",
+      minNights: 3,
+      closedToArrival: false,
+      closedToDeparture: true,
+      stopSell: false,
+      packageName: "Smoke mínimo operacional",
+      holidayName: "Smoke",
+      scopeType: "property",
+      roomTypeIds: [],
+      roomIds: [],
+    }),
+  });
+  const createdRestriction = await expectJson<any>(createdRestrictionResponse, 201, "create minimum restriction");
+  assertMeta(createdRestriction, "prop-qa-alpha", "create minimum restriction");
+  assert.equal(createdRestriction.rateRestriction.minNights, 3, "created restriction must preserve min nights");
+
+  const updatedRestrictionResponse = await api(
+    `/api/properties/prop-qa-alpha/rate-restrictions/${encodeURIComponent(createdRestriction.rateRestriction.id)}`,
+    {
+      method: "PATCH",
+      headers: { ...superHeaders, "content-type": "application/json" },
+      body: JSON.stringify({
+        startDate: "2026-12-20",
+        endDate: "2026-12-24",
+        minNights: 4,
+        closedToDeparture: false,
+        scopeType: "property",
+        roomTypeIds: [],
+        roomIds: [],
+      }),
+    },
+  );
+  const updatedRestriction = await expectJson<any>(updatedRestrictionResponse, 200, "update minimum restriction");
+  assertMeta(updatedRestriction, "prop-qa-alpha", "update minimum restriction");
+  assert.equal(updatedRestriction.rateRestriction.minNights, 4, "updated restriction must preserve min nights");
+
+  const calendarAfterRestriction = await api(
+    "/api/properties/prop-qa-alpha/rate-calendar?startDate=2026-12-20&endDate=2026-12-24&scopeType=room_type",
+    { headers: superHeaders },
+  );
+  const calendarAfterRestrictionPayload = await expectJson<any>(calendarAfterRestriction, 200, "calendar after restriction");
+  assertMeta(calendarAfterRestrictionPayload, "prop-qa-alpha", "calendar after restriction");
+  assertItemsScoped(calendarAfterRestrictionPayload.cells || [], "prop-qa-alpha", "calendar after restriction");
+
   const { ratesApiService, RatesApiError } = await import("../src/services/ratesApiService.ts");
   const originalFetch = globalThis.fetch;
   try {
@@ -244,6 +296,14 @@ try {
         `rates service must reject ${mode}`,
       );
     }
+    globalThis.fetch = buildMockRatesFetch("restrictions-fail");
+    const partialWorkspace = await ratesApiService.loadRatesWorkspace("prop-qa-alpha", { fallback: "none" });
+    assert.equal(partialWorkspace.source, "real", "partial workspace must still use real calendar/template data");
+    assert.equal(partialWorkspace.meta?.propertyId, "prop-qa-alpha", "partial workspace must remain property-scoped");
+    assert(
+      partialWorkspace.partialErrors?.some((item) => item.endpoint === "rate-restrictions" && item.status === 500),
+      "restriction endpoint failure must be represented as a partial error",
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -258,6 +318,8 @@ try {
   assert(!appSource.includes("Dados locais de teste atualizados"), "Rates UI must not fake successful local rates updates");
 
   const serviceSource = fs.readFileSync(path.join(root, "src", "services", "ratesApiService.ts"), "utf8");
+  assert(serviceSource.includes("Promise.allSettled"), "rates workspace load must tolerate non-critical partial failures");
+  assert(serviceSource.includes("partialErrors"), "rates workspace must expose partial errors without replacing the calendar");
   assert(serviceSource.includes("RATES_RESPONSE_SCOPE_MISSING"), "rates service must reject responses without property metadata");
   assert(serviceSource.includes("RATES_RESPONSE_SCOPE_MISMATCH"), "rates service must reject mismatched response metadata");
   assert(serviceSource.includes("RATES_RESPONSE_ITEM_SCOPE_MISMATCH"), "rates service must reject cross-property items");

@@ -25,7 +25,11 @@ import {
   mercadoPagoProvider,
   processWebhookEvent,
 } from "./server/paymentProviders.ts";
-import { createConfiguredAuthStore, type PersistentAuthStore } from "./server/db/authRepository.ts";
+import {
+  createConfiguredAuthStore,
+  type ChannelManagerEntitlement,
+  type PersistentAuthStore,
+} from "./server/db/authRepository.ts";
 import {
   createConfiguredGuestReservationStore,
   type GuestReservationStore,
@@ -1331,6 +1335,69 @@ async function startServer() {
   type ChannelPropertyContext = ReturnType<typeof getChannelPropertyContext> & {
     property: Awaited<ReturnType<InventoryStore["getProperty"]>>;
     propertyCode: string;
+  };
+
+  const getChannelManagerErrorCode = (error: unknown) => {
+    const message = error instanceof Error ? error.message : "";
+    return /^CHANNEL_MANAGER_[A-Z0-9_]+$/.test(message) ? message : "CHANNEL_MANAGER_UNAVAILABLE";
+  };
+
+  const buildUnavailableChannelSummary = (
+    req: express.Request,
+    propertyContext: ChannelPropertyContext,
+    entitlement: ChannelManagerEntitlement,
+    error: unknown,
+  ) => {
+    const code = getChannelManagerErrorCode(error);
+    const notProvisioned = code === "CHANNEL_MANAGER_404";
+    const message = notProvisioned
+      ? "ROOMIX Channel ainda não provisionado para esta propriedade."
+      : "ROOMIX Channel Manager indisponível no momento.";
+    const nextAction = notProvisioned
+      ? "Solicitar conexão de canais"
+      : "Tentar novamente em instantes";
+    const diagnostic =
+      req.security?.securityRole === "SUPER_ADMIN_ROOMIX"
+        ? {
+            code,
+            source: entitlement.source,
+            externalPropertyId: propertyContext.externalPropertyId,
+          }
+        : undefined;
+
+    return {
+      propertyName: propertyContext.property.name || propertyContext.externalPropertyId,
+      status: notProvisioned ? "not_connected" : "blocked",
+      readinessScore: 0,
+      mappedUnitsCount: 0,
+      totalUnitsCount: 0,
+      activeChannels: 0,
+      channelsInSetup: 0,
+      blockedChannels: notProvisioned ? 0 : 1,
+      lastSyncAt: "",
+      lastHealthCheckAt: "",
+      nextAction,
+      alerts: [
+        {
+          id: "channel-manager-unavailable",
+          severity: "warning",
+          channel: "ROOMIX Channel",
+          message,
+          nextAction,
+        },
+      ],
+      entitlements: [],
+      channels: [],
+      mapping: [],
+      mode: process.env.CHANNEL_MANAGER_MODE || "mock",
+      planIncluded: entitlement.included,
+      planCode: entitlement.planCode,
+      canRunPreflight: false,
+      canTestConnection: false,
+      canOpenAdvancedPanel: false,
+      canRequestSetup: notProvisioned,
+      ...(diagnostic ? { diagnostic } : {}),
+    };
   };
 
   const buildChannelManagerExternalPropertyId = (property: Awaited<ReturnType<InventoryStore["getProperty"]>>) =>
@@ -4162,13 +4229,26 @@ async function startServer() {
         });
         return;
       }
-      const summary = await channelManagerClient.getSummary(
-        propertyContext.tenantId,
-        propertyContext.workspaceId,
-        propertyContext.externalPropertyId,
-      );
-      recordAuditEvent(req, "channel_summary_read", "property", propertyContext.propertyId);
-      res.json({ ...summary, planIncluded: true, planCode: entitlement.planCode });
+      try {
+        const summary = await channelManagerClient.getSummary(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "channel_summary_read", "property", propertyContext.propertyId);
+        res.json({ ...summary, planIncluded: true, planCode: entitlement.planCode });
+      } catch (error) {
+        const code = getChannelManagerErrorCode(error);
+        await recordPersistentAudit(req, "channel_summary_unavailable", "property", propertyContext.propertyId, {
+          code,
+          source: entitlement.source,
+        });
+        recordAuditEvent(req, "channel_summary_unavailable", "property", propertyContext.propertyId, {
+          code,
+          source: entitlement.source,
+        });
+        res.json(buildUnavailableChannelSummary(req, propertyContext, entitlement, error));
+      }
     }),
   );
 
@@ -4192,7 +4272,18 @@ async function startServer() {
           sendError(res, error.status, error.code);
           return;
         }
-        sendChannelManagerError(res);
+        const code = getChannelManagerErrorCode(error);
+        await recordPersistentAudit(req, "channel_connection_intakes_unavailable", "property", propertyContext.propertyId, {
+          code,
+        });
+        recordAuditEvent(req, "channel_connection_intakes_unavailable", "property", propertyContext.propertyId, {
+          code,
+        });
+        res.json({
+          intakes: [],
+          unavailable: true,
+          ...(req.security?.securityRole === "SUPER_ADMIN_ROOMIX" ? { diagnostic: { code } } : {}),
+        });
       }
     }),
   );
@@ -5455,13 +5546,24 @@ async function startServer() {
     requireDbPermission("channel:read"),
     asyncRoute(async (req, res) => {
       const propertyContext = await getProvisionedChannelPropertyContext(req);
-      const rules = await channelManagerClient.getPricingRules(
-        propertyContext.tenantId,
-        propertyContext.workspaceId,
-        propertyContext.externalPropertyId,
-      );
-      recordAuditEvent(req, "pricing_rules_read", "pricing_rules", propertyContext.propertyId);
-      res.json(rules);
+      try {
+        const rules = await channelManagerClient.getPricingRules(
+          propertyContext.tenantId,
+          propertyContext.workspaceId,
+          propertyContext.externalPropertyId,
+        );
+        recordAuditEvent(req, "pricing_rules_read", "pricing_rules", propertyContext.propertyId);
+        res.json(rules);
+      } catch (error) {
+        const code = getChannelManagerErrorCode(error);
+        await recordPersistentAudit(req, "pricing_rules_unavailable", "pricing_rules", propertyContext.propertyId, {
+          code,
+        });
+        recordAuditEvent(req, "pricing_rules_unavailable", "pricing_rules", propertyContext.propertyId, {
+          code,
+        });
+        res.json([]);
+      }
     }),
   );
 

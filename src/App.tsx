@@ -19220,6 +19220,25 @@ const RomixChannel = ({
               ))}
             </div>
           </div>
+          {summary?.diagnostic && (
+            <div className="rounded-2xl border border-state-pending/20 bg-state-pending/10 p-4">
+              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">
+                Diagnóstico do Channel Manager
+              </p>
+              <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs font-bold text-text-muted">
+                <span>
+                  Código: <strong className="text-text-main">{summary.diagnostic.code || "indisponível"}</strong>
+                </span>
+                <span>
+                  Origem: <strong className="text-text-main">{summary.diagnostic.source || "não informada"}</strong>
+                </span>
+                <span className="truncate" title={summary.diagnostic.externalPropertyId || ""}>
+                  Propriedade CM:{" "}
+                  <strong className="text-text-main">{summary.diagnostic.externalPropertyId || "não informada"}</strong>
+                </span>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
             {[
               ["Ultimas execucoes", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],

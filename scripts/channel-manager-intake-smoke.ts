@@ -29,6 +29,18 @@ assert(
   "SaaS backend must protect advanced Channel Manager actions with superadmin guards",
 );
 assert(sourceServer.includes("validateRoomixMappingTargets"), "SaaS backend must validate Roomix room/room type mapping targets");
+assert(
+  sourceServer.includes("buildUnavailableChannelSummary") &&
+    sourceServer.includes("channel_summary_unavailable") &&
+    sourceServer.includes("pricing_rules_unavailable"),
+  "SaaS backend must degrade Channel Manager summary/pricing reads without a generic 500.",
+);
+assert(
+  sourceServer.includes("channel_connection_intakes_unavailable") &&
+    sourceServer.includes("unavailable: true") &&
+    sourceServer.includes("diagnostic: { code }"),
+  "SaaS backend must return an explicit unavailable intake state with diagnostics only for superadmin.",
+);
 assert(sourceClient.includes("listingMappings"), "Channel Manager client/mock must preserve multi-listing mapping payloads");
 assert(sourceClient.includes("/agents/runs"), "Client must use corrected /agents/runs path (not /agent-runs)");
 assert(sourceClient.includes("/agents/tasks"), "Client must use corrected /agents/tasks path (not /agent-tasks)");

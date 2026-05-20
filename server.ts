@@ -2435,6 +2435,80 @@ async function startServer() {
   );
 
   app.get(
+    "/api/addresses/br/cep/:cep",
+    requireDbPermission("settings:write"),
+    asyncRoute(async (req, res) => {
+      const cep = String(req.params.cep || "").replace(/\D/g, "");
+      if (!/^\d{8}$/.test(cep)) {
+        sendError(res, 400, "CEP_INVALID");
+        return;
+      }
+
+      if (process.env.ROOMIX_CEP_PROVIDER_MOCK === "true") {
+        if (cep !== "01001000") {
+          sendError(res, 404, "CEP_NOT_FOUND");
+          return;
+        }
+        res.json({
+          address: {
+            postalCode: "01001-000",
+            street: "Praça da Sé",
+            complement: "lado ímpar",
+            neighborhood: "Sé",
+            city: "São Paulo",
+            state: "SP",
+            country: "Brasil",
+            provider: "mock",
+          },
+        });
+        return;
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      try {
+        const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`, {
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          sendError(res, response.status === 400 ? 400 : 502, "CEP_LOOKUP_FAILED");
+          return;
+        }
+        const payload = (await response.json()) as {
+          erro?: boolean;
+          cep?: string;
+          logradouro?: string;
+          complemento?: string;
+          bairro?: string;
+          localidade?: string;
+          uf?: string;
+        };
+        if (payload.erro) {
+          sendError(res, 404, "CEP_NOT_FOUND");
+          return;
+        }
+        res.json({
+          address: {
+            postalCode: payload.cep || `${cep.slice(0, 5)}-${cep.slice(5)}`,
+            street: payload.logradouro || "",
+            complement: payload.complemento || "",
+            neighborhood: payload.bairro || "",
+            city: payload.localidade || "",
+            state: payload.uf || "",
+            country: "Brasil",
+            provider: "viacep",
+          },
+        });
+      } catch (error) {
+        sendError(res, error instanceof Error && error.name === "AbortError" ? 504 : 502, "CEP_LOOKUP_FAILED");
+      } finally {
+        clearTimeout(timeout);
+      }
+    }),
+  );
+
+  app.get(
     "/api/properties",
     requireDbPermission("inventory:read"),
     asyncRoute(async (req, res) => {

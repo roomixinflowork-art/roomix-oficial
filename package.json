@@ -46,6 +46,7 @@
     "billing:test": "tsx scripts/billing-smoke.ts",
     "shared-rooms:test": "tsx scripts/shared-rooms-beds-smoke.ts",
     "branding:test": "tsx scripts/property-branding-smoke.ts",
+    "platform:provisioning:test": "tsx scripts/platform-provisioning-smoke.ts",
     "operational:hardening:test": "tsx scripts/operational-hardening-smoke.ts",
     "fnrh:test": "tsx scripts/fnrh-smoke.ts",
     "fnrh:staging:qa-user": "tsx scripts/fnrh-staging-qa-user.ts",

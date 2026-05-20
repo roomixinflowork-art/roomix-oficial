@@ -8842,11 +8842,18 @@ interface PropertyConfig {
   propertyCode?: string;
   propertyColor?: string;
   propertyTagLabel?: string;
+  provisioningMode?: "new-account" | "new-network" | "existing-account";
   isPrimaryProperty?: boolean;
   networkVisibilityEnabled?: boolean;
   type: string;
   country: string;
   city: string;
+  state?: string;
+  postalCode?: string;
+  street?: string;
+  addressNumber?: string;
+  addressComplement?: string;
+  neighborhood?: string;
   timezone: string;
   email: string;
   phone: string;
@@ -10911,6 +10918,7 @@ const createPropertyFromForm = (data: any, index: number): PropertyConfig => {
           data.propertyColor || getDefaultNetworkColor(id),
         ),
         propertyTagLabel: data.propertyTagLabel || data.city || propertyCode,
+        provisioningMode: data.provisioningMode || "new-account",
         isPrimaryProperty: data.isPrimaryProperty ?? !isLinkedToExistingAccount,
         networkVisibilityEnabled: data.networkVisibilityEnabled ?? true,
         status: (data.status || "trial") as PropertyStatus,
@@ -10943,6 +10951,12 @@ const createPropertyFromForm = (data: any, index: number): PropertyConfig => {
         propertyCategoryProfile,
         country: data.country || "",
         city: data.city || "",
+        state: data.state || data.uf || "",
+        postalCode: data.postalCode || data.cep || "",
+        street: data.street || "",
+        addressNumber: data.addressNumber || data.number || "",
+        addressComplement: data.addressComplement || data.complement || "",
+        neighborhood: data.neighborhood || data.bairro || "",
         timezone: data.timezone || "UTC",
         email: data.propertyEmail || data.responsibleEmail || "",
         phone: data.propertyPhone || "",
@@ -11978,6 +11992,14 @@ const mapInventoryPropertyToApp = (
     propertyTagLabel: template.propertyTagLabel || apiProperty.code,
     status: apiProperty.status === "active" ? "active" : "suspended",
     planTier,
+    country: apiProperty.country || template.country || "",
+    city: apiProperty.city || template.city || "",
+    state: apiProperty.state || template.state || "",
+    postalCode: apiProperty.postalCode || template.postalCode || "",
+    street: apiProperty.street || template.street || "",
+    addressNumber: apiProperty.addressNumber || template.addressNumber || "",
+    addressComplement: apiProperty.addressComplement || template.addressComplement || "",
+    neighborhood: apiProperty.neighborhood || template.neighborhood || "",
     enabledModules,
     allowedViews: enabledModules,
     moduleEntitlements: buildModuleEntitlements(enabledModules),
@@ -12016,9 +12038,22 @@ const buildInventoryPropertyPayload = (
   locale: getPropertyLanguage(property),
   checkInTime: property.checkInTime || "14:00",
   checkOutTime: property.checkOutTime || "11:00",
+  provisioningMode: (property as any).provisioningMode || "new-account",
+  organizationId: property.organizationId || null,
+  organizationName: property.organizationName || property.legalCompanyName || property.name || null,
+  planTier:
+    property.planTier && property.planTier !== "Platform Sandbox"
+      ? property.planTier
+      : "Enterprise",
+  totalUnits: Math.max(1, Number(property.unitCapacity || property.billingEstimate?.unitCapacity || 1)),
   city: property.city || null,
-  state: null,
+  state: property.state || null,
   country: property.country || null,
+  postalCode: property.postalCode || null,
+  street: property.street || null,
+  addressNumber: property.addressNumber || null,
+  addressComplement: property.addressComplement || null,
+  neighborhood: property.neighborhood || null,
   logo: property.logo || null,
   propertyColor: property.preferences?.lineColor || property.propertyColor || null,
 });
@@ -21847,6 +21882,70 @@ const PropertySetup = ({
                         onChange={(e) =>
                           handlePropertyChange("city", e.target.value)
                         }
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-4">
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        CEP
+                      </label>
+                      <input
+                        value={property.postalCode || ""}
+                        onChange={(e) => handlePropertyChange("postalCode", e.target.value)}
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        UF/Estado
+                      </label>
+                      <input
+                        value={property.state || ""}
+                        onChange={(e) => handlePropertyChange("state", e.target.value.toUpperCase())}
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        Bairro
+                      </label>
+                      <input
+                        value={property.neighborhood || ""}
+                        onChange={(e) => handlePropertyChange("neighborhood", e.target.value)}
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-[1.3fr_0.45fr_1fr] gap-4">
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        Logradouro
+                      </label>
+                      <input
+                        value={property.street || ""}
+                        onChange={(e) => handlePropertyChange("street", e.target.value)}
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        Número
+                      </label>
+                      <input
+                        value={property.addressNumber || ""}
+                        onChange={(e) => handlePropertyChange("addressNumber", e.target.value)}
+                        className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5 text-left">
+                      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+                        Complemento
+                      </label>
+                      <input
+                        value={property.addressComplement || ""}
+                        onChange={(e) => handlePropertyChange("addressComplement", e.target.value)}
                         className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none"
                       />
                     </div>
@@ -40719,8 +40818,14 @@ const AddPropertyModal = ({
     billingEmail: "",
     propertyType: "hotel" as PropertyCategory,
     type: "Hotel",
+    postalCode: "",
+    street: "",
+    addressNumber: "",
+    addressComplement: "",
+    neighborhood: "",
     city: "",
-    country: "",
+    state: "",
+    country: "Brasil",
     currency: "BRL",
     timezone: "America/Sao_Paulo",
     unitCapacity: 1,
@@ -40736,6 +40841,8 @@ const AddPropertyModal = ({
     status: "trial" as PropertyStatus,
     internalNotes: "",
   });
+  const [cepLookupStatus, setCepLookupStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [cepLookupMessage, setCepLookupMessage] = useState("");
 
   const propertyTypes = [
     { value: "hotel", label: t("platform.propertyTypes.hotel") },
@@ -40804,6 +40911,44 @@ const AddPropertyModal = ({
     formData.country.trim() &&
     formData.unitCapacity > 0,
   );
+  const isBrazilAddress = ["brasil", "brazil", "br"].includes(
+    formData.country.trim().toLowerCase(),
+  );
+
+  const lookupBrazilCep = async () => {
+    if (!isBrazilAddress) return;
+    const cep = formData.postalCode.replace(/\D/g, "");
+    if (cep.length !== 8) {
+      setCepLookupStatus("error");
+      setCepLookupMessage("Informe um CEP com 8 dígitos.");
+      return;
+    }
+    setCepLookupStatus("loading");
+    setCepLookupMessage("");
+    try {
+      const address = await inventoryApiService.lookupBrazilCep(cep);
+      setFormData((prev) => ({
+        ...prev,
+        postalCode: address.postalCode,
+        street: address.street || prev.street,
+        addressComplement: prev.addressComplement || address.complement || "",
+        neighborhood: address.neighborhood || prev.neighborhood,
+        city: address.city || prev.city,
+        state: address.state || prev.state,
+        country: "Brasil",
+      }));
+      setCepLookupStatus("success");
+      setCepLookupMessage("Endereço preenchido pelo CEP. Revise o número e complemento.");
+    } catch (error) {
+      const apiError = error as InventoryApiError;
+      setCepLookupStatus("error");
+      setCepLookupMessage(
+        apiError.code === "CEP_NOT_FOUND"
+          ? "CEP não encontrado. Preencha o endereço manualmente."
+          : "Não foi possível consultar o CEP agora. Você pode preencher manualmente.",
+      );
+    }
+  };
 
   const updatePlan = (planTier: string) => {
     const nextPlan = planTier as PlanTier;
@@ -41042,7 +41187,104 @@ const AddPropertyModal = ({
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_0.65fr] gap-4">
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  CEP
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={formData.postalCode}
+                    onChange={(e) => {
+                      setCepLookupStatus("idle");
+                      setCepLookupMessage("");
+                      setFormData({ ...formData, postalCode: e.target.value });
+                    }}
+                    className="min-w-0 flex-1 bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                    placeholder="00000-000"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void lookupBrazilCep()}
+                    disabled={!isBrazilAddress || cepLookupStatus === "loading"}
+                    className="px-4 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {cepLookupStatus === "loading" ? "Buscando" : "Buscar"}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  {t("common.country")}
+                </label>
+                <input
+                  type="text"
+                  value={formData.country}
+                  onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                />
+              </div>
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  UF/Estado
+                </label>
+                <input
+                  type="text"
+                  value={formData.state}
+                  onChange={(e) => setFormData({ ...formData, state: e.target.value.toUpperCase() })}
+                  maxLength={20}
+                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                />
+              </div>
+            </div>
+            {cepLookupMessage && (
+              <p
+                className={`text-[10px] font-bold text-left rounded-xl px-4 py-3 border ${
+                  cepLookupStatus === "success"
+                    ? "text-state-paid bg-state-paid/10 border-state-paid/20"
+                    : "text-state-unpaid bg-state-unpaid/10 border-state-unpaid/20"
+                }`}
+              >
+                {cepLookupMessage}
+              </p>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-[1.35fr_0.45fr_1fr] gap-4">
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  Logradouro
+                </label>
+                <input
+                  type="text"
+                  value={formData.street}
+                  onChange={(e) => setFormData({ ...formData, street: e.target.value })}
+                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                />
+              </div>
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  Número
+                </label>
+                <input
+                  type="text"
+                  value={formData.addressNumber}
+                  onChange={(e) => setFormData({ ...formData, addressNumber: e.target.value })}
+                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                />
+              </div>
+              <div className="space-y-1.5 text-left">
+                <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
+                  Bairro
+                </label>
+                <input
+                  type="text"
+                  value={formData.neighborhood}
+                  onChange={(e) => setFormData({ ...formData, neighborhood: e.target.value })}
+                  className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5 text-left">
                 <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("common.city")}
@@ -41056,12 +41298,12 @@ const AddPropertyModal = ({
               </div>
               <div className="space-y-1.5 text-left">
                 <label className="text-[9px] font-black uppercase tracking-widest text-text-muted ml-1">
-                  {t("common.country")}
+                  Complemento
                 </label>
                 <input
                   type="text"
-                  value={formData.country}
-                  onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                  value={formData.addressComplement}
+                  onChange={(e) => setFormData({ ...formData, addressComplement: e.target.value })}
                   className="w-full bg-surface-muted/30 border border-border-subtle rounded-xl py-3 px-4 text-[11px] font-bold outline-none focus:border-text-vibrant transition-all"
                 />
               </div>
@@ -42339,9 +42581,9 @@ const PlatformAdminView = ({
       setCommercialRequests(requests);
     } catch (error) {
       if (error instanceof CommercialRequestApiError && error.status === 403) {
-        showToast("Acesso restrito a administracao da plataforma.", "error");
+        showToast("Acesso restrito à administração da plataforma.", "error");
       } else {
-        showToast("Nao foi possivel carregar solicitacoes comerciais.", "error");
+        showToast("Não foi possível carregar solicitações comerciais.", "error");
       }
     } finally {
       setCommercialRequestsLoading(false);
@@ -42364,9 +42606,9 @@ const PlatformAdminView = ({
       setCommercialRequests((current) =>
         current.map((item) => (item.id === updated.id ? updated : item)),
       );
-      showToast(`Solicitacao atualizada: ${getCommercialRequestStatusLabel(updated.status)}.`, "success");
+      showToast(`Solicitação atualizada: ${getCommercialRequestStatusLabel(updated.status)}.`, "success");
     } catch {
-      showToast("Nao foi possivel atualizar a solicitacao.", "error");
+      showToast("Não foi possível atualizar a solicitação.", "error");
     } finally {
       setUpdatingCommercialRequestId(null);
     }
@@ -42469,7 +42711,7 @@ const PlatformAdminView = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-surface-muted/20">
+    <div className="roomix-platform-modern h-full flex flex-col bg-surface-muted/20">
       {/* Module Header - Aligned with Reservation Map style */}
       <div className="px-10 py-5 bg-white border-b border-border-subtle flex flex-wrap items-center justify-between gap-6 relative overflow-hidden shrink-0">
         <div className="absolute top-0 left-0 w-full h-[3px] bg-gradient-to-r from-text-vibrant to-cyan-400 opacity-50" />
@@ -42533,7 +42775,7 @@ const PlatformAdminView = ({
         <div className="flex bg-surface-muted/50 p-1.5 rounded-2xl border border-border-subtle shadow-inner">
           {[
             { id: "audit", label: t("platform.auditLogs"), icon: HistoryIcon },
-            { id: "commercial", label: "Solicitacoes", icon: LifeBuoy },
+            { id: "commercial", label: "Solicitações", icon: LifeBuoy },
             {
               id: "properties",
               label: t("platform.managedProperties"),
@@ -42757,10 +42999,10 @@ const PlatformAdminView = ({
                   </div>
                   <div>
                     <h3 className="text-xl font-black uppercase tracking-tight">
-                      Solicitacoes comerciais
+                      Solicitações comerciais
                     </h3>
                     <p className="text-[10px] text-text-muted font-bold uppercase tracking-widest mt-1 opacity-60 leading-none">
-                      Pedidos de upgrade, add-ons e ativacao por propriedade
+                      Pedidos de upgrade, add-ons e ativação por propriedade
                     </p>
                   </div>
                 </div>
@@ -42778,13 +43020,13 @@ const PlatformAdminView = ({
                 {commercialRequestsLoading ? (
                   <div className="p-12 flex items-center justify-center gap-3 text-text-muted text-xs font-black uppercase tracking-widest">
                     <RefreshCw size={16} className="animate-spin" />
-                    Carregando solicitacoes
+                    Carregando solicitações
                   </div>
                 ) : commercialRequests.length === 0 ? (
                   <div className="p-12 text-center">
                     <LifeBuoy size={34} className="mx-auto mb-4 text-text-muted/30" />
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
-                      Nenhuma solicitacao comercial registrada
+                      Nenhuma solicitação comercial registrada
                     </p>
                   </div>
                 ) : (
@@ -42792,7 +43034,7 @@ const PlatformAdminView = ({
                     <table className="w-full border-collapse">
                       <thead>
                         <tr className="bg-surface-muted/30 border-b border-border-subtle">
-                          {["Data", "Propriedade", "Modulo", "Status", "Mensagem", "Acao"].map((header) => (
+                          {["Data", "Propriedade", "Módulo", "Status", "Mensagem", "Ação"].map((header) => (
                             <th
                               key={header}
                               className="text-left px-6 py-4 text-[9px] font-black uppercase tracking-[0.18em] text-text-muted"
@@ -42956,6 +43198,8 @@ const PlatformAdminView = ({
                     ],
                     [t("platform.propertyType"), t(`platform.propertyTypes.${propertyTypeTranslationKey}`)],
                     [t("platform.language"), getPropertyLanguage(p)],
+                    ["Endereço", [p.street, p.addressNumber, p.neighborhood, p.city, p.state].filter(Boolean).join(", ") || "-"],
+                    ["CEP", p.postalCode || "-"],
                     [t("common.currency"), currency],
                     [t("common.timezone"), p.timezone || p.preferences?.timezone || "UTC"],
                     [

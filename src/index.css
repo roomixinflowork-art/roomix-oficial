@@ -373,6 +373,62 @@
     font-size: 0.875rem;
   }
 
+  .roomix-platform-modern {
+    --roomix-platform-panel-radius: 0.75rem;
+    --roomix-platform-control-radius: 0.625rem;
+    --roomix-platform-shadow: 0 14px 34px -32px rgba(15, 23, 42, 0.7);
+  }
+
+  .roomix-platform-modern .rounded-\[40px\],
+  .roomix-platform-modern .rounded-\[32px\],
+  .roomix-platform-modern .rounded-\[28px\],
+  .roomix-platform-modern .rounded-\[24px\],
+  .roomix-platform-modern .rounded-3xl,
+  .roomix-platform-modern .rounded-2xl {
+    border-radius: var(--roomix-platform-panel-radius) !important;
+  }
+
+  .roomix-platform-modern .rounded-xl,
+  .roomix-platform-modern .rounded-lg {
+    border-radius: var(--roomix-platform-control-radius) !important;
+  }
+
+  .roomix-platform-modern .shadow-2xl,
+  .roomix-platform-modern .shadow-xl,
+  .roomix-platform-modern .shadow-lg {
+    box-shadow: var(--roomix-platform-shadow) !important;
+  }
+
+  .roomix-platform-modern [class*="tracking-"] {
+    letter-spacing: 0 !important;
+  }
+
+  .roomix-platform-modern .italic {
+    font-style: normal !important;
+  }
+
+  .roomix-platform-modern .text-\[7px\],
+  .roomix-platform-modern .text-\[8px\],
+  .roomix-platform-modern .text-\[9px\],
+  .roomix-platform-modern .text-\[10px\] {
+    font-size: 0.75rem !important;
+    line-height: 1rem !important;
+  }
+
+  .roomix-platform-modern label,
+  .roomix-platform-modern th {
+    font-size: 0.75rem !important;
+    line-height: 1rem !important;
+  }
+
+  .roomix-platform-modern input:not([type="checkbox"]):not([type="radio"]),
+  .roomix-platform-modern select,
+  .roomix-platform-modern textarea {
+    min-height: 2.75rem;
+    border-radius: var(--roomix-platform-control-radius) !important;
+    font-size: 0.875rem;
+  }
+
   .roomix-panel {
     @apply rounded-lg border border-border-subtle bg-white shadow-sm;
   }

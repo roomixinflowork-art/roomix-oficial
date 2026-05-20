@@ -12,6 +12,14 @@ export type InventoryApiProperty = {
   checkInTime: string;
   checkOutTime: string;
   planTier?: "Starter" | "Growth" | "Evolution" | "Enterprise";
+  postalCode?: string | null;
+  street?: string | null;
+  addressNumber?: string | null;
+  addressComplement?: string | null;
+  neighborhood?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
   logo?: string | null;
   propertyColor?: string | null;
 };
@@ -93,11 +101,32 @@ export type InventoryApiPropertyPayload = {
   locale?: string | null;
   checkInTime?: string | null;
   checkOutTime?: string | null;
+  provisioningMode?: "new-account" | "new-network" | "existing-account";
+  organizationId?: string | null;
+  organizationName?: string | null;
+  planTier?: "Starter" | "Growth" | "Evolution" | "Enterprise" | null;
+  totalUnits?: number | null;
   city?: string | null;
   state?: string | null;
   country?: string | null;
+  postalCode?: string | null;
+  street?: string | null;
+  addressNumber?: string | null;
+  addressComplement?: string | null;
+  neighborhood?: string | null;
   logo?: string | null;
   propertyColor?: string | null;
+};
+
+export type BrazilCepLookupResult = {
+  postalCode: string;
+  street: string;
+  complement: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  country: string;
+  provider: string;
 };
 
 export type InventoryApiRoomPayload = {
@@ -201,6 +230,14 @@ export const inventoryApiService = {
       body: JSON.stringify(payload),
     });
     return data.property;
+  },
+
+  async lookupBrazilCep(cep: string) {
+    const digits = cep.replace(/\D/g, "");
+    const data = await requestJson<{ address: BrazilCepLookupResult }>(
+      `/api/addresses/br/cep/${encodeURIComponent(digits)}`,
+    );
+    return data.address;
   },
 
   async updateProperty(propertyId: string, payload: InventoryApiPropertyPayload) {

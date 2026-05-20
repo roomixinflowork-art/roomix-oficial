@@ -24,6 +24,14 @@ export type InventoryProperty = {
   checkInTime: string;
   checkOutTime: string;
   planTier?: string;
+  postalCode?: string | null;
+  street?: string | null;
+  addressNumber?: string | null;
+  addressComplement?: string | null;
+  neighborhood?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
   logo?: string | null;
   propertyColor?: string | null;
 };
@@ -105,6 +113,29 @@ export type PropertyInput = {
   locale?: unknown;
   checkInTime?: unknown;
   checkOutTime?: unknown;
+  provisioningMode?: unknown;
+  organizationId?: unknown;
+  organizationName?: unknown;
+  planTier?: unknown;
+  planCode?: unknown;
+  plan?: unknown;
+  totalUnits?: unknown;
+  unitCapacity?: unknown;
+  roomCount?: unknown;
+  rooms?: unknown;
+  postalCode?: unknown;
+  cep?: unknown;
+  street?: unknown;
+  addressNumber?: unknown;
+  number?: unknown;
+  addressComplement?: unknown;
+  complement?: unknown;
+  neighborhood?: unknown;
+  bairro?: unknown;
+  city?: unknown;
+  state?: unknown;
+  uf?: unknown;
+  country?: unknown;
   logo?: unknown;
   brandLogoUrl?: unknown;
   propertyColor?: unknown;
@@ -137,6 +168,14 @@ type PropertyRow = {
   check_in_time?: string;
   check_out_time?: string;
   plan_code?: string;
+  postal_code?: string | null;
+  street?: string | null;
+  address_number?: string | null;
+  address_complement?: string | null;
+  neighborhood?: string | null;
+  city?: string | null;
+  state?: string | null;
+  country?: string | null;
   brand_logo_url?: string | null;
   brand_color?: string | null;
 };
@@ -233,6 +272,14 @@ const propertyFromRow = (row: PropertyRow): InventoryProperty => ({
   checkInTime: row.check_in_time || "14:00",
   checkOutTime: row.check_out_time || "11:00",
   planTier: toPlanTier(row.plan_code),
+  postalCode: row.postal_code || null,
+  street: row.street || null,
+  addressNumber: row.address_number || null,
+  addressComplement: row.address_complement || null,
+  neighborhood: row.neighborhood || null,
+  city: row.city || null,
+  state: row.state || null,
+  country: row.country || null,
   logo: row.brand_logo_url || null,
   propertyColor: row.brand_color || null,
 });
@@ -359,6 +406,51 @@ const cleanPropertyBrandColor = (value: unknown, fallback: string | null = null)
   return text.toUpperCase();
 };
 
+const normalizePlanCodeInput = (value: unknown, fallback: string | null = null) => {
+  const raw = cleanOptionalText(value);
+  if (!raw) return fallback;
+  const normalized = raw.trim().toLowerCase().replace(/\s+/g, "-");
+  if (normalized === "starter") return "starter";
+  if (normalized === "growth") return "growth";
+  if (normalized === "evolution") return "evolution";
+  if (normalized === "enterprise" || normalized === "platform-sandbox") return "enterprise";
+  throw new SecurityError(400, "PROPERTY_PLAN_INVALID");
+};
+
+const normalizeProvisioningMode = (value: unknown) => {
+  const normalized = cleanOptionalText(value);
+  if (normalized === "new-account" || normalized === "new-network" || normalized === "existing-account") {
+    return normalized;
+  }
+  return "new-account";
+};
+
+const normalizeRequestedOrganizationId = (value: unknown) => {
+  const id = cleanOptionalText(value);
+  return id && /^org-[A-Za-z0-9_-]{3,80}$/.test(id) ? id : null;
+};
+
+const normalizePostalCode = (value: unknown, fallback: string | null = null) => {
+  if (value === undefined) return fallback;
+  const text = cleanOptionalText(value);
+  if (!text) return null;
+  const digits = text.replace(/\D/g, "");
+  if (digits.length === 8) return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  if (/^[A-Za-z0-9][A-Za-z0-9\s-]{2,18}$/.test(text)) return text.slice(0, 20);
+  throw new SecurityError(400, "PROPERTY_POSTAL_CODE_INVALID");
+};
+
+const clampInitialUnitCount = (value: number) => {
+  if (value > 500) throw new SecurityError(400, "PROPERTY_UNIT_COUNT_TOO_LARGE");
+  return value;
+};
+
+const normalizeInitialUnitCount = (value: unknown) => {
+  const raw = value === undefined || value === null || value === "" ? 0 : Number(value);
+  if (!Number.isInteger(raw) || raw < 0) throw new SecurityError(400, "PROPERTY_UNIT_COUNT_INVALID");
+  return clampInitialUnitCount(raw);
+};
+
 const normalizePropertyInput = (input: PropertyInput, existing?: PropertyRow) => {
   const name =
     input.name === undefined && existing
@@ -367,6 +459,16 @@ const normalizePropertyInput = (input: PropertyInput, existing?: PropertyRow) =>
   const codeInput = input.propertyCode ?? input.code;
   return {
     requestedId: normalizeRequestedPropertyId(input.sourcePropertyId ?? input.id),
+    requestedOrganizationId: normalizeRequestedOrganizationId(input.organizationId),
+    organizationName: cleanOptionalText(input.organizationName) || name,
+    provisioningMode: normalizeProvisioningMode(input.provisioningMode),
+    planCode: normalizePlanCodeInput(
+      firstDefined(input.planTier, input.planCode, input.plan),
+      existing?.plan_code ? String(existing.plan_code).toLowerCase() : null,
+    ),
+    initialUnitCount: normalizeInitialUnitCount(
+      firstDefined(input.totalUnits, input.unitCapacity, input.roomCount, input.rooms),
+    ),
     name,
     code:
       codeInput === undefined && existing
@@ -392,6 +494,35 @@ const normalizePropertyInput = (input: PropertyInput, existing?: PropertyRow) =>
       input.checkOutTime === undefined && existing
         ? existing.check_out_time || "11:00"
         : cleanPropertyTime(input.checkOutTime, "11:00"),
+    postalCode: normalizePostalCode(firstDefined(input.postalCode, input.cep), existing?.postal_code || null),
+    street:
+      firstDefined(input.street) === undefined && existing
+        ? existing.street || null
+        : cleanOptionalText(input.street),
+    addressNumber:
+      firstDefined(input.addressNumber, input.number) === undefined && existing
+        ? existing.address_number || null
+        : cleanOptionalText(firstDefined(input.addressNumber, input.number)),
+    addressComplement:
+      firstDefined(input.addressComplement, input.complement) === undefined && existing
+        ? existing.address_complement || null
+        : cleanOptionalText(firstDefined(input.addressComplement, input.complement)),
+    neighborhood:
+      firstDefined(input.neighborhood, input.bairro) === undefined && existing
+        ? existing.neighborhood || null
+        : cleanOptionalText(firstDefined(input.neighborhood, input.bairro)),
+    city:
+      input.city === undefined && existing
+        ? existing.city || null
+        : cleanOptionalText(input.city),
+    state:
+      firstDefined(input.state, input.uf) === undefined && existing
+        ? existing.state || null
+        : cleanOptionalText(firstDefined(input.state, input.uf))?.toUpperCase() || null,
+    country:
+      input.country === undefined && existing
+        ? existing.country || null
+        : cleanOptionalText(input.country),
     logo: cleanPropertyLogo(
       firstDefined(input.logo, input.brandLogoUrl),
       existing?.brand_logo_url || null,
@@ -584,8 +715,16 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       .prepare(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.postal_code, p.street, p.address_number, p.address_complement,
+          p.neighborhood, p.city, p.state, p.country,
           p.brand_logo_url, p.brand_color,
-          (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+          COALESCE(
+            (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+             WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+               AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+             ORDER BY s.created_at DESC LIMIT 1),
+            (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+          ) AS plan_code
          FROM properties p
          WHERE p.id = ? AND p.tenant_id = ? AND p.status = 'active' AND p.deleted_at IS NULL
          LIMIT 1`,
@@ -824,6 +963,138 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
     return `prop-${crypto.randomUUID()}`;
   };
 
+  const buildOrganizationId = (tenantId: string, requestedId?: string | null) => {
+    if (requestedId) {
+      const existing = db
+        .prepare(
+          `SELECT id FROM organizations
+           WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(requestedId, tenantId);
+      if (!existing) return requestedId;
+    }
+    return `org-${crypto.randomUUID()}`;
+  };
+
+  const resolveProvisioningOrganization = (
+    context: AuthContext,
+    data: ReturnType<typeof normalizePropertyInput>,
+    timestamp: string,
+  ) => {
+    if (context.securityRole !== "SUPER_ADMIN_ROOMIX") return context.organizationId;
+
+    if (data.provisioningMode === "existing-account") {
+      if (!data.requestedOrganizationId) return context.organizationId;
+      const existing = db
+        .prepare(
+          `SELECT id FROM organizations
+           WHERE id = ? AND tenant_id = ? AND status = 'active' AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(data.requestedOrganizationId, context.tenantId) as { id: string } | undefined;
+      if (!existing) throw new SecurityError(404, "ORGANIZATION_NOT_FOUND");
+      return existing.id;
+    }
+
+    const organizationId = buildOrganizationId(context.tenantId, data.requestedOrganizationId);
+    db.prepare(
+      `INSERT INTO organizations (
+        id, tenant_id, name, owner_user_id, plan_code, status, created_at, updated_at
+      ) VALUES (?, ?, ?, NULL, ?, 'active', ?, ?)`,
+    ).run(
+      organizationId,
+      context.tenantId,
+      data.organizationName || data.name,
+      data.planCode || "starter",
+      timestamp,
+      timestamp,
+    );
+    return organizationId;
+  };
+
+  const ensurePropertySubscription = (
+    tenantId: string,
+    organizationId: string,
+    propertyId: string,
+    planCode: string | null,
+    timestamp: string,
+  ) => {
+    if (!planCode) return;
+    const plan = db
+      .prepare(`SELECT id FROM plans WHERE code = ? AND deleted_at IS NULL LIMIT 1`)
+      .get(planCode) as { id: string } | undefined;
+    if (!plan) throw new SecurityError(400, "PROPERTY_PLAN_NOT_FOUND");
+    db.prepare(
+      `INSERT INTO subscriptions (
+        id, tenant_id, organization_id, property_id, plan_id, status,
+        current_period_start, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'trial', ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        plan_id = excluded.plan_id,
+        status = excluded.status,
+        updated_at = excluded.updated_at,
+        deleted_at = NULL`,
+    ).run(`sub-${propertyId}`, tenantId, organizationId, propertyId, plan.id, timestamp, timestamp, timestamp);
+  };
+
+  const createInitialPrivateInventory = (
+    tenantId: string,
+    organizationId: string,
+    propertyId: string,
+    unitCount: number,
+    timestamp: string,
+  ) => {
+    if (unitCount <= 0) return;
+    const existing = db
+      .prepare(
+        `SELECT id FROM room_types
+         WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL
+         LIMIT 1`,
+      )
+      .get(propertyId, tenantId);
+    if (existing) return;
+
+    const roomTypeId = crypto.randomUUID();
+    db.prepare(
+      `INSERT INTO room_types (
+        id, tenant_id, organization_id, property_id, name, description, capacity_adults,
+        capacity_children, max_occupancy, base_occupancy, is_shared, default_sales_base,
+        bed_count, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 2, 0, 2, 2, 0, 'per-room', 0, 'active', ?, ?)`,
+    ).run(
+      roomTypeId,
+      tenantId,
+      organizationId,
+      propertyId,
+      "Quarto padrão",
+      "Tipo padrão criado no provisionamento inicial.",
+      timestamp,
+      timestamp,
+    );
+
+    const insertRoom = db.prepare(
+      `INSERT INTO rooms (
+        id, tenant_id, organization_id, property_id, room_type_id, number, name,
+        floor, status, housekeeping_status, maintenance_status, is_active,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'active', 'clean', 'ok', 1, ?, ?)`,
+    );
+    for (let index = 1; index <= unitCount; index += 1) {
+      insertRoom.run(
+        crypto.randomUUID(),
+        tenantId,
+        organizationId,
+        propertyId,
+        roomTypeId,
+        String(index),
+        `Quarto ${index}`,
+        timestamp,
+        timestamp,
+      );
+    }
+  };
+
   return {
     provider: "sqlite",
     async close() {
@@ -836,8 +1107,16 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           .prepare(
             `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
               p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+              p.postal_code, p.street, p.address_number, p.address_complement,
+              p.neighborhood, p.city, p.state, p.country,
               p.brand_logo_url, p.brand_color,
-              (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+              COALESCE(
+                (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+                 WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+                   AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+                 ORDER BY s.created_at DESC LIMIT 1),
+                (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+              ) AS plan_code
              FROM properties p
              WHERE ${where.sql}
              ORDER BY p.name ASC`,
@@ -856,16 +1135,18 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
       const timestamp = nowIso();
       db.exec("BEGIN;");
       try {
+        const organizationId = resolveProvisioningOrganization(context, data, timestamp);
         db.prepare(
           `INSERT INTO properties (
             id, tenant_id, organization_id, workspace_id, name, code, status,
             timezone, currency, locale, check_in_time, check_out_time,
-            brand_logo_url, brand_color, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            postal_code, street, address_number, address_complement, neighborhood,
+            city, state, country, brand_logo_url, brand_color, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           context.tenantId,
-          context.organizationId,
+          organizationId,
           workspaceId,
           data.name,
           code,
@@ -874,6 +1155,14 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           data.locale,
           data.checkInTime,
           data.checkOutTime,
+          data.postalCode,
+          data.street,
+          data.addressNumber,
+          data.addressComplement,
+          data.neighborhood,
+          data.city,
+          data.state,
+          data.country,
           data.logo,
           data.brandColor,
           timestamp,
@@ -892,13 +1181,21 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         ).run(
           crypto.randomUUID(),
           context.tenantId,
-          context.organizationId,
+          organizationId,
           id,
           context.actorUserId,
           context.securityRole,
           timestamp,
           timestamp,
         );
+        ensurePropertySubscription(
+          context.tenantId,
+          organizationId,
+          id,
+          context.securityRole === "SUPER_ADMIN_ROOMIX" ? data.planCode : null,
+          timestamp,
+        );
+        createInitialPrivateInventory(context.tenantId, organizationId, id, data.initialUnitCount, timestamp);
         db.exec("COMMIT;");
       } catch (error) {
         db.exec("ROLLBACK;");
@@ -909,8 +1206,16 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           .prepare(
           `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.postal_code, p.street, p.address_number, p.address_complement,
+          p.neighborhood, p.city, p.state, p.country,
           p.brand_logo_url, p.brand_color,
-              (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+              COALESCE(
+                (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+                 WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+                   AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+                 ORDER BY s.created_at DESC LIMIT 1),
+                (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+              ) AS plan_code
              FROM properties p
              WHERE p.id = ? AND p.tenant_id = ? AND p.deleted_at IS NULL
              LIMIT 1`,
@@ -926,7 +1231,9 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         `UPDATE properties
          SET name = ?, code = ?, timezone = ?, currency = ?, locale = ?,
              check_in_time = ?, check_out_time = ?, brand_logo_url = ?,
-             brand_color = ?, updated_at = ?
+             brand_color = ?, postal_code = ?, street = ?, address_number = ?,
+             address_complement = ?, neighborhood = ?, city = ?, state = ?,
+             country = ?, updated_at = ?
          WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`,
       ).run(
         data.name,
@@ -938,6 +1245,14 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
         data.checkOutTime,
         data.logo,
         data.brandColor,
+        data.postalCode,
+        data.street,
+        data.addressNumber,
+        data.addressComplement,
+        data.neighborhood,
+        data.city,
+        data.state,
+        data.country,
         timestamp,
         propertyId,
         context.tenantId,
@@ -1187,9 +1502,17 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
     if (!propertyId) throw new SecurityError(400, "PROPERTY_REQUIRED");
     const propertyResult = await pool.query<PropertyRow>(
       `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
-        p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+        p.postal_code, p.street, p.address_number, p.address_complement,
+        p.neighborhood, p.city, p.state, p.country,
         p.brand_logo_url, p.brand_color,
-        (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+        COALESCE(
+          (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+           WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+             AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+           ORDER BY s.created_at DESC LIMIT 1),
+          (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+        ) AS plan_code
        FROM properties p
        WHERE p.id = $1 AND p.tenant_id = $2 AND p.status = 'active' AND p.deleted_at IS NULL
        LIMIT 1`,
@@ -1425,6 +1748,131 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
     return `prop-${crypto.randomUUID()}`;
   };
 
+  const buildOrganizationId = async (tenantId: string, requestedId?: string | null) => {
+    if (requestedId) {
+      const result = await pool.query<{ id: string }>(
+        `SELECT id FROM organizations
+         WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+         LIMIT 1`,
+        [requestedId, tenantId],
+      );
+      if (!result.rowCount) return requestedId;
+    }
+    return `org-${crypto.randomUUID()}`;
+  };
+
+  const resolveProvisioningOrganization = async (
+    client: { query: RoomixPostgresPool["query"] },
+    context: AuthContext,
+    data: ReturnType<typeof normalizePropertyInput>,
+  ) => {
+    if (context.securityRole !== "SUPER_ADMIN_ROOMIX") return context.organizationId;
+
+    if (data.provisioningMode === "existing-account") {
+      if (!data.requestedOrganizationId) return context.organizationId;
+      const existing = await client.query<{ id: string }>(
+        `SELECT id FROM organizations
+         WHERE id = $1 AND tenant_id = $2 AND status = 'active' AND deleted_at IS NULL
+         LIMIT 1`,
+        [data.requestedOrganizationId, context.tenantId],
+      );
+      if (!existing.rowCount) throw new SecurityError(404, "ORGANIZATION_NOT_FOUND");
+      return existing.rows[0].id;
+    }
+
+    const organizationId = await buildOrganizationId(context.tenantId, data.requestedOrganizationId);
+    await client.query(
+      `INSERT INTO organizations (
+        id, tenant_id, name, owner_user_id, plan_code, status
+      ) VALUES ($1, $2, $3, NULL, $4, 'active')`,
+      [
+        organizationId,
+        context.tenantId,
+        data.organizationName || data.name,
+        data.planCode || "starter",
+      ],
+    );
+    return organizationId;
+  };
+
+  const ensurePropertySubscription = async (
+    client: { query: RoomixPostgresPool["query"] },
+    tenantId: string,
+    organizationId: string,
+    propertyId: string,
+    planCode: string | null,
+  ) => {
+    if (!planCode) return;
+    const plan = await client.query<{ id: string }>(
+      `SELECT id FROM plans WHERE code = $1 AND deleted_at IS NULL LIMIT 1`,
+      [planCode],
+    );
+    if (!plan.rowCount) throw new SecurityError(400, "PROPERTY_PLAN_NOT_FOUND");
+    await client.query(
+      `INSERT INTO subscriptions (
+        id, tenant_id, organization_id, property_id, plan_id, status, current_period_start
+      ) VALUES ($1, $2, $3, $4, $5, 'trial', now())
+      ON CONFLICT (id) DO UPDATE SET
+        plan_id = excluded.plan_id,
+        status = excluded.status,
+        updated_at = now(),
+        deleted_at = NULL`,
+      [`sub-${propertyId}`, tenantId, organizationId, propertyId, plan.rows[0].id],
+    );
+  };
+
+  const createInitialPrivateInventory = async (
+    client: { query: RoomixPostgresPool["query"] },
+    tenantId: string,
+    organizationId: string,
+    propertyId: string,
+    unitCount: number,
+  ) => {
+    if (unitCount <= 0) return;
+    const existing = await client.query(
+      `SELECT id FROM room_types
+       WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+       LIMIT 1`,
+      [propertyId, tenantId],
+    );
+    if (existing.rowCount) return;
+
+    const roomTypeId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO room_types (
+        id, tenant_id, organization_id, property_id, name, description, capacity_adults,
+        capacity_children, max_occupancy, base_occupancy, is_shared, default_sales_base,
+        bed_count, status
+      ) VALUES ($1, $2, $3, $4, $5, $6, 2, 0, 2, 2, false, 'per-room', 0, 'active')`,
+      [
+        roomTypeId,
+        tenantId,
+        organizationId,
+        propertyId,
+        "Quarto padrão",
+        "Tipo padrão criado no provisionamento inicial.",
+      ],
+    );
+
+    for (let index = 1; index <= unitCount; index += 1) {
+      await client.query(
+        `INSERT INTO rooms (
+          id, tenant_id, organization_id, property_id, room_type_id, number, name,
+          floor, status, housekeeping_status, maintenance_status, is_active
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, 'active', 'clean', 'ok', true)`,
+        [
+          crypto.randomUUID(),
+          tenantId,
+          organizationId,
+          propertyId,
+          roomTypeId,
+          String(index),
+          `Quarto ${index}`,
+        ],
+      );
+    }
+  };
+
   return {
     provider: "postgres",
     async close() {
@@ -1435,8 +1883,16 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       const result = await pool.query<PropertyRow>(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.postal_code, p.street, p.address_number, p.address_complement,
+          p.neighborhood, p.city, p.state, p.country,
           p.brand_logo_url, p.brand_color,
-          (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+          COALESCE(
+            (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+             WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+               AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+             ORDER BY s.created_at DESC LIMIT 1),
+            (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+          ) AS plan_code
          FROM properties p
          WHERE ${where.sql}
          ORDER BY p.name ASC`,
@@ -1455,16 +1911,18 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
+        const organizationId = await resolveProvisioningOrganization(client, context, data);
         await client.query(
           `INSERT INTO properties (
             id, tenant_id, organization_id, workspace_id, name, code, status,
             timezone, currency, locale, check_in_time, check_out_time,
-            brand_logo_url, brand_color
-          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13)`,
+            postal_code, street, address_number, address_complement, neighborhood,
+            city, state, country, brand_logo_url, brand_color
+          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
           [
             id,
             context.tenantId,
-            context.organizationId,
+            organizationId,
             workspaceId,
             data.name,
             code,
@@ -1473,6 +1931,14 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
             data.locale,
             data.checkInTime,
             data.checkOutTime,
+            data.postalCode,
+            data.street,
+            data.addressNumber,
+            data.addressComplement,
+            data.neighborhood,
+            data.city,
+            data.state,
+            data.country,
             data.logo,
             data.brandColor,
           ],
@@ -1490,12 +1956,20 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           [
             crypto.randomUUID(),
             context.tenantId,
-            context.organizationId,
+            organizationId,
             id,
             context.actorUserId,
             context.securityRole,
           ],
         );
+        await ensurePropertySubscription(
+          client,
+          context.tenantId,
+          organizationId,
+          id,
+          context.securityRole === "SUPER_ADMIN_ROOMIX" ? data.planCode : null,
+        );
+        await createInitialPrivateInventory(client, context.tenantId, organizationId, id, data.initialUnitCount);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
@@ -1506,8 +1980,16 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
       const result = await pool.query<PropertyRow>(
         `SELECT p.id, p.tenant_id, p.organization_id, p.workspace_id, p.name, p.code, p.status,
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
+          p.postal_code, p.street, p.address_number, p.address_complement,
+          p.neighborhood, p.city, p.state, p.country,
           p.brand_logo_url, p.brand_color,
-          (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1) AS plan_code
+          COALESCE(
+            (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
+             WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
+               AND s.deleted_at IS NULL AND pl.deleted_at IS NULL
+             ORDER BY s.created_at DESC LIMIT 1),
+            (SELECT o.plan_code FROM organizations o WHERE o.id = p.organization_id AND o.tenant_id = p.tenant_id LIMIT 1)
+          ) AS plan_code
          FROM properties p
          WHERE p.id = $1 AND p.tenant_id = $2 AND p.deleted_at IS NULL
          LIMIT 1`,
@@ -1522,8 +2004,10 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
         `UPDATE properties
          SET name = $1, code = $2, timezone = $3, currency = $4, locale = $5,
              check_in_time = $6, check_out_time = $7, brand_logo_url = $8,
-             brand_color = $9, updated_at = now()
-         WHERE id = $10 AND tenant_id = $11 AND deleted_at IS NULL`,
+             brand_color = $9, postal_code = $10, street = $11, address_number = $12,
+             address_complement = $13, neighborhood = $14, city = $15, state = $16,
+             country = $17, updated_at = now()
+         WHERE id = $18 AND tenant_id = $19 AND deleted_at IS NULL`,
         [
           data.name,
           data.code,
@@ -1534,6 +2018,14 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           data.checkOutTime,
           data.logo,
           data.brandColor,
+          data.postalCode,
+          data.street,
+          data.addressNumber,
+          data.addressComplement,
+          data.neighborhood,
+          data.city,
+          data.state,
+          data.country,
           propertyId,
           context.tenantId,
         ],

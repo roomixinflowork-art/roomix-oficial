@@ -318,6 +318,61 @@
     line-height: 1rem;
   }
 
+  .roomix-setup-modern {
+    --roomix-setup-panel-radius: 0.75rem;
+    --roomix-setup-control-radius: 0.625rem;
+    --roomix-setup-shadow: 0 14px 36px -34px rgba(17, 24, 39, 0.65);
+  }
+
+  .roomix-setup-modern .rounded-\[40px\],
+  .roomix-setup-modern .rounded-\[32px\],
+  .roomix-setup-modern .rounded-\[28px\],
+  .roomix-setup-modern .rounded-\[24px\],
+  .roomix-setup-modern .rounded-3xl,
+  .roomix-setup-modern .rounded-2xl {
+    border-radius: var(--roomix-setup-panel-radius) !important;
+  }
+
+  .roomix-setup-modern .rounded-xl,
+  .roomix-setup-modern .rounded-lg {
+    border-radius: var(--roomix-setup-control-radius) !important;
+  }
+
+  .roomix-setup-modern .shadow-3xl,
+  .roomix-setup-modern .shadow-2xl,
+  .roomix-setup-modern .shadow-xl,
+  .roomix-setup-modern .shadow-lg {
+    box-shadow: var(--roomix-setup-shadow) !important;
+  }
+
+  .roomix-setup-modern [class*="tracking-"] {
+    letter-spacing: 0 !important;
+  }
+
+  .roomix-setup-modern .italic {
+    font-style: normal !important;
+  }
+
+  .roomix-setup-modern .text-\[8px\],
+  .roomix-setup-modern .text-\[9px\],
+  .roomix-setup-modern .text-\[10px\] {
+    font-size: 0.75rem !important;
+    line-height: 1rem !important;
+  }
+
+  .roomix-setup-modern label {
+    font-size: 0.75rem !important;
+    line-height: 1rem !important;
+  }
+
+  .roomix-setup-modern input:not([type="checkbox"]):not([type="radio"]),
+  .roomix-setup-modern select,
+  .roomix-setup-modern textarea {
+    min-height: 2.75rem;
+    border-radius: var(--roomix-setup-control-radius) !important;
+    font-size: 0.875rem;
+  }
+
   .roomix-panel {
     @apply rounded-lg border border-border-subtle bg-white shadow-sm;
   }

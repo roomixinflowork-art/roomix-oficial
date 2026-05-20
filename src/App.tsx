@@ -225,6 +225,9 @@ import { RoomixAgentCenter } from "./components/RoomixAgentCenter";
 import type {
   ApplyRatePayload,
   CopyRatePeriodPayload,
+  CreateRateRestrictionPayload,
+  CreateRateTemplatePayload,
+  CreateSeasonPayload,
   GenerateRatePreviewPayload,
   RateCalendarCell,
   RateScopeType,
@@ -20011,6 +20014,9 @@ const PropertySetup = ({
     { id: "integrations", label: t("setup.tabs.integrations"), icon: LinkIcon },
   ];
 
+  const activeSetupTab = TABS.find((tab) => tab.id === activeTab) || TABS[0];
+  const setupContextLabel = [property.city, property.country].filter(Boolean).join(" / ") || property.type || "Propriedade ativa";
+
   const getRoomLifecycleLabel = (active: boolean) =>
     active
       ? t("setup.roomInventory.operational")
@@ -20972,53 +20978,75 @@ const PropertySetup = ({
     ? isRoomTypePrivate(editingRoomType)
     : true;
   const setupHeaderContent = (
-    <div className="w-full px-5 lg:px-7 pt-1 pb-2 bg-surface-base/95 backdrop-blur border-b border-border-subtle z-30 sticky top-0 flex flex-wrap gap-2.5 items-center justify-between">
-      <div className="flex items-center gap-4 min-w-0">
-        <div className="shrink-0">
-          <h2 className="text-base font-black uppercase tracking-tight text-text-main flex items-center gap-3">
-            <span className="w-1.5 h-5 bg-text-vibrant rounded-full" />
-            {t("setup.title")}
-          </h2>
+    <div className="w-full px-4 lg:px-6 py-3 bg-surface-base/95 backdrop-blur border-b border-border-subtle z-30 sticky top-0">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+          <div className="min-w-0 flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-black text-text-vibrant">
+                {t("setup.title")}
+              </span>
+              <span className="h-1 w-1 rounded-full bg-border-strong" aria-hidden="true" />
+              <span className="text-sm font-bold text-text-muted truncate">
+                {property.name}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-2xl font-black tracking-tight text-text-main truncate">
+                {activeSetupTab.label}
+              </h2>
+              <span className="px-2.5 py-1 rounded-md border border-border-subtle bg-surface-muted text-xs font-bold text-text-muted">
+                {setupContextLabel}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 xl:justify-end">
+            {isReadOnly ? (
+              <span className="px-4 py-2 rounded-lg bg-state-pending/10 border border-state-pending/20 text-state-pending text-xs font-black uppercase tracking-wider">
+                {t("network.readOnly")}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSaveAll}
+                className="px-5 py-2.5 bg-text-main text-white text-xs font-black uppercase tracking-wider rounded-lg hover:bg-black transition-all shadow-sm active:scale-95"
+              >
+                {t("setup.saveChanges")}
+              </button>
+            )}
+          </div>
         </div>
-        <nav className="flex items-center gap-1 bg-surface-muted p-1 rounded-xl min-w-0 overflow-x-auto no-scrollbar">
+
+        <nav
+          aria-label="Seções de configuração da propriedade"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 2xl:grid-cols-10 gap-2 bg-surface-muted/70 p-1.5 rounded-lg min-w-0"
+        >
           {TABS.map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${
+              aria-current={activeTab === tab.id ? "page" : undefined}
+              className={`min-h-11 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-center text-[13px] font-black border transition-all ${
                 activeTab === tab.id
-                  ? "bg-white text-text-main shadow-sm ring-1 ring-border-subtle"
-                  : "text-text-muted hover:text-text-main hover:bg-black/5"
+                  ? "bg-text-main text-white border-text-main shadow-sm"
+                  : "bg-white text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
               }`}
             >
-              <tab.icon size={14} />
+              <tab.icon size={14} strokeWidth={2.4} />
               {tab.label}
             </button>
           ))}
         </nav>
       </div>
-      <div className="flex items-center gap-3">
-        {isReadOnly ? (
-          <span className="px-4 py-1.5 rounded-lg bg-state-pending/10 border border-state-pending/20 text-state-pending text-[10px] font-black uppercase tracking-widest">
-            {t("network.readOnly")}
-          </span>
-        ) : (
-          <button
-            onClick={handleSaveAll}
-            className="px-5 py-1.5 bg-text-main text-white text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-black transition-all shadow-sm active:scale-95"
-          >
-            {t("setup.saveChanges")}
-          </button>
-        )}
-      </div>
     </div>
   );
 
   return (
-    <div className="h-full flex flex-col bg-surface-base overflow-hidden">
+    <div className="roomix-setup-modern h-full flex flex-col bg-surface-base overflow-hidden">
       {setupHeaderContent}
 
-      <div className={`flex-1 overflow-auto custom-scrollbar ${activeTab === "integrations" ? "px-4 pt-3 pb-5" : "px-6 pt-3 pb-6"}`}>
+      <div className={`flex-1 overflow-auto custom-scrollbar ${activeTab === "integrations" ? "px-4 pt-4 pb-6" : "px-4 lg:px-6 pt-5 pb-6"}`}>
         <div
           className={`mx-auto w-full ${
             activeTab === "inventory"
@@ -25676,7 +25704,11 @@ const parseRateDisplayPeriod = (period: string) => {
 };
 
 const rateTextInputClass =
-  "w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all";
+  "w-full bg-white border border-border-subtle rounded-lg py-3 px-4 text-[15px] font-semibold outline-none hover:border-text-vibrant/30 focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all";
+
+const ratePanelClass = "rounded-lg border border-border-subtle bg-white shadow-sm";
+const rateEyebrowClass = "text-xs font-black uppercase tracking-[0.14em] text-text-muted";
+const rateBodyTextClass = "text-sm font-semibold leading-relaxed text-text-muted";
 
 const RoomixCalendar = ({
   selectedDate,
@@ -25747,7 +25779,7 @@ const RoomixCalendar = ({
 
   return (
     <div
-      className={`bg-white border border-border-subtle rounded-[28px] p-4 shadow-[0_26px_70px_-28px_rgba(15,23,42,0.42)] w-[316px] overflow-visible ${className}`}
+      className={`bg-white border border-border-subtle rounded-xl p-4 shadow-sm w-[316px] overflow-visible ${className}`}
     >
       <div className="flex items-center justify-between mb-4 px-1">
         <button
@@ -25825,7 +25857,7 @@ const RoomixCalendar = ({
                     onSelect(new Date(currentYear, currentMonth, day))
                   }
                   className={`
-                    h-10 w-full rounded-2xl text-[12px] font-black transition-all flex items-center justify-center outline-none focus:ring-2 focus:ring-text-vibrant/20
+                    h-10 w-full rounded-lg text-[12px] font-black transition-all flex items-center justify-center outline-none focus:ring-2 focus:ring-text-vibrant/20
                     ${
                       isSelected(day)
                         ? "bg-text-vibrant text-white shadow-[0_10px_22px_-12px_rgba(27,118,255,0.9)]"
@@ -25858,7 +25890,7 @@ const RoomixCalendar = ({
                   setViewDate(new Date(currentYear, i));
                   setView("days");
                 }}
-                className={`py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${currentMonth === i ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
+                className={`py-3 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${currentMonth === i ? "bg-text-vibrant text-white shadow-sm" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
               >
                 {m}
               </button>
@@ -25882,7 +25914,7 @@ const RoomixCalendar = ({
                   setViewDate(new Date(y, currentMonth));
                   setView("months");
                 }}
-                className={`py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all ${currentYear === y ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
+                className={`py-3 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${currentYear === y ? "bg-text-vibrant text-white shadow-sm" : "text-text-muted hover:bg-surface-muted hover:text-text-main"}`}
               >
                 {y}
               </button>
@@ -25906,53 +25938,131 @@ const RateModuleDateField = ({
   lang: Language;
 }) => {
   const { formatDate } = useRoomixTranslation(lang);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [coords, setCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const selectedDate = parseRateInputDate(value);
 
-  useEffect(() => {
-    const closeOnOutside = (event: PointerEvent) => {
-      if (!detailsRef.current?.contains(event.target as Node)) {
-        detailsRef.current?.removeAttribute("open");
-      }
-    };
-    document.addEventListener("pointerdown", closeOnOutside);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutside);
-    };
+  const updateCoords = useCallback(() => {
+    if (!triggerRef.current || typeof window === "undefined") return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const viewportPadding = 12;
+    const preferredWidth = 330;
+    const preferredHeight = 360;
+    const width = Math.min(preferredWidth, Math.max(280, window.innerWidth - viewportPadding * 2));
+    const spaceBelow = window.innerHeight - rect.bottom - viewportPadding;
+    const spaceAbove = rect.top - viewportPadding;
+    const openUp = spaceBelow < Math.min(preferredHeight, 320) && spaceAbove > spaceBelow;
+    const availableHeight = openUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(220, Math.min(preferredHeight, availableHeight));
+    const rawTop = openUp ? rect.top - maxHeight - 8 : rect.bottom + 8;
+
+    setCoords({
+      top: Math.max(viewportPadding, Math.min(rawTop, window.innerHeight - maxHeight - viewportPadding)),
+      left: Math.max(viewportPadding, Math.min(rect.left, window.innerWidth - width - viewportPadding)),
+      width,
+      maxHeight,
+    });
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const closeOnOutside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      setIsOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updateCoords();
+    window.addEventListener("resize", updateCoords);
+    window.addEventListener("scroll", updateCoords, true);
+    return () => {
+      window.removeEventListener("resize", updateCoords);
+      window.removeEventListener("scroll", updateCoords, true);
+    };
+  }, [isOpen, updateCoords]);
+
   return (
-    <div className="space-y-1.5 text-left relative group">
-      <label className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">
+    <div className="space-y-1.5 text-left group">
+      <label className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">
         {label}
       </label>
-      <details className="relative" ref={detailsRef}>
-        <summary
-          className="list-none w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 cursor-pointer group hover:border-text-vibrant/30 transition-all focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 outline-none [&::-webkit-details-marker]:hidden"
-        >
-          <Calendar
-            size={16}
-            className="text-text-muted group-hover:text-text-vibrant transition-colors"
-          />
-          <span className="flex-1 text-left">{formatDate(selectedDate)}</span>
-        </summary>
-        <div className="absolute left-0 top-[calc(100%+0.5rem)] z-[100000] w-[330px] max-w-[calc(100vw-2rem)]">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          updateCoords();
+          setIsOpen((open) => !open);
+        }}
+        onClick={(event) => event.preventDefault()}
+        className={`w-full bg-white border rounded-lg py-3 px-4 text-sm font-bold flex items-center gap-3 cursor-pointer transition-all outline-none ${
+          isOpen
+            ? "border-text-vibrant ring-2 ring-text-vibrant/20"
+            : "border-border-subtle hover:border-text-vibrant/30 focus:bg-white focus:ring-2 focus:ring-text-vibrant/20"
+        }`}
+      >
+        <Calendar
+          size={16}
+          className="text-text-muted group-hover:text-text-vibrant transition-colors shrink-0"
+        />
+        <span className="flex-1 text-left">{formatDate(selectedDate)}</span>
+      </button>
+      {isOpen &&
+        coords &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              width: coords.width,
+              maxWidth: "calc(100vw - 24px)",
+              maxHeight: coords.maxHeight,
+              zIndex: 120000,
+              pointerEvents: "auto",
+            }}
+            className="rate-date-popover bg-surface-base rounded-xl shadow-xl border border-border-strong p-1 overflow-auto custom-scrollbar"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
           <RoomixCalendar
             selectedDate={selectedDate}
             onSelect={(date) => {
               onChange(formatRateInputDate(date));
-              detailsRef.current?.removeAttribute("open");
+              setIsOpen(false);
               requestAnimationFrame(() => {
-                if (document.activeElement instanceof HTMLElement) {
-                  document.activeElement.blur();
-                }
+                triggerRef.current?.focus();
               });
             }}
             lang={lang}
             className="w-full"
           />
-        </div>
-      </details>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
@@ -26158,7 +26268,7 @@ const RateAutomationWorkspace = ({
         ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, {
           isLoading: inventoryIsLoading,
           accessError: inventoryHasBlockingError
-            ? "Nao foi possivel confirmar o inventario desta propriedade agora."
+            ? "Não foi possível confirmar o inventário desta propriedade agora."
             : undefined,
         }),
       );
@@ -26209,7 +26319,7 @@ const RateAutomationWorkspace = ({
         const message =
           error instanceof RatesApiError && error.status
             ? `Acesso bloqueado ou rota indisponivel (${error.status}).`
-            : "Nao foi possivel carregar tarifas desta propriedade.";
+            : "Não foi possível carregar tarifas desta propriedade.";
         setRatesWorkspace(ratesApiService.buildEmptyRatesWorkspace(requestPropertyId, { accessError: message }));
         showToast(message, "warning");
       });
@@ -26258,11 +26368,11 @@ const RateAutomationWorkspace = ({
     !ratesScopeConfirmed;
   const shouldHideLocalRatesFromUser = hasMockRatesFallback && !canSeeTechnicalRatesState;
   const ratesUnavailableForUser = hasRatesAccessError || hasMockRatesFallback || shouldHideLocalRatesFromUser || ratesIsStaleBlocked;
-  const roomTypePrerequisiteMessage = "Cadastre ao menos um tipo de quarto para usar esta acao.";
-  const ratesUnavailableMessage = "Nao foi possivel carregar as tarifas agora. Tente novamente.";
-  const inventoryUnavailableMessage = "Nao foi possivel confirmar o inventario desta propriedade agora.";
+  const roomTypePrerequisiteMessage = "Cadastre ao menos um tipo de quarto para usar esta ação.";
+  const ratesUnavailableMessage = "Não foi possível carregar as tarifas agora. Tente novamente.";
+  const inventoryUnavailableMessage = "Não foi possível confirmar o inventário desta propriedade agora.";
   const rateActionBlockMessage = inventoryIsLoading
-    ? "Aguarde o carregamento do inventario desta propriedade."
+    ? "Aguarde o carregamento do inventário desta propriedade."
     : inventoryUnavailableForUser
       ? inventoryUnavailableMessage
       : !hasRoomTypePrerequisite
@@ -26285,10 +26395,10 @@ const RateAutomationWorkspace = ({
     }
     action();
   };
-  const primaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest transition-all ${
-    rateActionsBlocked ? "opacity-55 cursor-not-allowed" : "hover:bg-text-vibrant"
+  const primaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-orange-600 text-white text-xs font-black uppercase tracking-[0.1em] transition-all ${
+    rateActionsBlocked ? "opacity-55 cursor-not-allowed" : "hover:bg-orange-700"
   }`;
-  const secondaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest transition-all ${
+  const secondaryRateActionClass = `inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white border border-border-subtle text-text-main text-xs font-black uppercase tracking-[0.1em] transition-all ${
     rateActionsBlocked ? "opacity-55 cursor-not-allowed" : "hover:border-text-vibrant"
   }`;
   const legacyAvailabilityPreview = availabilityRules.slice(0, 3).map((rule) => ({
@@ -26298,10 +26408,10 @@ const RateAutomationWorkspace = ({
     minStay: rule.minStay || 1,
     restrictions: [
       rule.closedToArrival ? "Fechado chegada" : null,
-      rule.closedToDeparture ? "Fechado saida" : null,
+      rule.closedToDeparture ? "Fechado saída" : null,
       rule.closedToOTAs ? "OTAs fechadas" : null,
       rule.closedToDirect ? "Direto fechado" : null,
-    ].filter(Boolean).join(", ") || "Disponivel",
+    ].filter(Boolean).join(", ") || "Disponível",
   }));
   const calendarDates = scopedRatesWorkspace.calendarDates;
   const missingCalendarCellsCount = scopedRatesWorkspace.calendarCells.filter(
@@ -26311,13 +26421,13 @@ const RateAutomationWorkspace = ({
     (cell) => cell.hasException || cell.sourceType === "exception",
   ).length;
   const workspaceTabs = [
-    { id: "calendar", label: "Tarifas", helper: "Calendario operacional", icon: Calendar },
-    { id: "availability", label: "Disponibilidade", helper: "Periodos especiais", icon: CalendarCheck },
-    { id: "restrictions", label: "Minimos e restricoes", helper: "Noites e bloqueios", icon: ShieldCheck },
-    { id: "seasons", label: "Temporadas", helper: "Aplicacao calendarizada", icon: Tag },
-    { id: "library", label: "Biblioteca", helper: "Modelos reutilizaveis", icon: Star },
+    { id: "calendar", label: "Tarifas", helper: "Calendário operacional", icon: Calendar },
+    { id: "availability", label: "Disponibilidade", helper: "Períodos especiais", icon: CalendarCheck },
+    { id: "restrictions", label: "Mínimos e restrições", helper: "Noites e bloqueios", icon: ShieldCheck },
+    { id: "seasons", label: "Temporadas", helper: "Aplicação calendarizada", icon: Tag },
+    { id: "library", label: "Biblioteca", helper: "Modelos reutilizáveis", icon: Star },
     { id: "copy", label: "Copiar / Reaplicar", helper: "Evitar retrabalho", icon: Repeat },
-    { id: "history", label: "Historico", helper: "Auditoria operacional", icon: Clock },
+    { id: "history", label: "Histórico", helper: "Auditoria operacional", icon: Clock },
   ] as const;
   const rateTemplateOptions = [
     {
@@ -26334,7 +26444,7 @@ const RateAutomationWorkspace = ({
     ...rateTargets.map((target) => ({ value: target.id, label: target.name })),
   ];
   const behaviorOptions = [
-    { value: "preserve-exceptions", label: "Preservar excecoes" },
+    { value: "preserve-exceptions", label: "Preservar exceções" },
     { value: "replace-all", label: "Substituir tarifas existentes" },
     { value: "empty-only", label: "Aplicar somente datas vazias" },
   ];
@@ -26346,7 +26456,7 @@ const RateAutomationWorkspace = ({
   ];
   const minStayOptions = [1, 2, 3, 4, 5, 7].map((value) => ({
     value: String(value),
-    label: `${value} noite(s)`,
+    label: `${value} ${value === 1 ? "noite" : "noites"}`,
   }));
   const linkedRuleOptions = [
     { value: "christmas", label: "Natal - pacote" },
@@ -26355,8 +26465,8 @@ const RateAutomationWorkspace = ({
     { value: "none", label: "Sem pacote" },
   ];
   const restrictionOptions = [
-    { value: "controlled", label: "Chegada liberada, saida controlada" },
-    { value: "closed-checkout", label: "Fechado para checkout em data critica" },
+    { value: "controlled", label: "Chegada liberada, saída controlada" },
+    { value: "closed-checkout", label: "Fechado para checkout em data crítica" },
     { value: "stop-sell", label: "Stop sell manual preservado" },
     { value: "ota-hold", label: "Segurar OTAs e manter direto" },
   ];
@@ -26410,12 +26520,19 @@ const RateAutomationWorkspace = ({
     startDate: "2026-09-03",
     endDate: "2026-09-07",
     type: "holiday-package",
+    minStay: "2",
+    packageName: "Período especial",
   });
   const [restrictionDraft, setRestrictionDraft] = useState({
+    targetId: "all",
     startDate: "2026-12-19",
     endDate: "2026-12-27",
     minStay: "3",
     linkedRule: "christmas",
+    packageName: "Regra operacional",
+    closedArrival: false,
+    closedDeparture: true,
+    stopSell: false,
   });
   const [copyDraft, setCopyDraft] = useState({
     mode: "copy-period",
@@ -26434,8 +26551,10 @@ const RateAutomationWorkspace = ({
     packageRule: false,
   });
   type ActiveRateDetail =
-    | { kind: "availability" | "restrictions"; period: (typeof specialPeriods)[number] }
-    | { kind: "season"; season: (typeof seasons)[number] };
+    | { kind: "availability" | "restrictions"; mode: "create"; period?: null }
+    | { kind: "availability" | "restrictions"; mode: "edit"; period: (typeof specialPeriods)[number] }
+    | { kind: "season"; mode: "create"; season?: null }
+    | { kind: "season"; mode: "edit"; season: (typeof seasons)[number] };
   const [activeDetail, setActiveDetail] = useState<ActiveRateDetail | null>(null);
   const [detailDraft, setDetailDraft] = useState({
     name: "",
@@ -26447,6 +26566,13 @@ const RateAutomationWorkspace = ({
     templateId: "holiday",
     restriction: "controlled",
     status: "Ativo",
+  });
+  const [templateEditor, setTemplateEditor] = useState<null | { mode: "create" | "edit"; templateId?: string }>(null);
+  const [templateDraft, setTemplateDraft] = useState({
+    name: "",
+    description: "",
+    value: "",
+    status: "active",
   });
   const [pendingChanges, setPendingChanges] = useState<Array<{ id: string; summary: string }>>([]);
   const [history, setHistory] = useState(scopedRatesWorkspace.historyRows);
@@ -26486,6 +26612,7 @@ const RateAutomationWorkspace = ({
     setLaunchPanelOpen(false);
     setPreview(null);
     setActiveDetail(null);
+    setTemplateEditor(null);
     setPendingBackendAction(null);
   }, [hasRoomTypePrerequisite, property.id]);
   useEffect(() => {
@@ -26592,6 +26719,8 @@ const RateAutomationWorkspace = ({
     );
   };
   const getCell = (targetIndex: number, dateIso: string) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const isPastDate = dateIso < todayIso;
     const cell = findBackendCell(targetIndex, dateIso) || {
       date: dateIso,
       propertyId: property.id,
@@ -26608,14 +26737,20 @@ const RateAutomationWorkspace = ({
       cell.sourceType === "missing"
         ? "Sem tarifa"
         : cell.sourceType === "exception"
-          ? "Excecao"
+          ? "Exceção"
           : cell.sourceType === "season"
             ? "Temporada"
             : "Base";
     return {
       value: cell.finalAmount || 0,
       source,
-      detail: cell.isMissingRate ? "Precisa configurar" : cell.sourceLabel,
+      detail: cell.isMissingRate ? (isPastDate ? "Data passada sem tarifa" : "Configuração pendente") : cell.sourceLabel,
+      statusLabel: cell.isMissingRate ? (isPastDate ? "Passado" : "Pendente") : source,
+      helper: cell.isMissingRate
+        ? isPastDate
+          ? "Sem tarifa registrada para uma data já passada."
+          : "Inclua uma tarifa para liberar venda com preço confiável."
+        : cell.sourceLabel,
       tone: getRateCellTone(cell),
     };
   };
@@ -26646,6 +26781,49 @@ const RateAutomationWorkspace = ({
     }
     return { scopeType: "room_type", roomTypeIds: targetIds, roomIds: [] };
   };
+  const targetLabelFromId = (targetId: string) =>
+    targetId === "all"
+      ? "Todas as categorias"
+      : rateTargets.find((target) => target.id === targetId)?.name || "Categoria";
+  const normalizeMinStay = (value: string | number | undefined) =>
+    Math.max(1, Math.round(Number(value) || 1));
+  const seasonStatusFromLabel = (status: string): CreateSeasonPayload["status"] => {
+    const normalized = status.toLowerCase();
+    if (normalized.includes("rascunho")) return "draft";
+    if (normalized.includes("inativ")) return "inactive";
+    return "active";
+  };
+  const restrictionFlagsFromOption = (option: string) => ({
+    closedToArrival: option === "ota-hold",
+    closedToDeparture: option === "closed-checkout" || option === "controlled",
+    stopSell: option === "stop-sell" || option === "ota-hold",
+  });
+  const buildRestrictionPayload = (draft: {
+    targetId: string;
+    startDate: string;
+    endDate: string;
+    minStay: string;
+    packageName?: string;
+    holidayName?: string;
+    restriction?: string;
+    closedArrival?: boolean;
+    closedDeparture?: boolean;
+    stopSell?: boolean;
+  }): CreateRateRestrictionPayload => {
+    const optionFlags = restrictionFlagsFromOption(draft.restriction || "controlled");
+    return {
+      propertyId: property.id,
+      startDate: draft.startDate,
+      endDate: draft.endDate,
+      minNights: normalizeMinStay(draft.minStay),
+      closedToArrival: draft.closedArrival ?? optionFlags.closedToArrival,
+      closedToDeparture: draft.closedDeparture ?? optionFlags.closedToDeparture,
+      stopSell: draft.stopSell ?? optionFlags.stopSell,
+      packageName: draft.packageName?.trim() || undefined,
+      holidayName: draft.holidayName?.trim() || draft.packageName?.trim() || undefined,
+      ...scopeFromTarget(draft.targetId),
+    };
+  };
   const behaviorFlags = (behavior: string) => ({
     preserveExceptions: behavior !== "replace-all",
     replaceExisting: behavior === "replace-all",
@@ -26654,8 +26832,8 @@ const RateAutomationWorkspace = ({
   const showRatesApiError = (error: unknown) => {
     const message =
       error instanceof RatesApiError && error.status && canSeeTechnicalRatesState
-        ? `Acao bloqueada pela API de tarifas (${error.status}).`
-        : "Nao foi possivel concluir a acao de tarifas.";
+        ? `Ação bloqueada pela API de tarifas (${error.status}).`
+        : "Não foi possível concluir a ação de tarifas.";
     showToast(message, "warning");
   };
   const requestBackendPreview = async (
@@ -26773,13 +26951,14 @@ const RateAutomationWorkspace = ({
   };
   const returnToEditPreview = () => {
     if (!preview) return;
-    if (preview.title.toLowerCase().includes("completo")) {
+    const normalizedPreviewTitle = preview.title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (normalizedPreviewTitle.includes("completo")) {
       setLaunchMode("complete");
       setLaunchPanelOpen(true);
-    } else if (preview.title.toLowerCase().includes("rapido")) {
+    } else if (normalizedPreviewTitle.includes("rapido")) {
       setLaunchMode("quick");
       setLaunchPanelOpen(true);
-    } else if (preview.title.toLowerCase().includes("copiar") || preview.title.toLowerCase().includes("reaplicar")) {
+    } else if (normalizedPreviewTitle.includes("copiar") || normalizedPreviewTitle.includes("reaplicar")) {
       setActiveView("copy");
     }
     setPreview(null);
@@ -26814,13 +26993,13 @@ const RateAutomationWorkspace = ({
           ].slice(0, 4),
         );
         reloadRatesWorkspace();
-        showToast("Aplicacao confirmada para esta propriedade.", "success");
+        showToast("Aplicação confirmada para esta propriedade.", "success");
       } catch (error) {
         showRatesApiError(error);
       }
       return;
     }
-    showToast("Nao ha uma acao real de tarifas pronta para confirmar nesta propriedade.", "warning");
+    showToast("Não há uma ação real de tarifas pronta para confirmar nesta propriedade.", "warning");
   };
   const getTemplateIdByName = (name: string) => {
     const normalized = name.toLowerCase();
@@ -26852,7 +27031,30 @@ const RateAutomationWorkspace = ({
       restriction: getRestrictionOptionFromLabel(period.restrictions),
       status: period.status,
     });
-    setActiveDetail({ kind, period });
+    setActiveDetail({ kind, mode: "edit", period });
+  };
+  const openCreatePeriodDetail = (kind: "availability" | "restrictions") => {
+    const isAvailability = kind === "availability";
+    setDetailDraft({
+      name: isAvailability ? availabilityDraft.packageName : restrictionDraft.packageName,
+      startDate: isAvailability ? availabilityDraft.startDate : restrictionDraft.startDate,
+      endDate: isAvailability ? availabilityDraft.endDate : restrictionDraft.endDate,
+      minStay: isAvailability ? availabilityDraft.minStay : restrictionDraft.minStay,
+      packageName: isAvailability ? availabilityDraft.packageName : restrictionDraft.packageName,
+      targetId: isAvailability ? availabilityDraft.targetId : restrictionDraft.targetId,
+      templateId: rateTemplates[0]?.id || "",
+      restriction: isAvailability
+        ? availabilityDraft.type === "partial-block"
+          ? "stop-sell"
+          : "controlled"
+        : restrictionDraft.stopSell
+          ? "stop-sell"
+          : restrictionDraft.closedDeparture
+            ? "closed-checkout"
+            : "controlled",
+      status: "Ativo",
+    });
+    setActiveDetail({ kind, mode: "create", period: null });
   };
   const openSeasonDetail = (season: (typeof seasons)[number]) => {
     const range = parseRateDisplayPeriod(season.period);
@@ -26867,13 +27069,99 @@ const RateAutomationWorkspace = ({
       restriction: season.status === "Inativa" ? "ota-hold" : "controlled",
       status: season.status,
     });
-    setActiveDetail({ kind: "season", season });
+    setActiveDetail({ kind: "season", mode: "edit", season });
+  };
+  const openCreateSeasonDetail = () => {
+    const nextPeriod = buildDefaultRatePeriod();
+    setDetailDraft({
+      name: "Nova temporada",
+      startDate: nextPeriod.startDate,
+      endDate: nextPeriod.endDate,
+      minStay: "2",
+      packageName: rateTemplates[0]?.name || "",
+      targetId: "all",
+      templateId: rateTemplates[0]?.id || "",
+      restriction: "controlled",
+      status: "Ativo",
+    });
+    setActiveDetail({ kind: "season", mode: "create", season: null });
   };
   const closeDetail = () => setActiveDetail(null);
-  const saveDetail = () => {
-    if (isReadOnly) return;
-    showToast("Ajuste preparado para revisao.", "success");
-    closeDetail();
+  const saveDetail = async () => {
+    if (!activeDetail || isReadOnly) return;
+    if (rateActionBlockMessage) {
+      showToast(rateActionBlockMessage, "warning");
+      return;
+    }
+    try {
+      if (activeDetail.kind === "season") {
+        if (!detailDraft.templateId) {
+          showToast("Selecione uma tarifa da biblioteca antes de salvar a temporada.", "warning");
+          return;
+        }
+        const payload: CreateSeasonPayload = {
+          propertyId: property.id,
+          name: detailDraft.name.trim() || "Temporada",
+          startDate: detailDraft.startDate,
+          endDate: detailDraft.endDate,
+          rateTemplateId: detailDraft.templateId,
+          color: activeDetail.mode === "edit" ? activeDetail.season.color : "bg-text-vibrant",
+          status: seasonStatusFromLabel(detailDraft.status),
+          ...scopeFromTarget(detailDraft.targetId),
+        };
+        if (activeDetail.mode === "edit") {
+          await ratesApiService.updateSeason(property.id, activeDetail.season.id, payload, { fallback: "none" });
+        } else {
+          await ratesApiService.createSeason(payload, { fallback: "none" });
+        }
+        showToast(activeDetail.mode === "edit" ? "Temporada salva." : "Temporada criada.", "success");
+      } else {
+        const payload = buildRestrictionPayload({
+          targetId: detailDraft.targetId,
+          startDate: detailDraft.startDate,
+          endDate: detailDraft.endDate,
+          minStay: detailDraft.minStay,
+          packageName: detailDraft.packageName,
+          holidayName: detailDraft.name,
+          restriction: detailDraft.restriction,
+        });
+        if (activeDetail.mode === "edit") {
+          await ratesApiService.updateRateRestriction(property.id, activeDetail.period.id, payload, { fallback: "none" });
+        } else {
+          await ratesApiService.createRateRestriction(payload, { fallback: "none" });
+        }
+        showToast(activeDetail.mode === "edit" ? "Regra salva." : "Regra criada.", "success");
+      }
+      closeDetail();
+      reloadRatesWorkspace();
+    } catch (error) {
+      showRatesApiError(error);
+    }
+  };
+  const removeDetail = async () => {
+    if (!activeDetail || isReadOnly) return;
+    if (activeDetail.mode === "create") {
+      closeDetail();
+      return;
+    }
+    if (rateActionBlockMessage) {
+      showToast(rateActionBlockMessage, "warning");
+      return;
+    }
+    if (!window.confirm("Remover esta configuração da propriedade ativa?")) return;
+    try {
+      if (activeDetail.kind === "season") {
+        await ratesApiService.deleteSeason(property.id, activeDetail.season.id, { fallback: "none" });
+        showToast("Temporada removida.", "success");
+      } else {
+        await ratesApiService.deleteRateRestriction(property.id, activeDetail.period.id, { fallback: "none" });
+        showToast("Regra removida.", "success");
+      }
+      closeDetail();
+      reloadRatesWorkspace();
+    } catch (error) {
+      showRatesApiError(error);
+    }
   };
   const duplicateDetail = () => {
     setCopyOptions((current) => ({
@@ -26884,7 +27172,7 @@ const RateAutomationWorkspace = ({
     }));
     setActiveView("copy");
     closeDetail();
-    showToast("Regra preparada para copiar ou reaplicar.", "info");
+    showToast("Fluxo de cópia aberto com mínimos e restrições selecionados.", "info");
   };
   const openLaunchPanel = (mode: "quick" | "complete" = "quick") => {
     setLaunchMode(mode);
@@ -26925,6 +27213,102 @@ const RateAutomationWorkspace = ({
       weekdayPrices: current.weekdayPrices.map((weekday) => ({ ...weekday, value: normalizedValue })),
     }));
   };
+  const saveAvailabilityDraft = async () => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    try {
+      await ratesApiService.createRateRestriction(
+        buildRestrictionPayload({
+          targetId: availabilityDraft.targetId,
+          startDate: availabilityDraft.startDate,
+          endDate: availabilityDraft.endDate,
+          minStay: availabilityDraft.minStay,
+          packageName: availabilityDraft.packageName,
+          holidayName: availabilityDraft.packageName,
+          restriction: availabilityDraft.type === "partial-block" ? "stop-sell" : "controlled",
+          stopSell: availabilityDraft.type === "partial-block",
+        }),
+        { fallback: "none" },
+      );
+      reloadRatesWorkspace();
+      showToast("Período especial salvo para esta propriedade.", "success");
+    } catch (error) {
+      showRatesApiError(error);
+    }
+  };
+  const saveRestrictionDraft = async () => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    try {
+      await ratesApiService.createRateRestriction(
+        buildRestrictionPayload({
+          targetId: restrictionDraft.targetId,
+          startDate: restrictionDraft.startDate,
+          endDate: restrictionDraft.endDate,
+          minStay: restrictionDraft.minStay,
+          packageName: restrictionDraft.packageName,
+          holidayName: restrictionDraft.linkedRule === "none" ? undefined : restrictionDraft.packageName,
+          closedArrival: restrictionDraft.closedArrival,
+          closedDeparture: restrictionDraft.closedDeparture,
+          stopSell: restrictionDraft.stopSell,
+        }),
+        { fallback: "none" },
+      );
+      reloadRatesWorkspace();
+      showToast("Mínimo e restrição salvos para esta propriedade.", "success");
+    } catch (error) {
+      showRatesApiError(error);
+    }
+  };
+  const toggleRestrictionFlag = (key: "closedArrival" | "closedDeparture" | "stopSell") => {
+    setRestrictionDraft((current) => ({ ...current, [key]: !current[key] }));
+  };
+  const openTemplateEditor = (template?: (typeof rateTemplates)[number]) => {
+    setTemplateDraft({
+      name: template?.name || "Nova tarifa",
+      description: template?.description || "",
+      value: template?.value ? String(template.value) : "",
+      status: "active",
+    });
+    setTemplateEditor(template ? { mode: "edit", templateId: template.id } : { mode: "create" });
+  };
+  const saveTemplateEditor = async () => {
+    if (!templateEditor || isReadOnly) return;
+    if (rateActionBlockMessage) {
+      showToast(rateActionBlockMessage, "warning");
+      return;
+    }
+    const amount = parseRateAmount(templateDraft.value);
+    if (!templateDraft.name.trim() || !amount) {
+      showToast("Informe nome e valor da tarifa antes de salvar.", "warning");
+      return;
+    }
+    const payload: CreateRateTemplatePayload = {
+      propertyId: property.id,
+      name: templateDraft.name.trim(),
+      description: templateDraft.description.trim(),
+      baseAmount: amount,
+      currency: ratesCurrency,
+      status: templateDraft.status as CreateRateTemplatePayload["status"],
+    };
+    try {
+      if (templateEditor.mode === "edit" && templateEditor.templateId) {
+        await ratesApiService.updateRateTemplate(property.id, templateEditor.templateId, payload, { fallback: "none" });
+        showToast("Modelo de tarifa salvo.", "success");
+      } else {
+        await ratesApiService.createRateTemplate(payload, { fallback: "none" });
+        showToast("Modelo de tarifa criado.", "success");
+      }
+      setTemplateEditor(null);
+      reloadRatesWorkspace();
+    } catch (error) {
+      showRatesApiError(error);
+    }
+  };
   const previewQuickLaunch = () => {
     if (rateActionBlockMessage || isReadOnly) {
       runRateAction(() => undefined);
@@ -26955,7 +27339,7 @@ const RateAutomationWorkspace = ({
       payload,
       () => {
         openPreview(
-          "Lancamento rapido",
+          "Lançamento rápido",
           quickDraft.customValue ? "Valor manual" : selectedQuickTemplate.name,
           value,
           quickDraft.behavior,
@@ -26975,14 +27359,14 @@ const RateAutomationWorkspace = ({
       return;
     }
     if (completeDraft.pricingSource === "library" && !selectedCompleteTemplate.id) {
-      showToast("Selecione uma tarifa salva antes de pre-visualizar.", "warning");
+      showToast("Selecione uma tarifa salva antes de pré-visualizar.", "warning");
       return;
     }
     const templateAmount =
       completeDraft.pricingSource === "library" ? selectedCompleteTemplate.value : 0;
     const sameValueAmount = parseRateAmount(completeDraft.sameValueAmount);
     if (completeDraft.pricingSource === "manual" && completeDraft.sameValue && !sameValueAmount) {
-      showToast("Informe o valor unico antes de pre-visualizar.", "warning");
+      showToast("Informe o valor único antes de pré-visualizar.", "warning");
       return;
     }
     const weeklyPrices = completeDraft.weekdayPrices.map((weekday) => ({
@@ -26999,7 +27383,7 @@ const RateAutomationWorkspace = ({
       completeDraft.pricingSource === "manual" &&
       weeklyPrices.filter((weekday) => !parseRateAmount(weekday.value));
     if (missingWeekdays && missingWeekdays.length > 0) {
-      showToast("Preencha os valores dos dias da semana antes de pre-visualizar.", "warning");
+      showToast("Preencha os valores dos dias da semana antes de pré-visualizar.", "warning");
       return;
     }
     const numericValues = weeklyPrices
@@ -27037,8 +27421,8 @@ const RateAutomationWorkspace = ({
       payload,
       () => {
         openPreview(
-          "Lancamento completo",
-          completeDraft.pricingSource === "library" ? selectedCompleteTemplate.name : "Preco manual por dia",
+          "Lançamento completo",
+          completeDraft.pricingSource === "library" ? selectedCompleteTemplate.name : "Preço manual por dia",
           newValue,
           completeDraft.preserveExceptions ? "preserve-exceptions" : "replace-all",
           `${completeDraft.startDate} - ${completeDraft.endDate}`,
@@ -27058,8 +27442,8 @@ const RateAutomationWorkspace = ({
             minStayNights: Number(completeDraft.minStay) || 1,
             restrictionCount: completeDraft.includeRestrictions ? 2 : 0,
             conflictNotes: [
-              completeDraft.preserveExceptions ? "Excecoes existentes serao preservadas." : "Excecoes existentes serao substituidas no preview.",
-              completeDraft.seasonId !== "none" ? "Periodo associado a temporada/evento." : "Sem associacao de temporada/evento.",
+              completeDraft.preserveExceptions ? "Exceções existentes serão preservadas." : "Exceções existentes serão substituídas no preview.",
+              completeDraft.seasonId !== "none" ? "Período associado a temporada/evento." : "Sem associação de temporada/evento.",
             ],
           },
         );
@@ -27080,7 +27464,7 @@ const RateAutomationWorkspace = ({
     const behavior = behaviorFlags(copyDraft.behavior);
     const localPreview = () =>
       openPreview(
-        copyDraft.mode === "copy-period" ? "Copiar periodo" : "Reaplicar tarifa",
+        copyDraft.mode === "copy-period" ? "Copiar período" : "Reaplicar tarifa",
         selectedCopyTemplate.name,
         selectedCopyTemplate.value,
         copyDraft.behavior,
@@ -27126,6 +27510,59 @@ const RateAutomationWorkspace = ({
     };
     requestBackendPreview(payload, localPreview, "apply");
   };
+  const previewSeasonApplication = (season: (typeof seasons)[number]) => {
+    if (rateActionBlockMessage || isReadOnly) {
+      runRateAction(() => undefined);
+      return;
+    }
+    const backendSeason = scopedRatesWorkspace.seasons.find((item) => item.id === season.id);
+    const templateId = backendSeason?.rateTemplateId || getTemplateIdByName(season.rate);
+    const template = scopedRatesWorkspace.templates.find((item) => item.id === templateId);
+    const value = template?.baseAmount || season.value;
+    if (!backendSeason || !templateId || !value) {
+      showToast("Temporada sem modelo de tarifa válido para pré-visualizar.", "warning");
+      return;
+    }
+    const weekdays = [0, 1, 2, 3, 4, 5, 6] as RateWeekday[];
+    const payload: GenerateRatePreviewPayload = {
+      actionType: "apply_rate",
+      propertyId: property.id,
+      rateTemplateId: templateId,
+      sourceType: "season",
+      startDate: backendSeason.startDate,
+      endDate: backendSeason.endDate,
+      scopeType: backendSeason.scopeType,
+      roomTypeIds: backendSeason.roomTypeIds,
+      roomIds: backendSeason.roomIds,
+      weekdays,
+      weekdayPrices: weekdays.map((weekday) => ({ weekday, amount: value, enabled: true })),
+      defaultPrice: value,
+      preserveExceptions: true,
+      replaceExisting: false,
+      applyOnlyEmptyDates: false,
+      includeMinNights: false,
+      includeRestrictions: false,
+    };
+    requestBackendPreview(
+      payload,
+      () =>
+        openPreview(
+          "Aplicar temporada",
+          season.name,
+          value,
+          "preserve-exceptions",
+          `${backendSeason.startDate} - ${backendSeason.endDate}`,
+          backendSeason.roomTypeIds[0] || "all",
+          { rate: true, minStay: false, restrictions: false, packageRule: true },
+          {
+            targetLabel: backendSeason.scopeType === "property" ? "Todas as categorias" : season.target,
+            targetCount: backendSeason.scopeType === "property" ? Math.max(1, rateTargets.length) : Math.max(1, backendSeason.roomTypeIds.length || backendSeason.roomIds.length),
+            nights: getRatePeriodDayCount(backendSeason.startDate, backendSeason.endDate),
+          },
+        ),
+      "apply",
+    );
+  };
   const toggleWeekday = (weekday: number) => {
     setQuickDraft((current) => ({
       ...current,
@@ -27136,36 +27573,31 @@ const RateAutomationWorkspace = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-surface-base overflow-hidden font-sans">
-      <div className="px-4 lg:px-6 py-3 bg-surface-base border-b border-border-subtle shrink-0">
-        <div className="max-w-[1900px] mx-auto">
-          <div className="xl:hidden mb-3 rounded-2xl border border-border-subtle bg-white p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="w-1.5 h-5 bg-text-vibrant rounded-full" />
-              <h2 className="text-base font-black uppercase tracking-tight text-text-main">{t("rates.title")}</h2>
-              {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
-                <span className="px-2.5 py-1 rounded-lg bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[8px] font-black uppercase tracking-widest">
-                  Origem local bloqueada
+    <div className="roomix-standardized h-full flex flex-col bg-surface-muted/20 overflow-hidden font-sans">
+      <div className="px-4 lg:px-6 py-4 bg-surface-base/95 border-b border-border-subtle shrink-0">
+        <div className="max-w-[1900px] mx-auto space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="w-1 h-7 bg-orange-500 rounded-full" />
+                <h2 className="text-xl lg:text-2xl font-black uppercase tracking-tight text-text-main">{t("rates.title")}</h2>
+                {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
+                  <span className="px-2.5 py-1 rounded-md bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-xs font-black uppercase tracking-wider">
+                    Origem local bloqueada
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-text-muted">
+                <span className="truncate text-text-main">{property.name}</span>
+                <span className="hidden sm:inline text-text-muted/35">/</span>
+                <span>
+                  {scopedRoomTypes.length} {scopedRoomTypes.length === 1 ? "categoria" : "categorias"}
                 </span>
-              )}
-            </div>
-            <p className="text-[11px] font-bold text-text-muted mt-2">
-              Reutilize tarifas, copie periodos e visualize o impacto antes de alterar varias datas.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 mt-3 text-[8px] font-black uppercase tracking-widest text-text-muted">
-              <span className="px-2.5 py-1 rounded-lg bg-surface-muted/40 border border-border-subtle">{scopedRoomTypes.length} categoria(s)</span>
-              <span className="px-2.5 py-1 rounded-lg bg-surface-muted/40 border border-border-subtle">{scopedRooms.length} unidade(s)</span>
-            </div>
-          </div>
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div className="hidden xl:flex min-w-0 flex-wrap items-center gap-2 text-[9px] font-black uppercase tracking-widest text-text-muted">
-              <span className="px-3 py-2 rounded-xl bg-white border border-border-subtle text-text-main">{scopedRoomTypes.length} categoria(s)</span>
-              <span className="px-3 py-2 rounded-xl bg-white border border-border-subtle">{scopedRooms.length} unidade(s)</span>
-              {(hasMockRatesFallback || inventoryUsesLocalFallback) && canSeeTechnicalRatesState && (
-                <span className="px-3 py-2 rounded-xl bg-text-vibrant/10 border border-text-vibrant/20 text-text-vibrant">
-                  Origem local bloqueada
+                <span className="hidden sm:inline text-text-muted/35">/</span>
+                <span>
+                  {scopedRooms.length} {scopedRooms.length === 1 ? "unidade" : "unidades"}
                 </span>
-              )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -27175,7 +27607,7 @@ const RateAutomationWorkspace = ({
                 title={rateActionTitle}
                 className={primaryRateActionClass}
               >
-                <Zap size={14} /> Lancar tarifa
+                <Zap size={14} /> Lançar tarifa
               </button>
               <button
                 type="button"
@@ -27188,7 +27620,7 @@ const RateAutomationWorkspace = ({
               </button>
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 gap-2">
             {workspaceTabs.map((tab) => {
               const active = activeView === tab.id;
               return (
@@ -27196,14 +27628,13 @@ const RateAutomationWorkspace = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveView(tab.id)}
-                  className={`min-h-[54px] px-4 py-2.5 rounded-xl text-left border transition-all ${
+                  className={`min-h-[52px] px-3 py-3 rounded-lg border transition-all flex items-center justify-center text-center ${
                     active ? "bg-text-main text-white border-text-main shadow-sm" : "bg-white text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
                   }`}
                 >
-                  <span className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">
+                  <span className="flex items-center justify-center gap-2 text-xs font-black uppercase tracking-[0.1em] leading-tight">
                     <tab.icon size={14} /> {tab.label}
                   </span>
-                  <span className={`block text-[9px] font-bold mt-1 ${active ? "text-white/60" : "text-text-muted"}`}>{tab.helper}</span>
                 </button>
               );
             })}
@@ -27213,14 +27644,14 @@ const RateAutomationWorkspace = ({
 
       <div className="flex-1 overflow-auto custom-scrollbar px-4 lg:px-6 py-4">
         {hasRoomTypePrerequisite && !inventoryIsLoading && !inventoryUnavailableForUser && (scopedRatesWorkspace.isLoading || hasMockRatesFallback || hasRatesAccessError) && (
-          <div className="max-w-[1900px] mx-auto mb-4 rounded-2xl border border-border-subtle bg-white p-4 shadow-sm">
+          <div className="max-w-[1900px] mx-auto mb-4 rounded-xl border border-border-subtle bg-white p-4 shadow-sm">
             {scopedRatesWorkspace.isLoading && (
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Carregando tarifas</p>
-                  <p className="text-[11px] font-bold text-text-muted mt-1">Buscando dados da propriedade ativa antes de mostrar valores.</p>
+                  <p className="text-xs font-black uppercase tracking-wider text-text-main">Carregando tarifas</p>
+                  <p className="text-sm font-semibold text-text-muted mt-1">Buscando dados da propriedade ativa antes de mostrar valores.</p>
                 </div>
-                <span className="px-3 py-2 rounded-xl bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">
+                <span className="px-3 py-2 rounded-lg bg-surface-muted text-[10px] font-black uppercase tracking-wider text-text-muted">
                   {property.name}
                 </span>
               </div>
@@ -27229,17 +27660,17 @@ const RateAutomationWorkspace = ({
             {!scopedRatesWorkspace.isLoading && hasMockRatesFallback && (
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">
-                    Tarifas indisponiveis
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-main">
+                    Tarifas indisponíveis
                   </p>
-                  <p className="text-[11px] font-bold text-text-muted mt-1">
+                  <p className="text-sm font-semibold text-text-muted mt-1">
                     A origem local/mock foi bloqueada. Recarregue para buscar dados reais da propriedade ativa.
                   </p>
                   {canSeeTechnicalRatesState && scopedRatesWorkspace.fallbackReason && (
-                    <p className="text-[9px] font-bold text-text-muted/70 mt-1 truncate">{scopedRatesWorkspace.fallbackReason}</p>
+                    <p className="text-[10px] font-bold text-text-muted/70 mt-1 truncate">{scopedRatesWorkspace.fallbackReason}</p>
                   )}
                 </div>
-                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
+                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-lg bg-text-main text-white text-xs font-black uppercase tracking-wider hover:bg-text-vibrant">
                   Recarregar
                 </button>
               </div>
@@ -27248,14 +27679,14 @@ const RateAutomationWorkspace = ({
             {!scopedRatesWorkspace.isLoading && hasRatesAccessError && (
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Tarifas indisponiveis</p>
-                  <p className="text-[11px] font-bold text-text-muted mt-1">
+                   <p className="text-xs font-black uppercase tracking-wider text-state-unpaid">Tarifas indisponíveis</p>
+                   <p className="text-sm font-semibold text-text-muted mt-1">
                     {canSeeTechnicalRatesState
                       ? scopedRatesWorkspace.accessError
-                      : "Nao foi possivel carregar as tarifas agora. Tente novamente."}
+                      : "Não foi possível carregar as tarifas agora. Tente novamente."}
                   </p>
                 </div>
-                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest hover:bg-white">
+                <button type="button" onClick={reloadRatesWorkspace} className="px-4 py-2.5 rounded-lg bg-surface-muted text-text-main text-xs font-black uppercase tracking-wider hover:bg-white">
                   Recarregar
                 </button>
               </div>
@@ -27266,25 +27697,25 @@ const RateAutomationWorkspace = ({
 
         {inventoryIsLoading ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Carregando inventario</p>
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <p className={rateEyebrowClass}>Carregando inventário</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
                 Confirmando categorias e unidades da propriedade
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                As acoes de tarifa ficam pausadas ate a estrutura da propriedade carregar.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                As ações de tarifa ficam pausadas até a estrutura da propriedade carregar.
               </p>
             </section>
           </div>
         ) : inventoryUnavailableForUser ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Inventario indisponivel</p>
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-xs font-black uppercase tracking-wider text-state-unpaid">Inventário indisponível</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
-                Nao foi possivel confirmar a estrutura da propriedade
+                Não foi possível confirmar a estrutura da propriedade
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                Tente novamente antes de lancar tarifas. Isso evita aplicar valores usando categorias ou unidades desatualizadas.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                Tente novamente antes de lançar tarifas. Isso evita aplicar valores usando categorias ou unidades desatualizadas.
               </p>
               <button
                 type="button"
@@ -27297,22 +27728,22 @@ const RateAutomationWorkspace = ({
           </div>
         ) : !hasRoomTypePrerequisite ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <div className="w-12 h-12 rounded-2xl bg-text-vibrant/10 text-text-vibrant flex items-center justify-center mb-5">
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <div className="w-12 h-12 rounded-lg bg-text-vibrant/10 text-text-vibrant flex items-center justify-center mb-5">
                 <Bed size={22} />
               </div>
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Configuracao inicial</p>
+              <p className={rateEyebrowClass}>Configuração inicial</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
-                Configure seus tipos de quarto antes de lancar tarifas
+                Configure seus tipos de quarto antes de lançar tarifas
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                As tarifas precisam estar vinculadas a uma categoria ou unidade da propriedade. Cadastre seus tipos de quarto para comecar.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                As tarifas precisam estar vinculadas a uma categoria ou unidade da propriedade. Cadastre seus tipos de quarto para começar.
               </p>
               <div className="mt-6 flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => onOpenInventory("types")}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant transition-all"
                 >
                   <Bed size={15} /> Ir para Tipos de quarto
                 </button>
@@ -27321,37 +27752,37 @@ const RateAutomationWorkspace = ({
                   onClick={() => showToast(roomTypePrerequisiteMessage, "warning")}
                   className="px-5 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-widest hover:border-text-vibrant transition-all"
                 >
-                  Lancar tarifa
+                  Lançar tarifa
                 </button>
               </div>
             </section>
           </div>
         ) : scopedRatesWorkspace.isLoading ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Carregando tarifas</p>
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <p className={rateEyebrowClass}>Carregando tarifas</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
                 Confirmando tarifas da propriedade ativa
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                Nenhum valor sera exibido ate a API retornar dados reais com a mesma propriedade selecionada.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                Nenhum valor será exibido até a API retornar dados reais com a mesma propriedade selecionada.
               </p>
             </section>
           </div>
         ) : ratesUnavailableForUser ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Tarifas indisponiveis</p>
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <p className="text-xs font-black uppercase tracking-wider text-state-unpaid">Tarifas indisponíveis</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
-                Nao foi possivel carregar as tarifas agora
+                Não foi possível carregar as tarifas agora
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                Tente novamente em instantes. Os valores nao serao exibidos enquanto nao houver dados confiaveis da propriedade ativa.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                Tente novamente em instantes. Os valores não serão exibidos enquanto não houver dados confiáveis da propriedade ativa.
               </p>
               <button
                 type="button"
                 onClick={reloadRatesWorkspace}
-                className="mt-6 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                className="mt-6 px-5 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant transition-all"
               >
                 Recarregar
               </button>
@@ -27359,17 +27790,17 @@ const RateAutomationWorkspace = ({
           </div>
         ) : hasEmptyRealRates ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-border-subtle bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">Primeira configuracao de tarifas</p>
+            <section className="rounded-xl border border-border-subtle bg-white p-8 shadow-sm">
+              <p className={rateEyebrowClass}>Primeira configuração de tarifas</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
                 Nenhuma tarifa cadastrada para esta propriedade
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                Crie uma tarifa base ou use um modelo inicial para comecar a preencher o calendario.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                Crie uma tarifa base ou use um modelo inicial para começar a preencher o calendário.
               </p>
               {!hasRoomsConfigured && (
                 <p className="mt-3 text-[11px] font-bold text-state-pending">
-                  Nenhuma unidade cadastrada. Cadastre quartos/unidades antes de operar reservas com disponibilidade confiavel.
+                  Nenhuma unidade cadastrada. Cadastre quartos/unidades antes de operar reservas com disponibilidade confiável.
                 </p>
               )}
               <div className="mt-6 flex flex-wrap gap-2">
@@ -27377,7 +27808,7 @@ const RateAutomationWorkspace = ({
                   <button
                     type="button"
                     onClick={() => onOpenInventory("rooms")}
-                    className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                    className="px-5 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant transition-all"
                   >
                     Ir para Quartos/Unidades
                   </button>
@@ -27385,35 +27816,35 @@ const RateAutomationWorkspace = ({
                   <button
                     type="button"
                     onClick={() => runRateAction(() => openLaunchPanel("quick"))}
-                    className="px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                    className="px-5 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant transition-all"
                   >
-                    Ir para Tarifas/Calendario
+                    Ir para Tarifas/Calendário
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => runRateAction(() => openLaunchPanel("complete"))}
-                  className="px-5 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-widest hover:border-text-vibrant transition-all"
+                  className="px-5 py-3 rounded-lg bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-wider hover:border-text-vibrant transition-all"
                 >
-                  Configurar por periodo
+                  Configurar por período
                 </button>
               </div>
             </section>
           </div>
         ) : !canRenderRatesData ? (
           <div className="max-w-[980px] mx-auto">
-            <section className="rounded-[28px] border border-state-unpaid/20 bg-white p-8 shadow-sm">
-              <p className="text-[10px] font-black uppercase tracking-widest text-state-unpaid">Origem bloqueada</p>
+            <section className="rounded-xl border border-state-unpaid/20 bg-white p-8 shadow-sm">
+              <p className="text-xs font-black uppercase tracking-wider text-state-unpaid">Origem bloqueada</p>
               <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">
-                As tarifas nao foram renderizadas
+                As tarifas não foram renderizadas
               </h3>
-              <p className="text-sm font-bold text-text-muted leading-relaxed mt-3 max-w-2xl">
-                A resposta nao confirmou dados reais para a propriedade ativa. Recarregue para buscar novamente sem reaproveitar estado antigo.
+              <p className={rateBodyTextClass + " mt-3 max-w-2xl"}>
+                A resposta não confirmou dados reais para a propriedade ativa. Recarregue para buscar novamente sem reaproveitar estado antigo.
               </p>
               <button
                 type="button"
                 onClick={reloadRatesWorkspace}
-                className="mt-6 px-5 py-3 rounded-2xl bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
+                className="mt-6 px-5 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant transition-all"
               >
                 Recarregar
               </button>
@@ -27422,51 +27853,51 @@ const RateAutomationWorkspace = ({
         ) : (
           <>
             {!hasRoomsConfigured && (
-              <div className="max-w-[1900px] mx-auto mb-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 p-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-state-pending">Nenhuma unidade cadastrada</p>
-                <p className="text-[11px] font-bold text-text-muted mt-1">
-                  Voce ainda pode preparar tarifas por categoria, mas recomendamos cadastrar unidades antes de operar reservas.
+              <div className="max-w-[1900px] mx-auto mb-4 rounded-xl border border-state-pending/20 bg-state-pending/10 p-4">
+                <p className="text-xs font-black uppercase tracking-wider text-state-pending">Nenhuma unidade cadastrada</p>
+                <p className="text-sm font-semibold text-text-muted mt-1">
+                  Você ainda pode preparar tarifas por categoria, mas recomendamos cadastrar unidades antes de operar reservas.
                 </p>
               </div>
             )}
 
         {activeView === "calendar" && (
           <div className="space-y-5 max-w-[1900px] mx-auto">
-            <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5">
-              <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm overflow-hidden">
+            <div className="space-y-4">
+              <div className={`${ratePanelClass} overflow-hidden`}>
                 <div className="px-5 py-4 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                   <div>
-                    <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Calendario operacional</p>
-                    <p className="text-[10px] font-bold text-text-muted mt-1">Cada celula mostra preco e origem: base, temporada, excecao ou sem tarifa.</p>
+                    <p className="text-sm font-black uppercase tracking-[0.12em] text-text-main">Calendário operacional</p>
+                    <p className="text-sm font-semibold text-text-muted mt-1">Preço, origem e pendências por categoria. O estado “Sem tarifa” indica configuração pendente para a data.</p>
                   </div>
-                  <div className="flex flex-wrap gap-2 text-[9px] font-black uppercase">
+                  <div className="flex flex-wrap gap-2 text-xs font-black uppercase tracking-[0.08em]">
                     {[
                       ["Base", "bg-white border-border-subtle text-text-main"],
                       ["Temporada", "bg-text-vibrant/5 border-text-vibrant/20 text-text-vibrant"],
-                      ["Excecao", "bg-state-pending/10 border-state-pending/20 text-state-pending"],
+                      ["Exceção", "bg-state-pending/10 border-state-pending/20 text-state-pending"],
                       ["Sem tarifa", "bg-state-unpaid/5 border-state-unpaid/20 text-state-unpaid"],
                       ["Min/Pacote", "bg-surface-muted/50 border-border-subtle text-text-muted"],
                     ].map(([label, style]) => (
-                      <span key={label} className={`px-2.5 py-1 rounded-lg border ${style}`}>{label}</span>
+                      <span key={label} className={`px-2.5 py-1 rounded-md border ${style}`}>{label}</span>
                     ))}
                   </div>
                 </div>
                 <div className="overflow-x-auto">
-                  <div className="min-w-[1280px]">
-                    <div className="grid border-b border-border-subtle bg-surface-muted/20" style={{ gridTemplateColumns: `220px repeat(${calendarDates.length}, minmax(112px, 1fr))` }}>
-                      <div className="px-5 py-3 text-[9px] font-black uppercase tracking-widest text-text-muted">Quarto / categoria</div>
+                  <div className="min-w-[1380px]">
+                    <div className="grid border-b border-border-subtle bg-surface-muted/20" style={{ gridTemplateColumns: `224px repeat(${calendarDates.length}, minmax(138px, 1fr))` }}>
+                      <div className="px-5 py-3 text-xs font-black uppercase tracking-[0.1em] text-text-muted">Categoria</div>
                       {calendarDates.map((date) => (
                         <div key={date.iso} className="px-3 py-3 text-center border-l border-border-subtle/60">
-                          <p className="text-[10px] font-black uppercase text-text-main">{date.label}</p>
-                          <p className="text-[8px] font-bold uppercase text-text-muted mt-0.5">{date.dow}</p>
+                          <p className="text-sm font-black uppercase text-text-main">{date.label}</p>
+                          <p className="text-xs font-bold uppercase text-text-muted mt-0.5">{date.dow}</p>
                         </div>
                       ))}
                     </div>
                     {rateTargets.map((target, targetIndex) => (
-                      <div key={target.id} className="grid border-b border-border-subtle/50 last:border-b-0" style={{ gridTemplateColumns: `220px repeat(${calendarDates.length}, minmax(112px, 1fr))` }}>
+                      <div key={target.id} className="grid border-b border-border-subtle/50 last:border-b-0" style={{ gridTemplateColumns: `224px repeat(${calendarDates.length}, minmax(138px, 1fr))` }}>
                         <div className="px-5 py-4 bg-white sticky left-0 z-10 border-r border-border-subtle">
-                          <p className="text-[11px] font-black uppercase text-text-main truncate">{target.name}</p>
-                          <p className="text-[9px] font-bold uppercase text-text-muted mt-1">{target.kind}</p>
+                          <p className="text-sm font-black uppercase text-text-main truncate">{target.name}</p>
+                          <p className="text-xs font-bold uppercase text-text-muted mt-1">{target.kind}</p>
                         </div>
                         {calendarDates.map((date) => {
                           const cell = getCell(targetIndex, date.iso);
@@ -27476,21 +27907,41 @@ const RateAutomationWorkspace = ({
                               key={`${target.id}-${date.iso}`}
                               type="button"
                               onClick={() =>
-                                cell.source === "Excecao"
-                                  ? showToast("Excecao: voce pode remover, restaurar base ou transformar em modelo reutilizavel.", "info")
+                                cell.source === "Exceção"
+                                  ? showToast("Exceção: você pode remover, restaurar base ou transformar em modelo reutilizável.", "info")
                                   : showToast(`Origem da tarifa: ${cell.detail}.`, "info")
                               }
-                              className={`min-h-[86px] p-3 border-l border-border-subtle/60 text-left hover:ring-2 hover:ring-text-vibrant/20 transition-all ${cell.tone}`}
+                              className={`min-h-[108px] p-3.5 border-l border-border-subtle/60 text-left hover:ring-2 hover:ring-text-vibrant/20 transition-all ${cell.tone}`}
                             >
-                              <p className="text-sm font-black tabular-nums">{cell.value ? formatPrice(cell.value) : "Sem tarifa"}</p>
-                              <p className="text-[9px] font-black uppercase tracking-widest mt-1">{cell.source}</p>
-                              <p className="text-[9px] font-bold opacity-75 mt-1 truncate">{cell.detail}</p>
+                              {cell.source === "Sem tarifa" ? (
+                                <>
+                                  <div className="flex items-start justify-between gap-2">
+                                    <p className="text-sm font-black leading-tight">Sem tarifa</p>
+                                    <span className="rounded-md border border-current/15 bg-white/70 px-1.5 py-0.5 text-[11px] font-black uppercase tracking-[0.08em]">
+                                      {cell.statusLabel}
+                                    </span>
+                                  </div>
+                                  <p className="mt-2 text-xs font-bold opacity-80 leading-snug">{cell.detail}</p>
+                                  <p className="mt-1 text-xs font-semibold opacity-65 leading-snug">{cell.helper}</p>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="text-lg font-black tabular-nums leading-none">{formatPrice(cell.value)}</p>
+                                  <div className="mt-2 flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-black uppercase tracking-[0.08em] opacity-70">Origem</span>
+                                    <span className="rounded-md border border-current/15 bg-white/70 px-1.5 py-0.5 text-[11px] font-black uppercase tracking-[0.08em]">
+                                      {cell.source}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-xs font-semibold opacity-75 truncate">{cell.detail}</p>
+                                </>
+                              )}
                               {availabilityOverlay && (
                                 <div className="mt-2 flex flex-wrap gap-1">
-                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[8px] font-black uppercase tracking-wide">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[10px] font-black uppercase tracking-wide">
                                     Min {availabilityOverlay.minStay}
                                   </span>
-                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[8px] font-black uppercase tracking-wide truncate max-w-[92px]">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-white/75 border border-current/15 text-[10px] font-black uppercase tracking-wide truncate max-w-[96px]">
                                     {availabilityOverlay.kind}
                                   </span>
                                 </div>
@@ -27503,59 +27954,66 @@ const RateAutomationWorkspace = ({
                   </div>
                 </div>
               </div>
-              <aside className="space-y-4">
-                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Automacao sugerida</p>
-                  <p className="text-[11px] font-bold text-text-muted leading-relaxed mt-2">
+
+              <aside className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className={`${ratePanelClass} p-5`}>
+                  <p className="text-xs font-black uppercase tracking-[0.12em] text-text-main">Automação sugerida</p>
+                  <p className={rateBodyTextClass + " mt-2"}>
                     {rateTemplates[0]
-                      ? `Voce ja usou ${formatPrice(rateTemplates[0].value)} nesta propriedade. Reaplique ${rateTemplates[0].name} sem preencher tudo de novo.`
-                      : "Crie uma tarifa para liberar sugestoes de reaplicacao nesta propriedade."}
+                      ? `Você já usou ${formatPrice(rateTemplates[0].value)} nesta propriedade. Reaplique ${rateTemplates[0].name} sem preencher tudo de novo.`
+                      : "Crie uma tarifa para liberar sugestões de reaplicação nesta propriedade."}
                   </p>
-                  <button type="button" onClick={() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: rateTemplates[0]?.id || "" })); }} className="mt-4 w-full py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
+                  <button type="button" onClick={() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: rateTemplates[0]?.id || "" })); }} className="mt-4 w-full py-3 rounded-lg bg-text-main text-white text-xs font-black uppercase tracking-[0.1em] hover:bg-text-vibrant">
                     {rateTemplates[0] ? `Reaplicar ${formatPrice(rateTemplates[0].value)}` : "Criar tarifa"}
                   </button>
                 </div>
-                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Pendencias da propriedade</p>
+                <div className={`${ratePanelClass} p-5`}>
+                  <p className="text-xs font-black uppercase tracking-[0.12em] text-text-main">Pendências da propriedade</p>
                   <div className="mt-3 space-y-2">
                     {missingCalendarCellsCount > 0 && (
-                      <div className="p-3 rounded-2xl bg-state-unpaid/5 text-state-unpaid text-[10px] font-bold">
-                        {missingCalendarCellsCount} data(s) sem tarifa nesta propriedade.
+                      <div className="p-3 rounded-lg bg-state-unpaid/5 text-state-unpaid text-xs font-bold">
+                        {missingCalendarCellsCount} {missingCalendarCellsCount === 1 ? "data sem tarifa" : "datas sem tarifa"} nesta propriedade.
                       </div>
                     )}
                     {exceptionCalendarCellsCount > 0 && (
-                      <div className="p-3 rounded-2xl bg-state-pending/10 text-state-pending text-[10px] font-bold">
-                        {exceptionCalendarCellsCount} excecao(oes) preservadas.
+                      <div className="p-3 rounded-lg bg-state-pending/10 text-state-pending text-xs font-bold">
+                        {exceptionCalendarCellsCount} {exceptionCalendarCellsCount === 1 ? "exceção preservada" : "exceções preservadas"}.
                       </div>
                     )}
                     {missingCalendarCellsCount === 0 && exceptionCalendarCellsCount === 0 && pendingChanges.length === 0 && (
-                      <div className="p-3 rounded-2xl bg-surface-muted/30 text-text-muted text-[10px] font-bold">
-                        Nenhuma pendencia operacional carregada para esta propriedade.
+                      <div className="p-3 rounded-lg bg-surface-muted/30 text-text-muted text-xs font-bold">
+                        Nenhuma pendência operacional carregada para esta propriedade.
                       </div>
                     )}
                     {pendingChanges.map((change) => (
-                      <div key={change.id} className="p-3 rounded-2xl bg-text-vibrant/5 text-text-vibrant text-[10px] font-bold">{change.summary}</div>
+                      <div key={change.id} className="p-3 rounded-lg bg-text-vibrant/5 text-text-vibrant text-xs font-bold">{change.summary}</div>
                     ))}
                   </div>
                 </div>
                 {exceptionCalendarCellsCount > 0 && (
-                <div className="bg-white border border-border-subtle rounded-[28px] shadow-sm p-5">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Excecao selecionavel</p>
-                  <p className="text-[11px] font-bold text-text-muted leading-relaxed mt-2">
-                    Feriado especifico fica acima da tarifa base. Voce pode revisar a origem sem apagar a configuracao original.
+                <div className={`${ratePanelClass} p-5`}>
+                  <p className="text-xs font-black uppercase tracking-[0.12em] text-text-main">Exceção selecionável</p>
+                  <p className={rateBodyTextClass + " mt-2"}>
+                    Feriado específico fica acima da tarifa base. Você pode revisar a origem sem apagar a configuração original.
                   </p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     {[
-                      ["Ver origem", "Origem: excecao manual de feriado."],
-                      ["Remover", "A remocao pedira confirmacao antes de aplicar."],
-                      ["Restaurar base", "Base preparada para restauracao no preview."],
-                      ["Virar modelo", "Excecao preparada como modelo reutilizavel."],
-                    ].map(([label, message]) => (
+                      ["Ver origem", "Origem: exceção manual de feriado.", false],
+                      ["Remover", "Remoção de exceções será conectada ao histórico em uma etapa específica.", true],
+                      ["Restaurar base", "Restauração de base exige confirmação granular por data.", true],
+                      ["Virar modelo", "Criação de modelo a partir de exceção será tratada na Biblioteca.", true],
+                    ].map(([label, message, disabled]) => (
                       <button
                         key={label}
                         type="button"
-                        onClick={() => showToast(message, "info")}
-                        className="px-3 py-2.5 rounded-xl bg-surface-muted/40 text-text-main text-[8px] font-black uppercase tracking-widest hover:bg-surface-muted"
+                        disabled={Boolean(disabled)}
+                        title={String(message)}
+                        onClick={() => showToast(String(message), "info")}
+                        className={`px-3 py-2.5 rounded-lg text-xs font-black uppercase tracking-[0.1em] ${
+                          disabled
+                            ? "bg-surface-muted/20 text-text-muted cursor-not-allowed"
+                            : "bg-surface-muted/40 text-text-main hover:bg-surface-muted"
+                        }`}
                       >
                         {label}
                       </button>
@@ -27570,10 +28028,10 @@ const RateAutomationWorkspace = ({
 
         {activeView === "quick" && (
           <div className="max-w-[1320px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,0.95fr)_minmax(360px,0.55fr)] gap-5">
-            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+            <section className="bg-white rounded-xl border border-border-subtle shadow-sm p-6 space-y-5">
               <div>
-                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Lancamento rapido</p>
-                <p className="text-xs font-bold text-text-muted mt-1">Aplique uma tarifa em massa por periodo. A confirmacao so aparece depois do preview.</p>
+                <p className="text-sm font-black uppercase tracking-[0.12em] text-text-main">Lançamento rápido</p>
+                <p className="text-sm font-semibold text-text-muted mt-1">Aplique uma tarifa em massa por período. A confirmação só aparece depois do preview.</p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <RoomixSelect
@@ -27585,7 +28043,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <label className="space-y-1.5">
-                  <span className="text-[9px] font-black uppercase tracking-widest text-text-muted">Ou novo valor</span>
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted">Ou novo valor</span>
                   <input value={quickDraft.customValue} onChange={(event) => setQuickDraft((current) => ({ ...current, customValue: event.target.value }))} placeholder="Ex: 320" inputMode="decimal" className={rateTextInputClass} />
                 </label>
                 <RoomixSelect
@@ -27605,7 +28063,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Inicio"
+                  label="Início"
                   value={quickDraft.startDate}
                   onChange={(value) => setQuickDraft((current) => ({ ...current, startDate: value }))}
                   lang={lang}
@@ -27618,12 +28076,12 @@ const RateAutomationWorkspace = ({
                 />
               </div>
               <div>
-                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Dias da semana</p>
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-muted mb-2">Dias da semana</p>
                 <div className="flex flex-wrap gap-2">
                   {["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sab"].map((label, weekday) => {
                     const active = quickDraft.weekdays.includes(weekday);
                     return (
-                      <button key={label} type="button" onClick={() => toggleWeekday(weekday)} className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest ${active ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle hover:text-text-main"}`}>
+                      <button key={label} type="button" onClick={() => toggleWeekday(weekday)} className={`px-4 py-2 rounded-lg border text-[10px] font-black uppercase tracking-wider ${active ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle hover:text-text-main"}`}>
                         {label}
                       </button>
                     );
@@ -27633,16 +28091,16 @@ const RateAutomationWorkspace = ({
               <button
                 type="button"
                 onClick={previewQuickLaunch}
-                className="w-full py-4 rounded-2xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-main transition-all"
+                className="w-full py-4 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main transition-all"
               >
-                Pre-visualizar alteracoes
+                Pré-visualizar alterações
               </button>
             </section>
-            <aside className="bg-text-main text-white rounded-[28px] p-6 h-fit">
-              <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Como funciona</p>
+            <aside className="bg-text-main text-white rounded-xl p-6 h-fit">
+              <p className="text-[11px] font-black uppercase tracking-wider text-white/55">Como funciona</p>
               <h3 className="text-2xl font-black uppercase tracking-tight mt-2">{quickLaunchAmountLabel}</h3>
               <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
-                Excecoes ficam acima da tarifa base e nao apagam sua configuracao original. O preview mostra conflitos antes de confirmar.
+                Exceções ficam acima da tarifa base e não apagam sua configuração original. O preview mostra conflitos antes de confirmar.
               </p>
             </aside>
           </div>
@@ -27650,20 +28108,27 @@ const RateAutomationWorkspace = ({
 
         {activeView === "availability" && (
           <div className="max-w-[1600px] mx-auto space-y-5">
-            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6">
+            <section className="bg-white rounded-xl border border-border-subtle shadow-sm p-6">
               <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
                 <div>
-                  <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Disponibilidade e periodos especiais</p>
-                  <p className="text-xs font-bold text-text-muted mt-1">
-                    Regras de disponibilidade, feriados e pacotes ficam ligadas ao periodo e podem acompanhar a tarifa no preview.
+                  <p className="text-sm font-black uppercase tracking-[0.12em] text-text-main">Disponibilidade e períodos especiais</p>
+                  <p className="text-sm font-semibold text-text-muted mt-1">
+                    Regras de disponibilidade, feriados e pacotes ficam ligadas ao período e podem acompanhar a tarifa no preview.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {["Nova restricao", "Novo periodo especial", "Copiar regra", "Aplicar em outros quartos"].map((label) => (
-                    <button key={label} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant">
-                      {label}
-                    </button>
-                  ))}
+                  <button type="button" onClick={() => runRateAction(() => openCreatePeriodDetail("availability"))} className={primaryRateActionClass}>
+                    <CalendarPlus size={14} /> Novo período especial
+                  </button>
+                  <button type="button" onClick={() => runRateAction(() => openCreatePeriodDetail("restrictions"))} className={secondaryRateActionClass}>
+                    <ShieldCheck size={14} /> Nova restrição
+                  </button>
+                  <button type="button" onClick={() => { setActiveView("copy"); setCopyOptions((current) => ({ ...current, minStay: true, restrictions: true, packageRule: true })); }} className={secondaryRateActionClass}>
+                    <Repeat size={14} /> Copiar regra
+                  </button>
+                  <button type="button" onClick={() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, targetId: "all" })); setCopyOptions((current) => ({ ...current, minStay: true, restrictions: true })); }} className={secondaryRateActionClass}>
+                    <Share2 size={14} /> Aplicar em outros quartos
+                  </button>
                 </div>
               </div>
               <div className="mt-5 grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -27676,7 +28141,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Inicio"
+                  label="Início"
                   value={availabilityDraft.startDate}
                   onChange={(value) => setAvailabilityDraft((current) => ({ ...current, startDate: value }))}
                   lang={lang}
@@ -27695,23 +28160,48 @@ const RateAutomationWorkspace = ({
                   icon={Filter}
                   lang={lang}
                 />
+                <RoomixSelect
+                  label="Mínimo"
+                  value={availabilityDraft.minStay}
+                  onChange={(value) => setAvailabilityDraft((current) => ({ ...current, minStay: value }))}
+                  options={minStayOptions}
+                  icon={Clock}
+                  lang={lang}
+                />
+                <label className="space-y-1.5 md:col-span-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Nome operacional</span>
+                  <input
+                    value={availabilityDraft.packageName}
+                    onChange={(event) => setAvailabilityDraft((current) => ({ ...current, packageName: event.target.value }))}
+                    className={rateTextInputClass}
+                  />
+                </label>
+                <div className="md:col-span-2 flex items-end">
+                  <button
+                    type="button"
+                    onClick={saveAvailabilityDraft}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-text-vibrant text-white text-xs font-black uppercase tracking-[0.1em] hover:bg-text-main transition-all"
+                  >
+                    <Save size={14} /> Salvar período
+                  </button>
+                </div>
               </div>
             </section>
 
             <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5">
-              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
-                <div className="grid grid-cols-1 lg:grid-cols-[170px_120px_180px_1fr_170px_190px] gap-3 px-5 py-3 bg-surface-muted/20 border-b border-border-subtle text-[9px] font-black uppercase tracking-widest text-text-muted">
-                  <span>Periodo</span>
-                  <span>Minimo</span>
+              <div className="bg-white rounded-xl border border-border-subtle shadow-sm overflow-hidden">
+                <div className="grid grid-cols-1 lg:grid-cols-[170px_120px_180px_1fr_170px_190px] gap-3 px-5 py-3 bg-surface-muted/20 border-b border-border-subtle text-[10px] font-black uppercase tracking-wider text-text-muted">
+                  <span>Período</span>
+                  <span>Mínimo</span>
                   <span>Feriado / pacote</span>
                   <span>Tarifa vinculada</span>
                   <span>Status</span>
-                  <span className="lg:text-right">Acoes</span>
+                  <span className="lg:text-right">Ações</span>
                 </div>
                 {specialPeriods.length === 0 && (
                   <div className="p-6 text-center">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhum periodo especial nesta propriedade</p>
-                    <p className="text-[11px] font-bold text-text-muted mt-2">Nenhum feriado, pacote ou regra de disponibilidade foi cadastrado para esta propriedade.</p>
+                    <p className="text-xs font-black uppercase tracking-wider text-text-main">Nenhum período especial nesta propriedade</p>
+                    <p className="text-xs font-bold text-text-muted mt-2">Nenhum feriado, pacote ou regra de disponibilidade foi cadastrado para esta propriedade.</p>
                   </div>
                 )}
                 {specialPeriods.map((period) => (
@@ -27726,43 +28216,43 @@ const RateAutomationWorkspace = ({
                     className="grid grid-cols-1 lg:grid-cols-[170px_120px_180px_1fr_170px_190px] gap-3 items-center px-5 py-4 border-b border-border-subtle last:border-b-0 cursor-pointer transition-all hover:bg-surface-muted/30 focus:bg-text-vibrant/5 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-text-vibrant/20"
                   >
                     <div>
-                      <p className="text-[11px] font-black uppercase text-text-main">{period.display}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.scope}</p>
+                      <p className="text-xs font-black uppercase text-text-main">{period.display}</p>
+                      <p className="text-[11px] font-bold text-text-muted mt-1">{period.scope}</p>
                     </div>
-                    <span className="inline-flex w-fit px-3 py-1.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Min {period.minStay}</span>
+                    <span className="inline-flex w-fit px-3 py-1.5 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider">Min {period.minStay}</span>
                     <div>
-                      <p className="text-[11px] font-black text-text-main">{period.label}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.packageName}</p>
+                      <p className="text-xs font-black text-text-main">{period.label}</p>
+                      <p className="text-[11px] font-bold text-text-muted mt-1">{period.packageName}</p>
                     </div>
                     <div>
-                      <p className="text-[11px] font-black text-text-main">{period.tariff} - {formatPrice(period.value)}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">{period.restrictions}</p>
+                      <p className="text-xs font-black text-text-main">{period.tariff} - {formatPrice(period.value)}</p>
+                      <p className="text-[11px] font-bold text-text-muted mt-1">{period.restrictions}</p>
                     </div>
-                    <span className={`inline-flex w-fit px-2.5 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest ${period.status === "Ativo" ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
+                    <span className={`inline-flex w-fit px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider ${period.status === "Ativo" ? "bg-state-paid/10 text-state-paid" : "bg-state-pending/10 text-state-pending"}`}>
                       {period.status}
                     </span>
                     <div className="flex flex-wrap gap-2 lg:justify-end">
-                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "availability"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[8px] font-black uppercase tracking-widest">Detalhes</button>
-                      <button type="button" onClick={(event) => { event.stopPropagation(); setActiveView("copy"); setCopyOptions((current) => ({ ...current, minStay: true, restrictions: true, packageRule: true })); }} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-[8px] font-black uppercase tracking-widest">Copiar regra</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "availability"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[10px] font-black uppercase tracking-wider">Detalhes</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); setActiveView("copy"); setCopyOptions((current) => ({ ...current, minStay: true, restrictions: true, packageRule: true })); }} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-wider">Copiar regra</button>
                     </div>
                   </div>
                 ))}
               </div>
               <aside className="space-y-4">
-                <div className="bg-text-main text-white rounded-[28px] p-6">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-white/55">Leitura operacional</p>
-                  <p className="text-2xl font-black uppercase tracking-tight mt-2">{specialPeriods.length} periodos</p>
-                  <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
-                    O calendario mostra badges sutis de minimo e pacote sem esconder o preco aplicado.
+                <div className="bg-text-main text-white rounded-xl p-6">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-white/55">Leitura operacional</p>
+                  <p className="text-2xl font-black uppercase tracking-tight mt-2">{specialPeriods.length} períodos</p>
+                  <p className="text-sm font-semibold text-white/65 leading-relaxed mt-3">
+                    O calendário mostra badges sutis de mínimo e pacote sem esconder o preço aplicado.
                   </p>
                 </div>
-                <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Planos tarifarios existentes</p>
+                <div className="bg-white rounded-xl border border-border-subtle shadow-sm p-5">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Planos tarifários existentes</p>
                   <div className="mt-3 space-y-2">
                     {(ratePlans.length ? ratePlans.slice(0, 3) : [{ id: "empty-rate-plan", name: "Nenhum plano cadastrado", active: false }]).map((plan) => (
-                      <div key={plan.id} className="p-3 rounded-2xl bg-surface-muted/20">
-                        <p className="text-[10px] font-black uppercase text-text-main">{plan.name}</p>
-                        <p className="text-[9px] font-bold text-text-muted mt-1">{plan.active ? "Ativo" : "Rascunho"}</p>
+                      <div key={plan.id} className="p-3 rounded-lg bg-surface-muted/20">
+                        <p className="text-[11px] font-black uppercase text-text-main">{plan.name}</p>
+                        <p className="text-[10px] font-bold text-text-muted mt-1">{plan.active ? "Ativo" : "Rascunho"}</p>
                       </div>
                     ))}
                   </div>
@@ -27774,34 +28264,42 @@ const RateAutomationWorkspace = ({
 
         {activeView === "restrictions" && (
           <div className="max-w-[1500px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
-            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+            <section className="bg-white rounded-xl border border-border-subtle shadow-sm p-6 space-y-5">
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
                 <div>
-                  <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Minimos de noites e restricoes</p>
-                  <p className="text-xs font-bold text-text-muted mt-1">
-                    Configure minimo de noites, fechado para chegada/saida e regras por canal sem misturar com modelos de preco.
+                  <p className="text-sm font-black uppercase tracking-[0.12em] text-text-main">Mínimos de noites e restrições</p>
+                  <p className="text-sm font-semibold text-text-muted mt-1">
+                    Configure mínimo de noites, fechado para chegada/saída e regras por canal sem misturar com modelos de preço.
                   </p>
                 </div>
-                <button type="button" onClick={() => runRateAction(() => showToast("Nova regra preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+                <button type="button" onClick={() => runRateAction(() => openCreatePeriodDetail("restrictions"))} className="px-4 py-2.5 rounded-lg bg-text-main text-white text-xs font-black uppercase tracking-wider">
                   Nova regra
                 </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <RoomixSelect
+                  label="Categoria"
+                  value={restrictionDraft.targetId}
+                  onChange={(value) => setRestrictionDraft((current) => ({ ...current, targetId: value }))}
+                  options={targetOptions}
+                  icon={Bed}
+                  lang={lang}
+                />
                 <RateModuleDateField
-                  label="Periodo inicial"
+                  label="Período inicial"
                   value={restrictionDraft.startDate}
                   onChange={(value) => setRestrictionDraft((current) => ({ ...current, startDate: value }))}
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Periodo final"
+                  label="Período final"
                   value={restrictionDraft.endDate}
                   onChange={(value) => setRestrictionDraft((current) => ({ ...current, endDate: value }))}
                   lang={lang}
                 />
                 <RoomixSelect
-                  label="Minimo"
+                  label="Mínimo"
                   value={restrictionDraft.minStay}
                   onChange={(value) => setRestrictionDraft((current) => ({ ...current, minStay: value }))}
                   options={minStayOptions}
@@ -27816,27 +28314,46 @@ const RateAutomationWorkspace = ({
                   icon={Package}
                   lang={lang}
                 />
+                <label className="space-y-1.5 md:col-span-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Nome da regra</span>
+                  <input
+                    value={restrictionDraft.packageName}
+                    onChange={(event) => setRestrictionDraft((current) => ({ ...current, packageName: event.target.value }))}
+                    className={rateTextInputClass}
+                  />
+                </label>
+                <div className="md:col-span-2 flex items-end">
+                  <button
+                    type="button"
+                    onClick={saveRestrictionDraft}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-text-vibrant text-white text-xs font-black uppercase tracking-[0.1em] hover:bg-text-main transition-all"
+                  >
+                    <Save size={14} /> Salvar mínimo e restrição
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {[
-                  ["closedArrival", "Fechado para chegada", "Bloqueia check-in em datas criticas."],
-                  ["closedDeparture", "Fechado para saida", "Evita checkout em feriado/pacote."],
-                  ["otaHold", "Segurar OTAs", "Mantem venda direta enquanto revisa canais."],
-                  ["directHold", "Segurar canal direto", "Uso raro, para manutencao ou pacote privado."],
-                ].map(([id, label, helper]) => (
-                  <button key={id} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="p-4 rounded-2xl border border-border-subtle bg-surface-muted/10 text-left hover:border-text-vibrant transition-all">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">{label}</p>
-                    <p className="text-[10px] font-bold text-text-muted mt-1">{helper}</p>
+                  ["closedArrival", "Fechado para chegada", "Bloqueia check-in em datas críticas."],
+                  ["closedDeparture", "Fechado para saída", "Evita checkout em feriado/pacote."],
+                  ["stopSell", "Stop sell", "Bloqueia venda enquanto a operação revisa o período."],
+                ].map(([id, label, helper]) => {
+                  const active = Boolean(restrictionDraft[id as "closedArrival" | "closedDeparture" | "stopSell"]);
+                  return (
+                  <button key={id} type="button" onClick={() => toggleRestrictionFlag(id as "closedArrival" | "closedDeparture" | "stopSell")} className={`p-4 rounded-lg border text-left transition-all ${active ? "bg-text-main text-white border-text-main" : "bg-surface-muted/10 text-text-main border-border-subtle hover:border-text-vibrant"}`}>
+                    <p className={`text-[11px] font-black uppercase tracking-wider ${active ? "text-white" : "text-text-main"}`}>{label}</p>
+                    <p className={`text-xs font-bold mt-1 ${active ? "text-white/70" : "text-text-muted"}`}>{helper}</p>
                   </button>
-                ))}
+                  );
+                })}
               </div>
 
-              <div className="rounded-[24px] border border-border-subtle overflow-hidden">
+              <div className="rounded-xl border border-border-subtle overflow-hidden">
                 {specialPeriods.length === 0 && (
                   <div className="p-6 text-center">
-                    <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhuma regra nesta propriedade</p>
-                    <p className="text-[11px] font-bold text-text-muted mt-2">Os minimos e restricoes ainda nao foram cadastrados para esta propriedade.</p>
+                    <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Nenhuma regra nesta propriedade</p>
+                    <p className="text-xs font-bold text-text-muted mt-2">Os mínimos e restrições ainda não foram cadastrados para esta propriedade.</p>
                   </div>
                 )}
                 {specialPeriods.map((period) => (
@@ -27851,46 +28368,46 @@ const RateAutomationWorkspace = ({
                     className="grid grid-cols-1 lg:grid-cols-[1fr_110px_180px_200px] gap-3 items-center p-4 border-b border-border-subtle last:border-b-0 cursor-pointer transition-all hover:bg-surface-muted/30 focus:bg-text-vibrant/5 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-text-vibrant/20"
                   >
                     <div>
-                      <p className="text-[11px] font-black uppercase text-text-main">{period.label}</p>
+                      <p className="text-xs font-black uppercase text-text-main">{period.label}</p>
                       <p className="text-[10px] font-bold text-text-muted mt-1">{period.display} - {period.scope}</p>
                     </div>
                     <span className="text-lg font-black text-text-main">Min {period.minStay}</span>
                     <p className="text-[10px] font-bold text-text-muted">{period.restrictions}</p>
                     <div className="flex gap-2 lg:justify-end">
-                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "restrictions"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[8px] font-black uppercase tracking-widest">Editar</button>
-                      <button type="button" onClick={(event) => { event.stopPropagation(); runRateAction(() => showToast("Remocao exigira confirmacao antes de aplicar.", "warning")); }} className="px-3 py-2 rounded-lg bg-state-unpaid/10 text-state-unpaid text-[8px] font-black uppercase tracking-widest">Remover</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); openPeriodDetail(period, "restrictions"); }} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[10px] font-black uppercase tracking-wider">Editar</button>
+                      <button type="button" onClick={(event) => { event.stopPropagation(); runRateAction(() => showToast("Remoção exigirá confirmação antes de aplicar.", "warning")); }} className="px-3 py-2 rounded-lg bg-state-unpaid/10 text-state-unpaid text-xs font-black uppercase tracking-wider">Remover</button>
                     </div>
                   </div>
                 ))}
               </div>
             </section>
             <aside className="space-y-4">
-              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Regras antigas detectadas</p>
-                <p className="text-[10px] font-bold text-text-muted mt-1">Dados existentes de disponibilidade continuam reconhecidos pelo novo fluxo.</p>
+              <div className="bg-white rounded-xl border border-border-subtle shadow-sm p-5">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Regras antigas detectadas</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Dados existentes de disponibilidade continuam reconhecidos pelo novo fluxo.</p>
                 <div className="mt-3 space-y-2">
-                  {(legacyAvailabilityPreview.length ? legacyAvailabilityPreview : [{ id: "empty", label: "Nenhuma regra antiga", display: "Use Nova regra para criar", minStay: 1, restrictions: "Disponivel" }]).map((rule) => (
-                    <div key={rule.id} className="p-3 rounded-2xl bg-surface-muted/20">
-                      <p className="text-[10px] font-black uppercase text-text-main">{rule.label}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">{rule.display}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">Min {rule.minStay} - {rule.restrictions}</p>
+                  {(legacyAvailabilityPreview.length ? legacyAvailabilityPreview : [{ id: "empty", label: "Nenhuma regra antiga", display: "Use Nova regra para criar", minStay: 1, restrictions: "Disponível" }]).map((rule) => (
+                    <div key={rule.id} className="p-3 rounded-lg bg-surface-muted/20">
+                      <p className="text-[11px] font-black uppercase text-text-main">{rule.label}</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">{rule.display}</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">Min {rule.minStay} - {rule.restrictions}</p>
                     </div>
                   ))}
                 </div>
               </div>
-              <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Pacotes vinculaveis</p>
+              <div className="bg-white rounded-xl border border-border-subtle shadow-sm p-5">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Pacotes vinculáveis</p>
                 <div className="mt-3 space-y-2">
                   {packages.length === 0 && (
-                    <div className="p-3 rounded-2xl bg-surface-muted/20">
-                      <p className="text-[10px] font-black uppercase text-text-main">Nenhum pacote cadastrado</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">A propriedade ainda nao possui pacotes reais para vincular.</p>
+                    <div className="p-3 rounded-lg bg-surface-muted/20">
+                      <p className="text-[11px] font-black uppercase text-text-main">Nenhum pacote cadastrado</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">A propriedade ainda não possui pacotes reais para vincular.</p>
                     </div>
                   )}
                   {packages.slice(0, 3).map((pkg) => (
-                    <div key={pkg.id} className="p-3 rounded-2xl bg-surface-muted/20">
-                      <p className="text-[10px] font-black uppercase text-text-main">{pkg.name}</p>
-                      <p className="text-[9px] font-bold text-text-muted mt-1">{pkg.validFrom} a {pkg.validUntil}</p>
+                    <div key={pkg.id} className="p-3 rounded-lg bg-surface-muted/20">
+                      <p className="text-[11px] font-black uppercase text-text-main">{pkg.name}</p>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">{pkg.validFrom} a {pkg.validUntil}</p>
                     </div>
                   ))}
                 </div>
@@ -27901,30 +28418,30 @@ const RateAutomationWorkspace = ({
 
         {activeView === "library" && (
           <div className="max-w-[1500px] mx-auto space-y-5">
-            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="bg-white rounded-xl border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div>
-                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Biblioteca de tarifas reutilizaveis</p>
-                <p className="text-xs font-bold text-text-muted mt-1">Biblioteca guarda modelos de preco. Temporadas aplicam esses modelos em datas do calendario.</p>
+                <p className="text-xs font-black uppercase tracking-wider text-text-main">Biblioteca de tarifas reutilizáveis</p>
+                <p className="text-sm font-semibold text-text-muted mt-1">Biblioteca guarda modelos de preço. Temporadas aplicam esses modelos em datas do calendário.</p>
               </div>
-              <button type="button" onClick={() => runRateAction(() => showToast("Edicao de modelos preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+              <button type="button" onClick={() => runRateAction(() => openTemplateEditor())} className="px-4 py-2.5 rounded-lg bg-text-main text-white text-xs font-black uppercase tracking-wider">
                 Nova tarifa
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-2xl border border-border-subtle bg-white p-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Biblioteca = modelo</p>
-                <p className="text-[10px] font-bold text-text-muted mt-1">Crie modelos reais da propriedade para reutilizar em periodos futuros.</p>
+              <div className="rounded-xl border border-border-subtle bg-white p-4">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Biblioteca = modelo</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Crie modelos reais da propriedade para reutilizar em períodos futuros.</p>
               </div>
-              <div className="rounded-2xl border border-border-subtle bg-surface-muted/20 p-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Temporada = aplicacao</p>
-                <p className="text-[10px] font-bold text-text-muted mt-1">Exemplo: um periodo usando {rateTemplates[1]?.name || rateTemplates[0]?.name || "um modelo salvo"}.</p>
+              <div className="rounded-xl border border-border-subtle bg-surface-muted/20 p-4">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Temporada = aplicação</p>
+                <p className="text-xs font-bold text-text-muted mt-1">Exemplo: um período usando {rateTemplates[1]?.name || rateTemplates[0]?.name || "um modelo salvo"}.</p>
               </div>
             </div>
-            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
+            <div className="bg-white rounded-xl border border-border-subtle shadow-sm overflow-hidden">
               {rateTemplates.length === 0 && (
                 <div className="p-6 text-center">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhum modelo nesta propriedade</p>
-                  <p className="text-[11px] font-bold text-text-muted mt-2">Crie uma tarifa base para iniciar esta propriedade sem puxar dados de outra propriedade.</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Nenhum modelo nesta propriedade</p>
+                  <p className="text-xs font-bold text-text-muted mt-2">Crie uma tarifa base para iniciar esta propriedade sem puxar dados de outra propriedade.</p>
                 </div>
               )}
               {rateTemplates.map((template) => (
@@ -27934,11 +28451,11 @@ const RateAutomationWorkspace = ({
                     <p className="text-[11px] font-bold text-text-muted mt-1">{template.description}</p>
                   </div>
                   <p className="text-xl font-black text-text-main tabular-nums">{formatPrice(template.value)}</p>
-                  <p className="text-[10px] font-bold text-text-muted">Ultimo uso: {template.lastUsed}</p>
+                  <p className="text-[10px] font-bold text-text-muted">Último uso: {template.lastUsed}</p>
                   <div className="flex flex-wrap gap-2 lg:justify-end">
-                    <button type="button" onClick={() => runRateAction(() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: template.id })); })} className="px-3 py-2 rounded-lg bg-text-main text-white text-[9px] font-black uppercase tracking-widest">Usar novamente</button>
-                    <button type="button" onClick={() => runRateAction(() => showToast("Modelo preparado para edicao.", "info"))} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Editar modelo</button>
-                    <button type="button" onClick={() => runRateAction(() => { setActiveView("quick"); setQuickDraft((current) => ({ ...current, templateId: template.id, customValue: "" })); })} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest">Aplicar em periodo</button>
+                    <button type="button" onClick={() => runRateAction(() => { setActiveView("copy"); setCopyDraft((current) => ({ ...current, mode: "reapply-template", templateId: template.id })); })} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider">Usar novamente</button>
+                    <button type="button" onClick={() => runRateAction(() => openTemplateEditor(template))} className="px-3 py-2 rounded-lg bg-surface-muted text-text-main text-xs font-black uppercase tracking-wider">Editar modelo</button>
+                    <button type="button" onClick={() => runRateAction(() => { setActiveView("quick"); setQuickDraft((current) => ({ ...current, templateId: template.id, customValue: "" })); })} className="px-3 py-2 rounded-lg bg-white border border-border-subtle text-text-main text-xs font-black uppercase tracking-wider">Aplicar em período</button>
                   </div>
                 </div>
               ))}
@@ -27948,26 +28465,26 @@ const RateAutomationWorkspace = ({
 
         {activeView === "copy" && (
           <div className="max-w-[1500px] mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-5">
-            <section className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 space-y-5">
+            <section className="bg-white rounded-xl border border-border-subtle shadow-sm p-6 space-y-5">
               <div>
-                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Copiar / Reaplicar tarifas</p>
-                <p className="text-xs font-bold text-text-muted mt-1">Copie precos de um periodo anterior ou reative uma tarifa antiga em poucos passos.</p>
+                <p className="text-xs font-black uppercase tracking-wider text-text-main">Copiar / Reaplicar tarifas</p>
+                <p className="text-sm font-semibold text-text-muted mt-1">Copie preços de um período anterior ou reative uma tarifa antiga em poucos passos.</p>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {[
-                  ["copy-period", "Copiar periodo", "Origem e destino"],
+                  ["copy-period", "Copiar período", "Origem e destino"],
                   ["reapply-template", "Reaplicar tarifa", "Modelo salvo"],
                   ["reactivate-old", "Reativar antiga", "Usadas recentemente"],
                 ].map(([mode, label, helper]) => (
-                  <button key={mode} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode }))} className={`text-left p-4 rounded-2xl border ${copyDraft.mode === mode ? "bg-text-main text-white border-text-main" : "bg-surface-muted/20 text-text-main border-border-subtle"}`}>
-                    <span className="block text-[10px] font-black uppercase tracking-widest">{label}</span>
-                    <span className={`block text-[10px] font-bold mt-1 ${copyDraft.mode === mode ? "text-white/60" : "text-text-muted"}`}>{helper}</span>
+                  <button key={mode} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode }))} className={`text-left p-4 rounded-lg border ${copyDraft.mode === mode ? "bg-text-main text-white border-text-main" : "bg-surface-muted/20 text-text-main border-border-subtle"}`}>
+                    <span className="block text-[11px] font-black uppercase tracking-wider">{label}</span>
+                    <span className={`block text-xs font-bold mt-1 ${copyDraft.mode === mode ? "text-white/65" : "text-text-muted"}`}>{helper}</span>
                   </button>
                 ))}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <RoomixSelect
-                  label="Tarifa / referencia"
+                  label="Tarifa / referência"
                   value={copyDraft.templateId}
                   onChange={(value) => setCopyDraft((current) => ({ ...current, templateId: value }))}
                   options={rateTemplateOptions}
@@ -27983,7 +28500,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Origem inicio"
+                  label="Origem início"
                   value={copyDraft.sourceStart}
                   onChange={(value) => setCopyDraft((current) => ({ ...current, sourceStart: value }))}
                   lang={lang}
@@ -28013,16 +28530,16 @@ const RateAutomationWorkspace = ({
                   ["replace-all", "Substituir tudo"],
                   ["empty-only", "Somente datas vazias"],
                 ].map(([value, label]) => (
-                  <button key={value} type="button" onClick={() => setCopyDraft((current) => ({ ...current, behavior: value }))} className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest ${copyDraft.behavior === value ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}>{label}</button>
+                  <button key={value} type="button" onClick={() => setCopyDraft((current) => ({ ...current, behavior: value }))} className={`px-4 py-2 rounded-lg border text-[10px] font-black uppercase tracking-wider ${copyDraft.behavior === value ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle"}`}>{label}</button>
                 ))}
               </div>
-              <div className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-4">
-                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-3">O que copiar junto</p>
+              <div className="rounded-xl border border-border-subtle bg-surface-muted/10 p-4">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-muted mb-3">O que copiar junto</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     ["rate", "Copiar tarifa", "Preco e origem do modelo"],
                     ["minStay", "Copiar minimo de noites", "Ex.: minimo 3 noites"],
-                    ["restrictions", "Copiar restricoes", "Chegada, saida, canal"],
+                    ["restrictions", "Copiar restrições", "Chegada, saída, canal"],
                     ["packageRule", "Copiar pacote/feriado", "Nome e regra especial"],
                   ].map(([key, label, helper]) => {
                     const enabled = copyOptions[key as keyof typeof copyOptions];
@@ -28031,10 +28548,10 @@ const RateAutomationWorkspace = ({
                         key={key}
                         type="button"
                         onClick={() => setCopyOptions((current) => ({ ...current, [key]: !current[key as keyof typeof current] }))}
-                        className={`p-3 rounded-2xl border text-left transition-all ${enabled ? "bg-text-main text-white border-text-main" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant"}`}
+                        className={`p-3 rounded-lg border text-left transition-all ${enabled ? "bg-text-main text-white border-text-main" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant"}`}
                       >
-                        <span className="block text-[10px] font-black uppercase tracking-widest">{enabled ? "[x]" : "[ ]"} {label}</span>
-                        <span className={`block text-[9px] font-bold mt-1 ${enabled ? "text-white/60" : "text-text-muted"}`}>{helper}</span>
+                        <span className="block text-[11px] font-black uppercase tracking-wider">{enabled ? "[x]" : "[ ]"} {label}</span>
+                        <span className={`block text-[10px] font-bold mt-1 ${enabled ? "text-white/65" : "text-text-muted"}`}>{helper}</span>
                       </button>
                     );
                   })}
@@ -28043,18 +28560,18 @@ const RateAutomationWorkspace = ({
               <button
                 type="button"
                 onClick={previewCopyReapply}
-                className="w-full py-4 rounded-2xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-main"
+                className="w-full py-4 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main"
               >
-                Pre-visualizar copia / reaplicacao
+                Pré-visualizar cópia / reaplicação
               </button>
             </section>
-            <aside className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-5 h-fit">
-              <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Tarifas usadas recentemente</p>
+            <aside className="bg-white rounded-xl border border-border-subtle shadow-sm p-5 h-fit">
+              <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Tarifas usadas recentemente</p>
               <div className="mt-3 space-y-2">
                 {rateTemplates.slice(0, 4).map((template) => (
-                  <button key={template.id} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode: "reactivate-old", templateId: template.id }))} className="w-full p-3 rounded-2xl bg-surface-muted/20 text-left hover:bg-surface-muted/40">
-                    <p className="text-[10px] font-black uppercase text-text-main">{template.name} - {formatPrice(template.value)}</p>
-                    <p className="text-[9px] font-bold text-text-muted mt-1">Ultimo uso: {template.lastUsed}</p>
+                  <button key={template.id} type="button" onClick={() => setCopyDraft((current) => ({ ...current, mode: "reactivate-old", templateId: template.id }))} className="w-full p-3 rounded-lg bg-surface-muted/20 text-left hover:bg-surface-muted/40">
+                    <p className="text-[11px] font-black uppercase text-text-main">{template.name} - {formatPrice(template.value)}</p>
+                    <p className="text-[10px] font-bold text-text-muted mt-1">Último uso: {template.lastUsed}</p>
                   </button>
                 ))}
               </div>
@@ -28064,20 +28581,20 @@ const RateAutomationWorkspace = ({
 
         {activeView === "seasons" && (
           <div className="max-w-[1500px] mx-auto space-y-5">
-            <div className="bg-white rounded-[28px] border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="bg-white rounded-xl border border-border-subtle shadow-sm p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
               <div>
-                <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Temporadas e eventos</p>
-                <p className="text-xs font-bold text-text-muted mt-1">Temporada aplica um modelo da Biblioteca em um periodo, com escopo e status.</p>
+                <p className="text-xs font-black uppercase tracking-wider text-text-main">Temporadas e eventos</p>
+                <p className="text-sm font-semibold text-text-muted mt-1">Temporada aplica um modelo da Biblioteca em um período, com escopo e status.</p>
               </div>
-              <button type="button" onClick={() => runRateAction(() => showToast("Nova temporada preparada para revisao.", "info"))} className="px-4 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest">
+              <button type="button" onClick={() => runRateAction(openCreateSeasonDetail)} className="px-4 py-2.5 rounded-lg bg-text-main text-white text-xs font-black uppercase tracking-wider">
                 Nova temporada
               </button>
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
               {seasons.length === 0 && (
-                <div className="lg:col-span-2 xl:col-span-3 rounded-[24px] border border-border-subtle bg-white p-6 text-center">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Nenhuma temporada nesta propriedade</p>
-                  <p className="text-[11px] font-bold text-text-muted mt-2">Crie uma temporada quando quiser aplicar um modelo em um periodo calendarizado.</p>
+                <div className="lg:col-span-2 xl:col-span-3 rounded-xl border border-border-subtle bg-white p-6 text-center">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Nenhuma temporada nesta propriedade</p>
+                  <p className="text-xs font-bold text-text-muted mt-2">Crie uma temporada quando quiser aplicar um modelo em um período calendarizado.</p>
                 </div>
               )}
               {seasons.map((season) => (
@@ -28089,7 +28606,7 @@ const RateAutomationWorkspace = ({
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") openSeasonDetail(season);
                   }}
-                  className="bg-white rounded-[24px] border border-border-subtle shadow-sm p-5 space-y-4 cursor-pointer transition-all hover:-translate-y-0.5 hover:border-text-vibrant/30 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-text-vibrant/20"
+                  className="bg-white rounded-xl border border-border-subtle shadow-sm p-5 space-y-4 cursor-pointer transition-all hover:border-text-vibrant/30 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-text-vibrant/20"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -28099,19 +28616,19 @@ const RateAutomationWorkspace = ({
                       </div>
                       <p className="text-[10px] font-bold text-text-muted mt-2">{season.period}</p>
                     </div>
-                    <span className="px-2 py-1 rounded-lg bg-surface-muted text-[8px] font-black uppercase tracking-widest text-text-muted">{season.status}</span>
+                    <span className="px-2 py-1 rounded-md bg-surface-muted text-[10px] font-black uppercase tracking-wider text-text-muted">{season.status}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 text-[10px] font-bold">
-                    <div className="rounded-2xl bg-surface-muted/20 p-3">
-                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Tarifa</p>
+                    <div className="rounded-lg bg-surface-muted/20 p-3">
+                      <p className="text-text-muted uppercase tracking-wider text-[10px] font-black">Tarifa</p>
                       <p className="text-text-main mt-1">{season.rate}</p>
                     </div>
-                    <div className="rounded-2xl bg-surface-muted/20 p-3">
-                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Valor</p>
+                    <div className="rounded-lg bg-surface-muted/20 p-3">
+                      <p className="text-text-muted uppercase tracking-wider text-[10px] font-black">Valor</p>
                       <p className="text-text-main mt-1">{formatPrice(season.value)}</p>
                     </div>
-                    <div className="rounded-2xl bg-surface-muted/20 p-3 col-span-2">
-                      <p className="text-text-muted uppercase tracking-widest text-[8px] font-black">Aplicacao</p>
+                    <div className="rounded-lg bg-surface-muted/20 p-3 col-span-2">
+                      <p className="text-text-muted uppercase tracking-wider text-[10px] font-black">Aplicação</p>
                       <p className="text-text-main mt-1">{season.target}</p>
                     </div>
                   </div>
@@ -28120,15 +28637,13 @@ const RateAutomationWorkspace = ({
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
-                        runRateAction(() =>
-                          openPreview("Aplicar temporada", season.name, season.value, "preserve-exceptions", season.period, "Todas as categorias", { rate: true, minStay: true, restrictions: false, packageRule: true }),
-                        );
+                        runRateAction(() => previewSeasonApplication(season));
                       }}
-                      className="flex-1 py-2.5 rounded-xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest"
+                      className="flex-1 py-2.5 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider"
                     >
                       Aplicar temporada
                     </button>
-                    <button type="button" onClick={(event) => { event.stopPropagation(); openSeasonDetail(season); }} className="px-4 py-2.5 rounded-xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Editar</button>
+                    <button type="button" onClick={(event) => { event.stopPropagation(); openSeasonDetail(season); }} className="px-4 py-2.5 rounded-lg bg-surface-muted text-text-main text-[10px] font-black uppercase tracking-wider">Editar</button>
                   </div>
                 </div>
               ))}
@@ -28137,35 +28652,35 @@ const RateAutomationWorkspace = ({
         )}
 
         {activeView === "history" && (
-          <div className="max-w-[1200px] mx-auto bg-white rounded-[28px] border border-border-subtle shadow-sm overflow-hidden">
+          <div className="max-w-[1600px] mx-auto bg-white rounded-xl border border-border-subtle shadow-sm overflow-hidden">
             <div className="p-6 border-b border-border-subtle">
-              <p className="text-[11px] font-black uppercase tracking-widest text-text-main">Historico de alteracoes</p>
-              <p className="text-xs font-bold text-text-muted mt-1">{hasMockRatesFallback ? "Historico local de teste desta propriedade." : "Historico desta propriedade."}</p>
+              <p className="text-sm font-black uppercase tracking-[0.12em] text-text-main">Histórico de alterações</p>
+              <p className="text-sm font-semibold text-text-muted mt-1">{hasMockRatesFallback ? "Histórico local de teste desta propriedade." : "Histórico desta propriedade."}</p>
             </div>
             {history.length === 0 && (
               <div className="p-6 text-center">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Sem historico nesta propriedade</p>
-                <p className="text-[11px] font-bold text-text-muted mt-2">Nenhuma alteracao de tarifas foi encontrada para esta propriedade.</p>
+                <p className="text-sm font-black uppercase tracking-wider text-text-main">Sem histórico nesta propriedade</p>
+                <p className="text-sm font-bold text-text-muted mt-2">Nenhuma alteração de tarifas foi encontrada para esta propriedade.</p>
               </div>
             )}
             {history.map((entry) => (
-              <div key={entry.id} className="grid grid-cols-1 lg:grid-cols-[180px_1fr_180px_180px] gap-3 p-5 border-b border-border-subtle last:border-b-0">
+              <div key={entry.id} className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_220px_180px] gap-4 p-5 border-b border-border-subtle last:border-b-0">
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Quem</p>
-                  <p className="text-[11px] font-black text-text-main mt-1">{entry.actor}</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-muted">Usuário</p>
+                  <p className="text-sm font-black text-text-main mt-1">{entry.actor}</p>
                 </div>
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Acao</p>
-                  <p className="text-[11px] font-black text-text-main mt-1">{entry.action}</p>
-                  <p className="text-[10px] font-bold text-text-muted mt-1">{entry.period} - {entry.target}</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-muted">Ação</p>
+                  <p className="text-sm font-black text-text-main mt-1">{entry.action}</p>
+                  <p className="text-sm font-bold text-text-muted mt-1">{entry.period} - {entry.target}</p>
                 </div>
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Origem</p>
-                  <p className="text-[11px] font-black text-text-main mt-1">{entry.origin}</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-muted">Origem</p>
+                  <p className="text-sm font-black text-text-main mt-1">{entry.origin}</p>
                 </div>
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Quando</p>
-                  <p className="text-[11px] font-black text-text-main mt-1">{entry.when}</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-muted">Quando</p>
+                  <p className="text-sm font-black text-text-main mt-1">{entry.when}</p>
                 </div>
               </div>
             ))}
@@ -28183,25 +28698,25 @@ const RateAutomationWorkspace = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 24, scale: 0.98 }}
               transition={{ duration: 0.18, ease: "easeOut" }}
-              className="w-full max-w-[1180px] max-h-[calc(100vh-2rem)] bg-surface-base rounded-[30px] border border-border-subtle shadow-2xl overflow-y-auto custom-scrollbar"
+              className="w-full max-w-[1180px] max-h-[calc(100vh-2rem)] bg-surface-base rounded-xl border border-border-subtle shadow-xl overflow-y-auto custom-scrollbar"
             >
               <div className="sticky top-0 z-20 bg-surface-base/95 backdrop-blur border-b border-border-subtle p-5">
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
                   <div>
-                    <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">Lancamento de tarifa</p>
-                    <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">Aplicar preco por periodo</h3>
+                    <p className="text-[11px] font-black uppercase tracking-wider text-text-vibrant">Lançamento de tarifa</p>
+                    <h3 className="text-2xl font-black uppercase tracking-tight text-text-main mt-2">Aplicar preço por período</h3>
                     <p className="text-xs font-bold text-text-muted mt-1 max-w-2xl">
-                      Use o modo rapido para uma acao simples ou o completo para detalhar preco por dia da semana antes do preview.
+                      Use o modo rápido para uma ação simples ou o completo para detalhar preço por dia da semana antes do preview.
                     </p>
                   </div>
-                  <button type="button" onClick={closeLaunchPanel} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main lg:ml-auto">
+                  <button type="button" onClick={closeLaunchPanel} className="w-10 h-10 rounded-lg bg-surface-muted text-text-muted hover:text-text-main lg:ml-auto">
                     <X size={16} className="mx-auto" />
                   </button>
                 </div>
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-2xl bg-surface-muted/50 p-1">
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-surface-muted/50 p-1">
                   {[
-                    ["quick", "Lancamento rapido", "Modelo ou valor unico"],
-                    ["complete", "Lancamento completo", "Preco por dia da semana"],
+                    ["quick", "Lançamento rápido", "Modelo ou valor único"],
+                    ["complete", "Lançamento completo", "Preço por dia da semana"],
                   ].map(([mode, label, helper]) => {
                     const active = launchMode === mode;
                     return (
@@ -28213,8 +28728,8 @@ const RateAutomationWorkspace = ({
                           active ? "bg-white text-text-main shadow-sm" : "text-text-muted hover:text-text-main"
                         }`}
                       >
-                        <span className="block text-[10px] font-black uppercase tracking-widest">{label}</span>
-                        <span className="block text-[10px] font-bold mt-1">{helper}</span>
+                        <span className="block text-[11px] font-black uppercase tracking-wider">{label}</span>
+                        <span className="block text-xs font-bold mt-1">{helper}</span>
                       </button>
                     );
                   })}
@@ -28235,7 +28750,7 @@ const RateAutomationWorkspace = ({
                           lang={lang}
                         />
                         <label className="space-y-1.5">
-                          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Ou novo valor</span>
+                          <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Ou novo valor</span>
                           <input
                             value={quickDraft.customValue}
                             onChange={(event) => setQuickDraft((current) => ({ ...current, customValue: event.target.value }))}
@@ -28261,7 +28776,7 @@ const RateAutomationWorkspace = ({
                           lang={lang}
                         />
                         <RateModuleDateField
-                          label="Inicio"
+                          label="Início"
                           value={quickDraft.startDate}
                           onChange={(value) => setQuickDraft((current) => ({ ...current, startDate: value }))}
                           lang={lang}
@@ -28274,7 +28789,7 @@ const RateAutomationWorkspace = ({
                         />
                       </div>
                       <div>
-                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted mb-2 ml-1">Dias ativos</p>
+                        <p className="text-[11px] font-black uppercase tracking-wider text-text-muted mb-2 ml-1">Dias ativos</p>
                         <div className="flex flex-wrap gap-2">
                           {launchWeekdays.map((weekday) => {
                             const active = quickDraft.weekdays.includes(weekday.index);
@@ -28283,7 +28798,7 @@ const RateAutomationWorkspace = ({
                                 key={weekday.id}
                                 type="button"
                                 onClick={() => toggleWeekday(weekday.index)}
-                                className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest transition-all ${
+                                className={`px-4 py-2 rounded-lg border text-[10px] font-black uppercase tracking-wider transition-all ${
                                   active ? "bg-text-main text-white border-text-main" : "bg-white text-text-muted border-border-subtle hover:text-text-main hover:border-text-vibrant/30"
                                 }`}
                               >
@@ -28294,11 +28809,11 @@ const RateAutomationWorkspace = ({
                         </div>
                       </div>
                     </section>
-                    <aside className="rounded-[26px] bg-text-main text-white p-5 h-fit">
-                      <p className="text-[9px] font-black uppercase tracking-[0.22em] text-white/55">Resumo rapido</p>
+                    <aside className="rounded-xl bg-text-main text-white p-5 h-fit">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-white/55">Resumo rápido</p>
                       <p className="text-3xl font-black tracking-tight mt-3">{quickLaunchAmountLabel}</p>
                       <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
-                        Aplica uma tarifa ou valor simples no periodo selecionado. O preview continua obrigatorio.
+                        Aplica uma tarifa ou valor simples no período selecionado. O preview continua obrigatório.
                       </p>
                     </aside>
                   </div>
@@ -28309,19 +28824,19 @@ const RateAutomationWorkspace = ({
                     <section className="space-y-5">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <RateModuleDateField
-                          label="Periodo inicial"
+                          label="Período inicial"
                           value={completeDraft.startDate}
                           onChange={(value) => setCompleteDraft((current) => ({ ...current, startDate: value }))}
                           lang={lang}
                         />
                         <RateModuleDateField
-                          label="Periodo final"
+                          label="Período final"
                           value={completeDraft.endDate}
                           onChange={(value) => setCompleteDraft((current) => ({ ...current, endDate: value }))}
                           lang={lang}
                         />
                         <RoomixSelect
-                          label="Origem do preco"
+                          label="Origem do preço"
                           value={completeDraft.pricingSource}
                           onChange={(value) =>
                             setCompleteDraft((current) => ({
@@ -28337,7 +28852,7 @@ const RateAutomationWorkspace = ({
                           }
                           options={[
                             { value: "library", label: "Usar tarifa da Biblioteca" },
-                            { value: "manual", label: "Preco manual por dia" },
+                            { value: "manual", label: "Preço manual por dia" },
                           ]}
                           icon={Sliders}
                           lang={lang}
@@ -28367,7 +28882,7 @@ const RateAutomationWorkspace = ({
                           />
                         )}
                         <RoomixSelect
-                          label="Minimo de noites"
+                          label="Mínimo de noites"
                           value={completeDraft.minStay}
                           onChange={(value) => setCompleteDraft((current) => ({ ...current, minStay: value }))}
                           options={minStayOptions}
@@ -28384,29 +28899,29 @@ const RateAutomationWorkspace = ({
                         />
                       </div>
 
-                      <div className="rounded-[24px] border border-border-subtle bg-surface-muted/10 p-4">
+                      <div className="rounded-xl border border-border-subtle bg-surface-muted/10 p-4">
                         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                           <div>
-                            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-main">Quartos / categorias</p>
-                            <p className="text-[10px] font-bold text-text-muted mt-1">{selectedCompleteTargets.length} alvo(s) selecionado(s)</p>
+                            <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Quartos / categorias</p>
+                            <p className="text-xs font-bold text-text-muted mt-1">{selectedCompleteTargets.length} alvo(s) selecionado(s)</p>
                           </div>
                           <input
                             value={completeDraft.targetSearch}
                             onChange={(event) => setCompleteDraft((current) => ({ ...current, targetSearch: event.target.value }))}
                             placeholder="Buscar categoria"
-                            className="w-full sm:w-64 bg-white border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
+                            className="w-full sm:w-64 bg-white border border-border-subtle rounded-lg py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
                           />
                         </div>
                         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                           <button
                             type="button"
                             onClick={() => toggleCompleteTarget("all")}
-                            className={`p-3 rounded-2xl border text-left transition-all ${
+                            className={`p-3 rounded-lg border text-left transition-all ${
                               completeDraft.targetIds.includes("all") ? "bg-text-main text-white border-text-main" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/30"
                             }`}
                           >
-                            <span className="block text-[10px] font-black uppercase tracking-widest">Todas as categorias</span>
-                            <span className={`block text-[9px] font-bold mt-1 ${completeDraft.targetIds.includes("all") ? "text-white/60" : "text-text-muted"}`}>Aplicar em tudo</span>
+                            <span className="block text-[11px] font-black uppercase tracking-wider">Todas as categorias</span>
+                            <span className={`block text-[10px] font-bold mt-1 ${completeDraft.targetIds.includes("all") ? "text-white/65" : "text-text-muted"}`}>Aplicar em tudo</span>
                           </button>
                           {filteredCompleteTargets.map((target) => {
                             const active = completeDraft.targetIds.includes(target.id);
@@ -28415,36 +28930,36 @@ const RateAutomationWorkspace = ({
                                 key={target.id}
                                 type="button"
                                 onClick={() => toggleCompleteTarget(target.id)}
-                                className={`p-3 rounded-2xl border text-left transition-all ${
+                                className={`p-3 rounded-lg border text-left transition-all ${
                                   active ? "bg-text-vibrant text-white border-text-vibrant" : "bg-white text-text-main border-border-subtle hover:border-text-vibrant/30"
                                 }`}
                               >
-                                <span className="block text-[10px] font-black uppercase tracking-widest truncate">{target.name}</span>
-                                <span className={`block text-[9px] font-bold mt-1 ${active ? "text-white/60" : "text-text-muted"}`}>{target.kind}</span>
+                                <span className="block text-[11px] font-black uppercase tracking-wider truncate">{target.name}</span>
+                                <span className={`block text-[10px] font-bold mt-1 ${active ? "text-white/65" : "text-text-muted"}`}>{target.kind}</span>
                               </button>
                             );
                           })}
                         </div>
                       </div>
 
-                      <div className="rounded-[24px] border border-border-subtle bg-white p-4">
+                      <div className="rounded-xl border border-border-subtle bg-white p-4">
                         <div className="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
                           <div>
-                            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-main">Preco por dia da semana</p>
-                            <p className="text-[10px] font-bold text-text-muted mt-1">Edite todos juntos ou ajuste dias especificos.</p>
+                            <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Preço por dia da semana</p>
+                            <p className="text-xs font-bold text-text-muted mt-1">Edite todos juntos ou ajuste dias específicos.</p>
                           </div>
                           <div className="flex flex-col sm:flex-row gap-2">
                             <input
                               value={completeDraft.sameValueAmount}
                               onChange={(event) => setCompleteDraft((current) => ({ ...current, sameValueAmount: event.target.value }))}
-                              placeholder="Valor unico"
+                              placeholder="Valor único"
                               inputMode="decimal"
-                              className="w-full sm:w-36 bg-surface-muted border border-border-subtle rounded-2xl py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
+                              className="w-full sm:w-36 bg-surface-muted border border-border-subtle rounded-lg py-3 px-4 text-sm font-bold outline-none hover:border-text-vibrant/30 focus:ring-2 focus:ring-text-vibrant/20"
                             />
                             <button
                               type="button"
                               onClick={() => replicateCompleteValue()}
-                              className="px-4 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant"
+                              className="px-4 py-3 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-vibrant"
                             >
                               Usar em todos
                             </button>
@@ -28452,9 +28967,9 @@ const RateAutomationWorkspace = ({
                         </div>
                         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-7 gap-2">
                           {completeDraft.weekdayPrices.map((weekday) => (
-                            <label key={weekday.id} className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-3 focus-within:border-text-vibrant focus-within:bg-white transition-all">
-                              <span className="block text-[9px] font-black uppercase tracking-widest text-text-muted">{weekday.short}</span>
-                              <span className="block text-[10px] font-bold text-text-main mt-0.5">{weekday.label}</span>
+                            <label key={weekday.id} className="rounded-lg border border-border-subtle bg-surface-muted/10 p-3 focus-within:border-text-vibrant focus-within:bg-white transition-all">
+                              <span className="block text-[10px] font-black uppercase tracking-wider text-text-muted">{weekday.short}</span>
+                              <span className="block text-[11px] font-bold text-text-main mt-0.5">{weekday.label}</span>
                               <input
                                 value={weekday.value}
                                 onChange={(event) => updateCompleteWeekdayPrice(weekday.id, event.target.value)}
@@ -28468,18 +28983,18 @@ const RateAutomationWorkspace = ({
                     </section>
 
                     <aside className="space-y-4">
-                      <div className="rounded-[26px] bg-text-main text-white p-5">
-                        <p className="text-[9px] font-black uppercase tracking-[0.22em] text-white/55">Resumo completo</p>
+                      <div className="rounded-xl bg-text-main text-white p-5">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-white/55">Resumo completo</p>
                         <p className="text-3xl font-black tracking-tight mt-3">{completeLaunchAmountLabel}</p>
                         <p className="text-xs font-bold text-white/65 leading-relaxed mt-3">
-                          O preview mostrara periodo, alvos, dias da semana, minimos, restricoes e conflitos antes de confirmar.
+                          O preview mostrará período, alvos, dias da semana, mínimos, restrições e conflitos antes de confirmar.
                         </p>
                       </div>
-                      <div className="rounded-[26px] border border-border-subtle bg-white p-5 space-y-2">
+                      <div className="rounded-xl border border-border-subtle bg-white p-5 space-y-2">
                         {[
-                          ["includeMinStay", "Aplicar minimo de noites"],
-                          ["includeRestrictions", "Copiar restricoes"],
-                          ["preserveExceptions", "Preservar excecoes"],
+                          ["includeMinStay", "Aplicar mínimo de noites"],
+                          ["includeRestrictions", "Copiar restrições"],
+                          ["preserveExceptions", "Preservar exceções"],
                         ].map(([key, label]) => {
                           const checked = Boolean(completeDraft[key as "includeMinStay" | "includeRestrictions" | "preserveExceptions"]);
                           return (
@@ -28487,11 +29002,11 @@ const RateAutomationWorkspace = ({
                               key={key}
                               type="button"
                               onClick={() => setCompleteDraft((current) => ({ ...current, [key]: !checked }))}
-                              className={`w-full flex items-center justify-between gap-3 p-3 rounded-2xl border text-left transition-all ${
+                              className={`w-full flex items-center justify-between gap-3 p-3 rounded-lg border text-left transition-all ${
                                 checked ? "bg-text-vibrant/5 border-text-vibrant/20 text-text-main" : "bg-surface-muted/20 border-border-subtle text-text-muted"
                               }`}
                             >
-                              <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
+                              <span className="text-[11px] font-black uppercase tracking-wider">{label}</span>
                               <span className={`w-9 h-5 rounded-full p-0.5 transition-all ${checked ? "bg-text-vibrant" : "bg-border-subtle"}`}>
                                 <span className={`block w-4 h-4 rounded-full bg-white transition-all ${checked ? "translate-x-4" : ""}`} />
                               </span>
@@ -28499,7 +29014,7 @@ const RateAutomationWorkspace = ({
                           );
                         })}
                         <RoomixSelect
-                          label="Restricao"
+                          label="Restrição"
                           value={completeDraft.restriction}
                           onChange={(value) => setCompleteDraft((current) => ({ ...current, restriction: value }))}
                           options={restrictionOptions}
@@ -28512,23 +29027,23 @@ const RateAutomationWorkspace = ({
                 )}
               </div>
               <div className="border-t border-border-subtle bg-white px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <p className="text-[10px] font-bold text-text-muted">
-                  Pre-visualize antes de aplicar. A tarifa so e lancada depois da confirmacao no preview.
+                <p className="text-xs font-bold text-text-muted">
+                  Pré-visualize antes de aplicar. A tarifa só é lançada depois da confirmação no preview.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
                     onClick={closeLaunchPanel}
-                    className="px-4 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest hover:border-text-vibrant"
+                    className="px-4 py-3 rounded-lg bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-wider hover:border-text-vibrant"
                   >
                     Cancelar
                   </button>
                   <button
                     type="button"
                     onClick={launchMode === "quick" ? previewQuickLaunch : previewCompleteLaunch}
-                    className="px-5 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main"
+                    className="px-5 py-3 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main"
                   >
-                    Pre-visualizar
+                    Pré-visualizar
                   </button>
                 </div>
               </div>
@@ -28544,12 +29059,16 @@ const RateAutomationWorkspace = ({
               detail.kind === "season"
                 ? "Temporada"
                 : detail.kind === "availability"
-                  ? "Periodo especial"
-                  : "Minimo e restricao";
+                  ? "Período especial"
+                  : "Mínimo e restrição";
             const sourceSummary =
               detail.kind === "season"
-                ? `${detail.season.period} - ${detail.season.target}`
-                : `${detail.period.display} - ${detail.period.scope}`;
+                ? detail.mode === "edit"
+                  ? `${detail.season.period} - ${detail.season.target}`
+                  : `${detailDraft.startDate} - ${detailDraft.endDate} - ${targetLabelFromId(detailDraft.targetId)}`
+                : detail.mode === "edit"
+                  ? `${detail.period.display} - ${detail.period.scope}`
+                  : `${detailDraft.startDate} - ${detailDraft.endDate} - ${targetLabelFromId(detailDraft.targetId)}`;
 
             return (
               <div className="fixed inset-0 z-[680] bg-black/25 backdrop-blur-[2px] flex justify-end p-3 lg:p-4">
@@ -28558,31 +29077,33 @@ const RateAutomationWorkspace = ({
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 36 }}
                   transition={{ duration: 0.18, ease: "easeOut" }}
-                  className="w-full max-w-[520px] bg-white rounded-[28px] border border-border-subtle shadow-2xl overflow-hidden flex flex-col"
+                  className="w-full max-w-[520px] bg-white rounded-xl border border-border-subtle shadow-xl overflow-hidden flex flex-col"
                 >
                   <div className="p-5 border-b border-border-subtle flex items-start justify-between gap-4">
                     <div className="min-w-0">
-                      <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">{detailTypeLabel}</p>
+                      <p className="text-[11px] font-black uppercase tracking-wider text-text-vibrant">{detailTypeLabel}</p>
                       <h3 className="text-xl font-black uppercase tracking-tight text-text-main mt-2 truncate">{detailDraft.name}</h3>
-                      <p className="text-[10px] font-bold text-text-muted mt-1">{sourceSummary}</p>
+                      <p className="text-xs font-bold text-text-muted mt-1">{sourceSummary}</p>
                     </div>
-                    <button type="button" onClick={closeDetail} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main shrink-0">
+                    <button type="button" onClick={closeDetail} className="w-10 h-10 rounded-lg bg-surface-muted text-text-muted hover:text-text-main shrink-0">
                       <X size={16} className="mx-auto" />
                     </button>
                   </div>
 
                   <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-5">
-                    <div className="rounded-2xl border border-border-subtle bg-surface-muted/20 p-4">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Resumo operacional</p>
-                      <div className="grid grid-cols-2 gap-2 mt-3 text-[10px] font-bold">
-                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2">Status: {detailDraft.status}</span>
-                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2">Min {detailDraft.minStay} noite(s)</span>
-                        <span className="rounded-xl bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatorio antes de aplicar em massa.</span>
+                    <div className="rounded-xl border border-border-subtle bg-surface-muted/20 p-4">
+                      <p className="text-[11px] font-black uppercase tracking-wider text-text-muted">Resumo operacional</p>
+                      <div className="grid grid-cols-2 gap-2 mt-3 text-xs font-bold">
+                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2">Status: {detailDraft.status}</span>
+                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2">
+                          Mín {detailDraft.minStay} {Number(detailDraft.minStay) === 1 ? "noite" : "noites"}
+                        </span>
+                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatorio antes de aplicar em massa.</span>
                       </div>
                     </div>
 
                     <label className="space-y-1.5 block">
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Nome</span>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Nome</span>
                       <input
                         value={detailDraft.name}
                         onChange={(event) => setDetailDraft((current) => ({ ...current, name: event.target.value }))}
@@ -28592,7 +29113,7 @@ const RateAutomationWorkspace = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <RateModuleDateField
-                        label="Inicio"
+                        label="Início"
                         value={detailDraft.startDate}
                         onChange={(value) => setDetailDraft((current) => ({ ...current, startDate: value }))}
                         lang={lang}
@@ -28604,7 +29125,7 @@ const RateAutomationWorkspace = ({
                         lang={lang}
                       />
                       <RoomixSelect
-                        label="Minimo"
+                        label="Mínimo"
                         value={detailDraft.minStay}
                         onChange={(value) => setDetailDraft((current) => ({ ...current, minStay: value }))}
                         options={minStayOptions}
@@ -28628,7 +29149,7 @@ const RateAutomationWorkspace = ({
                         lang={lang}
                       />
                       <RoomixSelect
-                        label="Restricao"
+                        label="Restrição"
                         value={detailDraft.restriction}
                         onChange={(value) => setDetailDraft((current) => ({ ...current, restriction: value }))}
                         options={restrictionOptions}
@@ -28638,7 +29159,7 @@ const RateAutomationWorkspace = ({
                     </div>
 
                     <label className="space-y-1.5 block">
-                      <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted ml-1">Feriado / pacote</span>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Feriado / pacote</span>
                       <input
                         value={detailDraft.packageName}
                         onChange={(event) => setDetailDraft((current) => ({ ...current, packageName: event.target.value }))}
@@ -28648,26 +29169,29 @@ const RateAutomationWorkspace = ({
 
                     <div className="grid grid-cols-2 gap-2">
                       {[
-                        ["closedArrival", "Fechado chegada"],
-                        ["closedDeparture", "Fechado saida"],
-                        ["otaHold", "Segurar OTAs"],
-                        ["directHold", "Segurar direto"],
-                      ].map(([id, label]) => (
-                        <button key={id} type="button" onClick={() => runRateAction(() => showToast(`${label} preparado para revisao.`, "info"))} className="px-3 py-2.5 rounded-xl border border-border-subtle bg-surface-muted/20 text-text-main text-[9px] font-black uppercase tracking-widest text-left hover:border-text-vibrant">
+                        ["controlled", "Chegada liberada"],
+                        ["closed-checkout", "Fechado para saída"],
+                        ["stop-sell", "Stop sell"],
+                        ["ota-hold", "Segurar OTAs"],
+                      ].map(([id, label]) => {
+                        const active = detailDraft.restriction === id;
+                        return (
+                        <button key={id} type="button" onClick={() => setDetailDraft((current) => ({ ...current, restriction: id }))} className={`px-3 py-2.5 rounded-lg border text-xs font-black uppercase tracking-wider text-left transition-all ${active ? "bg-text-main text-white border-text-main" : "border-border-subtle bg-surface-muted/20 text-text-main hover:border-text-vibrant"}`}>
                           {label}
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
                   <div className="p-5 border-t border-border-subtle bg-surface-base flex flex-col sm:flex-row gap-2">
-                    <button type="button" onClick={() => runRateAction(() => showToast("Remocao pedira confirmacao antes de aplicar.", "warning"))} className="px-4 py-3 rounded-2xl bg-state-unpaid/10 text-state-unpaid text-[9px] font-black uppercase tracking-widest">
+                    <button type="button" onClick={() => runRateAction(removeDetail)} className="px-4 py-3 rounded-lg bg-state-unpaid/10 text-state-unpaid text-xs font-black uppercase tracking-wider">
                       Remover
                     </button>
-                    <button type="button" onClick={duplicateDetail} className="px-4 py-3 rounded-2xl bg-white border border-border-subtle text-text-main text-[9px] font-black uppercase tracking-widest">
+                    <button type="button" onClick={duplicateDetail} className="px-4 py-3 rounded-lg bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-wider">
                       Duplicar / copiar
                     </button>
-                    <button type="button" onClick={saveDetail} disabled={isReadOnly} className="sm:ml-auto px-4 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-45">
+                    <button type="button" onClick={saveDetail} disabled={isReadOnly} className="sm:ml-auto px-4 py-3 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main disabled:opacity-45">
                       Salvar ajuste
                     </button>
                   </div>
@@ -28678,65 +29202,145 @@ const RateAutomationWorkspace = ({
       </AnimatePresence>
 
       <AnimatePresence>
+        {templateEditor && (
+          <div className="fixed inset-0 z-[690] bg-black/25 backdrop-blur-[2px] flex justify-end p-3 lg:p-4">
+            <motion.aside
+              initial={{ opacity: 0, x: 36 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 36 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="w-full max-w-[500px] bg-white rounded-xl border border-border-subtle shadow-xl overflow-hidden flex flex-col"
+            >
+              <div className="p-5 border-b border-border-subtle flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-vibrant">Biblioteca de tarifas</p>
+                  <h3 className="text-xl font-black uppercase tracking-tight text-text-main mt-2">
+                    {templateEditor.mode === "edit" ? "Editar modelo" : "Nova tarifa"}
+                  </h3>
+                  <p className="text-xs font-bold text-text-muted mt-1">
+                    Modelo salvo apenas na propriedade ativa e reutilizável em lançamentos futuros.
+                  </p>
+                </div>
+                <button type="button" onClick={() => setTemplateEditor(null)} className="w-10 h-10 rounded-lg bg-surface-muted text-text-muted hover:text-text-main shrink-0">
+                  <X size={16} className="mx-auto" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-5">
+                <label className="space-y-1.5 block">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Nome</span>
+                  <input
+                    value={templateDraft.name}
+                    onChange={(event) => setTemplateDraft((current) => ({ ...current, name: event.target.value }))}
+                    className={rateTextInputClass}
+                  />
+                </label>
+                <label className="space-y-1.5 block">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Valor base</span>
+                  <input
+                    value={templateDraft.value}
+                    onChange={(event) => setTemplateDraft((current) => ({ ...current, value: event.target.value }))}
+                    inputMode="decimal"
+                    placeholder="Ex: 320"
+                    className={rateTextInputClass}
+                  />
+                </label>
+                <label className="space-y-1.5 block">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-text-muted ml-1">Descrição</span>
+                  <textarea
+                    value={templateDraft.description}
+                    onChange={(event) => setTemplateDraft((current) => ({ ...current, description: event.target.value }))}
+                    rows={4}
+                    className={rateTextInputClass}
+                  />
+                </label>
+                <RoomixSelect
+                  label="Status"
+                  value={templateDraft.status}
+                  onChange={(value) => setTemplateDraft((current) => ({ ...current, status: value }))}
+                  options={[
+                    { value: "active", label: "Ativa" },
+                    { value: "draft", label: "Rascunho" },
+                    { value: "archived", label: "Arquivada" },
+                  ]}
+                  icon={ShieldCheck}
+                  lang={lang}
+                />
+              </div>
+              <div className="p-5 border-t border-border-subtle bg-surface-base flex flex-col sm:flex-row gap-2">
+                <button type="button" onClick={() => setTemplateEditor(null)} className="px-4 py-3 rounded-lg bg-white border border-border-subtle text-text-main text-[10px] font-black uppercase tracking-wider">
+                  Cancelar
+                </button>
+                <button type="button" onClick={saveTemplateEditor} disabled={isReadOnly} className="sm:ml-auto px-4 py-3 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main disabled:opacity-45">
+                  Salvar modelo
+                </button>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {preview && (
           <div className="fixed inset-0 z-[700] bg-black/35 backdrop-blur-sm flex items-end lg:items-center lg:justify-center p-4">
-            <motion.div initial={{ opacity: 0, y: 20, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20, scale: 0.98 }} className="w-full max-w-3xl max-h-[88vh] overflow-y-auto custom-scrollbar bg-white rounded-[28px] border border-border-subtle shadow-2xl p-6 space-y-5">
+            <motion.div initial={{ opacity: 0, y: 20, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 20, scale: 0.98 }} className="w-full max-w-3xl max-h-[88vh] overflow-y-auto custom-scrollbar bg-white rounded-xl border border-border-subtle shadow-xl p-6 space-y-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.25em] text-text-vibrant">Revisao antes de aplicar</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-text-vibrant">Revisão antes de aplicar</p>
                   <h3 className="text-xl font-black uppercase tracking-tight text-text-main mt-2">{preview.title}</h3>
-                  <p className="text-xs font-bold text-text-muted mt-1">Voce esta prestes a alterar {preview.nights} noites em {preview.targets} categoria(s).</p>
-                  <p className="text-[10px] font-bold text-text-muted mt-1">
+                  <p className="text-sm font-semibold text-text-muted mt-1">
+                    Você está prestes a alterar {preview.nights} noites em {preview.targets} {preview.targets === 1 ? "categoria" : "categorias"}.
+                  </p>
+                  <p className="text-xs font-bold text-text-muted mt-1">
                     {preview.period} - {preview.targetLabel}
                   </p>
                 </div>
-                <button type="button" onClick={() => setPreview(null)} className="w-10 h-10 rounded-2xl bg-surface-muted text-text-muted hover:text-text-main">x</button>
+                <button type="button" onClick={() => setPreview(null)} className="w-10 h-10 rounded-lg bg-surface-muted text-text-muted hover:text-text-main">x</button>
               </div>
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
                 {[
                   ["Valor atual", preview.currentValue ? formatPrice(preview.currentValue) : "Sem tarifa"],
                   ["Novo valor", formatPrice(preview.newValue)],
-                  ["Minimo", preview.copyMinStay ? `${preview.minStayNights} noites` : "Nao copiar"],
-                  ["Restricoes", preview.copyRestrictions ? `${preview.restrictionCount} regra(s)` : "Nao copiar"],
-                  ["Excecoes", `${preview.exceptionCount} data(s)`],
-                  ["Sem tarifa", `${preview.missingCount} data(s)`],
+                  ["Mínimo", preview.copyMinStay ? `${preview.minStayNights} noites` : "Não copiar"],
+                  ["Restrições", preview.copyRestrictions ? `${preview.restrictionCount} ${preview.restrictionCount === 1 ? "regra" : "regras"}` : "Não copiar"],
+                  ["Exceções", `${preview.exceptionCount} ${preview.exceptionCount === 1 ? "data" : "datas"}`],
+                  ["Sem tarifa", `${preview.missingCount} ${preview.missingCount === 1 ? "data" : "datas"}`],
                 ].map(([label, value]) => (
-                  <div key={label} className="rounded-2xl bg-surface-muted/20 p-4">
-                    <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                  <div key={label} className="rounded-lg bg-surface-muted/20 p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-text-muted">{label}</p>
                     <p className="text-lg font-black text-text-main mt-1">{value}</p>
                   </div>
                 ))}
               </div>
               {preview.weeklyPrices && (
-                <div className="rounded-2xl border border-border-subtle bg-surface-muted/10 p-4">
+                <div className="rounded-xl border border-border-subtle bg-surface-muted/10 p-4">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div>
-                      <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Precos por dia da semana</p>
-                      <p className="text-[10px] font-bold text-text-muted mt-1">{preview.pricingMode || "Valor por dia"}</p>
+                      <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Preços por dia da semana</p>
+                      <p className="text-xs font-bold text-text-muted mt-1">{preview.pricingMode || "Valor por dia"}</p>
                     </div>
-                    <span className="px-3 py-1.5 rounded-xl bg-white border border-border-subtle text-[9px] font-black uppercase tracking-widest text-text-muted">
+                    <span className="px-3 py-1.5 rounded-lg bg-white border border-border-subtle text-[10px] font-black uppercase tracking-wider text-text-muted">
                       {preview.source}
                     </span>
                   </div>
                   <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                     {preview.weeklyPrices.map((weekday) => (
-                      <div key={weekday.short} className="rounded-2xl bg-white border border-border-subtle p-3">
-                        <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{weekday.short}</p>
-                        <p className="text-[10px] font-bold text-text-main mt-0.5">{weekday.label}</p>
+                      <div key={weekday.short} className="rounded-lg bg-white border border-border-subtle p-3">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-text-muted">{weekday.short}</p>
+                        <p className="text-[11px] font-bold text-text-main mt-0.5">{weekday.label}</p>
                         <p className="text-sm font-black text-text-main mt-2">{formatPrice(Number(String(weekday.value).replace(",", ".")) || 0)}</p>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-              <div className="rounded-2xl border border-dashed border-border-subtle p-4">
-                <p className="text-[10px] font-black uppercase tracking-widest text-text-main">Alertas antes de aplicar</p>
+              <div className="rounded-xl border border-dashed border-border-subtle p-4">
+                <p className="text-[11px] font-black uppercase tracking-wider text-text-main">Alertas antes de aplicar</p>
                 <div className="mt-3 space-y-2">
                   {[
-                    preview.missingCount > 0 ? `${preview.missingCount} datas sem tarifa no periodo selecionado.` : null,
+                    preview.missingCount > 0 ? `${preview.missingCount} datas sem tarifa no período selecionado.` : null,
                     ...(preview.missingSummaries || []),
                     `Comportamento selecionado: ${preview.behavior}.`,
-                    preview.copyPackageRule ? "Pacote/feriado sera copiado junto." : null,
+                    preview.copyPackageRule ? "Pacote/feriado será copiado junto." : null,
                     ...(preview.conflictNotes || []),
                   ].filter((note): note is string => Boolean(note)).map((note, index) => (
                     <p key={`${note}-${index}`} className="text-[11px] font-bold text-text-muted leading-relaxed">- {note}</p>
@@ -28745,16 +29349,16 @@ const RateAutomationWorkspace = ({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {[
-                  preview.copyRate ? "Copiar tarifa" : "Nao copiar tarifa",
-                  preview.copyMinStay ? "Copiar minimo" : "Nao copiar minimo",
-                  preview.copyRestrictions ? "Copiar restricoes" : "Nao copiar restricoes",
+                  preview.copyRate ? "Copiar tarifa" : "Não copiar tarifa",
+                  preview.copyMinStay ? "Copiar mínimo" : "Não copiar mínimo",
+                  preview.copyRestrictions ? "Copiar restrições" : "Não copiar restrições",
                 ].map((label) => (
-                  <button key={label} type="button" className="px-3 py-2 rounded-xl bg-surface-muted/40 text-text-main text-[9px] font-black uppercase tracking-widest">{label}</button>
+                  <button key={label} type="button" className="px-3 py-2 rounded-lg bg-surface-muted/40 text-text-main text-[10px] font-black uppercase tracking-wider">{label}</button>
                 ))}
               </div>
               <div className="flex flex-wrap gap-2 justify-end">
-                <button type="button" onClick={returnToEditPreview} className="px-5 py-3 rounded-2xl bg-surface-muted text-text-main text-[9px] font-black uppercase tracking-widest">Voltar e editar</button>
-                <button type="button" onClick={confirmPreview} disabled={isReadOnly} className="px-5 py-3 rounded-2xl bg-text-vibrant text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-main disabled:opacity-45">
+                <button type="button" onClick={returnToEditPreview} className="px-5 py-3 rounded-lg bg-surface-muted text-text-main text-[10px] font-black uppercase tracking-wider">Voltar e editar</button>
+                <button type="button" onClick={confirmPreview} disabled={isReadOnly} className="px-5 py-3 rounded-lg bg-text-vibrant text-white text-[10px] font-black uppercase tracking-wider hover:bg-text-main disabled:opacity-45">
                   Aplicar tarifa
                 </button>
               </div>

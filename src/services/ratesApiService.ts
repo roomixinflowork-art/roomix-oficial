@@ -560,6 +560,49 @@ export const ratesApiService = {
     );
   },
 
+  async updateSeason(
+    propertyId: string,
+    seasonId: string,
+    payload: Partial<CreateSeasonPayload>,
+    options: RatesRequestOptions = {},
+  ) {
+    return withFallback(
+      async () => {
+        const response = await requestJson<{ season: Season }>(
+          pathForProperty(propertyId, `seasons/${encodeURIComponent(seasonId)}`),
+          { method: "PATCH", body: payload },
+        );
+        return response.season;
+      },
+      () => ({
+        propertyId,
+        id: seasonId,
+        name: payload.name || "Temporada",
+        startDate: payload.startDate || new Date().toISOString().slice(0, 10),
+        endDate: payload.endDate || new Date().toISOString().slice(0, 10),
+        rateTemplateId: payload.rateTemplateId || "",
+        color: payload.color || "bg-text-vibrant",
+        status: payload.status || "draft",
+        scopeType: payload.scopeType || "property",
+        roomTypeIds: payload.roomTypeIds || [],
+        roomIds: payload.roomIds || [],
+      }),
+      options,
+    );
+  },
+
+  async deleteSeason(propertyId: string, seasonId: string, options: RatesRequestOptions = {}) {
+    return withFallback(
+      async () =>
+        requestJson<{ id: string; deleted: true }>(
+          pathForProperty(propertyId, `seasons/${encodeURIComponent(seasonId)}`),
+          { method: "DELETE" },
+        ),
+      () => ({ id: seasonId, deleted: true as const }),
+      options,
+    );
+  },
+
   async listRestrictions(propertyId: string, options: RatesRequestOptions = {}) {
     return withFallback(
       async () => {
@@ -597,6 +640,55 @@ export const ratesApiService = {
         ...payload,
         id: `rate-restriction-${Date.now()}`,
       }),
+      options,
+    );
+  },
+
+  async updateRateRestriction(
+    propertyId: string,
+    restrictionId: string,
+    payload: Partial<CreateRateRestrictionPayload>,
+    options: RatesRequestOptions = {},
+  ) {
+    return withFallback(
+      async () => {
+        const response = await requestJson<{ rateRestriction: RateRestriction }>(
+          pathForProperty(propertyId, `rate-restrictions/${encodeURIComponent(restrictionId)}`),
+          { method: "PATCH", body: payload },
+        );
+        return response.rateRestriction;
+      },
+      () => ({
+        propertyId,
+        id: restrictionId,
+        startDate: payload.startDate || new Date().toISOString().slice(0, 10),
+        endDate: payload.endDate || new Date().toISOString().slice(0, 10),
+        minNights: payload.minNights || 1,
+        closedToArrival: Boolean(payload.closedToArrival),
+        closedToDeparture: Boolean(payload.closedToDeparture),
+        stopSell: Boolean(payload.stopSell),
+        packageName: payload.packageName,
+        holidayName: payload.holidayName,
+        scopeType: payload.scopeType || "property",
+        roomTypeIds: payload.roomTypeIds || [],
+        roomIds: payload.roomIds || [],
+      }),
+      options,
+    );
+  },
+
+  async deleteRateRestriction(
+    propertyId: string,
+    restrictionId: string,
+    options: RatesRequestOptions = {},
+  ) {
+    return withFallback(
+      async () =>
+        requestJson<{ id: string; deleted: true }>(
+          pathForProperty(propertyId, `rate-restrictions/${encodeURIComponent(restrictionId)}`),
+          { method: "DELETE" },
+        ),
+      () => ({ id: restrictionId, deleted: true as const }),
       options,
     );
   },

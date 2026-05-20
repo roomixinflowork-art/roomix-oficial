@@ -41,6 +41,12 @@ assert(
     sourceServer.includes("diagnostic: { code }"),
   "SaaS backend must return an explicit unavailable intake state with diagnostics only for superadmin.",
 );
+assert(
+  sourceServer.includes("channel_pending_agent_actions_unavailable") &&
+    sourceServer.includes("channel_agent_brain_status_unavailable") &&
+    sourceServer.includes('mode: "unavailable"'),
+  "SaaS backend must degrade optional internal Channel Manager reads without frontend 5xx noise.",
+);
 assert(sourceClient.includes("listingMappings"), "Channel Manager client/mock must preserve multi-listing mapping payloads");
 assert(sourceClient.includes("/agents/runs"), "Client must use corrected /agents/runs path (not /agent-runs)");
 assert(sourceClient.includes("/agents/tasks"), "Client must use corrected /agents/tasks path (not /agent-tasks)");

@@ -1342,6 +1342,10 @@ async function startServer() {
     return /^CHANNEL_MANAGER_[A-Z0-9_]+$/.test(message) ? message : "CHANNEL_MANAGER_UNAVAILABLE";
   };
 
+  const buildChannelManagerDiagnostic = (error: unknown) => ({
+    code: getChannelManagerErrorCode(error),
+  });
+
   const buildUnavailableChannelSummary = (
     req: express.Request,
     propertyContext: ChannelPropertyContext,
@@ -4689,8 +4693,11 @@ async function startServer() {
         );
         recordAuditEvent(req, "channel_agent_runs_read", "property", propertyContext.propertyId);
         res.json({ runs });
-      } catch {
-        sendChannelManagerError(res);
+      } catch (error) {
+        const diagnostic = buildChannelManagerDiagnostic(error);
+        await recordPersistentAudit(req, "channel_agent_runs_unavailable", "property", propertyContext.propertyId, diagnostic);
+        recordAuditEvent(req, "channel_agent_runs_unavailable", "property", propertyContext.propertyId, diagnostic);
+        res.json({ runs: [], unavailable: true, diagnostic });
       }
     }),
   );
@@ -4711,8 +4718,11 @@ async function startServer() {
         );
         recordAuditEvent(req, "channel_agent_tasks_read", "property", propertyContext.propertyId);
         res.json({ tasks });
-      } catch {
-        sendChannelManagerError(res);
+      } catch (error) {
+        const diagnostic = buildChannelManagerDiagnostic(error);
+        await recordPersistentAudit(req, "channel_agent_tasks_unavailable", "property", propertyContext.propertyId, diagnostic);
+        recordAuditEvent(req, "channel_agent_tasks_unavailable", "property", propertyContext.propertyId, diagnostic);
+        res.json({ tasks: [], unavailable: true, diagnostic });
       }
     }),
   );
@@ -4733,8 +4743,11 @@ async function startServer() {
         );
         recordAuditEvent(req, "channel_pending_agent_actions_read", "property", propertyContext.propertyId);
         res.json({ actions });
-      } catch {
-        sendChannelManagerError(res);
+      } catch (error) {
+        const diagnostic = buildChannelManagerDiagnostic(error);
+        await recordPersistentAudit(req, "channel_pending_agent_actions_unavailable", "property", propertyContext.propertyId, diagnostic);
+        recordAuditEvent(req, "channel_pending_agent_actions_unavailable", "property", propertyContext.propertyId, diagnostic);
+        res.json({ actions: [], unavailable: true, diagnostic });
       }
     }),
   );
@@ -4777,8 +4790,16 @@ async function startServer() {
         );
         recordAuditEvent(req, "channel_agent_brain_status_read", "property", propertyContext.propertyId);
         res.json(status);
-      } catch {
-        sendChannelManagerError(res);
+      } catch (error) {
+        const diagnostic = buildChannelManagerDiagnostic(error);
+        await recordPersistentAudit(req, "channel_agent_brain_status_unavailable", "property", propertyContext.propertyId, diagnostic);
+        recordAuditEvent(req, "channel_agent_brain_status_unavailable", "property", propertyContext.propertyId, diagnostic);
+        res.json({
+          mode: "unavailable",
+          provider: "roomix-channel-manager",
+          warning: "ROOMIX Channel Manager indisponível no momento.",
+          diagnostic,
+        });
       }
     }),
   );
@@ -4798,8 +4819,11 @@ async function startServer() {
         );
         recordAuditEvent(req, "channel_agent_brain_usage_summary_read", "property", propertyContext.propertyId);
         res.json(usage);
-      } catch {
-        sendChannelManagerError(res);
+      } catch (error) {
+        const diagnostic = buildChannelManagerDiagnostic(error);
+        await recordPersistentAudit(req, "channel_agent_brain_usage_unavailable", "property", propertyContext.propertyId, diagnostic);
+        recordAuditEvent(req, "channel_agent_brain_usage_unavailable", "property", propertyContext.propertyId, diagnostic);
+        res.json({ runs: 0, costBrl: 0, unavailable: true, diagnostic });
       }
     }),
   );

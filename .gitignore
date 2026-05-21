@@ -44,12 +44,14 @@ Thumbs.db
 .supabase/
 .cache/
 tmp/
+tmp/backups/
 temp/
 uploads/
 *.pid
 *.layer*-backup-*
 *.bak
 *.backup
+*.sql.gz
 
 # IDE / dev tools
 .claude/

@@ -10,10 +10,15 @@ import {
 } from "./database.ts";
 import {
   AUTH_SESSION_TTL_SECONDS,
+  getAuthLockoutPolicy,
+  getRetryAfterSeconds,
+  hashAuthThrottleKey,
+  normalizeAuthEmail,
   SecurityError,
   permissionsForRole,
   sanitizeAuditDetails,
   toSecurityRole,
+  type AuthThrottleScope,
   type AuthContext,
   type QaAuthUser,
 } from "../security.ts";
@@ -27,6 +32,8 @@ export type PersistentUserRow = {
   security_role: string;
   status: string;
   session_version: number;
+  mfa_enabled?: boolean | number;
+  mfa_method?: string | null;
 };
 
 export type PersistentPropertyRow = {
@@ -91,12 +98,32 @@ export type PersistentAuditLogFilter = {
   limit?: number;
 };
 
+export type AuthLoginThrottleInput = {
+  email: string;
+  ip: string;
+};
+
+export type AuthLoginThrottleResult = {
+  allowed: boolean;
+  locked: boolean;
+  retryAfterSeconds: number;
+  lockedUntil?: Date;
+  failureCount?: number;
+  keyHashes: {
+    ip: string;
+    email: string;
+  };
+};
+
 export type PersistentAuthStore = {
   provider: DatabaseProvider;
   close(): Promise<void>;
   findActiveUserByEmail(email: string): Promise<PersistentUserRow | null>;
   getUserById(userId: string): Promise<PersistentUserRow | null>;
   buildAuthUser(userId: string): Promise<QaAuthUser | null>;
+  assessLoginThrottle(input: AuthLoginThrottleInput): Promise<AuthLoginThrottleResult>;
+  recordLoginFailure(input: AuthLoginThrottleInput): Promise<AuthLoginThrottleResult>;
+  resetLoginThrottle(input: AuthLoginThrottleInput): Promise<void>;
   createSession(user: QaAuthUser): Promise<{ token: string; sessionId: string; expiresAt: Date }>;
   resolveSessionToken(token?: string): Promise<PersistentSessionResolution>;
   revokeSessionToken(token?: string): Promise<PersistentSessionResolution>;
@@ -112,6 +139,76 @@ export const hashSessionToken = (token: string) =>
   crypto.createHash("sha256").update(token).digest("hex");
 
 const nowIso = () => new Date().toISOString();
+
+type AuthThrottleKey = {
+  scope: AuthThrottleScope;
+  keyHash: string;
+};
+
+type AuthThrottleRow = {
+  key_scope: AuthThrottleScope;
+  key_hash: string;
+  failure_count: number;
+  first_failed_at?: string | Date | null;
+  locked_until?: string | Date | null;
+};
+
+const toDate = (value?: string | Date | null) => {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+};
+
+const isFuture = (value?: string | Date | null) => {
+  const date = toDate(value);
+  return Boolean(date && date.getTime() > Date.now());
+};
+
+const getLoginThrottleKeys = (input: AuthLoginThrottleInput): AuthThrottleKey[] => [
+  { scope: "ip", keyHash: hashAuthThrottleKey("ip", input.ip || "unknown") },
+  { scope: "email", keyHash: hashAuthThrottleKey("email", normalizeAuthEmail(input.email) || "unknown") },
+];
+
+const getLoginThrottleKeyHashes = (input: AuthLoginThrottleInput) => ({
+  ip: hashAuthThrottleKey("ip", input.ip || "unknown"),
+  email: hashAuthThrottleKey("email", normalizeAuthEmail(input.email) || "unknown"),
+});
+
+const buildThrottleAssessment = (
+  input: AuthLoginThrottleInput,
+  rows: AuthThrottleRow[],
+): AuthLoginThrottleResult => {
+  const lockedRows = rows.filter((row) => isFuture(row.locked_until));
+  const lockedUntil = lockedRows
+    .map((row) => toDate(row.locked_until))
+    .filter((date): date is Date => Boolean(date))
+    .sort((a, b) => b.getTime() - a.getTime())[0];
+  return {
+    allowed: !lockedUntil,
+    locked: Boolean(lockedUntil),
+    retryAfterSeconds: getRetryAfterSeconds(lockedUntil),
+    lockedUntil,
+    failureCount: rows.reduce((max, row) => Math.max(max, Number(row.failure_count || 0)), 0),
+    keyHashes: getLoginThrottleKeyHashes(input),
+  };
+};
+
+const nextThrottleState = (row: AuthThrottleRow | undefined) => {
+  const policy = getAuthLockoutPolicy();
+  const now = new Date();
+  const firstFailedAt = toDate(row?.first_failed_at);
+  const withinWindow = Boolean(firstFailedAt && now.getTime() - firstFailedAt.getTime() <= policy.windowMs);
+  const existingLock = isFuture(row?.locked_until) ? toDate(row?.locked_until) : null;
+  const failureCount = withinWindow ? Number(row?.failure_count || 0) + 1 : 1;
+  const lockoutStarted = failureCount >= policy.maxFailures;
+  const lockedUntil = existingLock || (lockoutStarted ? new Date(now.getTime() + policy.lockoutMs) : null);
+  return {
+    failureCount,
+    firstFailedAt: withinWindow && firstFailedAt ? firstFailedAt : now,
+    lastFailedAt: now,
+    lockedUntil,
+  };
+};
 
 const inferAuditSeverity = (input: PersistentAuditInput): "info" | "warning" | "error" => {
   const value = `${input.severity || ""} ${input.action} ${input.eventType || ""}`.toLowerCase();
@@ -177,6 +274,8 @@ const normalizeAuthUser = (user: PersistentUserRow, properties: PersistentProper
     role: securityRole,
     securityRole,
     passwordHash: user.password_hash,
+    mfaEnabled: user.mfa_enabled === true || Number(user.mfa_enabled || 0) === 1,
+    mfaMethod: user.mfa_method || undefined,
     tenantId: user.tenant_id,
     organizationId: firstProperty?.organization_id || "",
     workspaceId: firstProperty?.workspace_id || "",
@@ -342,7 +441,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
   const getUserById = async (userId: string) =>
     (db
       .prepare(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version
+        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
          FROM users
          WHERE id = ? AND status = 'active' AND deleted_at IS NULL
          LIMIT 1`,
@@ -446,6 +545,67 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     return { status: "ok", sessionId: session.id, user };
   };
 
+  const getThrottleRows = async (input: AuthLoginThrottleInput) => {
+    const rows: AuthThrottleRow[] = [];
+    for (const key of getLoginThrottleKeys(input)) {
+      const row = db
+        .prepare(
+          `SELECT key_scope, key_hash, failure_count, first_failed_at, locked_until
+           FROM auth_login_throttles
+           WHERE key_scope = ? AND key_hash = ?
+           LIMIT 1`,
+        )
+        .get(key.scope, key.keyHash) as AuthThrottleRow | undefined;
+      if (row) rows.push(row);
+    }
+    return rows;
+  };
+
+  const assessLoginThrottle = async (input: AuthLoginThrottleInput) =>
+    buildThrottleAssessment(input, await getThrottleRows(input));
+
+  const recordLoginFailure = async (input: AuthLoginThrottleInput) => {
+    for (const key of getLoginThrottleKeys(input)) {
+      const row = db
+        .prepare(
+          `SELECT key_scope, key_hash, failure_count, first_failed_at, locked_until
+           FROM auth_login_throttles
+           WHERE key_scope = ? AND key_hash = ?
+           LIMIT 1`,
+        )
+        .get(key.scope, key.keyHash) as AuthThrottleRow | undefined;
+      const state = nextThrottleState(row);
+      db.prepare(
+        `INSERT INTO auth_login_throttles (
+          id, key_scope, key_hash, failure_count, first_failed_at, last_failed_at, locked_until, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key_scope, key_hash) DO UPDATE SET
+          failure_count = excluded.failure_count,
+          first_failed_at = excluded.first_failed_at,
+          last_failed_at = excluded.last_failed_at,
+          locked_until = excluded.locked_until,
+          updated_at = excluded.updated_at`,
+      ).run(
+        crypto.randomUUID(),
+        key.scope,
+        key.keyHash,
+        state.failureCount,
+        state.firstFailedAt.toISOString(),
+        state.lastFailedAt.toISOString(),
+        state.lockedUntil?.toISOString() || null,
+        nowIso(),
+        nowIso(),
+      );
+    }
+    return assessLoginThrottle(input);
+  };
+
+  const resetLoginThrottle = async (input: AuthLoginThrottleInput) => {
+    for (const key of getLoginThrottleKeys(input)) {
+      db.prepare("DELETE FROM auth_login_throttles WHERE key_scope = ? AND key_hash = ?").run(key.scope, key.keyHash);
+    }
+  };
+
   return {
     provider: "sqlite",
     async close() {
@@ -454,7 +614,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     async findActiveUserByEmail(email: string) {
       const rows = db
         .prepare(
-          `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version
+          `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
            FROM users
            WHERE lower(email) = lower(?) AND status = 'active' AND deleted_at IS NULL`,
         )
@@ -463,6 +623,9 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     },
     getUserById,
     buildAuthUser,
+    assessLoginThrottle,
+    recordLoginFailure,
+    resetLoginThrottle,
     async createSession(user: QaAuthUser) {
       const token = createOpaqueSessionToken();
       const sessionId = crypto.randomUUID();
@@ -517,7 +680,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
 export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAuthStore => {
   const getUserById = async (userId: string) => {
     const result = await pool.query<PersistentUserRow>(
-      `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version
+      `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
        FROM users
        WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
        LIMIT 1`,
@@ -722,6 +885,67 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     return { status: "ok", sessionId: session.id, user };
   };
 
+  const getThrottleRows = async (input: AuthLoginThrottleInput) => {
+    const rows: AuthThrottleRow[] = [];
+    for (const key of getLoginThrottleKeys(input)) {
+      const result = await pool.query<AuthThrottleRow>(
+        `SELECT key_scope, key_hash, failure_count, first_failed_at, locked_until
+         FROM auth_login_throttles
+         WHERE key_scope = $1 AND key_hash = $2
+         LIMIT 1`,
+        [key.scope, key.keyHash],
+      );
+      if (result.rows[0]) rows.push(result.rows[0]);
+    }
+    return rows;
+  };
+
+  const assessLoginThrottle = async (input: AuthLoginThrottleInput) =>
+    buildThrottleAssessment(input, await getThrottleRows(input));
+
+  const recordLoginFailure = async (input: AuthLoginThrottleInput) => {
+    for (const key of getLoginThrottleKeys(input)) {
+      const current = await pool.query<AuthThrottleRow>(
+        `SELECT key_scope, key_hash, failure_count, first_failed_at, locked_until
+         FROM auth_login_throttles
+         WHERE key_scope = $1 AND key_hash = $2
+         LIMIT 1`,
+        [key.scope, key.keyHash],
+      );
+      const state = nextThrottleState(current.rows[0]);
+      await pool.query(
+        `INSERT INTO auth_login_throttles (
+          id, key_scope, key_hash, failure_count, first_failed_at, last_failed_at, locked_until, created_at, updated_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+        ON CONFLICT(key_scope, key_hash) DO UPDATE SET
+          failure_count = excluded.failure_count,
+          first_failed_at = excluded.first_failed_at,
+          last_failed_at = excluded.last_failed_at,
+          locked_until = excluded.locked_until,
+          updated_at = now()`,
+        [
+          crypto.randomUUID(),
+          key.scope,
+          key.keyHash,
+          state.failureCount,
+          state.firstFailedAt,
+          state.lastFailedAt,
+          state.lockedUntil,
+        ],
+      );
+    }
+    return assessLoginThrottle(input);
+  };
+
+  const resetLoginThrottle = async (input: AuthLoginThrottleInput) => {
+    for (const key of getLoginThrottleKeys(input)) {
+      await pool.query("DELETE FROM auth_login_throttles WHERE key_scope = $1 AND key_hash = $2", [
+        key.scope,
+        key.keyHash,
+      ]);
+    }
+  };
+
   return {
     provider: "postgres",
     async close() {
@@ -729,7 +953,7 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     },
     async findActiveUserByEmail(email: string) {
       const result = await pool.query<PersistentUserRow>(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version
+        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
          FROM users
          WHERE lower(email) = lower($1) AND status = 'active' AND deleted_at IS NULL`,
         [email],
@@ -738,6 +962,9 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     },
     getUserById,
     buildAuthUser,
+    assessLoginThrottle,
+    recordLoginFailure,
+    resetLoginThrottle,
     async createSession(user: QaAuthUser) {
       const token = createOpaqueSessionToken();
       const sessionId = crypto.randomUUID();

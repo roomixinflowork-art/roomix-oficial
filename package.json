@@ -37,6 +37,7 @@
     "qa:reset": "tsx scripts/qa-reset-roomix-demo.ts",
     "qa:reset:test": "tsx scripts/qa-reset-isolation-smoke.ts",
     "security:test": "tsx scripts/security-smoke.ts && tsx scripts/navigation-isolation-smoke.ts && tsx scripts/operational-hardening-smoke.ts",
+    "auth:hardening:test": "tsx scripts/auth-hardening-smoke.ts",
     "db:migrate": "tsx scripts/db-migrate.ts",
     "db:seed": "tsx scripts/db-seed.ts",
     "db:test": "tsx scripts/db-security-smoke.ts && tsx scripts/communication-automations-smoke.ts",

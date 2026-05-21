@@ -97,8 +97,11 @@ import {
   csrfProtection,
   getClientIp,
   getCookieValue,
+  hashAuthThrottleKey,
   getScopedPropertyContext,
   hasPermission,
+  isMfaRequiredForUser,
+  normalizeAuthEmail,
   buildAuditEventKey,
   recordAuditEvent,
   resolveRequestedPropertyId,
@@ -1901,8 +1904,11 @@ async function startServer() {
     "/api/auth/login",
     loginRateLimiter,
     asyncRoute(async (req, res) => {
-      const email = String(req.body?.email || "").trim().toLowerCase();
+      const email = normalizeAuthEmail(String(req.body?.email || ""));
       const password = String(req.body?.password || "");
+      const ip = getClientIp(req);
+      const emailHash = hashAuthThrottleKey("email", email || "unknown");
+      const ipHash = hashAuthThrottleKey("ip", ip || "unknown");
       let store: PersistentAuthStore;
       try {
         store = getAuthStore();
@@ -1911,31 +1917,109 @@ async function startServer() {
         return;
       }
 
+      const throttle = await store.assessLoginThrottle({ email, ip });
+      if (!throttle.allowed) {
+        await store.recordAudit({
+          action: "login_rate_limited",
+          entityType: "auth",
+          severity: "warning",
+          metadata: {
+            emailHash,
+            ipHash,
+            reason: "temporary_lockout",
+            retryAfterSeconds: throttle.retryAfterSeconds,
+          },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        res.setHeader("Retry-After", String(Math.max(1, throttle.retryAfterSeconds || 1)));
+        sendError(res, 429, "RATE_LIMITED");
+        return;
+      }
+
       const user = await store.findActiveUserByEmail(email);
       if (!user || !(await verifyPasswordHash(password, user.password_hash))) {
-      await store.recordAudit({
-        actorUserId: user?.id,
-        tenantId: user?.tenant_id,
-        actorRole: user?.security_role,
-        action: "login_failed",
-        entityType: "auth",
-        entityId: email,
-        severity: "warning",
-        metadata: { email, reason: "invalid_credentials" },
-        ip: getClientIp(req),
-        userAgent: String(req.headers["user-agent"] || ""),
-      });
+        const failure = await store.recordLoginFailure({ email, ip });
+        await store.recordAudit({
+          actorUserId: user?.id,
+          tenantId: user?.tenant_id,
+          actorRole: user?.security_role,
+          action: "login_failed",
+          entityType: "auth",
+          entityId: user?.id,
+          severity: "warning",
+          metadata: {
+            emailHash,
+            ipHash,
+            reason: "invalid_credentials",
+            failureCount: failure.failureCount,
+          },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        if (failure.locked) {
+          await store.recordAudit({
+            actorUserId: user?.id,
+            tenantId: user?.tenant_id,
+            actorRole: user?.security_role,
+            action: "login_lockout",
+            entityType: "auth",
+            entityId: user?.id,
+            severity: "warning",
+            metadata: {
+              emailHash,
+              ipHash,
+              retryAfterSeconds: failure.retryAfterSeconds,
+            },
+            ip,
+            userAgent: String(req.headers["user-agent"] || ""),
+          });
+          res.setHeader("Retry-After", String(Math.max(1, failure.retryAfterSeconds || 1)));
+          sendError(res, 429, "RATE_LIMITED");
+          return;
+        }
         sendError(res, 401, "INVALID_CREDENTIALS");
         return;
       }
 
       const authUser = await store.buildAuthUser(user.id);
       if (!authUser) {
+        await store.recordLoginFailure({ email, ip });
+        await store.recordAudit({
+          actorUserId: user.id,
+          tenantId: user.tenant_id,
+          actorRole: user.security_role,
+          action: "login_failed",
+          entityType: "auth",
+          entityId: user.id,
+          severity: "warning",
+          metadata: { emailHash, ipHash, reason: "auth_context_unavailable" },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
         sendError(res, 401, "INVALID_CREDENTIALS");
         return;
       }
 
       req.security = buildAuthContext(authUser);
+      await store.resetLoginThrottle({ email, ip });
+      if (isMfaRequiredForUser(authUser)) {
+        await store.recordAudit({
+          actorUserId: authUser.id,
+          actorRole: authUser.securityRole,
+          tenantId: authUser.tenantId,
+          organizationId: authUser.organizationId,
+          propertyId: authUser.activePropertyId,
+          action: "mfa_required",
+          entityType: "auth",
+          entityId: authUser.id,
+          metadata: { method: authUser.mfaMethod || "totp" },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        sendError(res, 403, "MFA_REQUIRED");
+        return;
+      }
       const session = await store.createSession(authUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
@@ -1947,8 +2031,8 @@ async function startServer() {
         action: "login_success",
         entityType: "auth",
         entityId: authUser.id,
-        metadata: { sessionId: session.sessionId },
-        ip: getClientIp(req),
+        metadata: { sessionId: session.sessionId, mfaRequired: false },
+        ip,
         userAgent: String(req.headers["user-agent"] || ""),
       });
       req.persistedAuditKeys ||= new Set<string>();

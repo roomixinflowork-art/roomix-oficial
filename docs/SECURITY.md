@@ -69,12 +69,22 @@ Seeded QA users are created by `npm run db:seed`. Set `ROOMIX_SEED_DEFAULT_PASSW
 
 Legacy env/JWT helpers remain only for compatibility smoke tests and older helper coverage. Runtime `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, and protected `/api/*` routes use the database-backed auth store.
 
+Password policy foundation:
+
+- minimum length defaults to 12 characters;
+- uppercase, lowercase, number and symbol are required by `validatePasswordPolicy`;
+- `ROOMIX_PASSWORD_MIN_LENGTH` can raise the minimum, but should not be reduced below 12 for real tenants.
+
+The current product does not expose a self-service password reset flow. Until that exists, password recovery must be an explicit admin/security operation: generate a new `scrypt` hash with `npm run auth:hash`, update the intended user in the database through an approved maintenance session, increment `session_version`, and record the incident in the operational log. Never send or print a plaintext password in logs, tickets or chat.
+
 ## Rate limits
 
-Backend in-memory rate limits are applied to:
+Login protection is layered:
 
-- login attempts
-- protected API requests
+- the login endpoint still has an in-memory pre-gate to shed bursts inside one process;
+- failed login attempts are also tracked in the database by hashed IP key and hashed email key in `auth_login_throttles`;
+- raw email addresses are not stored in throttle rows and failed-login audit metadata uses hashes;
+- after repeated failures, Roomix returns the same generic response shape and then a temporary `RATE_LIMITED` lockout without revealing whether the email exists.
 
 Environment knobs:
 
@@ -82,8 +92,27 @@ Environment knobs:
 - `ROOMIX_LOGIN_RATE_LIMIT_MAX`
 - `ROOMIX_SENSITIVE_RATE_LIMIT_WINDOW_MS`
 - `ROOMIX_SENSITIVE_RATE_LIMIT_MAX`
+- `ROOMIX_AUTH_LOCKOUT_MAX_FAILURES` (default `5`)
+- `ROOMIX_AUTH_LOCKOUT_WINDOW_MS` (default `900000`)
+- `ROOMIX_AUTH_LOCKOUT_MS` (default `900000`)
 
-For multi-instance production, replace the in-memory limiter with a shared Redis or database-backed limiter.
+The database-backed lockout is the production-relevant control for multi-instance deployments. The in-memory limiter remains a local process safety layer only.
+
+## MFA / 2FA rollout
+
+MFA is prepared but not mandatory by default.
+
+Schema foundation:
+
+- `users.mfa_enabled`
+- `users.mfa_method`
+- `auth_mfa_challenges`
+
+Feature flag:
+
+- `ROOMIX_MFA_REQUIRED=false` by default.
+
+Do not enable mandatory MFA globally until there is a tested enrollment, challenge delivery, recovery and support runbook. No real email or SMS provider is called by this foundation. Superadmin recovery must stay manual, audited and explicit; do not create a bypass/backdoor user.
 
 ## Persistent database foundation
 
@@ -108,7 +137,10 @@ More details: `docs/DATABASE.md`.
 Sensitive backend actions write sanitized audit events in memory:
 
 - login success/failure
+- login lockout/rate-limit events
 - logout
+- session expiration/revocation
+- MFA-required events and future MFA challenge events
 - property creation
 - reservation creation
 - guest changes

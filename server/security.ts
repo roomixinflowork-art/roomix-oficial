@@ -57,6 +57,8 @@ export interface QaAuthUser {
   role: LegacyAuthRole | SecurityRole;
   securityRole: SecurityRole;
   passwordHash: string;
+  mfaEnabled?: boolean;
+  mfaMethod?: string;
   tenantId: string;
   organizationId: string;
   workspaceId: string;
@@ -127,6 +129,46 @@ export class SecurityError extends Error {
 
 export const AUTH_COOKIE_NAME = "roomix_session";
 export const AUTH_SESSION_TTL_SECONDS = Number(process.env.AUTH_SESSION_TTL_SECONDS || 60 * 60 * 8);
+export const AUTH_LOGIN_LOCKOUT_MAX_FAILURES = Number(process.env.ROOMIX_AUTH_LOCKOUT_MAX_FAILURES || 5);
+export const AUTH_LOGIN_LOCKOUT_WINDOW_MS = Number(process.env.ROOMIX_AUTH_LOCKOUT_WINDOW_MS || 15 * 60 * 1000);
+export const AUTH_LOGIN_LOCKOUT_MS = Number(process.env.ROOMIX_AUTH_LOCKOUT_MS || 15 * 60 * 1000);
+
+export type AuthThrottleScope = "ip" | "email";
+
+export const normalizeAuthEmail = (email: string) => String(email || "").trim().toLowerCase();
+
+export const hashAuthThrottleKey = (scope: AuthThrottleScope | "rate", value: string) =>
+  crypto
+    .createHash("sha256")
+    .update(`roomix-auth:${scope}:${String(value || "").trim().toLowerCase()}`)
+    .digest("hex");
+
+export const getAuthLockoutPolicy = () => ({
+  maxFailures: Math.max(1, Number(process.env.ROOMIX_AUTH_LOCKOUT_MAX_FAILURES || AUTH_LOGIN_LOCKOUT_MAX_FAILURES)),
+  windowMs: Math.max(1_000, Number(process.env.ROOMIX_AUTH_LOCKOUT_WINDOW_MS || AUTH_LOGIN_LOCKOUT_WINDOW_MS)),
+  lockoutMs: Math.max(1_000, Number(process.env.ROOMIX_AUTH_LOCKOUT_MS || AUTH_LOGIN_LOCKOUT_MS)),
+});
+
+export const getRetryAfterSeconds = (lockedUntil?: Date | string | null) => {
+  if (!lockedUntil) return 0;
+  const timestamp = lockedUntil instanceof Date ? lockedUntil.getTime() : new Date(lockedUntil).getTime();
+  if (!Number.isFinite(timestamp)) return 0;
+  return Math.max(0, Math.ceil((timestamp - Date.now()) / 1000));
+};
+
+export const isMfaRequiredForUser = (user: Pick<QaAuthUser, "mfaEnabled">) =>
+  process.env.ROOMIX_MFA_REQUIRED === "true" && user.mfaEnabled;
+
+export const validatePasswordPolicy = (password: string) => {
+  const minLength = Math.max(8, Number(process.env.ROOMIX_PASSWORD_MIN_LENGTH || 12));
+  const failures: string[] = [];
+  if (password.length < minLength) failures.push("min_length");
+  if (!/[A-Z]/.test(password)) failures.push("uppercase");
+  if (!/[a-z]/.test(password)) failures.push("lowercase");
+  if (!/[0-9]/.test(password)) failures.push("number");
+  if (!/[^A-Za-z0-9]/.test(password)) failures.push("symbol");
+  return { ok: failures.length === 0, failures, minLength };
+};
 
 const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
   SUPER_ADMIN_ROOMIX: [
@@ -381,6 +423,8 @@ export const buildAuthUsersFromEnv = (env: NodeJS.ProcessEnv = process.env): QaA
         role: definition.role,
         securityRole,
         passwordHash,
+        mfaEnabled: env[`${prefix}_MFA_ENABLED`] === "true",
+        mfaMethod: env[`${prefix}_MFA_METHOD`] || undefined,
         tenantId,
         organizationId,
         workspaceId,
@@ -399,6 +443,8 @@ export const safeAuthUser = (user: QaAuthUser) => ({
   email: user.email,
   role: user.role,
   securityRole: user.securityRole,
+  mfaEnabled: Boolean(user.mfaEnabled),
+  mfaMethod: user.mfaMethod,
   tenantId: user.tenantId,
   organizationId: user.organizationId,
   workspaceId: user.workspaceId,
@@ -622,7 +668,7 @@ export const createRateLimiter = ({
     const key = `${keyPrefix}:${ip}:${keySubject}`;
     const result = gate.consume(key);
     if (!result.allowed) {
-      recordAuditEvent(req, "rate_limit_blocked", "request", key, { path: req.path });
+      recordAuditEvent(req, "rate_limit_blocked", "request", hashAuthThrottleKey("rate", key), { path: req.path });
       sendError(res, 429, "RATE_LIMITED");
       return;
     }

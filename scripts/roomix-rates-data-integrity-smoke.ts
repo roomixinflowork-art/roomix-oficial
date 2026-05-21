@@ -366,6 +366,75 @@ try {
   const { ratesApiService, RatesApiError } = await import("../src/services/ratesApiService.ts");
   const originalFetch = globalThis.fetch;
   try {
+    const applyPayload = {
+      propertyId: "prop-qa-alpha",
+      actionType: "apply_rate",
+      sourceType: "manual",
+      startDate: "2026-12-26",
+      endDate: "2026-12-27",
+      scopeType: "property",
+      roomTypeIds: [],
+      roomIds: [],
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      weekdayPrices: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, amount: 255, enabled: true })),
+      defaultPrice: 255,
+      preserveExceptions: true,
+      replaceExisting: false,
+      applyOnlyEmptyDates: false,
+      includeMinNights: false,
+      includeRestrictions: false,
+    };
+    const previewResponse = await api("/api/properties/prop-qa-alpha/rate-preview", {
+      method: "POST",
+      headers: { ...superHeaders, "content-type": "application/json" },
+      body: JSON.stringify(applyPayload),
+    });
+    const previewPayload = await expectJson<any>(previewResponse, 201, "generate apply rate preview");
+    assertMeta(previewPayload, "prop-qa-alpha", "generate apply rate preview");
+    assert.equal(previewPayload.preview?.propertyId, "prop-qa-alpha", "preview must remain property-scoped");
+
+    const applyResponse = await api("/api/properties/prop-qa-alpha/rate-applications", {
+      method: "POST",
+      headers: { ...superHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ ...applyPayload, previewId: previewPayload.preview.id }),
+    });
+    const applicationPayload = await expectJson<any>(applyResponse, 201, "apply manual rate");
+    assertMeta(applicationPayload, "prop-qa-alpha", "apply manual rate");
+    assert.equal(applicationPayload.application?.propertyId, "prop-qa-alpha", "application must remain property-scoped");
+
+    const calendarAfterRate = await api(
+      "/api/properties/prop-qa-alpha/rate-calendar?startDate=2026-12-26&endDate=2026-12-27&scopeType=room_type",
+      { headers: superHeaders },
+    );
+    const calendarAfterRatePayload = await expectJson<any>(calendarAfterRate, 200, "calendar after apply rate");
+    assertMeta(calendarAfterRatePayload, "prop-qa-alpha", "calendar after apply rate");
+    assertItemsScoped(calendarAfterRatePayload.cells || [], "prop-qa-alpha", "calendar after apply rate");
+    assert(
+      (calendarAfterRatePayload.cells || []).some((cell: any) => cell.finalAmount === 255 && cell.isMissingRate === false),
+      "calendar must expose the applied manual tariff",
+    );
+
+    globalThis.fetch = ((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const rawUrl = String(input);
+      const headers = new Headers(init.headers);
+      headers.set("cookie", superadminCookie);
+      return originalFetch(rawUrl.startsWith("/api/") ? `${appBaseUrl}${rawUrl}` : rawUrl, { ...init, headers });
+    }) as typeof fetch;
+    const liveWorkspace = await ratesApiService.loadRatesWorkspace("prop-qa-alpha", {
+      fallback: "none",
+      calendarFilters: {
+        startDate: "2026-12-26",
+        endDate: "2026-12-27",
+        scopeType: "room_type",
+      },
+    });
+    assert.equal(liveWorkspace.source, "real", "workspace after manual rate must stay real");
+    assert(
+      liveWorkspace.calendarCells.some((cell) => cell.finalAmount === 255 && cell.isMissingRate === false),
+      "workspace must expose the applied manual tariff",
+    );
+    globalThis.fetch = originalFetch;
+
     globalThis.fetch = buildMockRatesFetch("ok");
     const workspace = await ratesApiService.loadRatesWorkspace("prop-qa-alpha", { fallback: "none" });
     assert.equal(workspace.source, "real", "trusted workspace must use real source");

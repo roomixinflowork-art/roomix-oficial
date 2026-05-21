@@ -471,8 +471,19 @@ export const launchWeekdaysMock: LaunchWeekdayMock[] = [
   { id: "sat", index: 6, short: "Sab", label: "Sabado", defaultValue: "320" },
 ];
 
-const formatDateRange = (startDate: string, endDate: string) =>
-  `${startDate.slice(8, 10)}/${startDate.slice(5, 7)} a ${endDate.slice(8, 10)}/${endDate.slice(5, 7)}`;
+const FALLBACK_RATE_LABEL = "Tarifa nao configurada";
+
+const safeDateKey = (value: string | null | undefined, fallback = "2026-01-01") => {
+  if (typeof value !== "string") return fallback;
+  const match = value.match(/^\d{4}-\d{2}-\d{2}/);
+  return match ? match[0] : fallback;
+};
+
+const formatDateRange = (startDate: string | null | undefined, endDate: string | null | undefined) => {
+  const safeStartDate = safeDateKey(startDate);
+  const safeEndDate = safeDateKey(endDate, safeStartDate);
+  return `${safeStartDate.slice(8, 10)}/${safeStartDate.slice(5, 7)} a ${safeEndDate.slice(8, 10)}/${safeEndDate.slice(5, 7)}`;
+};
 
 const seasonStatusLabel = (status: Season["status"]) => {
   if (status === "active") return "Ativa";
@@ -512,14 +523,15 @@ export const toSeasonMock = (
   templates: RateTemplate[],
 ): SeasonMock => {
   const template = templates.find((item) => item.id === season.rateTemplateId) || templates[0];
+  const roomTypeIds = Array.isArray(season.roomTypeIds) ? season.roomTypeIds : [];
   return {
     id: season.id,
     name: season.name,
     color: season.color,
     period: formatDateRange(season.startDate, season.endDate).replace(" a ", " - "),
-    rate: template?.name || "Tarifa",
-    value: template?.baseAmount || 0,
-    target: scopeLabel(season.scopeType, season.roomTypeIds.includes("shared") ? "Compartilhados" : "Suites e privados"),
+    rate: template?.name || FALLBACK_RATE_LABEL,
+    value: template?.baseAmount ?? 0,
+    target: scopeLabel(season.scopeType, roomTypeIds.includes("shared") ? "Compartilhados" : "Suites e privados"),
     status: seasonStatusLabel(season.status),
   };
 };
@@ -541,16 +553,18 @@ export const toSpecialPeriodMock = (
     templates.find((item) => item.id.includes(templateId)) ||
     templates.find((item) => item.id === templateId) ||
     templates[0];
+  const rateLabel = template?.name || FALLBACK_RATE_LABEL;
+  const rateValue = template?.baseAmount ?? 0;
   return {
     id: restriction.id,
     label: restriction.holidayName || restriction.packageName || restriction.id,
     start: restriction.startDate,
     end: restriction.endDate,
     display: formatDateRange(restriction.startDate, restriction.endDate),
-    minStay: restriction.minNights,
+    minStay: Number.isFinite(restriction.minNights) ? restriction.minNights : 1,
     packageName: restriction.packageName || "",
-    tariff: normalizedId.includes("christmas") || normalizedId.includes("natal") ? "Natal" : template.name,
-    value: normalizedId.includes("christmas") || normalizedId.includes("natal") ? 430 : template.baseAmount,
+    tariff: normalizedId.includes("christmas") || normalizedId.includes("natal") ? "Natal" : rateLabel,
+    value: normalizedId.includes("christmas") || normalizedId.includes("natal") ? 430 : rateValue,
     restrictions: restriction.stopSell
       ? "Stop sell manual preservado"
       : restriction.closedToDeparture
@@ -565,7 +579,8 @@ export const toSpecialPeriodMock = (
 
 export const toRateHistoryMock = (entry: RateChangeHistory): RateHistoryMock => {
   const createdAt = new Date(entry.createdAt);
-  const origin = typeof entry.metadata.origin === "string" ? entry.metadata.origin : "Operacional";
+  const metadata = entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+  const origin = typeof metadata.origin === "string" ? metadata.origin : "Operacional";
   const actionLabel =
     entry.actionType === "apply_rate"
       ? "Lancamento rapido"
@@ -583,10 +598,12 @@ export const toRateHistoryMock = (entry: RateChangeHistory): RateHistoryMock => 
         ? "Hoje, 09:42"
         : entry.id === "hist-2"
           ? "Ontem, 17:10"
-          : `${createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, 14:20`,
+          : Number.isNaN(createdAt.getTime())
+            ? "Data indisponivel"
+            : `${createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, 14:20`,
     action: actionLabel,
-    period: formatDateRange(entry.period.startDate, entry.period.endDate).replace(" a ", " - "),
-    target: scopeLabel(entry.scope.scopeType, "Suites e privados"),
+    period: formatDateRange(entry.period?.startDate, entry.period?.endDate).replace(" a ", " - "),
+    target: scopeLabel(entry.scope?.scopeType || "property", "Suites e privados"),
     origin,
   };
 };

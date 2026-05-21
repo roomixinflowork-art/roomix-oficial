@@ -105,7 +105,17 @@ const assertItemsScoped = (items: any[], propertyId: string, label: string) => {
   }
 };
 
-const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mismatch-item" | "restrictions-fail") => {
+const buildMockRatesFetch = (
+  mode:
+    | "ok"
+    | "empty-property"
+    | "no-template-restriction"
+    | "missing-meta"
+    | "mismatch-meta"
+    | "mismatch-item"
+    | "restrictions-fail"
+    | "forbidden-calendar",
+) => {
   const meta = {
     propertyId: mode === "mismatch-meta" ? "prop-qa-beta" : "prop-qa-alpha",
     tenantId: "tenant-roomix-qa",
@@ -117,6 +127,9 @@ const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mi
     const payloadMeta = mode === "missing-meta" ? undefined : meta;
     const itemPropertyId = mode === "mismatch-item" ? "prop-qa-beta" : "prop-qa-alpha";
     if (url.includes("rate-templates")) {
+      if (mode === "empty-property" || mode === "no-template-restriction") {
+        return Response.json({ meta: payloadMeta, rateTemplates: [] });
+      }
       return Response.json({
         meta: payloadMeta,
         rateTemplates: [
@@ -138,11 +151,85 @@ const buildMockRatesFetch = (mode: "ok" | "missing-meta" | "mismatch-meta" | "mi
     if (url.includes("seasons")) return Response.json({ meta: payloadMeta, seasons: [] });
     if (url.includes("rate-restrictions")) {
       if (mode === "restrictions-fail") return Response.json({ error: "RATE_RESTRICTIONS_UNAVAILABLE" }, { status: 500 });
+      if (mode === "no-template-restriction") {
+        return Response.json({
+          meta: payloadMeta,
+          rateRestrictions: [
+            {
+              id: "rr-no-template",
+              propertyId: itemPropertyId,
+              startDate: "2026-12-20",
+              endDate: "2026-12-24",
+              minNights: 3,
+              closedToArrival: false,
+              closedToDeparture: true,
+              stopSell: false,
+              packageName: "Smoke minimo operacional",
+              scopeType: "property",
+              roomTypeIds: [],
+              roomIds: [],
+            },
+          ],
+        });
+      }
       return Response.json({ meta: payloadMeta, rateRestrictions: [] });
     }
     if (url.includes("rate-exceptions")) return Response.json({ meta: payloadMeta, rateExceptions: [] });
-    if (url.includes("rate-calendar")) return Response.json({ meta: payloadMeta, cells: [] });
-    if (url.includes("rate-history")) return Response.json({ meta: payloadMeta, history: [] });
+    if (url.includes("rate-calendar")) {
+      if (mode === "forbidden-calendar") return Response.json({ error: "PROPERTY_FORBIDDEN" }, { status: 403 });
+      if (mode === "no-template-restriction") {
+        return Response.json({
+          meta: payloadMeta,
+          cells: [
+            {
+              date: "2026-12-20",
+              propertyId: itemPropertyId,
+              finalAmount: null,
+              sourceType: "missing",
+              sourceLabel: "Sem tarifa",
+              minNights: 3,
+              restrictions: {
+                labels: ["Smoke minimo operacional"],
+                closedToDeparture: true,
+              },
+              hasException: false,
+              hasConflict: false,
+              isMissingRate: true,
+            },
+          ],
+        });
+      }
+      return Response.json({ meta: payloadMeta, cells: [] });
+    }
+    if (url.includes("rate-history")) {
+      if (mode === "no-template-restriction") {
+        return Response.json({
+          meta: payloadMeta,
+          history: [
+            {
+              id: "hist-null-safe",
+              propertyId: itemPropertyId,
+              actionType: "create_restriction",
+              actorName: "Operador QA",
+              actorRole: "SUPER_ADMIN_ROOMIX",
+              createdAt: "2026-12-20T10:00:00.000Z",
+              period: {
+                startDate: "2026-12-20",
+                endDate: "2026-12-24",
+              },
+              scope: {
+                scopeType: "property",
+                roomTypeIds: [],
+                roomIds: [],
+              },
+              summary: "Restricao criada",
+              metadata: null,
+            },
+          ],
+        });
+      }
+      return Response.json({ meta: payloadMeta, history: [] });
+    }
     return Response.json({ meta: payloadMeta });
   }) as typeof fetch;
 };
@@ -284,6 +371,34 @@ try {
     assert.equal(workspace.source, "real", "trusted workspace must use real source");
     assert.equal(workspace.meta?.propertyId, "prop-qa-alpha", "trusted workspace must carry response propertyId");
 
+    globalThis.fetch = buildMockRatesFetch("empty-property");
+    const emptyWorkspace = await ratesApiService.loadRatesWorkspace("prop-qa-alpha", { fallback: "none" });
+    assert.equal(emptyWorkspace.source, "real", "new properties without rates must still use trusted real source");
+    assert.equal(emptyWorkspace.status, "empty", "new properties without rates must render an operational empty state");
+    assert.equal(emptyWorkspace.accessError, undefined, "new properties without rates must not be treated as unavailable");
+
+    globalThis.fetch = buildMockRatesFetch("no-template-restriction");
+    const noTemplateWorkspace = await ratesApiService.loadRatesWorkspace("prop-qa-alpha", { fallback: "none" });
+    assert.equal(noTemplateWorkspace.source, "real", "workspace with restrictions but no templates must still load real data");
+    assert.equal(noTemplateWorkspace.status, "loaded", "workspace with minimum restrictions must not be considered unavailable");
+    assert.equal(noTemplateWorkspace.specialPeriods.length, 1, "minimum restrictions must remain visible without rate templates");
+    assert.equal(
+      noTemplateWorkspace.specialPeriods[0]?.tariff,
+      "Tarifa nao configurada",
+      "minimum restrictions without templates must use an explicit non-mock tariff label",
+    );
+    assert.equal(noTemplateWorkspace.calendarCells.length, 1, "workspace must keep the real calendar after restriction load");
+    const mapCalendarCells = await ratesApiService.getRateCalendar(
+      "prop-qa-alpha",
+      { startDate: "2026-12-20", endDate: "2026-12-24", scopeType: "room_type" },
+      { fallback: "none" },
+    );
+    assert.equal(
+      noTemplateWorkspace.calendarCells[0]?.minNights,
+      mapCalendarCells[0]?.minNights,
+      "Rates workspace and reservation map calendar must agree on min nights",
+    );
+
     for (const [mode, code] of [
       ["missing-meta", "RATES_RESPONSE_SCOPE_MISSING"],
       ["mismatch-meta", "RATES_RESPONSE_SCOPE_MISMATCH"],
@@ -303,6 +418,13 @@ try {
     assert(
       partialWorkspace.partialErrors?.some((item) => item.endpoint === "rate-restrictions" && item.status === 500),
       "restriction endpoint failure must be represented as a partial error",
+    );
+
+    globalThis.fetch = buildMockRatesFetch("forbidden-calendar");
+    await assert.rejects(
+      () => ratesApiService.loadRatesWorkspace("prop-qa-alpha", { fallback: "none" }),
+      (error) => error instanceof RatesApiError && error.status === 403 && error.code === "PROPERTY_FORBIDDEN",
+      "403 calendar failures must remain fatal instead of becoming partial data",
     );
   } finally {
     globalThis.fetch = originalFetch;

@@ -450,8 +450,11 @@ Fase 1 - Documento RLS: esta tarefa.
 Fase 2 - DB context helper sem policies.
 
 - Implementar `withDbContext(context, fn)`.
-- Integrar em rotas/repositories candidatos sem alterar visibilidade do banco.
+- Manter a integracao fora das rotas/repositories ate haver shadow mode local.
 - Testar que contexto e transacional e nao vaza no pool.
+- Status em 2026-05-21: helper e smoke planejados para setar apenas variaveis
+  `app.current_*` com escopo de transacao. Nenhuma policy ou RLS deve ser
+  aplicada nesta fase.
 
 Fase 3 - Shadow mode local em inventario/reservas.
 

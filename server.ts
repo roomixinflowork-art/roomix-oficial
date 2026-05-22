@@ -56,6 +56,10 @@ import {
   type BillingStore,
 } from "./server/db/billingRepository.ts";
 import {
+  createConfiguredLgpdRequestStore,
+  type LgpdRequestStore,
+} from "./server/db/lgpdRepository.ts";
+import {
   createConfiguredUsersPermissionsStore,
   type UsersPermissionsStore,
 } from "./server/db/usersPermissionsRepository.ts";
@@ -134,6 +138,7 @@ let channelManagerOutboxStore: ChannelManagerOutboxStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
 let billingStore: BillingStore | null = null;
+let lgpdRequestStore: LgpdRequestStore | null = null;
 let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
@@ -192,6 +197,11 @@ const getCommercialRequestStore = () => {
 const getBillingStore = () => {
   billingStore ||= createConfiguredBillingStore();
   return billingStore;
+};
+
+const getLgpdRequestStore = () => {
+  lgpdRequestStore ||= createConfiguredLgpdRequestStore();
+  return lgpdRequestStore;
 };
 
 const getUsersPermissionsStore = () => {
@@ -1116,6 +1126,12 @@ const closeUsersPermissionsStore = async () => {
   usersPermissionsStore = null;
 };
 
+const closeLgpdRequestStore = async () => {
+  if (!lgpdRequestStore) return;
+  await lgpdRequestStore.close();
+  lgpdRequestStore = null;
+};
+
 const closeAgentAuditStore = async () => {
   if (!agentAuditStore) return;
   await agentAuditStore.close();
@@ -1138,6 +1154,7 @@ const closeStores = async () => {
   await closePaymentGatewayStore();
   await closeChannelManagerOutboxStore();
   await closeCommunicationAutomationStore();
+  await closeLgpdRequestStore();
   await closeUsersPermissionsStore();
   await closeAgentAuditStore();
   await closeAgentRecommendationsStore();
@@ -1473,6 +1490,46 @@ async function startServer() {
       }
       next();
     });
+
+  const LGPD_PROPERTY_ROLES = new Set([
+    "SUPER_ADMIN_ROOMIX",
+    "TENANT_OWNER",
+    "PROPERTY_ADMIN",
+    "MANAGER",
+  ]);
+
+  const requireLgpdPropertyRole = (action: string) =>
+    asyncRoute(async (req, res, next) => {
+      if (!req.security) {
+        sendError(res, 401, "UNAUTHENTICATED");
+        return;
+      }
+      if (!LGPD_PROPERTY_ROLES.has(req.security.securityRole)) {
+        await recordPersistentAudit(req, `${action}_denied`, "lgpd_request", req.params.requestId || req.params.propertyId, {
+          reason: "role_not_allowed",
+        });
+        recordAuditEvent(req, `${action}_denied`, "lgpd_request", req.params.requestId || req.params.propertyId, {
+          reason: "role_not_allowed",
+        });
+        sendError(res, 403, "FORBIDDEN");
+        return;
+      }
+      next();
+    });
+
+  const auditLgpdRequest = async (
+    req: express.Request,
+    action: string,
+    requestId: string,
+    metadata: Record<string, unknown> = {},
+  ) => {
+    const safeMetadata = {
+      propertyId: req.params.propertyId,
+      ...metadata,
+    };
+    await recordPersistentAudit(req, action, "lgpd_request", requestId, safeMetadata);
+    recordAuditEvent(req, action, "lgpd_request", requestId, safeMetadata);
+  };
 
   const requireChannelManagerIncluded = asyncRoute(async (req, res, next) => {
     const propertyId = req.params.propertyId;
@@ -5831,6 +5888,150 @@ async function startServer() {
         count: events.length,
       });
       res.json({ events });
+    }),
+  );
+
+  // --- LGPD Governance Routes ---
+
+  app.post(
+    "/api/properties/:propertyId/lgpd/requests",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_create"),
+    asyncRoute(async (req, res) => {
+      const detail = await getLgpdRequestStore().createLgpdRequest(req.security!, req.params.propertyId, req.body || {});
+      await auditLgpdRequest(req, "lgpd_request.created", detail.request.id, {
+        requestType: detail.request.requestType,
+        status: detail.request.status,
+        subjectType: detail.request.subjectType,
+      });
+      res.status(201).json(detail);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/requests",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_list"),
+    asyncRoute(async (req, res) => {
+      const requests = await getLgpdRequestStore().listLgpdRequests(req.security!, req.params.propertyId, {
+        status: req.query.status,
+        requestType: req.query.requestType || req.query.request_type,
+        limit: req.query.limit,
+      });
+      await auditLgpdRequest(req, "lgpd_request.listed", req.params.propertyId, {
+        count: requests.length,
+      });
+      res.json({ requests });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/requests/:requestId",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_read"),
+    asyncRoute(async (req, res) => {
+      const detail = await getLgpdRequestStore().getLgpdRequest(req.security!, req.params.propertyId, req.params.requestId);
+      await auditLgpdRequest(req, "lgpd_request.read", detail.request.id, {
+        status: detail.request.status,
+        eventCount: detail.events.length,
+      });
+      res.json(detail);
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/lgpd/requests/:requestId/status",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_status_update"),
+    asyncRoute(async (req, res) => {
+      const before = await getLgpdRequestStore().getLgpdRequest(req.security!, req.params.propertyId, req.params.requestId);
+      const detail = await getLgpdRequestStore().updateLgpdRequestStatus(
+        req.security!,
+        req.params.propertyId,
+        req.params.requestId,
+        req.body || {},
+      );
+      const action =
+        detail.request.status === "rejected"
+          ? "lgpd_request.rejected"
+          : detail.request.status === "completed"
+            ? "lgpd_request.completed"
+            : "lgpd_request.status_changed";
+      await auditLgpdRequest(req, action, detail.request.id, {
+        fromStatus: before.request.status,
+        toStatus: detail.request.status,
+        requestType: detail.request.requestType,
+      });
+      res.json(detail);
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/requests",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_list", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const requests = await getLgpdRequestStore().listPlatformLgpdRequests(req.security!, {
+        status: req.query.status,
+        requestType: req.query.requestType || req.query.request_type,
+        limit: req.query.limit,
+      });
+      await recordPersistentAudit(req, "lgpd_request.platform_listed", "lgpd_request", undefined, {
+        count: requests.length,
+      });
+      recordAuditEvent(req, "lgpd_request.platform_listed", "lgpd_request", "platform", {
+        count: requests.length,
+      });
+      res.json({ requests });
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/requests/:requestId",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_read", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const detail = await getLgpdRequestStore().getPlatformLgpdRequest(req.security!, req.params.requestId);
+      await recordPersistentAudit(req, "lgpd_request.platform_read", "lgpd_request", detail.request.id, {
+        propertyId: detail.request.propertyId,
+        status: detail.request.status,
+        eventCount: detail.events.length,
+      });
+      recordAuditEvent(req, "lgpd_request.platform_read", "lgpd_request", detail.request.id, {
+        propertyId: detail.request.propertyId,
+        status: detail.request.status,
+        eventCount: detail.events.length,
+      });
+      res.json(detail);
+    }),
+  );
+
+  app.patch(
+    "/api/platform/lgpd/requests/:requestId/status",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_status_update", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const before = await getLgpdRequestStore().getPlatformLgpdRequest(req.security!, req.params.requestId);
+      const detail = await getLgpdRequestStore().updatePlatformLgpdRequestStatus(req.security!, req.params.requestId, req.body || {});
+      const action =
+        detail.request.status === "rejected"
+          ? "lgpd_request.rejected"
+          : detail.request.status === "completed"
+            ? "lgpd_request.completed"
+            : "lgpd_request.status_changed";
+      await recordPersistentAudit(req, action, "lgpd_request", detail.request.id, {
+        propertyId: detail.request.propertyId,
+        fromStatus: before.request.status,
+        toStatus: detail.request.status,
+        requestType: detail.request.requestType,
+      });
+      recordAuditEvent(req, action, "lgpd_request", detail.request.id, {
+        propertyId: detail.request.propertyId,
+        fromStatus: before.request.status,
+        toStatus: detail.request.status,
+        requestType: detail.request.requestType,
+      });
+      res.json(detail);
     }),
   );
 

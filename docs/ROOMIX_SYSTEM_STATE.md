@@ -163,6 +163,32 @@ Validation: `npm run fnrh:test` covers viewer/admin/owner permissions, API key h
 
 Documentation: see [FNRH_DIGITAL.md](FNRH_DIGITAL.md).
 
+## LGPD Compliance
+
+Implemented foundation:
+
+- property-scoped `lgpd_requests`
+- immutable `lgpd_request_events`
+- protected internal APIs for creating, listing, reading and changing request status
+- platform superadmin APIs for cross-property LGPD queue review
+- audit logs for created, status changed, rejected and completed requests
+- subject e-mail/document stored as hashes when no direct internal ID is available
+- deletion/anonymization request types are recorded only; no export, delete, anonymization or retention automation runs in this phase
+
+Routes:
+
+- `POST /api/properties/:propertyId/lgpd/requests`
+- `GET /api/properties/:propertyId/lgpd/requests`
+- `GET /api/properties/:propertyId/lgpd/requests/:requestId`
+- `PATCH /api/properties/:propertyId/lgpd/requests/:requestId/status`
+- `GET /api/platform/lgpd/requests`
+- `GET /api/platform/lgpd/requests/:requestId`
+- `PATCH /api/platform/lgpd/requests/:requestId/status`
+
+Validation: `npm run lgpd:test`.
+
+Documentation: see [LGPD_COMPLIANCE.md](LGPD_COMPLIANCE.md).
+
 ## Communication Automations
 
 Implemented:

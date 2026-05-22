@@ -5979,6 +5979,46 @@ async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_anonymization_dry_run"),
+    asyncRoute(async (req, res) => {
+      const dryRun = await getLgpdRequestStore().buildLgpdAnonymizationDryRun(
+        req.security!,
+        req.params.propertyId,
+        req.params.requestId,
+      );
+      await auditLgpdRequest(req, "lgpd_request.anonymization_dry_run_generated", dryRun.request.id, {
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      res.json({ dryRun });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_anonymization_dry_run"),
+    asyncRoute(async (req, res) => {
+      const dryRun = await getLgpdRequestStore().buildLgpdAnonymizationDryRun(
+        req.security!,
+        req.params.propertyId,
+        req.params.requestId,
+      );
+      await auditLgpdRequest(req, "lgpd_request.anonymization_dry_run_generated", dryRun.request.id, {
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      res.json({ dryRun });
+    }),
+  );
+
   app.patch(
     "/api/properties/:propertyId/lgpd/requests/:requestId/status",
     requireDbPropertyAccess,
@@ -6071,6 +6111,54 @@ async function startServer() {
         summary: preview.summary,
       });
       res.json({ preview });
+    }),
+  );
+
+  app.post(
+    "/api/platform/lgpd/requests/:requestId/anonymization-dry-run",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_anonymization_dry_run", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const dryRun = await getLgpdRequestStore().buildPlatformLgpdAnonymizationDryRun(req.security!, req.params.requestId);
+      await recordPersistentAudit(req, "lgpd_request.anonymization_dry_run_generated", "lgpd_request", dryRun.request.id, {
+        propertyId: dryRun.request.propertyId,
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      recordAuditEvent(req, "lgpd_request.anonymization_dry_run_generated", "lgpd_request", dryRun.request.id, {
+        propertyId: dryRun.request.propertyId,
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      res.json({ dryRun });
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/requests/:requestId/anonymization-dry-run",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_anonymization_dry_run", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const dryRun = await getLgpdRequestStore().buildPlatformLgpdAnonymizationDryRun(req.security!, req.params.requestId);
+      await recordPersistentAudit(req, "lgpd_request.anonymization_dry_run_generated", "lgpd_request", dryRun.request.id, {
+        propertyId: dryRun.request.propertyId,
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      recordAuditEvent(req, "lgpd_request.anonymization_dry_run_generated", "lgpd_request", dryRun.request.id, {
+        propertyId: dryRun.request.propertyId,
+        requestType: dryRun.request.requestType,
+        status: dryRun.request.status,
+        subjectType: dryRun.request.subjectType,
+        summary: dryRun.summary,
+      });
+      res.json({ dryRun });
     }),
   );
 

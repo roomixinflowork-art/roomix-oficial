@@ -38,6 +38,7 @@ export const LGPD_EVENT_TYPES = [
   "completed",
   "canceled",
   "export_preview_generated",
+  "anonymization_dry_run_generated",
 ] as const;
 
 export type LgpdRequestType = (typeof LGPD_REQUEST_TYPES)[number];
@@ -166,6 +167,74 @@ export type LgpdExportPreview = {
   warnings: string[];
 };
 
+export type LgpdAnonymizationDryRunAction = {
+  table: string;
+  field: string;
+  action: "mask" | "redact" | "retain" | "skip";
+  reason: string;
+  count: number;
+  risk: "low" | "medium" | "high";
+};
+
+export type LgpdAnonymizationDryRun = {
+  generatedAt: string;
+  generatedBy: {
+    userId: string | null;
+    securityRole: string | null;
+  };
+  request: {
+    id: string;
+    propertyId: string | null;
+    requestType: LgpdRequestType;
+    status: LgpdRequestStatus;
+    requesterType: LgpdRequesterType;
+    subjectType: LgpdSubjectType;
+    subjectGuestId: string | null;
+    subjectUserId: string | null;
+    subjectReservationId: string | null;
+    subjectEmailHashPresent: boolean;
+    subjectDocumentHashPresent: boolean;
+    dueAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  subject: {
+    type: LgpdSubjectType;
+    directIdentifiers: {
+      guestId: string | null;
+      userId: string | null;
+      reservationId: string | null;
+    };
+    hashOnly: boolean;
+  };
+  proposedActions: LgpdAnonymizationDryRunAction[];
+  blockedActions: Array<{
+    area: string;
+    reason: string;
+    legalOrOperationalNeed: string;
+  }>;
+  impactedRecords: {
+    guests: number;
+    reservations: number;
+    communications: number;
+    fnrh: number;
+    billing: number;
+    payments: number;
+    auditLogs: number;
+  };
+  audit: {
+    requestEvents: LgpdRequestEventRecord[];
+    auditLogs: Record<string, unknown>[];
+  };
+  summary: {
+    proposedActionCount: number;
+    blockedActionCount: number;
+    impactedRecordCount: number;
+    warningCount: number;
+  };
+  warnings: string[];
+};
+
 export type CreateLgpdRequestInput = {
   requestType?: unknown;
   request_type?: unknown;
@@ -255,6 +324,12 @@ export type LgpdRequestStore = {
   ): Promise<LgpdRequestDetail>;
   buildLgpdExportPreview(context: AuthContext, propertyId: string, requestId: string): Promise<LgpdExportPreview>;
   buildPlatformLgpdExportPreview(context: AuthContext, requestId: string): Promise<LgpdExportPreview>;
+  buildLgpdAnonymizationDryRun(
+    context: AuthContext,
+    propertyId: string,
+    requestId: string,
+  ): Promise<LgpdAnonymizationDryRun>;
+  buildPlatformLgpdAnonymizationDryRun(context: AuthContext, requestId: string): Promise<LgpdAnonymizationDryRun>;
 };
 
 type PropertyScopeRow = {
@@ -392,6 +467,8 @@ const normalizeLimit = (value: unknown) => {
 
 const EXPORT_PREVIEW_REQUEST_TYPES = new Set<LgpdRequestType>(["access_export", "portability"]);
 const EXPORT_PREVIEW_STATUSES = new Set<LgpdRequestStatus>(["received", "reviewing", "approved"]);
+const ANONYMIZATION_DRY_RUN_REQUEST_TYPES = new Set<LgpdRequestType>(["anonymization", "deletion"]);
+const ANONYMIZATION_DRY_RUN_STATUSES = new Set<LgpdRequestStatus>(["received", "reviewing", "approved"]);
 
 const maskEmail = (value: unknown) => {
   const email = cleanText(value, 320);
@@ -427,6 +504,11 @@ const toNumberOrNull = (value: unknown) => {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+};
+
+const toCount = (value: unknown) => {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) ? parsed : 0;
 };
 
 const EXPORT_SENSITIVE_METADATA_KEY_PATTERN =
@@ -484,6 +566,16 @@ const assertExportPreviewAllowed = (request: LgpdRequestRow) => {
   if (!request.property_id) throw new SecurityError(400, "LGPD_EXPORT_PROPERTY_REQUIRED");
 };
 
+const assertAnonymizationDryRunAllowed = (request: LgpdRequestRow) => {
+  if (!ANONYMIZATION_DRY_RUN_REQUEST_TYPES.has(request.request_type)) {
+    throw new SecurityError(409, "LGPD_ANONYMIZATION_DRY_RUN_NOT_ALLOWED_FOR_REQUEST_TYPE");
+  }
+  if (!ANONYMIZATION_DRY_RUN_STATUSES.has(request.status)) {
+    throw new SecurityError(409, "LGPD_ANONYMIZATION_DRY_RUN_NOT_ALLOWED_FOR_STATUS");
+  }
+  if (!request.property_id) throw new SecurityError(400, "LGPD_ANONYMIZATION_DRY_RUN_PROPERTY_REQUIRED");
+};
+
 const summarizeExportPreview = (preview: Omit<LgpdExportPreview, "summary">): LgpdExportPreview["summary"] => ({
   reservationCount: preview.reservations.length,
   communicationCount:
@@ -494,6 +586,281 @@ const summarizeExportPreview = (preview: Omit<LgpdExportPreview, "summary">): Lg
   billingCount: preview.billing.invoices.length + preview.billing.paymentRecords.length,
   warningCount: preview.warnings.length,
 });
+
+type LgpdAnonymizationDryRunCounts = {
+  guests: number;
+  users: number;
+  reservations: number;
+  communicationEvents: number;
+  communicationNotifications: number;
+  communicationOutbox: number;
+  fnrhReservationStatuses: number;
+  fnrhSubmissionLogs: number;
+  billingInvoices: number;
+  paymentRecords: number;
+  auditLogs: number;
+};
+
+const addDryRunAction = (
+  actions: LgpdAnonymizationDryRunAction[],
+  action: LgpdAnonymizationDryRunAction,
+) => {
+  if (action.count > 0 || action.action === "skip") actions.push(action);
+};
+
+const buildAnonymizationDryRunProposedActions = (
+  counts: LgpdAnonymizationDryRunCounts,
+  subjectType: LgpdSubjectType,
+): LgpdAnonymizationDryRunAction[] => {
+  const actions: LgpdAnonymizationDryRunAction[] = [];
+  const add = (action: LgpdAnonymizationDryRunAction) => addDryRunAction(actions, action);
+
+  add({
+    table: "guests",
+    field: "full_name",
+    action: "mask",
+    reason: "replace guest name with a stable anonymized marker in a future execution phase",
+    count: counts.guests,
+    risk: "medium",
+  });
+  add({
+    table: "guests",
+    field: "email",
+    action: "redact",
+    reason: "remove direct contact identifier while preserving guest row integrity",
+    count: counts.guests,
+    risk: "medium",
+  });
+  add({
+    table: "guests",
+    field: "phone",
+    action: "redact",
+    reason: "remove direct contact identifier while preserving guest row integrity",
+    count: counts.guests,
+    risk: "medium",
+  });
+  add({
+    table: "guests",
+    field: "document_number",
+    action: "redact",
+    reason: "remove full document value while preserving document presence/accounting review separately",
+    count: counts.guests,
+    risk: "high",
+  });
+  add({
+    table: "guests",
+    field: "notes",
+    action: "redact",
+    reason: "guest notes may contain free-text personal data",
+    count: counts.guests,
+    risk: "high",
+  });
+  add({
+    table: "reservations",
+    field: "notes",
+    action: "redact",
+    reason: "reservation notes can contain guest-facing free-text personal data",
+    count: counts.reservations,
+    risk: "medium",
+  });
+  add({
+    table: "communication_outbox",
+    field: "recipient_email",
+    action: "redact",
+    reason: "queued communication recipients are direct identifiers",
+    count: counts.communicationOutbox,
+    risk: "medium",
+  });
+  add({
+    table: "communication_outbox",
+    field: "recipient_phone",
+    action: "redact",
+    reason: "queued communication recipients are direct identifiers",
+    count: counts.communicationOutbox,
+    risk: "medium",
+  });
+  add({
+    table: "communication_outbox",
+    field: "subject",
+    action: "redact",
+    reason: "communication subject can contain guest personal data",
+    count: counts.communicationOutbox,
+    risk: "medium",
+  });
+  add({
+    table: "communication_outbox",
+    field: "body_rendered",
+    action: "redact",
+    reason: "rendered communication body can contain full guest personal data",
+    count: counts.communicationOutbox,
+    risk: "high",
+  });
+  add({
+    table: "communication_notifications",
+    field: "title_summary_metadata",
+    action: "redact",
+    reason: "notification text and metadata can contain guest personal data",
+    count: counts.communicationNotifications,
+    risk: "medium",
+  });
+  add({
+    table: "communication_events",
+    field: "metadata_json",
+    action: "redact",
+    reason: "communication event metadata can contain rendered or provider details",
+    count: counts.communicationEvents,
+    risk: "medium",
+  });
+  add({
+    table: "users",
+    field: "name",
+    action: "mask",
+    reason: "SaaS user name is a direct identifier when the request subject is a SaaS user",
+    count: subjectType === "saas_user" ? counts.users : 0,
+    risk: "medium",
+  });
+  add({
+    table: "users",
+    field: "email",
+    action: "redact",
+    reason: "SaaS user email is a direct identifier when the request subject is a SaaS user",
+    count: subjectType === "saas_user" ? counts.users : 0,
+    risk: "medium",
+  });
+  if (subjectType === "saas_user") {
+    add({
+      table: "users",
+      field: "phone",
+      action: "skip",
+      reason: "current users schema has no phone column to anonymize",
+      count: 0,
+      risk: "low",
+    });
+  }
+
+  return actions;
+};
+
+const buildAnonymizationDryRunBlockedActions = () => [
+  {
+    area: "reservations",
+    reason: "reservation records preserve operational history and foreign-key relationships",
+    legalOrOperationalNeed: "booking operation, accounting, dispute review, and fraud prevention",
+  },
+  {
+    area: "financial_values",
+    reason: "amounts, currencies, taxes, paid amounts, and payment status are not personal identifiers by themselves",
+    legalOrOperationalNeed: "accounting, invoicing, tax, chargeback, and reconciliation obligations",
+  },
+  {
+    area: "fnrh_protocols",
+    reason: "FNRH statuses, protocols, hashes, and submission summaries must remain auditable",
+    legalOrOperationalNeed: "legal lodging records and government/reporting compliance",
+  },
+  {
+    area: "billing_invoices",
+    reason: "invoices are retained as financial/legal records",
+    legalOrOperationalNeed: "tax, accounting, contract, and collection obligations",
+  },
+  {
+    area: "payment_records",
+    reason: "payment ledger rows and provider references are retained without exposing raw provider payloads",
+    legalOrOperationalNeed: "chargeback, antifraud, reconciliation, and audit obligations",
+  },
+  {
+    area: "audit_logs",
+    reason: "audit trail must remain immutable and payload-minimal",
+    legalOrOperationalNeed: "security investigation, compliance evidence, and abuse prevention",
+  },
+  {
+    area: "channel_manager_outbox",
+    reason: "delivery/outbox history is retained as operational integration evidence",
+    legalOrOperationalNeed: "availability/rate synchronization audit and provider dispute analysis",
+  },
+  {
+    area: "technical_logs",
+    reason: "technical logs are governed by separate retention and minimization controls",
+    legalOrOperationalNeed: "security, incident response, reliability, and fraud prevention",
+  },
+];
+
+const summarizeAnonymizationDryRun = (
+  dryRun: Omit<LgpdAnonymizationDryRun, "summary">,
+): LgpdAnonymizationDryRun["summary"] => ({
+  proposedActionCount: dryRun.proposedActions.length,
+  blockedActionCount: dryRun.blockedActions.length,
+  impactedRecordCount: Object.values(dryRun.impactedRecords).reduce((total, count) => total + count, 0),
+  warningCount: dryRun.warnings.length,
+});
+
+const buildAnonymizationDryRunPayload = (input: {
+  context: AuthContext;
+  requestRow: LgpdRequestRow;
+  subjectGuestId: string | null;
+  counts: LgpdAnonymizationDryRunCounts;
+  warnings: string[];
+  auditLogs: Record<string, unknown>[];
+}): LgpdAnonymizationDryRun => {
+  const { context, requestRow, subjectGuestId, counts, warnings, auditLogs } = input;
+  const impactedRecords = {
+    guests: counts.guests,
+    reservations: counts.reservations,
+    communications: counts.communicationEvents + counts.communicationNotifications + counts.communicationOutbox,
+    fnrh: counts.fnrhReservationStatuses + counts.fnrhSubmissionLogs,
+    billing: counts.billingInvoices,
+    payments: counts.paymentRecords,
+    auditLogs: counts.auditLogs,
+  };
+  const base: Omit<LgpdAnonymizationDryRun, "summary"> = {
+    generatedAt: nowIso(),
+    generatedBy: {
+      userId: context.actorUserId || null,
+      securityRole: context.securityRole || null,
+    },
+    request: {
+      id: requestRow.id,
+      propertyId: requestRow.property_id || null,
+      requestType: requestRow.request_type,
+      status: requestRow.status,
+      requesterType: requestRow.requester_type,
+      subjectType: requestRow.subject_type,
+      subjectGuestId: requestRow.subject_guest_id || null,
+      subjectUserId: requestRow.subject_user_id || null,
+      subjectReservationId: requestRow.subject_reservation_id || null,
+      subjectEmailHashPresent: Boolean(requestRow.subject_email_hash),
+      subjectDocumentHashPresent: Boolean(requestRow.subject_document_hash),
+      dueAt: toIsoString(requestRow.due_at),
+      createdAt: toIsoString(requestRow.created_at) || nowIso(),
+      updatedAt: toIsoString(requestRow.updated_at) || nowIso(),
+    },
+    subject: {
+      type: requestRow.subject_type,
+      directIdentifiers: {
+        guestId: subjectGuestId,
+        userId: requestRow.subject_user_id || null,
+        reservationId: requestRow.subject_reservation_id || null,
+      },
+      hashOnly: Boolean(
+        (requestRow.subject_email_hash || requestRow.subject_document_hash) &&
+          !requestRow.subject_guest_id &&
+          !requestRow.subject_user_id &&
+          !requestRow.subject_reservation_id,
+      ),
+    },
+    proposedActions: buildAnonymizationDryRunProposedActions(counts, requestRow.subject_type),
+    blockedActions: buildAnonymizationDryRunBlockedActions(),
+    impactedRecords,
+    audit: {
+      requestEvents: [],
+      auditLogs,
+    },
+    warnings,
+  };
+  return {
+    ...base,
+    summary: summarizeAnonymizationDryRun(base),
+  };
+};
 
 const assertSuperadmin = (context: AuthContext) => {
   if (context.securityRole !== "SUPER_ADMIN_ROOMIX") throw new SecurityError(403, "SUPERADMIN_REQUIRED");
@@ -951,6 +1318,15 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
     return db.prepare(`${sqlPrefix} (${placeholders})`).all(...params, ...reservationIds) as Record<string, unknown>[];
   };
 
+  const countByReservationIds = (sqlPrefix: string, params: string[], reservationIds: string[]) => {
+    if (!reservationIds.length) return 0;
+    const placeholders = reservationIds.map(() => "?").join(", ");
+    const row = db.prepare(`${sqlPrefix} (${placeholders})`).get(...params, ...reservationIds) as
+      | { count?: number | string | bigint }
+      | undefined;
+    return toCount(row?.count);
+  };
+
   const buildExportPreview = (context: AuthContext, requestRow: LgpdRequestRow): LgpdExportPreview => {
     assertExportPreviewAllowed(requestRow);
     const propertyId = requestRow.property_id || "";
@@ -1205,6 +1581,230 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
     };
   };
 
+  const buildAnonymizationDryRun = (context: AuthContext, requestRow: LgpdRequestRow): LgpdAnonymizationDryRun => {
+    assertAnonymizationDryRunAllowed(requestRow);
+    const propertyId = requestRow.property_id || "";
+    const property = db
+      .prepare(
+        `SELECT id
+         FROM properties
+         WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL
+         LIMIT 1`,
+      )
+      .get(propertyId, requestRow.tenant_id, requestRow.organization_id) as Record<string, unknown> | undefined;
+    if (!property) throw new SecurityError(404, "PROPERTY_NOT_FOUND");
+
+    const warnings: string[] = [];
+    if ((requestRow.subject_email_hash || requestRow.subject_document_hash) && !requestRow.subject_guest_id && !requestRow.subject_user_id && !requestRow.subject_reservation_id) {
+      warnings.push("subject_hash_only_requires_manual_review");
+    }
+
+    const reservationRowsById = new Map<string, Record<string, unknown>>();
+    const addReservationRows = (rows: Record<string, unknown>[]) => {
+      for (const row of rows) reservationRowsById.set(cleanText(row.id, 120), row);
+    };
+
+    let subjectGuestId = requestRow.subject_guest_id || null;
+    if (requestRow.subject_reservation_id) {
+      const reservation = db
+        .prepare(
+          `SELECT id, guest_id
+           FROM reservations
+           WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(requestRow.subject_reservation_id, requestRow.tenant_id, propertyId) as Record<string, unknown> | undefined;
+      if (reservation) {
+        addReservationRows([reservation]);
+        subjectGuestId ||= optionalText(reservation.guest_id, 120);
+      } else {
+        warnings.push("subject_reservation_not_found_in_scope");
+      }
+    }
+
+    if (subjectGuestId) {
+      const rows = db
+        .prepare(
+          `SELECT id, guest_id
+           FROM reservations
+           WHERE guest_id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+           ORDER BY check_in_date DESC, created_at DESC
+           LIMIT 100`,
+        )
+        .all(subjectGuestId, requestRow.tenant_id, propertyId) as Record<string, unknown>[];
+      addReservationRows(rows);
+    }
+
+    const reservationRows = [...reservationRowsById.values()];
+    const reservationIds = reservationRows.map((row) => cleanText(row.id, 120)).filter(Boolean);
+    const guestFromReservation = reservationRows.find((row) => optionalText(row.guest_id, 120))?.guest_id;
+    subjectGuestId ||= optionalText(guestFromReservation, 120);
+
+    const guestRow = subjectGuestId
+      ? (db
+          .prepare(
+            `SELECT id
+             FROM guests
+             WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+             LIMIT 1`,
+          )
+          .get(subjectGuestId, requestRow.tenant_id, propertyId) as Record<string, unknown> | undefined)
+      : undefined;
+    if (requestRow.subject_type === "guest" && !guestRow) warnings.push("subject_guest_not_found_in_scope");
+
+    const userRow = requestRow.subject_user_id
+      ? (db
+          .prepare(
+            `SELECT u.id
+             FROM users u
+             LEFT JOIN user_property_access upa
+               ON upa.user_id = u.id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+             WHERE u.id = ? AND u.tenant_id = ? AND u.deleted_at IS NULL
+               AND (upa.id IS NOT NULL OR u.security_role = 'SUPER_ADMIN_ROOMIX')
+             LIMIT 1`,
+          )
+          .get(propertyId, requestRow.subject_user_id, requestRow.tenant_id) as Record<string, unknown> | undefined)
+      : undefined;
+    if (requestRow.subject_type === "saas_user" && !userRow) warnings.push("subject_user_not_found_in_scope");
+
+    const communicationEventsCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_events
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const communicationNotificationsCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_notifications
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const communicationOutboxCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_outbox
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND recipient_type = 'guest'
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const fnrhReservationStatusesCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM fnrh_reservation_status
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const fnrhSubmissionLogsCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM fnrh_submission_logs
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const paymentRecordsCount = countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM payment_records
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    );
+    const billingInvoicesCount =
+      requestRow.subject_type === "property" || requestRow.subject_user_id
+        ? toCount(
+            (
+              db
+                .prepare(
+                  `SELECT COUNT(*) AS count
+                   FROM billing_invoices
+                   WHERE tenant_id = ? AND organization_id = ? AND property_id = ? AND deleted_at IS NULL`,
+                )
+                .get(requestRow.tenant_id, requestRow.organization_id, propertyId) as
+                | { count?: number | string | bigint }
+                | undefined
+            )?.count,
+          )
+        : 0;
+    const auditLogCount = toCount(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS count
+             FROM audit_logs
+             WHERE tenant_id = ? AND property_id = ? AND entity_type = 'lgpd_request' AND entity_id = ?`,
+          )
+          .get(requestRow.tenant_id, propertyId, requestRow.id) as { count?: number | string | bigint } | undefined
+      )?.count,
+    );
+    const auditLogs = (db
+      .prepare(
+        `SELECT id, actor_user_id, actor_role, action, entity_type, entity_id, event_type, severity, metadata_json, created_at
+         FROM audit_logs
+         WHERE tenant_id = ? AND property_id = ? AND entity_type = 'lgpd_request' AND entity_id = ?
+         ORDER BY created_at DESC
+         LIMIT 50`,
+      )
+      .all(requestRow.tenant_id, propertyId, requestRow.id) as Record<string, unknown>[]).map(mapAuditLogExport);
+
+    const dryRun = buildAnonymizationDryRunPayload({
+      context,
+      requestRow,
+      subjectGuestId,
+      counts: {
+        guests: guestRow ? 1 : 0,
+        users: userRow ? 1 : 0,
+        reservations: reservationRows.length,
+        communicationEvents: communicationEventsCount,
+        communicationNotifications: communicationNotificationsCount,
+        communicationOutbox: communicationOutboxCount,
+        fnrhReservationStatuses: fnrhReservationStatusesCount,
+        fnrhSubmissionLogs: fnrhSubmissionLogsCount,
+        billingInvoices: billingInvoicesCount,
+        paymentRecords: paymentRecordsCount,
+        auditLogs: auditLogCount,
+      },
+      warnings,
+      auditLogs,
+    });
+
+    addEvent(requestRow, context, {
+      eventType: "anonymization_dry_run_generated",
+      fromStatus: requestRow.status,
+      toStatus: requestRow.status,
+      metadata: {
+        requestType: requestRow.request_type,
+        subjectType: requestRow.subject_type,
+        summary: dryRun.summary,
+      },
+    });
+    return {
+      ...dryRun,
+      audit: {
+        ...dryRun.audit,
+        requestEvents: listEvents(requestRow.id).map(mapRequestEventExport),
+      },
+    };
+  };
+
   return {
     provider: "sqlite",
     async close() {
@@ -1400,6 +2000,14 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       const request = getPlatformRequestRow(context, requestId);
       return buildExportPreview(context, request);
     },
+    async buildLgpdAnonymizationDryRun(context, propertyId, requestId) {
+      const request = getPropertyRequest(context, propertyId, requestId);
+      return buildAnonymizationDryRun(context, request);
+    },
+    async buildPlatformLgpdAnonymizationDryRun(context, requestId) {
+      const request = getPlatformRequestRow(context, requestId);
+      return buildAnonymizationDryRun(context, request);
+    },
   };
 };
 
@@ -1519,6 +2127,12 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
         JSON.stringify(input.metadata || {}),
       ],
     );
+  };
+
+  const countByReservationIds = async (sql: string, params: unknown[], reservationIds: string[]) => {
+    if (!reservationIds.length) return 0;
+    const result = await pool.query<{ count: string | number | bigint }>(sql, [...params, reservationIds]);
+    return toCount(result.rows[0]?.count);
   };
 
   const buildExportPreview = async (context: AuthContext, requestRow: LgpdRequestRow): Promise<LgpdExportPreview> => {
@@ -1783,6 +2397,219 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     };
   };
 
+  const buildAnonymizationDryRun = async (
+    context: AuthContext,
+    requestRow: LgpdRequestRow,
+  ): Promise<LgpdAnonymizationDryRun> => {
+    assertAnonymizationDryRunAllowed(requestRow);
+    const propertyId = requestRow.property_id || "";
+    const propertyResult = await pool.query<Record<string, unknown>>(
+      `SELECT id
+       FROM properties
+       WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND deleted_at IS NULL
+       LIMIT 1`,
+      [propertyId, requestRow.tenant_id, requestRow.organization_id],
+    );
+    if (!propertyResult.rows[0]) throw new SecurityError(404, "PROPERTY_NOT_FOUND");
+
+    const warnings: string[] = [];
+    if ((requestRow.subject_email_hash || requestRow.subject_document_hash) && !requestRow.subject_guest_id && !requestRow.subject_user_id && !requestRow.subject_reservation_id) {
+      warnings.push("subject_hash_only_requires_manual_review");
+    }
+
+    const reservationRowsById = new Map<string, Record<string, unknown>>();
+    const addReservationRows = (rows: Record<string, unknown>[]) => {
+      for (const row of rows) reservationRowsById.set(cleanText(row.id, 120), row);
+    };
+
+    let subjectGuestId = requestRow.subject_guest_id || null;
+    if (requestRow.subject_reservation_id) {
+      const reservationResult = await pool.query<Record<string, unknown>>(
+        `SELECT id, guest_id
+         FROM reservations
+         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+         LIMIT 1`,
+        [requestRow.subject_reservation_id, requestRow.tenant_id, propertyId],
+      );
+      const reservation = reservationResult.rows[0];
+      if (reservation) {
+        addReservationRows([reservation]);
+        subjectGuestId ||= optionalText(reservation.guest_id, 120);
+      } else {
+        warnings.push("subject_reservation_not_found_in_scope");
+      }
+    }
+
+    if (subjectGuestId) {
+      const reservationsResult = await pool.query<Record<string, unknown>>(
+        `SELECT id, guest_id
+         FROM reservations
+         WHERE guest_id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+         ORDER BY check_in_date DESC, created_at DESC
+         LIMIT 100`,
+        [subjectGuestId, requestRow.tenant_id, propertyId],
+      );
+      addReservationRows(reservationsResult.rows);
+    }
+
+    const reservationRows = [...reservationRowsById.values()];
+    const reservationIds = reservationRows.map((row) => cleanText(row.id, 120)).filter(Boolean);
+    const guestFromReservation = reservationRows.find((row) => optionalText(row.guest_id, 120))?.guest_id;
+    subjectGuestId ||= optionalText(guestFromReservation, 120);
+
+    const guestRow = subjectGuestId
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT id
+             FROM guests
+             WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+             LIMIT 1`,
+            [subjectGuestId, requestRow.tenant_id, propertyId],
+          )
+        ).rows[0]
+      : undefined;
+    if (requestRow.subject_type === "guest" && !guestRow) warnings.push("subject_guest_not_found_in_scope");
+
+    const userRow = requestRow.subject_user_id
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT u.id
+             FROM users u
+             LEFT JOIN user_property_access upa
+               ON upa.user_id = u.id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+             WHERE u.id = $2 AND u.tenant_id = $3 AND u.deleted_at IS NULL
+               AND (upa.id IS NOT NULL OR u.security_role = 'SUPER_ADMIN_ROOMIX')
+             LIMIT 1`,
+            [propertyId, requestRow.subject_user_id, requestRow.tenant_id],
+          )
+        ).rows[0]
+      : undefined;
+    if (requestRow.subject_type === "saas_user" && !userRow) warnings.push("subject_user_not_found_in_scope");
+
+    const scopedParams = [requestRow.tenant_id, requestRow.organization_id, propertyId];
+    const communicationEventsCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_events
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const communicationNotificationsCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_notifications
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const communicationOutboxCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM communication_outbox
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND recipient_type = 'guest'
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const fnrhReservationStatusesCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM fnrh_reservation_status
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const fnrhSubmissionLogsCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM fnrh_submission_logs
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const paymentRecordsCount = await countByReservationIds(
+      `SELECT COUNT(*) AS count
+       FROM payment_records
+       WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+         AND reservation_id = ANY($4::text[])`,
+      scopedParams,
+      reservationIds,
+    );
+    const billingInvoicesCount =
+      requestRow.subject_type === "property" || requestRow.subject_user_id
+        ? toCount(
+            (
+              await pool.query<{ count: string | number | bigint }>(
+                `SELECT COUNT(*) AS count
+                 FROM billing_invoices
+                 WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3 AND deleted_at IS NULL`,
+                [requestRow.tenant_id, requestRow.organization_id, propertyId],
+              )
+            ).rows[0]?.count,
+          )
+        : 0;
+    const auditLogCount = toCount(
+      (
+        await pool.query<{ count: string | number | bigint }>(
+          `SELECT COUNT(*) AS count
+           FROM audit_logs
+           WHERE tenant_id = $1 AND property_id = $2 AND entity_type = 'lgpd_request' AND entity_id = $3`,
+          [requestRow.tenant_id, propertyId, requestRow.id],
+        )
+      ).rows[0]?.count,
+    );
+    const auditLogs = (
+      await pool.query<Record<string, unknown>>(
+        `SELECT id, actor_user_id, actor_role, action, entity_type, entity_id, event_type, severity, metadata_json, created_at
+         FROM audit_logs
+         WHERE tenant_id = $1 AND property_id = $2 AND entity_type = 'lgpd_request' AND entity_id = $3
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [requestRow.tenant_id, propertyId, requestRow.id],
+      )
+    ).rows.map(mapAuditLogExport);
+
+    const dryRun = buildAnonymizationDryRunPayload({
+      context,
+      requestRow,
+      subjectGuestId,
+      counts: {
+        guests: guestRow ? 1 : 0,
+        users: userRow ? 1 : 0,
+        reservations: reservationRows.length,
+        communicationEvents: communicationEventsCount,
+        communicationNotifications: communicationNotificationsCount,
+        communicationOutbox: communicationOutboxCount,
+        fnrhReservationStatuses: fnrhReservationStatusesCount,
+        fnrhSubmissionLogs: fnrhSubmissionLogsCount,
+        billingInvoices: billingInvoicesCount,
+        paymentRecords: paymentRecordsCount,
+        auditLogs: auditLogCount,
+      },
+      warnings,
+      auditLogs,
+    });
+
+    await addEvent(pool, requestRow, context, {
+      eventType: "anonymization_dry_run_generated",
+      fromStatus: requestRow.status,
+      toStatus: requestRow.status,
+      metadata: {
+        requestType: requestRow.request_type,
+        subjectType: requestRow.subject_type,
+        summary: dryRun.summary,
+      },
+    });
+    return {
+      ...dryRun,
+      audit: {
+        ...dryRun.audit,
+        requestEvents: (await listEvents(requestRow.id)).map(mapRequestEventExport),
+      },
+    };
+  };
+
   return {
     provider: "postgres",
     async close() {
@@ -1977,6 +2804,14 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     async buildPlatformLgpdExportPreview(context, requestId) {
       const request = await getPlatformRequestRow(context, requestId);
       return buildExportPreview(context, request);
+    },
+    async buildLgpdAnonymizationDryRun(context, propertyId, requestId) {
+      const request = await getPropertyRequest(context, propertyId, requestId);
+      return buildAnonymizationDryRun(context, request);
+    },
+    async buildPlatformLgpdAnonymizationDryRun(context, requestId) {
+      const request = await getPlatformRequestRow(context, requestId);
+      return buildAnonymizationDryRun(context, request);
     },
   };
 };

@@ -178,6 +178,58 @@ type LgpdExportPreviewPayload = {
   };
 };
 
+type LgpdAnonymizationDryRunPayload = {
+  dryRun: {
+    request: {
+      id: string;
+      propertyId: string;
+      requestType: string;
+      status: string;
+    };
+    subject: {
+      directIdentifiers: {
+        guestId?: string | null;
+        userId?: string | null;
+        reservationId?: string | null;
+      };
+      hashOnly: boolean;
+    };
+    proposedActions: Array<{
+      table: string;
+      field: string;
+      action: "mask" | "redact" | "retain" | "skip";
+      reason: string;
+      count: number;
+      risk: "low" | "medium" | "high";
+    }>;
+    blockedActions: Array<{
+      area: string;
+      reason: string;
+      legalOrOperationalNeed: string;
+    }>;
+    impactedRecords: {
+      guests: number;
+      reservations: number;
+      communications: number;
+      fnrh: number;
+      billing: number;
+      payments: number;
+      auditLogs: number;
+    };
+    audit: {
+      requestEvents: Array<{ eventType: string }>;
+      auditLogs: unknown[];
+    };
+    summary: {
+      proposedActionCount: number;
+      blockedActionCount: number;
+      impactedRecordCount: number;
+      warningCount: number;
+    };
+    warnings: string[];
+  };
+};
+
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 
 try {
@@ -256,12 +308,24 @@ try {
     return { data, cookie: setCookie.split(";")[0] };
   };
 
-  const getAlphaGuestSnapshot = async (): Promise<{ document_number: string; full_name: string; email: string }> => {
+  const getAlphaGuestSnapshot = async (): Promise<{
+    document_number: string;
+    full_name: string;
+    email: string;
+    phone: string | null;
+    notes: string | null;
+  }> => {
     if (usePostgres) {
       const pool = openPostgresPool();
       try {
-        const result = await pool.query<{ document_number: string; full_name: string; email: string }>(
-          "SELECT document_number, full_name, email FROM guests WHERE id = $1",
+        const result = await pool.query<{
+          document_number: string;
+          full_name: string;
+          email: string;
+          phone: string | null;
+          notes: string | null;
+        }>(
+          "SELECT document_number, full_name, email, phone, notes FROM guests WHERE id = $1",
           ["guest-qa-alpha-ana"],
         );
         assert(result.rows[0], "Alpha guest fixture should exist in PostgreSQL.");
@@ -274,8 +338,14 @@ try {
     const checkDb = openRoomixDatabase();
     try {
       const row = checkDb
-        .prepare("SELECT document_number, full_name, email FROM guests WHERE id = ?")
-        .get("guest-qa-alpha-ana") as { document_number: string; full_name: string; email: string };
+        .prepare("SELECT document_number, full_name, email, phone, notes FROM guests WHERE id = ?")
+        .get("guest-qa-alpha-ana") as {
+        document_number: string;
+        full_name: string;
+        email: string;
+        phone: string | null;
+        notes: string | null;
+      };
       assert(row, "Alpha guest fixture should exist in SQLite.");
       return row;
     } finally {
@@ -384,6 +454,8 @@ try {
     201,
     "superadmin creates beta LGPD request",
   );
+  sensitiveLeakValues.add("LGPD-SMOKE-DOC-B");
+  sensitiveLeakValues.add("beta.subject@example.invalid");
 
   await expectJson(
     await api("/api/properties/prop-qa-beta/lgpd/requests", {
@@ -486,6 +558,134 @@ try {
     "Platform export preview must not expose rendered communication body content",
   );
 
+  await expectJson(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    409,
+    "access_export requests cannot generate anonymization dry-run",
+  );
+
+  const anonymizationDetail = await expectJson<LgpdRequestPayload>(
+    await api("/api/properties/prop-qa-alpha/lgpd/requests", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+      body: JSON.stringify({
+        ...createBody,
+        requestType: "anonymization",
+        requesterEmail: "anon.requester@example.invalid",
+        subjectEmail: "anon.subject@example.invalid",
+        subjectDocument: "LGPD-SMOKE-DOC-D",
+      }),
+    }),
+    201,
+    "owner registers anonymization request without changing data",
+  );
+  sensitiveLeakValues.add("LGPD-SMOKE-DOC-D");
+  sensitiveLeakValues.add("anon.subject@example.invalid");
+
+  const ownerAnonymizationDryRun = await expectJson<LgpdAnonymizationDryRunPayload>(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${anonymizationDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    200,
+    "owner generates anonymization dry-run",
+  );
+  assert.equal(ownerAnonymizationDryRun.dryRun.request.id, anonymizationDetail.request.id);
+  assert.equal(ownerAnonymizationDryRun.dryRun.request.requestType, "anonymization");
+  assert.equal(ownerAnonymizationDryRun.dryRun.request.propertyId, "prop-qa-alpha");
+  assert.equal(ownerAnonymizationDryRun.dryRun.subject.directIdentifiers.guestId, "guest-qa-alpha-ana");
+  assert(ownerAnonymizationDryRun.dryRun.proposedActions.length > 0, "Dry-run should include proposed actions");
+  assert(ownerAnonymizationDryRun.dryRun.blockedActions.length > 0, "Dry-run should include blocked/retained areas");
+  assert(
+    ownerAnonymizationDryRun.dryRun.proposedActions.some(
+      (action) => action.table === "guests" && action.field === "document_number" && action.action === "redact",
+    ),
+    "Dry-run should propose guest document redaction",
+  );
+  assert(
+    ownerAnonymizationDryRun.dryRun.blockedActions.some((action) => action.area === "audit_logs"),
+    "Dry-run should retain audit logs",
+  );
+  assert(
+    ownerAnonymizationDryRun.dryRun.audit.requestEvents.some(
+      (event) => event.eventType === "anonymization_dry_run_generated",
+    ),
+    "Anonymization dry-run must append a request event",
+  );
+  assertNoSensitiveSubjectLeak(ownerAnonymizationDryRun, "owner anonymization dry-run");
+  assertNoExportSecretLeak(ownerAnonymizationDryRun, "owner anonymization dry-run");
+  assert(
+    !JSON.stringify(ownerAnonymizationDryRun).includes("bodyRendered"),
+    "Dry-run must not expose rendered communication body content",
+  );
+
+  const alphaGuestAfterAnonymizationDryRun = await getAlphaGuestSnapshot();
+  assert.deepEqual(
+    alphaGuestAfterAnonymizationDryRun,
+    alphaGuestBefore,
+    "Anonymization dry-run must not modify guest data",
+  );
+
+  await expectJson(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${anonymizationDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: viewer.cookie },
+    }),
+    403,
+    "viewer cannot generate anonymization dry-run",
+  );
+
+  await expectJson(
+    await api(`/api/properties/prop-qa-beta/lgpd/requests/${betaDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    403,
+    "property A owner cannot dry-run property B LGPD request",
+  );
+
+  const betaDeletionDetail = await expectJson<LgpdRequestPayload>(
+    await api("/api/properties/prop-qa-beta/lgpd/requests", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: superadmin.cookie },
+      body: JSON.stringify({
+        ...createBody,
+        requestType: "deletion",
+        subjectGuestId: "guest-qa-beta-carla",
+        requesterEmail: "delete.beta.requester@example.invalid",
+        subjectEmail: "delete.beta.subject@example.invalid",
+        subjectDocument: "LGPD-SMOKE-DOC-E",
+      }),
+    }),
+    201,
+    "superadmin registers beta deletion request",
+  );
+  sensitiveLeakValues.add("LGPD-SMOKE-DOC-E");
+  sensitiveLeakValues.add("delete.beta.subject@example.invalid");
+
+  const platformAnonymizationDryRun = await expectJson<LgpdAnonymizationDryRunPayload>(
+    await api(`/api/platform/lgpd/requests/${betaDeletionDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: superadmin.cookie },
+    }),
+    200,
+    "superadmin generates platform anonymization dry-run",
+  );
+  assert.equal(platformAnonymizationDryRun.dryRun.request.id, betaDeletionDetail.request.id);
+  assert.equal(platformAnonymizationDryRun.dryRun.request.propertyId, "prop-qa-beta");
+  assert.equal(platformAnonymizationDryRun.dryRun.request.requestType, "deletion");
+  assert(
+    platformAnonymizationDryRun.dryRun.audit.requestEvents.some(
+      (event) => event.eventType === "anonymization_dry_run_generated",
+    ),
+    "Platform dry-run must append a request event",
+  );
+  assertNoSensitiveSubjectLeak(platformAnonymizationDryRun, "platform anonymization dry-run");
+  assertNoExportSecretLeak(platformAnonymizationDryRun, "platform anonymization dry-run");
+
   for (const status of ["reviewing", "approved", "completed"]) {
     alphaDetail = await expectJson<LgpdRequestPayload>(
       await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/status`, {
@@ -519,6 +719,29 @@ try {
     "owner registers deletion request without deleting",
   );
   assert.equal(deletionDetail.request.requestType, "deletion");
+  sensitiveLeakValues.add("LGPD-SMOKE-DOC-C");
+  sensitiveLeakValues.add("delete.subject@example.invalid");
+
+  const ownerDeletionDryRun = await expectJson<LgpdAnonymizationDryRunPayload>(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${deletionDetail.request.id}/anonymization-dry-run`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    200,
+    "owner generates deletion dry-run without deleting data",
+  );
+  assert.equal(ownerDeletionDryRun.dryRun.request.requestType, "deletion");
+  assert(ownerDeletionDryRun.dryRun.proposedActions.length > 0, "Deletion dry-run should include proposed actions");
+  assert(ownerDeletionDryRun.dryRun.blockedActions.length > 0, "Deletion dry-run should include blocked actions");
+  assert(
+    ownerDeletionDryRun.dryRun.audit.requestEvents.some(
+      (event) => event.eventType === "anonymization_dry_run_generated",
+    ),
+    "Deletion dry-run must append a request event",
+  );
+  assertNoSensitiveSubjectLeak(ownerDeletionDryRun, "owner deletion dry-run");
+  assertNoExportSecretLeak(ownerDeletionDryRun, "owner deletion dry-run");
+
   await expectJson(
     await api(`/api/properties/prop-qa-alpha/lgpd/requests/${deletionDetail.request.id}/export-preview`, {
       method: "POST",
@@ -547,6 +770,7 @@ try {
     "lgpd_request.completed",
     "lgpd_request.rejected",
     "lgpd_request.export_preview_generated",
+    "lgpd_request.anonymization_dry_run_generated",
   ]) {
     assert(auditRows.some((row) => row.action === action), `Audit log should include ${action}`);
   }

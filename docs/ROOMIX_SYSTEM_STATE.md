@@ -172,10 +172,12 @@ Implemented foundation:
 - protected internal APIs for creating, listing, reading and changing request status
 - platform superadmin APIs for cross-property LGPD queue review
 - read-only export preview APIs for `access_export` and `portability`
-- audit logs for created, status changed, rejected, completed and export preview events
+- read-only anonymization dry-run APIs for `anonymization` and `deletion`
+- audit logs for created, status changed, rejected, completed, export preview and anonymization dry-run events
 - subject e-mail/document stored as hashes when no direct internal ID is available
-- deletion/anonymization request types are recorded only; no delete, anonymization or retention automation runs in this phase
+- deletion/anonymization request types support dry-run impact analysis only; no delete, anonymization or retention automation runs in this phase
 - export preview returns JSON only, does not create public links/files, and omits or masks password/session/token/API key/full document/rendered communication body/provider payload fields
+- anonymization dry-run returns JSON only with proposed field actions, retained/blocked areas, counts and warnings; it does not persist the full dry-run payload or expose full documents, rendered communication bodies, raw gateway/FNRH payloads, tokens or secrets
 
 Routes:
 
@@ -185,11 +187,15 @@ Routes:
 - `PATCH /api/properties/:propertyId/lgpd/requests/:requestId/status`
 - `POST /api/properties/:propertyId/lgpd/requests/:requestId/export-preview`
 - `GET /api/properties/:propertyId/lgpd/requests/:requestId/export-preview`
+- `POST /api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run`
+- `GET /api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run`
 - `GET /api/platform/lgpd/requests`
 - `GET /api/platform/lgpd/requests/:requestId`
 - `PATCH /api/platform/lgpd/requests/:requestId/status`
 - `POST /api/platform/lgpd/requests/:requestId/export-preview`
 - `GET /api/platform/lgpd/requests/:requestId/export-preview`
+- `POST /api/platform/lgpd/requests/:requestId/anonymization-dry-run`
+- `GET /api/platform/lgpd/requests/:requestId/anonymization-dry-run`
 
 Validation: `npm run lgpd:test`.
 

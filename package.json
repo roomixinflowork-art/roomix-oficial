@@ -42,6 +42,7 @@
     "db:seed": "tsx scripts/db-seed.ts",
     "db:test": "tsx scripts/db-security-smoke.ts && tsx scripts/communication-automations-smoke.ts",
     "db:context:test": "tsx scripts/db-context-smoke.ts",
+    "db:roles:test": "tsx scripts/db-roles-smoke.ts",
     "rls:shadow:test": "tsx scripts/rls-shadow-smoke.ts",
     "db:backup:pg": "tsx scripts/db-backup-postgres.ts",
     "db:restore:dry-run": "tsx scripts/db-restore-drill.ts --dry-run",

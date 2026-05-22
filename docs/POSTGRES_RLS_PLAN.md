@@ -1,6 +1,6 @@
 # PostgreSQL RLS Plan
 
-Status: Fase 4 - revisao e desenho de roles de banco
+Status: Fase 5 - teste local de roles separadas
 
 Data: 2026-05-21
 
@@ -479,25 +479,40 @@ Fase 4 - Revisao e desenho de roles de banco.
 - Nao executar SQL remoto, nao alterar `DATABASE_URL` e nao criar role no
   Railway nesta fase.
 
-Fase 5 - RLS parcial local.
+Fase 5 - Teste local de roles separadas.
+
+- Criar smoke local-only para roles `roomix_migration_admin_local`,
+  `roomix_app_runtime_local` e `roomix_worker_runtime_local`.
+- Provar grants sem tocar Railway, sem trocar `DATABASE_URL` remoto e sem RLS
+  real.
+- Status em 2026-05-22: smoke local criado em `scripts/db-roles-smoke.ts`, acionado por
+  `npm run db:roles:test`, exigindo PostgreSQL local `5433` e
+  `ROOMIX_DB_ROLES_CONFIRM=true`.
+- Resultado local inicial: migration role conseguiu DDL em tabela-probe,
+  runtime role conseguiu queries/DML de app e falhou em DDL, worker role acessou
+  apenas tabelas operacionais esperadas, runtime role participou de uma
+  policy-probe RLS sem bypass, runtime role leu mas nao escreveu em
+  `schema_migrations` e o cleanup removeu roles/objetos temporarios.
+
+Fase 6 - RLS parcial local.
 
 - Expandir para Onda 1 completa em PostgreSQL local.
 - Medir regressao de queries principais.
 - Testar rollback.
 
-Fase 6 - Staging com feature flag.
+Fase 7 - Staging com feature flag.
 
 - Aplicar somente depois de aprovacao manual.
 - Comecar por poucas tabelas.
 - Monitorar logs, 401/403/5xx e smokes.
 
-Fase 7 - Expansao gradual.
+Fase 8 - Expansao gradual.
 
 - Onda 2 depois de Tarifas/Mapa estarem cobertos por smokes fortes.
 - Onda 3 somente com desenho especifico para billing, FNRH, comunicacao,
   Channel Manager, webhooks e audit logs.
 
-Fase 8 - Producao real.
+Fase 9 - Producao real.
 
 - Aplicar apos restore drill, rollback testado, roles separadas, observabilidade
   e aprovacao manual.
@@ -722,21 +737,50 @@ Rollback de policies RLS deve continuar separado:
 - Nao remover dados.
 - Nao misturar rollback de role com rollback de migration sem plano explicito.
 
+## Fase 5 - teste local de roles separadas
+
+Status em 2026-05-22: smoke local criado em `scripts/db-roles-smoke.ts`.
+Esta fase continua restrita ao PostgreSQL local `5433`.
+
+Objetivo da prova:
+
+- Criar roles temporarias locais para migration, runtime app e worker.
+- Provar que todas sao `NOSUPERUSER` e `NOBYPASSRLS`.
+- Provar que a role de migration consegue DDL em objeto de teste.
+- Provar que a role runtime consegue queries/DML basicos de app, mas nao DDL.
+- Provar que a role worker acessa apenas tabelas operacionais esperadas.
+- Remover roles, grants e objetos de teste ao final.
+
+Regras mantidas:
+
+- Nao tocar Railway.
+- Nao trocar `DATABASE_URL` remoto.
+- Nao criar role remota.
+- Nao aplicar RLS real.
+- Nao criar migration oficial.
+
+Achado esperado da Fase 5:
+
+- O ambiente local continua usando `roomix_app` como owner/superuser, entao a
+  prova usa roles temporarias e `SET LOCAL ROLE` dentro de transacoes. Isso
+  valida grants e atributos sem alterar o runtime real do app.
+- A prova tambem usa uma tabela-probe local descartavel para confirmar que
+  `roomix_app_runtime_local` nao bypassa RLS quando uma policy temporaria esta
+  ativa. A tabela-probe e removida no cleanup.
+
 ### Proximo prompt recomendado
 
 ```
 Voce esta trabalhando no projeto Roomix SaaS principal.
 
 Workflow:
-RLS Fase 5 - teste local de roles separadas, sem Railway:
+RLS Fase 6 - preparar migration RLS local-only em poucas tabelas:
 /spec -> /plan -> /build -> /test -> /review
 
 Objetivo:
-Criar um script local-only que configure roles `roomix_migration_admin`,
-`roomix_app_runtime` e `roomix_worker_runtime` no PostgreSQL local 5433,
-rode migrations com a role admin, rode smokes com a role runtime, confirme
-que runtime nao tem SUPERUSER/BYPASSRLS/ownership/DDL e nao deixe role/policy
-ativa sem rollback documentado.
+Desenhar uma migration experimental local-only para RLS nas tabelas
+`room_types`, `rooms` e `room_beds`, usando as roles e o `withDbContext`
+testados localmente, com rollback e sem tocar Railway.
 
 Regras:
 Nao tocar Railway, nao alterar DATABASE_URL remoto, nao aplicar RLS oficial,

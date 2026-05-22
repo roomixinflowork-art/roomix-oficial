@@ -1,6 +1,6 @@
 # PostgreSQL RLS Plan
 
-Status: Fase 1 - documentacao tecnica apenas
+Status: Fase 4 - revisao e desenho de roles de banco
 
 Data: 2026-05-21
 
@@ -460,30 +460,288 @@ Fase 3 - Shadow mode local em inventario/reservas.
 
 - Criar experimento local para 2 ou 3 tabelas da Onda 1.
 - Rodar smokes de owner, viewer, superadmin e sem contexto.
+- Status em 2026-05-22: smoke experimental local criado em
+  `scripts/rls-shadow-smoke.ts`, acionado por `npm run rls:shadow:test`.
+  O smoke deve recusar Railway/production, exigir PostgreSQL local `5433` e
+  `ROOMIX_RLS_SHADOW_CONFIRM=true`, instalar policies temporarias em
+  `room_types`, `rooms` e `room_beds`, provar isolamento/`WITH CHECK` e
+  executar rollback ao final. Essa fase nao cria migration oficial e nao deve
+  ser aplicada em staging.
+- Resultado local: property A nao viu B, sem contexto viu 0, `WITH CHECK`
+  bloqueou insert/update fora de escopo, superadmin/worker dependeram de policy
+  explicita e o rollback removeu policies, RLS, FORCE RLS, dados e role
+  temporaria.
 
-Fase 4 - RLS parcial local.
+Fase 4 - Revisao e desenho de roles de banco.
+
+- Status em 2026-05-22: esta secao documenta o desenho de roles antes de
+  qualquer migration ou policy oficial.
+- Nao executar SQL remoto, nao alterar `DATABASE_URL` e nao criar role no
+  Railway nesta fase.
+
+Fase 5 - RLS parcial local.
 
 - Expandir para Onda 1 completa em PostgreSQL local.
 - Medir regressao de queries principais.
 - Testar rollback.
 
-Fase 5 - Staging com feature flag.
+Fase 6 - Staging com feature flag.
 
 - Aplicar somente depois de aprovacao manual.
 - Comecar por poucas tabelas.
 - Monitorar logs, 401/403/5xx e smokes.
 
-Fase 6 - Expansao gradual.
+Fase 7 - Expansao gradual.
 
 - Onda 2 depois de Tarifas/Mapa estarem cobertos por smokes fortes.
 - Onda 3 somente com desenho especifico para billing, FNRH, comunicacao,
   Channel Manager, webhooks e audit logs.
 
-Fase 7 - Producao real.
+Fase 8 - Producao real.
 
 - Aplicar apos restore drill, rollback testado, roles separadas, observabilidade
   e aprovacao manual.
 - Manter app-level guards como camada primaria.
+
+## Fase 4 - desenho detalhado de roles de banco
+
+### Diagnostico atual - Railway staging/piloto
+
+Auditoria sanitizada em 2026-05-22 via Railway CLI, sem imprimir senhas ou
+connection strings completas:
+
+- Projeto Railway vinculado: `triumphant-quietude`.
+- Ambiente Railway: `production`, usado operacionalmente como staging/piloto
+  controlado.
+- Servico app: `roomix-oficial`.
+- `roomix-oficial` usa `ROOMIX_DATABASE_PROVIDER=postgres`.
+- `roomix-oficial` usa `DATABASE_URL` apontando para:
+  - usuario: `postgres`;
+  - host interno: `postgres.railway.internal`;
+  - database: `railway`;
+  - porta: `5432`.
+- O servico `Postgres` expoe o mesmo host interno `postgres.railway.internal`.
+- O servico `Postgres-JM-Z` expoe outro host interno
+  `postgres-jm-z.railway.internal`; portanto, pelos metadados atuais, nao e o
+  banco que o app `roomix-oficial` usa.
+- O `railway.json` executa `npm run db:migrate && npm run start` no mesmo
+  processo de deploy/start. Hoje migrations e runtime usam a mesma connection
+  string.
+
+Pontos nao verificados nesta fase porque exigiriam SQL contra o banco remoto:
+
+- Se a role `postgres` no Railway e dona das tabelas.
+- Se a role `postgres` tem `SUPERUSER`.
+- Se a role `postgres` tem `BYPASSRLS`.
+- Se existe role adicional ja criada manualmente.
+
+Como criterio de seguranca, tratar a role atual `postgres` como admin ampla ate
+prova read-only em contrario. O achado local da Fase 3 reforca esse risco: o
+ambiente local usava uma role dona/superuser com bypass, e o smoke precisou de
+uma role temporaria `NOSUPERUSER NOBYPASSRLS` com `SET LOCAL ROLE` para provar
+RLS de verdade.
+
+### Riscos do modelo atual
+
+- Migrations e queries runtime compartilham a mesma credencial.
+- Se a credencial runtime for dona das tabelas, RLS pode ser contornado sem
+  `FORCE ROW LEVEL SECURITY`.
+- Se a credencial runtime for superuser ou tiver `BYPASSRLS`, RLS nao protege
+  as queries normais.
+- O app runtime possivelmente tem DDL demais para uma aplicacao web.
+- Um bug em repository, worker, script ou endpoint poderia executar operacao
+  alem do necessario se a role permitir.
+- Rollback de RLS fica mais arriscado se a mesma URL precisar migrar schema e
+  servir trafego ao mesmo tempo.
+
+### Desenho recomendado
+
+Criar roles separadas por finalidade, primeiro em banco local/isolado:
+
+| Role proposta | Uso | Login | Dono de tabelas | RLS | DDL |
+| --- | --- | --- | --- | --- | --- |
+| `roomix_migration_admin` | migrations/deploy controlado | sim | pode possuir ou alterar objetos | pode gerenciar policies | sim |
+| `roomix_app_runtime` | servidor web Roomix | sim | nao | `NOSUPERUSER NOBYPASSRLS` | nao |
+| `roomix_worker_runtime` | jobs/outbox/webhooks internos | sim | nao | `NOSUPERUSER NOBYPASSRLS`, contexto `worker` explicito | nao |
+| `roomix_report_readonly` | relatorios/BI futuro | sim ou sob demanda | nao | `NOSUPERUSER NOBYPASSRLS` | nao |
+| `roomix_runtime_grants` | grupo NOLOGIN para grants comuns | nao | nao | sem bypass | nao |
+
+Principios:
+
+- A role runtime do app nunca deve ser dona das tabelas.
+- A role runtime do app nao deve ter `SUPERUSER`, `BYPASSRLS`, `CREATEDB`,
+  `CREATEROLE`, `REPLICATION`, `CREATE` no schema `public`, nem permissao de
+  `ALTER`, `DROP` ou `TRUNCATE`.
+- A role migration/admin deve ser usada apenas no passo de migration, nunca no
+  servidor HTTP.
+- Worker/service role tambem deve passar por RLS; acessos globais precisam de
+  `context_kind='worker'` e policies explicitas.
+- Read-only/report role futura deve comecar sem acesso a dados sensiveis e sem
+  PII sempre que possivel.
+
+### Privilegios iniciais por role
+
+`roomix_migration_admin`:
+
+- Conectar no database Roomix.
+- `USAGE` e `CREATE` no schema `public`.
+- Criar/alterar/dropar tabelas, indices, constraints, policies e migrations.
+- Administrar ownership de objetos conforme estrategia escolhida.
+- Nao usado pelo app runtime.
+
+`roomix_app_runtime`:
+
+- `CONNECT` no database Roomix.
+- `USAGE` no schema `public`.
+- `USAGE, SELECT` em sequences necessarias.
+- `SELECT`, `INSERT`, `UPDATE`, `DELETE` apenas nas tabelas que o app precisa.
+- Sem `CREATE` no schema.
+- Sem ownership de tabelas.
+- Sem grants administrativos.
+
+`roomix_worker_runtime`:
+
+- Mesmo baseline de runtime, mas com grants restritos aos dominios de jobs:
+  outbox, comunicacao, Channel Manager interno, billing interno, FNRH sandbox e
+  logs operacionais conforme desenho especifico.
+- Policies devem exigir contexto service/worker explicito. Nao usar bypass
+  implicito para facilitar jobs.
+
+`roomix_report_readonly` futura:
+
+- `CONNECT`, `USAGE`, `SELECT` em views/tabelas aprovadas.
+- Preferir views sanitizadas e agregadas.
+- Sem `INSERT`, `UPDATE`, `DELETE`.
+- Sem acesso direto a payloads FNRH, documentos, tokens, webhooks, cartao ou
+  segredos.
+
+### Variaveis de ambiente propostas
+
+Objetivo: separar credencial de migration da credencial de runtime sem expor
+valores em logs ou docs.
+
+- `DATABASE_URL`: manter como URL runtime do app, apontando para
+  `roomix_app_runtime`.
+- `DATABASE_URL_MIGRATION`: URL de migration/admin usada somente por
+  `npm run db:migrate`.
+- `DATABASE_URL_WORKER`: opcional, se workers forem separados do processo HTTP.
+- `ROOMIX_DATABASE_PROVIDER=postgres`: permanece.
+- `ROOMIX_DATABASE_POOL_MAX`, `ROOMIX_DATABASE_IDLE_TIMEOUT_MS` e
+  `ROOMIX_DATABASE_CONNECTION_TIMEOUT_MS`: continuam sem relacao direta com
+  privilegios.
+
+Alternativa de menor mudanca para rollout:
+
+- Introduzir primeiro `DATABASE_URL_MIGRATION`.
+- Ajustar `db:migrate` para preferir `DATABASE_URL_MIGRATION` quando presente.
+- Manter `DATABASE_URL` como runtime.
+- Nao alterar endpoints nem repositories nessa etapa.
+
+### Fluxo de migration vs runtime
+
+Fluxo futuro recomendado:
+
+1. Build da app sem tocar banco.
+2. Step de migration usa `DATABASE_URL_MIGRATION`.
+3. `db:migrate` roda com role admin/migration e aplica DDL.
+4. App inicia com `DATABASE_URL` runtime.
+5. Runtime abre pool apenas com `roomix_app_runtime`.
+6. Requests usam `withDbContext` antes de queries protegidas por RLS.
+7. Workers usam `DATABASE_URL_WORKER` ou contexto worker explicito, conforme
+   decisao operacional.
+
+O modelo atual em `railway.json` ainda mistura migration e start no mesmo
+comando. Antes de staging com RLS, o deploy deve ser redesenhado para garantir
+que o processo HTTP nao herde a credencial de migration/admin.
+
+### Plano local de teste
+
+Fase local antes de qualquer Railway:
+
+1. Criar roles locais equivalentes em PostgreSQL 5433.
+2. Migrar schema com `roomix_migration_admin`.
+3. Rodar app/smokes com `roomix_app_runtime`.
+4. Confirmar que `roomix_app_runtime` nao e dona das tabelas.
+5. Confirmar que `roomix_app_runtime` nao tem `SUPERUSER` nem `BYPASSRLS`.
+6. Rodar:
+   - `npm run db:postgres:test`;
+   - `npm run db:context:test`;
+   - `npm run rls:shadow:test`;
+   - `npm run security:test`;
+   - smokes de owner A contra propriedade B.
+7. Confirmar que migration falha com runtime role quando tenta DDL.
+8. Confirmar que runtime falha sem grants necessarios e documentar grants
+   minimos ate o app passar.
+
+### Plano staging futuro
+
+Somente apos teste local:
+
+1. Criar backup/restore point antes de qualquer role change.
+2. Criar roles no Railway manualmente ou por script aprovado, sem imprimir
+   senhas.
+3. Conceder grants minimos para `roomix_app_runtime`.
+4. Configurar `DATABASE_URL_MIGRATION` no app service, sem deploy automatico se
+   a ferramenta permitir.
+5. Trocar `DATABASE_URL` para a runtime role em janela controlada.
+6. Deployar com health check e smokes:
+   - `/api/health`;
+   - login;
+   - `/api/auth/me`;
+   - propriedades;
+   - inventario;
+   - tarifas;
+   - mapa;
+   - workers desligados/seguros.
+7. Nao ativar RLS ainda nesse passo se a mudanca for apenas roles.
+8. Depois de estabilizar roles, iniciar migration RLS local/staging por poucas
+   tabelas.
+
+### Rollback
+
+Rollback operacional se role runtime quebrar app:
+
+1. Nao alterar schema durante rollback de credenciais.
+2. Reverter `DATABASE_URL` do app para a URL anterior pelo painel/CLI Railway,
+   sem imprimir valor.
+3. Manter `DATABASE_URL_MIGRATION` intacta.
+4. Redeployar ou reiniciar app service.
+5. Validar `/api/health`, login, `/api/auth/me`, inventario, tarifas e mapa.
+6. Conferir logs sem secrets.
+7. Abrir incidente com:
+   - horario;
+   - role usada;
+   - endpoint afetado;
+   - grant ausente ou erro observado;
+   - acao de correcao.
+
+Rollback de policies RLS deve continuar separado:
+
+- Desabilitar RLS por tabela.
+- Dropar policies da onda afetada.
+- Nao remover dados.
+- Nao misturar rollback de role com rollback de migration sem plano explicito.
+
+### Proximo prompt recomendado
+
+```
+Voce esta trabalhando no projeto Roomix SaaS principal.
+
+Workflow:
+RLS Fase 5 - teste local de roles separadas, sem Railway:
+/spec -> /plan -> /build -> /test -> /review
+
+Objetivo:
+Criar um script local-only que configure roles `roomix_migration_admin`,
+`roomix_app_runtime` e `roomix_worker_runtime` no PostgreSQL local 5433,
+rode migrations com a role admin, rode smokes com a role runtime, confirme
+que runtime nao tem SUPERUSER/BYPASSRLS/ownership/DDL e nao deixe role/policy
+ativa sem rollback documentado.
+
+Regras:
+Nao tocar Railway, nao alterar DATABASE_URL remoto, nao aplicar RLS oficial,
+nao criar migration oficial ainda, nao imprimir secrets.
+```
 
 ## Criterios para iniciar Fase 2
 
@@ -505,3 +763,9 @@ Antes de implementar qualquer codigo:
   https://www.postgresql.org/docs/current/sql-createpolicy.html
 - PostgreSQL configuration functions, including transaction-local context:
   https://www.postgresql.org/docs/current/functions-admin.html
+- PostgreSQL role attributes:
+  https://www.postgresql.org/docs/current/role-attributes.html
+- Railway PostgreSQL:
+  https://docs.railway.com/databases/postgresql
+- Railway variables:
+  https://docs.railway.com/variables/reference

@@ -230,6 +230,46 @@ type LgpdAnonymizationDryRunPayload = {
   };
 };
 
+type LgpdRetentionReportPayload = {
+  report: {
+    propertyId: string | null;
+    policyVersion: string;
+    summary: {
+      totalRecords: number;
+      candidatesForFutureReview: number;
+      blockedFromAutoDeletion: number;
+      categoryCount: number;
+      warningCount: number;
+      actionMode: "report_only";
+    };
+    categories: Array<{
+      area: string;
+      table: string;
+      totalRecords: number;
+      candidatesForFutureReview: number;
+      blockedFromAutoDeletion: number;
+      actionMode: "report_only";
+    }>;
+    warnings: string[];
+  };
+};
+
+type LgpdConsentPayload = {
+  consent: {
+    id: string;
+    propertyId: string;
+    subjectType: string;
+    subjectGuestId?: string | null;
+    subjectEmailHashPresent: boolean;
+    subjectDocumentHashPresent: boolean;
+    consentPurpose: string;
+    status: string;
+    source: string;
+    policyVersion: string;
+  };
+  events: Array<{ eventType: string; fromStatus?: string | null; toStatus?: string | null }>;
+};
+
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 
 try {
@@ -361,6 +401,8 @@ try {
           `SELECT action, metadata_json
            FROM audit_logs
            WHERE action LIKE 'lgpd_request.%'
+              OR action LIKE 'lgpd_consent.%'
+              OR action = 'lgpd.retention_report_generated'
            ORDER BY created_at ASC`,
         );
         return result.rows;
@@ -376,6 +418,8 @@ try {
           `SELECT action, metadata_json
            FROM audit_logs
            WHERE action LIKE 'lgpd_request.%'
+              OR action LIKE 'lgpd_consent.%'
+              OR action = 'lgpd.retention_report_generated'
            ORDER BY created_at ASC`,
         )
         .all() as Array<{ action: string; metadata_json: string | null }>;
@@ -485,6 +529,198 @@ try {
   );
   assert(platformList.requests.some((request) => request.id === alphaDetail.request.id), "Platform list should include alpha request");
   assert(platformList.requests.some((request) => request.id === betaDetail.request.id), "Platform list should include beta request");
+
+  const ownerRetentionReport = await expectJson<LgpdRetentionReportPayload>(
+    await api("/api/properties/prop-qa-alpha/lgpd/retention-report", {
+      headers: { cookie: owner.cookie },
+    }),
+    200,
+    "owner generates LGPD retention report",
+  );
+  assert.equal(ownerRetentionReport.report.propertyId, "prop-qa-alpha");
+  assert.equal(ownerRetentionReport.report.summary.actionMode, "report_only");
+  assert(
+    ownerRetentionReport.report.categories.every((category) => category.actionMode === "report_only"),
+    "Retention report categories must remain report-only",
+  );
+  assert(
+    ownerRetentionReport.report.categories.some((category) => category.table === "guests"),
+    "Retention report should include guests",
+  );
+  assert(
+    ownerRetentionReport.report.categories.some((category) => category.table === "reservations"),
+    "Retention report should include reservations",
+  );
+  assert(
+    ownerRetentionReport.report.categories.some((category) => category.table === "audit_logs"),
+    "Retention report should include audit logs",
+  );
+  assertNoSensitiveSubjectLeak(ownerRetentionReport, "owner retention report");
+  assertNoExportSecretLeak(ownerRetentionReport, "owner retention report");
+
+  await expectJson(
+    await api("/api/properties/prop-qa-alpha/lgpd/retention-report", {
+      headers: { cookie: viewer.cookie },
+    }),
+    403,
+    "viewer cannot generate LGPD retention report",
+  );
+
+  await expectJson(
+    await api("/api/properties/prop-qa-beta/lgpd/retention-report", {
+      headers: { cookie: owner.cookie },
+    }),
+    403,
+    "property A owner cannot generate property B retention report",
+  );
+
+  const platformRetentionReport = await expectJson<LgpdRetentionReportPayload>(
+    await api("/api/platform/lgpd/retention-report", {
+      headers: { cookie: superadmin.cookie },
+    }),
+    200,
+    "superadmin generates platform LGPD retention report",
+  );
+  assert.equal(platformRetentionReport.report.propertyId, null);
+  assert.equal(platformRetentionReport.report.summary.actionMode, "report_only");
+  assertNoSensitiveSubjectLeak(platformRetentionReport, "platform retention report");
+  assertNoExportSecretLeak(platformRetentionReport, "platform retention report");
+
+  const rawConsentDocument = "LGPD-CONSENT-DOC-A";
+  const rawConsentEmail = "consent.subject@example.invalid";
+  sensitiveLeakValues.add(rawConsentDocument);
+  sensitiveLeakValues.add(rawConsentEmail);
+  const consentBody = {
+    subjectType: "guest",
+    subjectGuestId: "guest-qa-alpha-ana",
+    subjectEmail: rawConsentEmail,
+    subjectDocument: rawConsentDocument,
+    consentPurpose: "pre_checkin",
+    source: "admin",
+    policyVersion: "privacy-2026-05",
+    metadata: {
+      source: "lgpd-smoke",
+      documentNumber: rawConsentDocument,
+      token: "consent-token-must-not-leak",
+    },
+  };
+
+  const alphaConsent = await expectJson<LgpdConsentPayload>(
+    await api("/api/properties/prop-qa-alpha/lgpd/consents", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+      body: JSON.stringify(consentBody),
+    }),
+    201,
+    "owner creates LGPD consent",
+  );
+  assert.equal(alphaConsent.consent.propertyId, "prop-qa-alpha");
+  assert.equal(alphaConsent.consent.status, "granted");
+  assert.equal(alphaConsent.consent.consentPurpose, "pre_checkin");
+  assert(alphaConsent.consent.subjectEmailHashPresent, "Consent email must be stored as hash only");
+  assert(alphaConsent.consent.subjectDocumentHashPresent, "Consent document must be stored as hash only");
+  assert(alphaConsent.events.some((event) => event.eventType === "consent.granted"), "Consent grant event should be recorded");
+  assertNoSensitiveSubjectLeak(alphaConsent, "alpha consent create response");
+  assertNoExportSecretLeak(alphaConsent, "alpha consent create response");
+  assert(!JSON.stringify(alphaConsent).includes("consent-token-must-not-leak"), "Consent response must not leak metadata token");
+
+  await expectJson(
+    await api("/api/properties/prop-qa-alpha/lgpd/consents", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: viewer.cookie },
+      body: JSON.stringify(consentBody),
+    }),
+    403,
+    "viewer cannot create LGPD consent",
+  );
+
+  const alphaConsentList = await expectJson<{ consents: Array<{ id: string; propertyId: string; status: string }> }>(
+    await api("/api/properties/prop-qa-alpha/lgpd/consents", {
+      headers: { cookie: owner.cookie },
+    }),
+    200,
+    "owner lists LGPD consents",
+  );
+  assert(alphaConsentList.consents.some((consent) => consent.id === alphaConsent.consent.id), "Alpha consent list should include consent");
+  assertNoSensitiveSubjectLeak(alphaConsentList, "alpha consent list");
+  assertNoExportSecretLeak(alphaConsentList, "alpha consent list");
+
+  const alphaConsentDetail = await expectJson<LgpdConsentPayload>(
+    await api(`/api/properties/prop-qa-alpha/lgpd/consents/${alphaConsent.consent.id}`, {
+      headers: { cookie: owner.cookie },
+    }),
+    200,
+    "owner reads LGPD consent",
+  );
+  assert.equal(alphaConsentDetail.consent.id, alphaConsent.consent.id);
+  assert(alphaConsentDetail.events.some((event) => event.eventType === "consent.granted"), "Consent detail should include grant event");
+
+  await expectJson(
+    await api(`/api/properties/prop-qa-alpha/lgpd/consents/${alphaConsent.consent.id}/revoke`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: viewer.cookie },
+      body: JSON.stringify({ note: "viewer blocked" }),
+    }),
+    403,
+    "viewer cannot revoke LGPD consent",
+  );
+
+  const revokedConsent = await expectJson<LgpdConsentPayload>(
+    await api(`/api/properties/prop-qa-alpha/lgpd/consents/${alphaConsent.consent.id}/revoke`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+      body: JSON.stringify({ note: "revoked by smoke", metadata: { token: "revoke-token-must-not-leak" } }),
+    }),
+    200,
+    "owner revokes LGPD consent",
+  );
+  assert.equal(revokedConsent.consent.status, "revoked");
+  assert(
+    revokedConsent.events.some((event) => event.eventType === "consent.revoked"),
+    "Consent revoke event should be recorded",
+  );
+  assertNoSensitiveSubjectLeak(revokedConsent, "revoked consent response");
+  assertNoExportSecretLeak(revokedConsent, "revoked consent response");
+  assert(!JSON.stringify(revokedConsent).includes("revoke-token-must-not-leak"), "Revoke response must not leak metadata token");
+
+  sensitiveLeakValues.add("LGPD-CONSENT-DOC-B");
+  sensitiveLeakValues.add("beta.consent.subject@example.invalid");
+  const betaConsent = await expectJson<LgpdConsentPayload>(
+    await api("/api/properties/prop-qa-beta/lgpd/consents", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: superadmin.cookie },
+      body: JSON.stringify({
+        ...consentBody,
+        subjectGuestId: "guest-qa-beta-carla",
+        subjectEmail: "beta.consent.subject@example.invalid",
+        subjectDocument: "LGPD-CONSENT-DOC-B",
+      }),
+    }),
+    201,
+    "superadmin creates beta LGPD consent",
+  );
+  assertNoSensitiveSubjectLeak(betaConsent, "beta consent create response");
+  assertNoExportSecretLeak(betaConsent, "beta consent create response");
+
+  await expectJson(
+    await api("/api/properties/prop-qa-beta/lgpd/consents", {
+      headers: { cookie: owner.cookie },
+    }),
+    403,
+    "property A owner cannot list property B LGPD consents",
+  );
+
+  const platformConsents = await expectJson<{ consents: Array<{ id: string; propertyId: string; status: string }> }>(
+    await api("/api/platform/lgpd/consents", {
+      headers: { cookie: superadmin.cookie },
+    }),
+    200,
+    "superadmin lists platform LGPD consents",
+  );
+  assert(platformConsents.consents.some((consent) => consent.id === alphaConsent.consent.id), "Platform consents should include alpha consent");
+  assert(platformConsents.consents.some((consent) => consent.id === betaConsent.consent.id), "Platform consents should include beta consent");
+  assertNoSensitiveSubjectLeak(platformConsents, "platform consents list");
+  assertNoExportSecretLeak(platformConsents, "platform consents list");
 
   const ownerExportPreview = await expectJson<LgpdExportPreviewPayload>(
     await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/export-preview`, {
@@ -771,12 +1007,18 @@ try {
     "lgpd_request.rejected",
     "lgpd_request.export_preview_generated",
     "lgpd_request.anonymization_dry_run_generated",
+    "lgpd.retention_report_generated",
+    "lgpd_consent.granted",
+    "lgpd_consent.revoked",
   ]) {
     assert(auditRows.some((row) => row.action === action), `Audit log should include ${action}`);
   }
   assertNoSensitiveSubjectLeak(auditRows, "audit logs");
+  assertNoExportSecretLeak(auditRows, "audit logs");
   assert(!output.join("").includes(rawSubjectDocument), "Server output must not include raw document");
   assert(!output.join("").includes(rawSubjectEmail), "Server output must not include raw subject email");
+  assert(!output.join("").includes(rawConsentDocument), "Server output must not include raw consent document");
+  assert(!output.join("").includes(rawConsentEmail), "Server output must not include raw consent email");
 } finally {
   await stopChild(appProcess);
   await removeTempDir(tempDir);

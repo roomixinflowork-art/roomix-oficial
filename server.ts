@@ -1531,6 +1531,21 @@ async function startServer() {
     recordAuditEvent(req, action, "lgpd_request", requestId, safeMetadata);
   };
 
+  const auditLgpdPropertyEntity = async (
+    req: express.Request,
+    action: string,
+    entityType: string,
+    entityId: string,
+    metadata: Record<string, unknown> = {},
+  ) => {
+    const safeMetadata = {
+      propertyId: req.params.propertyId,
+      ...metadata,
+    };
+    await recordPersistentAudit(req, action, entityType, entityId, safeMetadata);
+    recordAuditEvent(req, action, entityType, entityId, safeMetadata);
+  };
+
   const requireChannelManagerIncluded = asyncRoute(async (req, res, next) => {
     const propertyId = req.params.propertyId;
     const entitlement = await getAuthStore().getChannelManagerEntitlement(req.security!, propertyId);
@@ -5926,6 +5941,99 @@ async function startServer() {
   );
 
   app.get(
+    "/api/properties/:propertyId/lgpd/retention-report",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_retention_report"),
+    asyncRoute(async (req, res) => {
+      const report = await getLgpdRequestStore().buildLgpdRetentionReport(req.security!, req.params.propertyId);
+      await auditLgpdPropertyEntity(req, "lgpd.retention_report_generated", "lgpd_retention_report", req.params.propertyId, {
+        summary: report.summary,
+        policyVersion: report.policyVersion,
+      });
+      res.json({ report });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/lgpd/consents",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_consent_create"),
+    asyncRoute(async (req, res) => {
+      const detail = await getLgpdRequestStore().createLgpdConsent(req.security!, req.params.propertyId, req.body || {});
+      const action =
+        detail.consent.status === "revoked"
+          ? "lgpd_consent.revoked"
+          : detail.consent.status === "superseded"
+            ? "lgpd_consent.superseded"
+            : detail.consent.status === "expired"
+              ? "lgpd_consent.updated"
+              : "lgpd_consent.granted";
+      await auditLgpdPropertyEntity(req, action, "lgpd_consent", detail.consent.id, {
+        consentPurpose: detail.consent.consentPurpose,
+        status: detail.consent.status,
+        source: detail.consent.source,
+        subjectType: detail.consent.subjectType,
+      });
+      res.status(201).json(detail);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/consents",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_consent_list"),
+    asyncRoute(async (req, res) => {
+      const consents = await getLgpdRequestStore().listLgpdConsents(req.security!, req.params.propertyId, {
+        status: req.query.status,
+        consentPurpose: req.query.consentPurpose || req.query.consent_purpose,
+        subjectGuestId: req.query.subjectGuestId || req.query.subject_guest_id,
+        subjectUserId: req.query.subjectUserId || req.query.subject_user_id,
+        limit: req.query.limit,
+      });
+      await auditLgpdPropertyEntity(req, "lgpd_consent.listed", "lgpd_consent", req.params.propertyId, {
+        count: consents.length,
+      });
+      res.json({ consents });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/consents/:consentId",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_consent_read"),
+    asyncRoute(async (req, res) => {
+      const detail = await getLgpdRequestStore().getLgpdConsent(req.security!, req.params.propertyId, req.params.consentId);
+      await auditLgpdPropertyEntity(req, "lgpd_consent.read", "lgpd_consent", detail.consent.id, {
+        consentPurpose: detail.consent.consentPurpose,
+        status: detail.consent.status,
+        eventCount: detail.events.length,
+      });
+      res.json(detail);
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/lgpd/consents/:consentId/revoke",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_consent_revoke"),
+    asyncRoute(async (req, res) => {
+      const before = await getLgpdRequestStore().getLgpdConsent(req.security!, req.params.propertyId, req.params.consentId);
+      const detail = await getLgpdRequestStore().revokeLgpdConsent(
+        req.security!,
+        req.params.propertyId,
+        req.params.consentId,
+        req.body || {},
+      );
+      await auditLgpdPropertyEntity(req, "lgpd_consent.revoked", "lgpd_consent", detail.consent.id, {
+        consentPurpose: detail.consent.consentPurpose,
+        fromStatus: before.consent.status,
+        toStatus: detail.consent.status,
+      });
+      res.json(detail);
+    }),
+  );
+
+  app.get(
     "/api/properties/:propertyId/lgpd/requests/:requestId",
     requireDbPropertyAccess,
     requireLgpdPropertyRole("lgpd_request_read"),
@@ -6063,6 +6171,46 @@ async function startServer() {
         count: requests.length,
       });
       res.json({ requests });
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/retention-report",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_retention_report_platform", "lgpd_retention_report"),
+    asyncRoute(async (req, res) => {
+      const report = await getLgpdRequestStore().buildPlatformLgpdRetentionReport(req.security!);
+      await recordPersistentAudit(req, "lgpd.retention_report_generated", "lgpd_retention_report", "platform", {
+        summary: report.summary,
+        policyVersion: report.policyVersion,
+      });
+      recordAuditEvent(req, "lgpd.retention_report_generated", "lgpd_retention_report", "platform", {
+        summary: report.summary,
+        policyVersion: report.policyVersion,
+      });
+      res.json({ report });
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/consents",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_consent_platform_list", "lgpd_consent"),
+    asyncRoute(async (req, res) => {
+      const consents = await getLgpdRequestStore().listPlatformLgpdConsents(req.security!, {
+        status: req.query.status,
+        consentPurpose: req.query.consentPurpose || req.query.consent_purpose,
+        subjectGuestId: req.query.subjectGuestId || req.query.subject_guest_id,
+        subjectUserId: req.query.subjectUserId || req.query.subject_user_id,
+        limit: req.query.limit,
+      });
+      await recordPersistentAudit(req, "lgpd_consent.platform_listed", "lgpd_consent", "platform", {
+        count: consents.length,
+      });
+      recordAuditEvent(req, "lgpd_consent.platform_listed", "lgpd_consent", "platform", {
+        count: consents.length,
+      });
+      res.json({ consents });
     }),
   );
 

@@ -173,11 +173,15 @@ Implemented foundation:
 - platform superadmin APIs for cross-property LGPD queue review
 - read-only export preview APIs for `access_export` and `portability`
 - read-only anonymization dry-run APIs for `anonymization` and `deletion`
-- audit logs for created, status changed, rejected, completed, export preview and anonymization dry-run events
+- read-only retention report APIs in `report_only` mode
+- internal consent ledger and consent event history by purpose
+- audit logs for created, status changed, rejected, completed, export preview, anonymization dry-run, retention report and consent events
 - subject e-mail/document stored as hashes when no direct internal ID is available
 - deletion/anonymization request types support dry-run impact analysis only; no delete, anonymization or retention automation runs in this phase
 - export preview returns JSON only, does not create public links/files, and omits or masks password/session/token/API key/full document/rendered communication body/provider payload fields
 - anonymization dry-run returns JSON only with proposed field actions, retained/blocked areas, counts and warnings; it does not persist the full dry-run payload or expose full documents, rendered communication bodies, raw gateway/FNRH payloads, tokens or secrets
+- retention report returns counts/categories only and does not schedule cleanup, delete, redact or anonymize records
+- consent ledger stores subject e-mail/document as hashes and does not send external messages or create public consent links
 
 Routes:
 
@@ -189,6 +193,11 @@ Routes:
 - `GET /api/properties/:propertyId/lgpd/requests/:requestId/export-preview`
 - `POST /api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run`
 - `GET /api/properties/:propertyId/lgpd/requests/:requestId/anonymization-dry-run`
+- `GET /api/properties/:propertyId/lgpd/retention-report`
+- `POST /api/properties/:propertyId/lgpd/consents`
+- `GET /api/properties/:propertyId/lgpd/consents`
+- `GET /api/properties/:propertyId/lgpd/consents/:consentId`
+- `PATCH /api/properties/:propertyId/lgpd/consents/:consentId/revoke`
 - `GET /api/platform/lgpd/requests`
 - `GET /api/platform/lgpd/requests/:requestId`
 - `PATCH /api/platform/lgpd/requests/:requestId/status`
@@ -196,6 +205,8 @@ Routes:
 - `GET /api/platform/lgpd/requests/:requestId/export-preview`
 - `POST /api/platform/lgpd/requests/:requestId/anonymization-dry-run`
 - `GET /api/platform/lgpd/requests/:requestId/anonymization-dry-run`
+- `GET /api/platform/lgpd/retention-report`
+- `GET /api/platform/lgpd/consents`
 
 Validation: `npm run lgpd:test`.
 

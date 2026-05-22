@@ -41,11 +41,35 @@ export const LGPD_EVENT_TYPES = [
   "anonymization_dry_run_generated",
 ] as const;
 
+export const LGPD_CONSENT_SUBJECT_TYPES = ["guest", "saas_user", "property_owner"] as const;
+export const LGPD_CONSENT_PURPOSES = [
+  "privacy_policy",
+  "terms_of_stay",
+  "pre_checkin",
+  "marketing_communication",
+  "transactional_communication",
+  "fnrh_compliance",
+  "data_processing",
+] as const;
+export const LGPD_CONSENT_STATUSES = ["granted", "revoked", "expired", "superseded"] as const;
+export const LGPD_CONSENT_SOURCES = ["admin", "pre_checkin", "import", "system"] as const;
+export const LGPD_CONSENT_EVENT_TYPES = [
+  "consent.granted",
+  "consent.revoked",
+  "consent.updated",
+  "consent.superseded",
+] as const;
+
 export type LgpdRequestType = (typeof LGPD_REQUEST_TYPES)[number];
 export type LgpdRequestStatus = (typeof LGPD_REQUEST_STATUSES)[number];
 export type LgpdRequesterType = (typeof LGPD_REQUESTER_TYPES)[number];
 export type LgpdSubjectType = (typeof LGPD_SUBJECT_TYPES)[number];
 export type LgpdEventType = (typeof LGPD_EVENT_TYPES)[number];
+export type LgpdConsentSubjectType = (typeof LGPD_CONSENT_SUBJECT_TYPES)[number];
+export type LgpdConsentPurpose = (typeof LGPD_CONSENT_PURPOSES)[number];
+export type LgpdConsentStatus = (typeof LGPD_CONSENT_STATUSES)[number];
+export type LgpdConsentSource = (typeof LGPD_CONSENT_SOURCES)[number];
+export type LgpdConsentEventType = (typeof LGPD_CONSENT_EVENT_TYPES)[number];
 
 export type LgpdRequestRecord = {
   id: string;
@@ -235,6 +259,79 @@ export type LgpdAnonymizationDryRun = {
   warnings: string[];
 };
 
+export type LgpdRetentionReportCategory = {
+  area: string;
+  table: string;
+  retentionPolicy: string;
+  totalRecords: number;
+  candidatesForFutureReview: number;
+  blockedFromAutoDeletion: number;
+  reason: string;
+  risk: "low" | "medium" | "high";
+  actionMode: "report_only";
+};
+
+export type LgpdRetentionReport = {
+  generatedAt: string;
+  propertyId: string | null;
+  policyVersion: string;
+  summary: {
+    totalRecords: number;
+    candidatesForFutureReview: number;
+    blockedFromAutoDeletion: number;
+    categoryCount: number;
+    warningCount: number;
+    actionMode: "report_only";
+  };
+  categories: LgpdRetentionReportCategory[];
+  warnings: string[];
+};
+
+export type LgpdConsentRecord = {
+  id: string;
+  tenantId: string;
+  organizationId: string;
+  propertyId: string;
+  subjectType: LgpdConsentSubjectType;
+  subjectGuestId: string | null;
+  subjectUserId: string | null;
+  subjectReservationId: string | null;
+  subjectEmailHashPresent: boolean;
+  subjectDocumentHashPresent: boolean;
+  consentPurpose: LgpdConsentPurpose;
+  status: LgpdConsentStatus;
+  source: LgpdConsentSource;
+  policyVersion: string;
+  grantedAt: string | null;
+  revokedAt: string | null;
+  expiresAt: string | null;
+  createdByUserId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LgpdConsentEventRecord = {
+  id: string;
+  consentId: string;
+  tenantId: string;
+  organizationId: string;
+  propertyId: string;
+  eventType: LgpdConsentEventType;
+  fromStatus: LgpdConsentStatus | null;
+  toStatus: LgpdConsentStatus | null;
+  actorUserId: string | null;
+  actorRole: string | null;
+  note: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type LgpdConsentDetail = {
+  consent: LgpdConsentRecord;
+  events: LgpdConsentEventRecord[];
+};
+
 export type CreateLgpdRequestInput = {
   requestType?: unknown;
   request_type?: unknown;
@@ -297,6 +394,56 @@ export type LgpdRequestListFilter = {
   limit?: unknown;
 };
 
+export type CreateLgpdConsentInput = {
+  subjectType?: unknown;
+  subject_type?: unknown;
+  subjectGuestId?: unknown;
+  subject_guest_id?: unknown;
+  subjectUserId?: unknown;
+  subject_user_id?: unknown;
+  subjectReservationId?: unknown;
+  subject_reservation_id?: unknown;
+  subjectEmail?: unknown;
+  subject_email?: unknown;
+  subjectEmailHash?: unknown;
+  subject_email_hash?: unknown;
+  subjectDocument?: unknown;
+  subject_document?: unknown;
+  subjectDocumentHash?: unknown;
+  subject_document_hash?: unknown;
+  consentPurpose?: unknown;
+  consent_purpose?: unknown;
+  status?: unknown;
+  source?: unknown;
+  policyVersion?: unknown;
+  policy_version?: unknown;
+  grantedAt?: unknown;
+  granted_at?: unknown;
+  revokedAt?: unknown;
+  revoked_at?: unknown;
+  expiresAt?: unknown;
+  expires_at?: unknown;
+  metadata?: unknown;
+};
+
+export type RevokeLgpdConsentInput = {
+  revokedAt?: unknown;
+  revoked_at?: unknown;
+  note?: unknown;
+  metadata?: unknown;
+};
+
+export type LgpdConsentListFilter = {
+  status?: unknown;
+  consentPurpose?: unknown;
+  consent_purpose?: unknown;
+  subjectGuestId?: unknown;
+  subject_guest_id?: unknown;
+  subjectUserId?: unknown;
+  subject_user_id?: unknown;
+  limit?: unknown;
+};
+
 export type LgpdRequestStore = {
   provider: DatabaseProvider;
   close(): Promise<void>;
@@ -330,6 +477,22 @@ export type LgpdRequestStore = {
     requestId: string,
   ): Promise<LgpdAnonymizationDryRun>;
   buildPlatformLgpdAnonymizationDryRun(context: AuthContext, requestId: string): Promise<LgpdAnonymizationDryRun>;
+  buildLgpdRetentionReport(context: AuthContext, propertyId: string): Promise<LgpdRetentionReport>;
+  buildPlatformLgpdRetentionReport(context: AuthContext): Promise<LgpdRetentionReport>;
+  createLgpdConsent(
+    context: AuthContext,
+    propertyId: string,
+    input: CreateLgpdConsentInput,
+  ): Promise<LgpdConsentDetail>;
+  listLgpdConsents(context: AuthContext, propertyId: string, filter?: LgpdConsentListFilter): Promise<LgpdConsentRecord[]>;
+  getLgpdConsent(context: AuthContext, propertyId: string, consentId: string): Promise<LgpdConsentDetail>;
+  revokeLgpdConsent(
+    context: AuthContext,
+    propertyId: string,
+    consentId: string,
+    input?: RevokeLgpdConsentInput,
+  ): Promise<LgpdConsentDetail>;
+  listPlatformLgpdConsents(context: AuthContext, filter?: LgpdConsentListFilter): Promise<LgpdConsentRecord[]>;
 };
 
 type PropertyScopeRow = {
@@ -376,6 +539,46 @@ type LgpdRequestEventRow = {
   event_type: LgpdEventType;
   from_status: LgpdRequestStatus | null;
   to_status: LgpdRequestStatus | null;
+  actor_user_id: string | null;
+  actor_role: string | null;
+  note: string | null;
+  metadata_json: string | Record<string, unknown> | null;
+  created_at: string | Date;
+};
+
+type LgpdConsentRow = {
+  id: string;
+  tenant_id: string;
+  organization_id: string;
+  property_id: string;
+  subject_type: LgpdConsentSubjectType;
+  subject_guest_id: string | null;
+  subject_user_id: string | null;
+  subject_reservation_id: string | null;
+  subject_email_hash: string | null;
+  subject_document_hash: string | null;
+  consent_purpose: LgpdConsentPurpose;
+  status: LgpdConsentStatus;
+  source: LgpdConsentSource;
+  policy_version: string;
+  granted_at: string | Date | null;
+  revoked_at: string | Date | null;
+  expires_at: string | Date | null;
+  created_by_user_id: string | null;
+  metadata_json: string | Record<string, unknown> | null;
+  created_at: string | Date;
+  updated_at: string | Date;
+};
+
+type LgpdConsentEventRow = {
+  id: string;
+  consent_id: string;
+  tenant_id: string;
+  organization_id: string;
+  property_id: string;
+  event_type: LgpdConsentEventType;
+  from_status: LgpdConsentStatus | null;
+  to_status: LgpdConsentStatus | null;
   actor_user_id: string | null;
   actor_role: string | null;
   note: string | null;
@@ -469,6 +672,8 @@ const EXPORT_PREVIEW_REQUEST_TYPES = new Set<LgpdRequestType>(["access_export", 
 const EXPORT_PREVIEW_STATUSES = new Set<LgpdRequestStatus>(["received", "reviewing", "approved"]);
 const ANONYMIZATION_DRY_RUN_REQUEST_TYPES = new Set<LgpdRequestType>(["anonymization", "deletion"]);
 const ANONYMIZATION_DRY_RUN_STATUSES = new Set<LgpdRequestStatus>(["received", "reviewing", "approved"]);
+const LGPD_RETENTION_POLICY_VERSION = "lgpd-retention-report-v1";
+const LGPD_CONSENT_DEFAULT_POLICY_VERSION = "v1";
 
 const maskEmail = (value: unknown) => {
   const email = cleanText(value, 320);
@@ -575,6 +780,39 @@ const assertAnonymizationDryRunAllowed = (request: LgpdRequestRow) => {
   }
   if (!request.property_id) throw new SecurityError(400, "LGPD_ANONYMIZATION_DRY_RUN_PROPERTY_REQUIRED");
 };
+
+const buildRetentionCategory = (input: {
+  area: string;
+  table: string;
+  retentionPolicy: string;
+  totalRecords: number;
+  candidatesForFutureReview?: number;
+  blockedFromAutoDeletion?: number;
+  reason: string;
+  risk: "low" | "medium" | "high";
+}): LgpdRetentionReportCategory => ({
+  area: input.area,
+  table: input.table,
+  retentionPolicy: input.retentionPolicy,
+  totalRecords: input.totalRecords,
+  candidatesForFutureReview: input.candidatesForFutureReview || 0,
+  blockedFromAutoDeletion: input.blockedFromAutoDeletion || 0,
+  reason: input.reason,
+  risk: input.risk,
+  actionMode: "report_only",
+});
+
+const summarizeRetentionReport = (
+  categories: LgpdRetentionReportCategory[],
+  warnings: string[],
+): LgpdRetentionReport["summary"] => ({
+  totalRecords: categories.reduce((total, category) => total + category.totalRecords, 0),
+  candidatesForFutureReview: categories.reduce((total, category) => total + category.candidatesForFutureReview, 0),
+  blockedFromAutoDeletion: categories.reduce((total, category) => total + category.blockedFromAutoDeletion, 0),
+  categoryCount: categories.length,
+  warningCount: warnings.length,
+  actionMode: "report_only",
+});
 
 const summarizeExportPreview = (preview: Omit<LgpdExportPreview, "summary">): LgpdExportPreview["summary"] => ({
   reservationCount: preview.reservations.length,
@@ -1200,6 +1438,110 @@ const buildEventPayload = (input: AddLgpdRequestEventInput) => ({
   metadata: sanitizeMetadata(input.metadata),
 });
 
+const consentEventTypeForStatus = (status: LgpdConsentStatus): LgpdConsentEventType =>
+  status === "granted"
+    ? "consent.granted"
+    : status === "revoked"
+      ? "consent.revoked"
+      : status === "superseded"
+        ? "consent.superseded"
+        : "consent.updated";
+
+const buildConsentCreatePayload = (context: AuthContext, property: PropertyScopeRow, input: CreateLgpdConsentInput) => {
+  const status = normalizeEnum(
+    input.status,
+    LGPD_CONSENT_STATUSES,
+    "LGPD_CONSENT_STATUS_INVALID",
+    "granted",
+  ) as LgpdConsentStatus;
+  const subjectType = normalizeEnum(
+    input.subjectType ?? input.subject_type,
+    LGPD_CONSENT_SUBJECT_TYPES,
+    "LGPD_CONSENT_SUBJECT_TYPE_INVALID",
+    "guest",
+  ) as LgpdConsentSubjectType;
+  const subjectEmail =
+    hashIdentifier(input.subjectEmail ?? input.subject_email, "email") ||
+    normalizeHash(input.subjectEmailHash ?? input.subject_email_hash, "LGPD_CONSENT_SUBJECT_EMAIL_HASH_INVALID");
+  const subjectDocument =
+    hashIdentifier(input.subjectDocument ?? input.subject_document, "document") ||
+    normalizeHash(input.subjectDocumentHash ?? input.subject_document_hash, "LGPD_CONSENT_SUBJECT_DOCUMENT_HASH_INVALID");
+  const grantedAt = normalizeOptionalDate(input.grantedAt ?? input.granted_at, "LGPD_CONSENT_GRANTED_AT_INVALID");
+  const revokedAt = normalizeOptionalDate(input.revokedAt ?? input.revoked_at, "LGPD_CONSENT_REVOKED_AT_INVALID");
+
+  return {
+    id: `lgpd-consent-${crypto.randomUUID()}`,
+    tenantId: property.tenant_id,
+    organizationId: property.organization_id,
+    propertyId: property.id,
+    subjectType,
+    subjectGuestId: optionalText(input.subjectGuestId ?? input.subject_guest_id, 120),
+    subjectUserId: optionalText(input.subjectUserId ?? input.subject_user_id, 120),
+    subjectReservationId: optionalText(input.subjectReservationId ?? input.subject_reservation_id, 120),
+    subjectEmailHash: subjectEmail,
+    subjectDocumentHash: subjectDocument,
+    consentPurpose: normalizeEnum(
+      input.consentPurpose ?? input.consent_purpose,
+      LGPD_CONSENT_PURPOSES,
+      "LGPD_CONSENT_PURPOSE_INVALID",
+    ) as LgpdConsentPurpose,
+    status,
+    source: normalizeEnum(input.source, LGPD_CONSENT_SOURCES, "LGPD_CONSENT_SOURCE_INVALID", "admin") as LgpdConsentSource,
+    policyVersion: optionalText(input.policyVersion ?? input.policy_version, 120) || LGPD_CONSENT_DEFAULT_POLICY_VERSION,
+    grantedAt: grantedAt || (status === "granted" ? nowIso() : null),
+    revokedAt: revokedAt || (status === "revoked" ? nowIso() : null),
+    expiresAt: normalizeOptionalDate(input.expiresAt ?? input.expires_at, "LGPD_CONSENT_EXPIRES_AT_INVALID"),
+    createdByUserId: context.actorUserId,
+    metadata: sanitizeMetadata(input.metadata),
+  };
+};
+
+const buildConsentRevokePayload = (input: RevokeLgpdConsentInput = {}) => ({
+  revokedAt: normalizeOptionalDate(input.revokedAt ?? input.revoked_at, "LGPD_CONSENT_REVOKED_AT_INVALID") || nowIso(),
+  note: optionalText(input.note, 1000),
+  metadata: sanitizeMetadata(input.metadata),
+});
+
+const fromConsentRow = (row: LgpdConsentRow): LgpdConsentRecord => ({
+  id: row.id,
+  tenantId: row.tenant_id,
+  organizationId: row.organization_id,
+  propertyId: row.property_id,
+  subjectType: row.subject_type,
+  subjectGuestId: row.subject_guest_id || null,
+  subjectUserId: row.subject_user_id || null,
+  subjectReservationId: row.subject_reservation_id || null,
+  subjectEmailHashPresent: Boolean(row.subject_email_hash),
+  subjectDocumentHashPresent: Boolean(row.subject_document_hash),
+  consentPurpose: row.consent_purpose,
+  status: row.status,
+  source: row.source,
+  policyVersion: row.policy_version,
+  grantedAt: toIsoString(row.granted_at),
+  revokedAt: toIsoString(row.revoked_at),
+  expiresAt: toIsoString(row.expires_at),
+  createdByUserId: row.created_by_user_id || null,
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json)),
+  createdAt: toIsoString(row.created_at) || nowIso(),
+  updatedAt: toIsoString(row.updated_at) || nowIso(),
+});
+
+const fromConsentEventRow = (row: LgpdConsentEventRow): LgpdConsentEventRecord => ({
+  id: row.id,
+  consentId: row.consent_id,
+  tenantId: row.tenant_id,
+  organizationId: row.organization_id,
+  propertyId: row.property_id,
+  eventType: row.event_type,
+  fromStatus: row.from_status || null,
+  toStatus: row.to_status || null,
+  actorUserId: row.actor_user_id || null,
+  actorRole: row.actor_role || null,
+  note: optionalExportText(row.note, 1000),
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json)),
+  createdAt: toIsoString(row.created_at) || nowIso(),
+});
+
 export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixDatabase()): LgpdRequestStore => {
   const getProperty = (context: AuthContext, propertyId: string) => {
     assertPropertyAccess(context, propertyId);
@@ -1233,6 +1575,24 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
     }
   };
 
+  const assertConsentSubjectScope = (property: PropertyScopeRow, payload: ReturnType<typeof buildConsentCreatePayload>) => {
+    if (payload.subjectGuestId) {
+      const guest = db
+        .prepare("SELECT id FROM guests WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL LIMIT 1")
+        .get(payload.subjectGuestId, property.tenant_id, property.id);
+      if (!guest) throw new SecurityError(400, "LGPD_CONSENT_SUBJECT_GUEST_NOT_FOUND");
+    }
+    if (payload.subjectReservationId) {
+      const reservation = db
+        .prepare("SELECT id FROM reservations WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL LIMIT 1")
+        .get(payload.subjectReservationId, property.tenant_id, property.id);
+      if (!reservation) throw new SecurityError(400, "LGPD_CONSENT_SUBJECT_RESERVATION_NOT_FOUND");
+    }
+    if (payload.subjectUserId) {
+      assertScopedUser(property, payload.subjectUserId, "LGPD_CONSENT_SUBJECT_USER_NOT_FOUND");
+    }
+  };
+
   const assertScopedUser = (property: PropertyScopeRow, userId: string | null | undefined, errorCode: string) => {
     if (!userId) return;
     const user = db
@@ -1254,6 +1614,11 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       .prepare("SELECT * FROM lgpd_request_events WHERE request_id = ? ORDER BY created_at ASC")
       .all(requestId) as LgpdRequestEventRow[]).map(fromEventRow);
 
+  const listConsentEvents = (consentId: string) =>
+    (db
+      .prepare("SELECT * FROM lgpd_consent_events WHERE consent_id = ? ORDER BY created_at ASC")
+      .all(consentId) as LgpdConsentEventRow[]).map(fromConsentEventRow);
+
   const getPropertyRequest = (context: AuthContext, propertyId: string, requestId: string) => {
     getProperty(context, propertyId);
     const row = db
@@ -1274,6 +1639,20 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       .prepare("SELECT * FROM lgpd_requests WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL LIMIT 1")
       .get(requestId, context.tenantId) as LgpdRequestRow | undefined;
     if (!row) throw new SecurityError(404, "LGPD_REQUEST_NOT_FOUND");
+    return row;
+  };
+
+  const getPropertyConsent = (context: AuthContext, propertyId: string, consentId: string) => {
+    getProperty(context, propertyId);
+    const row = db
+      .prepare(
+        `SELECT *
+         FROM lgpd_consents
+         WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+         LIMIT 1`,
+      )
+      .get(consentId, context.tenantId, propertyId) as LgpdConsentRow | undefined;
+    if (!row) throw new SecurityError(404, "LGPD_CONSENT_NOT_FOUND");
     return row;
   };
 
@@ -1310,6 +1689,280 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       JSON.stringify(input.metadata || {}),
       nowIso(),
     );
+  };
+
+  const addConsentEvent = (
+    consent: Pick<LgpdConsentRow, "id" | "tenant_id" | "organization_id" | "property_id" | "status">,
+    context: AuthContext,
+    input: {
+      eventType: LgpdConsentEventType;
+      fromStatus?: LgpdConsentStatus | null;
+      toStatus?: LgpdConsentStatus | null;
+      note?: string | null;
+      metadata?: Record<string, unknown>;
+    },
+  ) => {
+    db.prepare(
+      `INSERT INTO lgpd_consent_events (
+        id, consent_id, tenant_id, organization_id, property_id, event_type, from_status, to_status,
+        actor_user_id, actor_role, note, metadata_json, created_at
+      )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      `lgpd-consent-event-${crypto.randomUUID()}`,
+      consent.id,
+      consent.tenant_id,
+      consent.organization_id,
+      consent.property_id,
+      input.eventType,
+      input.fromStatus || null,
+      input.toStatus || null,
+      context.actorUserId,
+      context.securityRole,
+      input.note || null,
+      JSON.stringify(input.metadata || {}),
+      nowIso(),
+    );
+  };
+
+  const countRows = (sql: string, params: Array<string | number | bigint | null> = []) =>
+    toCount((db.prepare(sql).get(...params) as { count?: number | string | bigint } | undefined)?.count);
+
+  const countScopedTable = (context: AuthContext, property: PropertyScopeRow | null, table: string, activeOnly = false) => {
+    const deletedClause = activeOnly ? " AND deleted_at IS NULL" : "";
+    if (property) {
+      return countRows(
+        `SELECT COUNT(*) AS count FROM ${table}
+         WHERE tenant_id = ? AND organization_id = ? AND property_id = ?${deletedClause}`,
+        [property.tenant_id, property.organization_id, property.id],
+      );
+    }
+    return countRows(`SELECT COUNT(*) AS count FROM ${table} WHERE tenant_id = ?${deletedClause}`, [context.tenantId]);
+  };
+
+  const buildRetentionReport = (context: AuthContext, property: PropertyScopeRow | null): LgpdRetentionReport => {
+    const warnings = [
+      "retention_report_is_report_only",
+      "auth_login_throttles_count_omitted_because_table_is_not_tenant_scoped",
+    ];
+    const propertyId = property?.id || null;
+    const authSessionsTotal = property
+      ? countRows(
+          `SELECT COUNT(DISTINCT s.id) AS count
+           FROM auth_sessions s
+           JOIN user_property_access upa
+             ON upa.user_id = s.user_id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE s.tenant_id = ?`,
+          [property.id, property.tenant_id],
+        )
+      : countRows("SELECT COUNT(*) AS count FROM auth_sessions WHERE tenant_id = ?", [context.tenantId]);
+    const authSessionsCandidates = property
+      ? countRows(
+          `SELECT COUNT(DISTINCT s.id) AS count
+           FROM auth_sessions s
+           JOIN user_property_access upa
+             ON upa.user_id = s.user_id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE s.tenant_id = ? AND (s.revoked_at IS NOT NULL OR s.expires_at < CURRENT_TIMESTAMP)`,
+          [property.id, property.tenant_id],
+        )
+      : countRows(
+          "SELECT COUNT(*) AS count FROM auth_sessions WHERE tenant_id = ? AND (revoked_at IS NOT NULL OR expires_at < CURRENT_TIMESTAMP)",
+          [context.tenantId],
+        );
+    const authMfaTotal = property
+      ? countRows(
+          `SELECT COUNT(DISTINCT m.id) AS count
+           FROM auth_mfa_challenges m
+           JOIN user_property_access upa
+             ON upa.user_id = m.user_id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE m.tenant_id = ?`,
+          [property.id, property.tenant_id],
+        )
+      : countRows("SELECT COUNT(*) AS count FROM auth_mfa_challenges WHERE tenant_id = ?", [context.tenantId]);
+    const authMfaCandidates = property
+      ? countRows(
+          `SELECT COUNT(DISTINCT m.id) AS count
+           FROM auth_mfa_challenges m
+           JOIN user_property_access upa
+             ON upa.user_id = m.user_id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE m.tenant_id = ? AND (m.status IN ('failed', 'expired', 'cancelled') OR m.expires_at < CURRENT_TIMESTAMP)`,
+          [property.id, property.tenant_id],
+        )
+      : countRows(
+          `SELECT COUNT(*) AS count
+           FROM auth_mfa_challenges
+           WHERE tenant_id = ? AND (status IN ('failed', 'expired', 'cancelled') OR expires_at < CURRENT_TIMESTAMP)`,
+          [context.tenantId],
+        );
+
+    const guestsTotal = countScopedTable(context, property, "guests", true);
+    const reservationsTotal = countScopedTable(context, property, "reservations", true);
+    const auditLogsTotal = countScopedTable(context, property, "audit_logs");
+    const communicationOutboxTotal = countScopedTable(context, property, "communication_outbox");
+    const communicationEventsTotal = countScopedTable(context, property, "communication_events");
+    const communicationNotificationsTotal = countScopedTable(context, property, "communication_notifications");
+    const fnrhStatusTotal = countScopedTable(context, property, "fnrh_reservation_status");
+    const fnrhLogsTotal = countScopedTable(context, property, "fnrh_submission_logs");
+    const billingInvoicesTotal = countScopedTable(context, property, "billing_invoices", true);
+    const paymentRecordsTotal = countScopedTable(context, property, "payment_records");
+    const channelOutboxTotal = countScopedTable(context, property, "channel_manager_outbox_events");
+    const lgpdRequestsTotal = countScopedTable(context, property, "lgpd_requests", true);
+    const lgpdRequestEventsTotal = countScopedTable(context, property, "lgpd_request_events");
+
+    const categories = [
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_sessions",
+        retentionPolicy: "Review revoked or expired sessions for future security-log minimization.",
+        totalRecords: authSessionsTotal,
+        candidatesForFutureReview: authSessionsCandidates,
+        reason: "session hashes are technical security artifacts; this report only counts scoped rows",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_login_throttles",
+        retentionPolicy: "Platform-level security throttle counters require separate tenant-scoping review.",
+        totalRecords: 0,
+        reason: "table does not carry tenant_id/property_id, so counts are intentionally omitted from scoped reports",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_mfa_challenges",
+        retentionPolicy: "Review expired or failed MFA challenges for future minimization.",
+        totalRecords: authMfaTotal,
+        candidatesForFutureReview: authMfaCandidates,
+        reason: "challenge hashes are technical security artifacts and remain report-only",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "audit",
+        table: "audit_logs",
+        retentionPolicy: "Preserve audit trail for compliance, incident response, and abuse investigation.",
+        totalRecords: auditLogsTotal,
+        blockedFromAutoDeletion: auditLogsTotal,
+        reason: "audit logs must not be automatically deleted by LGPD retention report",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "operations",
+        table: "reservations",
+        retentionPolicy: "Preserve reservation records as operational and accounting evidence.",
+        totalRecords: reservationsTotal,
+        blockedFromAutoDeletion: reservationsTotal,
+        reason: "reservations preserve dates, financial values, and foreign-key integrity",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "guests",
+        table: "guests",
+        retentionPolicy: "Review guest identifiers for future approved anonymization, preserving row integrity.",
+        totalRecords: guestsTotal,
+        candidatesForFutureReview: guestsTotal,
+        reason: "guest PII may be eligible for future redaction only after human/legal review",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_outbox",
+        retentionPolicy: "Review rendered communication bodies and recipient fields for future redaction.",
+        totalRecords: communicationOutboxTotal,
+        candidatesForFutureReview: communicationOutboxTotal,
+        reason: "outbox rows may contain guest-facing PII but are not changed by this report",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_events",
+        retentionPolicy: "Review event metadata for future minimization without losing operational evidence.",
+        totalRecords: communicationEventsTotal,
+        candidatesForFutureReview: communicationEventsTotal,
+        reason: "event metadata can contain contextual personal data",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_notifications",
+        retentionPolicy: "Review notification title, summary, and metadata for future minimization.",
+        totalRecords: communicationNotificationsTotal,
+        candidatesForFutureReview: communicationNotificationsTotal,
+        reason: "notification text can include personal context",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "fnrh",
+        table: "fnrh_reservation_status",
+        retentionPolicy: "Preserve FNRH status/protocol evidence for legal lodging compliance.",
+        totalRecords: fnrhStatusTotal,
+        blockedFromAutoDeletion: fnrhStatusTotal,
+        reason: "FNRH records support legal compliance and must not be auto-deleted",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "fnrh",
+        table: "fnrh_submission_logs",
+        retentionPolicy: "Preserve submission summaries and protocol evidence; never expose raw payloads.",
+        totalRecords: fnrhLogsTotal,
+        blockedFromAutoDeletion: fnrhLogsTotal,
+        reason: "submission logs support compliance, dispute review, and operational audit",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "billing",
+        table: "billing_invoices",
+        retentionPolicy: "Preserve invoice records for tax, accounting, collection, and contract obligations.",
+        totalRecords: billingInvoicesTotal,
+        blockedFromAutoDeletion: billingInvoicesTotal,
+        reason: "billing invoices must not be automatically deleted",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "payments",
+        table: "payment_records",
+        retentionPolicy: "Preserve payment ledger rows for reconciliation, antifraud, and chargeback obligations.",
+        totalRecords: paymentRecordsTotal,
+        blockedFromAutoDeletion: paymentRecordsTotal,
+        reason: "payment records must remain auditable and raw gateway payloads are not returned",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "integrations",
+        table: "channel_manager_outbox_events",
+        retentionPolicy: "Preserve outbox delivery evidence for integration dispute and retry analysis.",
+        totalRecords: channelOutboxTotal,
+        blockedFromAutoDeletion: channelOutboxTotal,
+        reason: "channel manager outbox is operational evidence and remains report-only",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "lgpd",
+        table: "lgpd_requests",
+        retentionPolicy: "Preserve LGPD request records as compliance evidence.",
+        totalRecords: lgpdRequestsTotal,
+        blockedFromAutoDeletion: lgpdRequestsTotal,
+        reason: "LGPD request history must remain auditable",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "lgpd",
+        table: "lgpd_request_events",
+        retentionPolicy: "Preserve immutable LGPD request event history.",
+        totalRecords: lgpdRequestEventsTotal,
+        blockedFromAutoDeletion: lgpdRequestEventsTotal,
+        reason: "LGPD event timeline must remain auditable",
+        risk: "high",
+      }),
+    ];
+
+    return {
+      generatedAt: nowIso(),
+      propertyId,
+      policyVersion: LGPD_RETENTION_POLICY_VERSION,
+      summary: summarizeRetentionReport(categories, warnings),
+      categories,
+      warnings,
+    };
   };
 
   const allByReservationIds = (sqlPrefix: string, params: string[], reservationIds: string[]) => {
@@ -2008,6 +2661,175 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       const request = getPlatformRequestRow(context, requestId);
       return buildAnonymizationDryRun(context, request);
     },
+    async buildLgpdRetentionReport(context, propertyId) {
+      const property = getProperty(context, propertyId);
+      return buildRetentionReport(context, property);
+    },
+    async buildPlatformLgpdRetentionReport(context) {
+      assertSuperadmin(context);
+      return buildRetentionReport(context, null);
+    },
+    async createLgpdConsent(context, propertyId, input) {
+      const property = getProperty(context, propertyId);
+      const payload = buildConsentCreatePayload(context, property, input);
+      assertConsentSubjectScope(property, payload);
+      db.exec("BEGIN;");
+      try {
+        db.prepare(
+          `INSERT INTO lgpd_consents (
+            id, tenant_id, organization_id, property_id, subject_type, subject_guest_id,
+            subject_user_id, subject_reservation_id, subject_email_hash, subject_document_hash,
+            consent_purpose, status, source, policy_version, granted_at, revoked_at, expires_at,
+            created_by_user_id, metadata_json, created_at, updated_at
+          )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          payload.id,
+          payload.tenantId,
+          payload.organizationId,
+          payload.propertyId,
+          payload.subjectType,
+          payload.subjectGuestId,
+          payload.subjectUserId,
+          payload.subjectReservationId,
+          payload.subjectEmailHash,
+          payload.subjectDocumentHash,
+          payload.consentPurpose,
+          payload.status,
+          payload.source,
+          payload.policyVersion,
+          payload.grantedAt,
+          payload.revokedAt,
+          payload.expiresAt,
+          payload.createdByUserId,
+          JSON.stringify(payload.metadata),
+          nowIso(),
+          nowIso(),
+        );
+        addConsentEvent(
+          {
+            id: payload.id,
+            tenant_id: payload.tenantId,
+            organization_id: payload.organizationId,
+            property_id: payload.propertyId,
+            status: payload.status,
+          },
+          context,
+          {
+            eventType: consentEventTypeForStatus(payload.status),
+            toStatus: payload.status,
+            metadata: {
+              consentPurpose: payload.consentPurpose,
+              subjectType: payload.subjectType,
+              source: payload.source,
+              status: payload.status,
+            },
+          },
+        );
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
+      return this.getLgpdConsent(context, propertyId, payload.id);
+    },
+    async listLgpdConsents(context, propertyId, filter = {}) {
+      getProperty(context, propertyId);
+      const status = filter.status ? normalizeEnum(filter.status, LGPD_CONSENT_STATUSES, "LGPD_CONSENT_STATUS_INVALID") : null;
+      const purpose = filter.consentPurpose || filter.consent_purpose
+        ? normalizeEnum(filter.consentPurpose ?? filter.consent_purpose, LGPD_CONSENT_PURPOSES, "LGPD_CONSENT_PURPOSE_INVALID")
+        : null;
+      const subjectGuestId = optionalText(filter.subjectGuestId ?? filter.subject_guest_id, 120);
+      const subjectUserId = optionalText(filter.subjectUserId ?? filter.subject_user_id, 120);
+      return (db
+        .prepare(
+          `SELECT *
+           FROM lgpd_consents
+           WHERE tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+             AND (? IS NULL OR status = ?)
+             AND (? IS NULL OR consent_purpose = ?)
+             AND (? IS NULL OR subject_guest_id = ?)
+             AND (? IS NULL OR subject_user_id = ?)
+           ORDER BY created_at DESC
+           LIMIT ?`,
+        )
+        .all(
+          context.tenantId,
+          propertyId,
+          status,
+          status,
+          purpose,
+          purpose,
+          subjectGuestId,
+          subjectGuestId,
+          subjectUserId,
+          subjectUserId,
+          normalizeLimit(filter.limit),
+        ) as LgpdConsentRow[]).map(fromConsentRow);
+    },
+    async getLgpdConsent(context, propertyId, consentId) {
+      const consent = fromConsentRow(getPropertyConsent(context, propertyId, consentId));
+      return { consent, events: listConsentEvents(consent.id) };
+    },
+    async revokeLgpdConsent(context, propertyId, consentId, input = {}) {
+      const existing = getPropertyConsent(context, propertyId, consentId);
+      const payload = buildConsentRevokePayload(input);
+      db.exec("BEGIN;");
+      try {
+        db.prepare(
+          `UPDATE lgpd_consents
+           SET status = 'revoked',
+               revoked_at = ?,
+               updated_at = ?
+           WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL`,
+        ).run(payload.revokedAt, nowIso(), consentId, context.tenantId, propertyId);
+        addConsentEvent(existing, context, {
+          eventType: "consent.revoked",
+          fromStatus: existing.status,
+          toStatus: "revoked",
+          note: payload.note,
+          metadata: payload.metadata,
+        });
+        db.exec("COMMIT;");
+      } catch (error) {
+        db.exec("ROLLBACK;");
+        throw error;
+      }
+      return this.getLgpdConsent(context, propertyId, consentId);
+    },
+    async listPlatformLgpdConsents(context, filter = {}) {
+      assertSuperadmin(context);
+      const status = filter.status ? normalizeEnum(filter.status, LGPD_CONSENT_STATUSES, "LGPD_CONSENT_STATUS_INVALID") : null;
+      const purpose = filter.consentPurpose || filter.consent_purpose
+        ? normalizeEnum(filter.consentPurpose ?? filter.consent_purpose, LGPD_CONSENT_PURPOSES, "LGPD_CONSENT_PURPOSE_INVALID")
+        : null;
+      const subjectGuestId = optionalText(filter.subjectGuestId ?? filter.subject_guest_id, 120);
+      const subjectUserId = optionalText(filter.subjectUserId ?? filter.subject_user_id, 120);
+      return (db
+        .prepare(
+          `SELECT *
+           FROM lgpd_consents
+           WHERE tenant_id = ? AND deleted_at IS NULL
+             AND (? IS NULL OR status = ?)
+             AND (? IS NULL OR consent_purpose = ?)
+             AND (? IS NULL OR subject_guest_id = ?)
+             AND (? IS NULL OR subject_user_id = ?)
+           ORDER BY created_at DESC
+           LIMIT ?`,
+        )
+        .all(
+          context.tenantId,
+          status,
+          status,
+          purpose,
+          purpose,
+          subjectGuestId,
+          subjectGuestId,
+          subjectUserId,
+          subjectUserId,
+          normalizeLimit(filter.limit),
+        ) as LgpdConsentRow[]).map(fromConsentRow);
+    },
   };
 };
 
@@ -2046,6 +2868,29 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     }
   };
 
+  const assertConsentSubjectScope = async (
+    property: PropertyScopeRow,
+    payload: ReturnType<typeof buildConsentCreatePayload>,
+  ) => {
+    if (payload.subjectGuestId) {
+      const result = await pool.query<{ id: string }>(
+        "SELECT id FROM guests WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL LIMIT 1",
+        [payload.subjectGuestId, property.tenant_id, property.id],
+      );
+      if (!result.rows[0]) throw new SecurityError(400, "LGPD_CONSENT_SUBJECT_GUEST_NOT_FOUND");
+    }
+    if (payload.subjectReservationId) {
+      const result = await pool.query<{ id: string }>(
+        "SELECT id FROM reservations WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL LIMIT 1",
+        [payload.subjectReservationId, property.tenant_id, property.id],
+      );
+      if (!result.rows[0]) throw new SecurityError(400, "LGPD_CONSENT_SUBJECT_RESERVATION_NOT_FOUND");
+    }
+    if (payload.subjectUserId) {
+      await assertScopedUser(property, payload.subjectUserId, "LGPD_CONSENT_SUBJECT_USER_NOT_FOUND");
+    }
+  };
+
   const assertScopedUser = async (property: PropertyScopeRow, userId: string | null | undefined, errorCode: string) => {
     if (!userId) return;
     const result = await pool.query<{ id: string }>(
@@ -2067,6 +2912,14 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
       [requestId],
     );
     return result.rows.map(fromEventRow);
+  };
+
+  const listConsentEvents = async (consentId: string) => {
+    const result = await pool.query<LgpdConsentEventRow>(
+      "SELECT * FROM lgpd_consent_events WHERE consent_id = $1 ORDER BY created_at ASC",
+      [consentId],
+    );
+    return result.rows.map(fromConsentEventRow);
   };
 
   const getPropertyRequest = async (context: AuthContext, propertyId: string, requestId: string) => {
@@ -2091,6 +2944,20 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     );
     const row = result.rows[0];
     if (!row) throw new SecurityError(404, "LGPD_REQUEST_NOT_FOUND");
+    return row;
+  };
+
+  const getPropertyConsent = async (context: AuthContext, propertyId: string, consentId: string) => {
+    await getProperty(context, propertyId);
+    const result = await pool.query<LgpdConsentRow>(
+      `SELECT *
+       FROM lgpd_consents
+       WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+       LIMIT 1`,
+      [consentId, context.tenantId, propertyId],
+    );
+    const row = result.rows[0];
+    if (!row) throw new SecurityError(404, "LGPD_CONSENT_NOT_FOUND");
     return row;
   };
 
@@ -2129,10 +2996,292 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     );
   };
 
+  const addConsentEvent = async (
+    client: Pick<RoomixPostgresPool, "query">,
+    consent: Pick<LgpdConsentRow, "id" | "tenant_id" | "organization_id" | "property_id" | "status">,
+    context: AuthContext,
+    input: {
+      eventType: LgpdConsentEventType;
+      fromStatus?: LgpdConsentStatus | null;
+      toStatus?: LgpdConsentStatus | null;
+      note?: string | null;
+      metadata?: Record<string, unknown>;
+    },
+  ) => {
+    await client.query(
+      `INSERT INTO lgpd_consent_events (
+        id, consent_id, tenant_id, organization_id, property_id, event_type, from_status, to_status,
+        actor_user_id, actor_role, note, metadata_json
+      )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)`,
+      [
+        `lgpd-consent-event-${crypto.randomUUID()}`,
+        consent.id,
+        consent.tenant_id,
+        consent.organization_id,
+        consent.property_id,
+        input.eventType,
+        input.fromStatus || null,
+        input.toStatus || null,
+        context.actorUserId,
+        context.securityRole,
+        input.note || null,
+        JSON.stringify(input.metadata || {}),
+      ],
+    );
+  };
+
   const countByReservationIds = async (sql: string, params: unknown[], reservationIds: string[]) => {
     if (!reservationIds.length) return 0;
     const result = await pool.query<{ count: string | number | bigint }>(sql, [...params, reservationIds]);
     return toCount(result.rows[0]?.count);
+  };
+
+  const countRows = async (sql: string, params: unknown[] = []) => {
+    const result = await pool.query<{ count: string | number | bigint }>(sql, params);
+    return toCount(result.rows[0]?.count);
+  };
+
+  const countScopedTable = async (
+    context: AuthContext,
+    property: PropertyScopeRow | null,
+    table: string,
+    activeOnly = false,
+  ) => {
+    const deletedClause = activeOnly ? " AND deleted_at IS NULL" : "";
+    if (property) {
+      return countRows(
+        `SELECT COUNT(*) AS count FROM ${table}
+         WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3${deletedClause}`,
+        [property.tenant_id, property.organization_id, property.id],
+      );
+    }
+    return countRows(`SELECT COUNT(*) AS count FROM ${table} WHERE tenant_id = $1${deletedClause}`, [context.tenantId]);
+  };
+
+  const buildRetentionReport = async (context: AuthContext, property: PropertyScopeRow | null): Promise<LgpdRetentionReport> => {
+    const warnings = [
+      "retention_report_is_report_only",
+      "auth_login_throttles_count_omitted_because_table_is_not_tenant_scoped",
+    ];
+    const propertyId = property?.id || null;
+    const authSessionsTotal = property
+      ? await countRows(
+          `SELECT COUNT(DISTINCT s.id) AS count
+           FROM auth_sessions s
+           JOIN user_property_access upa
+             ON upa.user_id = s.user_id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE s.tenant_id = $2`,
+          [property.id, property.tenant_id],
+        )
+      : await countRows("SELECT COUNT(*) AS count FROM auth_sessions WHERE tenant_id = $1", [context.tenantId]);
+    const authSessionsCandidates = property
+      ? await countRows(
+          `SELECT COUNT(DISTINCT s.id) AS count
+           FROM auth_sessions s
+           JOIN user_property_access upa
+             ON upa.user_id = s.user_id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE s.tenant_id = $2 AND (s.revoked_at IS NOT NULL OR s.expires_at < CURRENT_TIMESTAMP)`,
+          [property.id, property.tenant_id],
+        )
+      : await countRows(
+          "SELECT COUNT(*) AS count FROM auth_sessions WHERE tenant_id = $1 AND (revoked_at IS NOT NULL OR expires_at < CURRENT_TIMESTAMP)",
+          [context.tenantId],
+        );
+    const authMfaTotal = property
+      ? await countRows(
+          `SELECT COUNT(DISTINCT m.id) AS count
+           FROM auth_mfa_challenges m
+           JOIN user_property_access upa
+             ON upa.user_id = m.user_id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE m.tenant_id = $2`,
+          [property.id, property.tenant_id],
+        )
+      : await countRows("SELECT COUNT(*) AS count FROM auth_mfa_challenges WHERE tenant_id = $1", [context.tenantId]);
+    const authMfaCandidates = property
+      ? await countRows(
+          `SELECT COUNT(DISTINCT m.id) AS count
+           FROM auth_mfa_challenges m
+           JOIN user_property_access upa
+             ON upa.user_id = m.user_id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+           WHERE m.tenant_id = $2 AND (m.status IN ('failed', 'expired', 'cancelled') OR m.expires_at < CURRENT_TIMESTAMP)`,
+          [property.id, property.tenant_id],
+        )
+      : await countRows(
+          `SELECT COUNT(*) AS count
+           FROM auth_mfa_challenges
+           WHERE tenant_id = $1 AND (status IN ('failed', 'expired', 'cancelled') OR expires_at < CURRENT_TIMESTAMP)`,
+          [context.tenantId],
+        );
+
+    const guestsTotal = await countScopedTable(context, property, "guests", true);
+    const reservationsTotal = await countScopedTable(context, property, "reservations", true);
+    const auditLogsTotal = await countScopedTable(context, property, "audit_logs");
+    const communicationOutboxTotal = await countScopedTable(context, property, "communication_outbox");
+    const communicationEventsTotal = await countScopedTable(context, property, "communication_events");
+    const communicationNotificationsTotal = await countScopedTable(context, property, "communication_notifications");
+    const fnrhStatusTotal = await countScopedTable(context, property, "fnrh_reservation_status");
+    const fnrhLogsTotal = await countScopedTable(context, property, "fnrh_submission_logs");
+    const billingInvoicesTotal = await countScopedTable(context, property, "billing_invoices", true);
+    const paymentRecordsTotal = await countScopedTable(context, property, "payment_records");
+    const channelOutboxTotal = await countScopedTable(context, property, "channel_manager_outbox_events");
+    const lgpdRequestsTotal = await countScopedTable(context, property, "lgpd_requests", true);
+    const lgpdRequestEventsTotal = await countScopedTable(context, property, "lgpd_request_events");
+
+    const categories = [
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_sessions",
+        retentionPolicy: "Review revoked or expired sessions for future security-log minimization.",
+        totalRecords: authSessionsTotal,
+        candidatesForFutureReview: authSessionsCandidates,
+        reason: "session hashes are technical security artifacts; this report only counts scoped rows",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_login_throttles",
+        retentionPolicy: "Platform-level security throttle counters require separate tenant-scoping review.",
+        totalRecords: 0,
+        reason: "table does not carry tenant_id/property_id, so counts are intentionally omitted from scoped reports",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "authentication",
+        table: "auth_mfa_challenges",
+        retentionPolicy: "Review expired or failed MFA challenges for future minimization.",
+        totalRecords: authMfaTotal,
+        candidatesForFutureReview: authMfaCandidates,
+        reason: "challenge hashes are technical security artifacts and remain report-only",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "audit",
+        table: "audit_logs",
+        retentionPolicy: "Preserve audit trail for compliance, incident response, and abuse investigation.",
+        totalRecords: auditLogsTotal,
+        blockedFromAutoDeletion: auditLogsTotal,
+        reason: "audit logs must not be automatically deleted by LGPD retention report",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "operations",
+        table: "reservations",
+        retentionPolicy: "Preserve reservation records as operational and accounting evidence.",
+        totalRecords: reservationsTotal,
+        blockedFromAutoDeletion: reservationsTotal,
+        reason: "reservations preserve dates, financial values, and foreign-key integrity",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "guests",
+        table: "guests",
+        retentionPolicy: "Review guest identifiers for future approved anonymization, preserving row integrity.",
+        totalRecords: guestsTotal,
+        candidatesForFutureReview: guestsTotal,
+        reason: "guest PII may be eligible for future redaction only after human/legal review",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_outbox",
+        retentionPolicy: "Review rendered communication bodies and recipient fields for future redaction.",
+        totalRecords: communicationOutboxTotal,
+        candidatesForFutureReview: communicationOutboxTotal,
+        reason: "outbox rows may contain guest-facing PII but are not changed by this report",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_events",
+        retentionPolicy: "Review event metadata for future minimization without losing operational evidence.",
+        totalRecords: communicationEventsTotal,
+        candidatesForFutureReview: communicationEventsTotal,
+        reason: "event metadata can contain contextual personal data",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "communications",
+        table: "communication_notifications",
+        retentionPolicy: "Review notification title, summary, and metadata for future minimization.",
+        totalRecords: communicationNotificationsTotal,
+        candidatesForFutureReview: communicationNotificationsTotal,
+        reason: "notification text can include personal context",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "fnrh",
+        table: "fnrh_reservation_status",
+        retentionPolicy: "Preserve FNRH status/protocol evidence for legal lodging compliance.",
+        totalRecords: fnrhStatusTotal,
+        blockedFromAutoDeletion: fnrhStatusTotal,
+        reason: "FNRH records support legal compliance and must not be auto-deleted",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "fnrh",
+        table: "fnrh_submission_logs",
+        retentionPolicy: "Preserve submission summaries and protocol evidence; never expose raw payloads.",
+        totalRecords: fnrhLogsTotal,
+        blockedFromAutoDeletion: fnrhLogsTotal,
+        reason: "submission logs support compliance, dispute review, and operational audit",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "billing",
+        table: "billing_invoices",
+        retentionPolicy: "Preserve invoice records for tax, accounting, collection, and contract obligations.",
+        totalRecords: billingInvoicesTotal,
+        blockedFromAutoDeletion: billingInvoicesTotal,
+        reason: "billing invoices must not be automatically deleted",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "payments",
+        table: "payment_records",
+        retentionPolicy: "Preserve payment ledger rows for reconciliation, antifraud, and chargeback obligations.",
+        totalRecords: paymentRecordsTotal,
+        blockedFromAutoDeletion: paymentRecordsTotal,
+        reason: "payment records must remain auditable and raw gateway payloads are not returned",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "integrations",
+        table: "channel_manager_outbox_events",
+        retentionPolicy: "Preserve outbox delivery evidence for integration dispute and retry analysis.",
+        totalRecords: channelOutboxTotal,
+        blockedFromAutoDeletion: channelOutboxTotal,
+        reason: "channel manager outbox is operational evidence and remains report-only",
+        risk: "medium",
+      }),
+      buildRetentionCategory({
+        area: "lgpd",
+        table: "lgpd_requests",
+        retentionPolicy: "Preserve LGPD request records as compliance evidence.",
+        totalRecords: lgpdRequestsTotal,
+        blockedFromAutoDeletion: lgpdRequestsTotal,
+        reason: "LGPD request history must remain auditable",
+        risk: "high",
+      }),
+      buildRetentionCategory({
+        area: "lgpd",
+        table: "lgpd_request_events",
+        retentionPolicy: "Preserve immutable LGPD request event history.",
+        totalRecords: lgpdRequestEventsTotal,
+        blockedFromAutoDeletion: lgpdRequestEventsTotal,
+        reason: "LGPD event timeline must remain auditable",
+        risk: "high",
+      }),
+    ];
+
+    return {
+      generatedAt: nowIso(),
+      propertyId,
+      policyVersion: LGPD_RETENTION_POLICY_VERSION,
+      summary: summarizeRetentionReport(categories, warnings),
+      categories,
+      warnings,
+    };
   };
 
   const buildExportPreview = async (context: AuthContext, requestRow: LgpdRequestRow): Promise<LgpdExportPreview> => {
@@ -2812,6 +3961,174 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     async buildPlatformLgpdAnonymizationDryRun(context, requestId) {
       const request = await getPlatformRequestRow(context, requestId);
       return buildAnonymizationDryRun(context, request);
+    },
+    async buildLgpdRetentionReport(context, propertyId) {
+      const property = await getProperty(context, propertyId);
+      return buildRetentionReport(context, property);
+    },
+    async buildPlatformLgpdRetentionReport(context) {
+      assertSuperadmin(context);
+      return buildRetentionReport(context, null);
+    },
+    async createLgpdConsent(context, propertyId, input) {
+      const property = await getProperty(context, propertyId);
+      const payload = buildConsentCreatePayload(context, property, input);
+      await assertConsentSubjectScope(property, payload);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO lgpd_consents (
+            id, tenant_id, organization_id, property_id, subject_type, subject_guest_id,
+            subject_user_id, subject_reservation_id, subject_email_hash, subject_document_hash,
+            consent_purpose, status, source, policy_version, granted_at, revoked_at, expires_at,
+            created_by_user_id, metadata_json
+          )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb)`,
+          [
+            payload.id,
+            payload.tenantId,
+            payload.organizationId,
+            payload.propertyId,
+            payload.subjectType,
+            payload.subjectGuestId,
+            payload.subjectUserId,
+            payload.subjectReservationId,
+            payload.subjectEmailHash,
+            payload.subjectDocumentHash,
+            payload.consentPurpose,
+            payload.status,
+            payload.source,
+            payload.policyVersion,
+            payload.grantedAt,
+            payload.revokedAt,
+            payload.expiresAt,
+            payload.createdByUserId,
+            JSON.stringify(payload.metadata),
+          ],
+        );
+        await addConsentEvent(
+          client,
+          {
+            id: payload.id,
+            tenant_id: payload.tenantId,
+            organization_id: payload.organizationId,
+            property_id: payload.propertyId,
+            status: payload.status,
+          },
+          context,
+          {
+            eventType: consentEventTypeForStatus(payload.status),
+            toStatus: payload.status,
+            metadata: {
+              consentPurpose: payload.consentPurpose,
+              subjectType: payload.subjectType,
+              source: payload.source,
+              status: payload.status,
+            },
+          },
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return this.getLgpdConsent(context, propertyId, payload.id);
+    },
+    async listLgpdConsents(context, propertyId, filter = {}) {
+      await getProperty(context, propertyId);
+      const status = filter.status ? normalizeEnum(filter.status, LGPD_CONSENT_STATUSES, "LGPD_CONSENT_STATUS_INVALID") : null;
+      const purpose = filter.consentPurpose || filter.consent_purpose
+        ? normalizeEnum(filter.consentPurpose ?? filter.consent_purpose, LGPD_CONSENT_PURPOSES, "LGPD_CONSENT_PURPOSE_INVALID")
+        : null;
+      const subjectGuestId = optionalText(filter.subjectGuestId ?? filter.subject_guest_id, 120);
+      const subjectUserId = optionalText(filter.subjectUserId ?? filter.subject_user_id, 120);
+      const result = await pool.query<LgpdConsentRow>(
+        `SELECT *
+         FROM lgpd_consents
+         WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+           AND ($3::text IS NULL OR status = $3)
+           AND ($4::text IS NULL OR consent_purpose = $4)
+           AND ($5::text IS NULL OR subject_guest_id = $5)
+           AND ($6::text IS NULL OR subject_user_id = $6)
+         ORDER BY created_at DESC
+         LIMIT $7`,
+        [
+          context.tenantId,
+          propertyId,
+          status,
+          purpose,
+          subjectGuestId,
+          subjectUserId,
+          normalizeLimit(filter.limit),
+        ],
+      );
+      return result.rows.map(fromConsentRow);
+    },
+    async getLgpdConsent(context, propertyId, consentId) {
+      const consent = fromConsentRow(await getPropertyConsent(context, propertyId, consentId));
+      return { consent, events: await listConsentEvents(consent.id) };
+    },
+    async revokeLgpdConsent(context, propertyId, consentId, input = {}) {
+      const existing = await getPropertyConsent(context, propertyId, consentId);
+      const payload = buildConsentRevokePayload(input);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `UPDATE lgpd_consents
+           SET status = 'revoked',
+               revoked_at = $1,
+               updated_at = now()
+           WHERE id = $2 AND tenant_id = $3 AND property_id = $4 AND deleted_at IS NULL`,
+          [payload.revokedAt, consentId, context.tenantId, propertyId],
+        );
+        await addConsentEvent(client, existing, context, {
+          eventType: "consent.revoked",
+          fromStatus: existing.status,
+          toStatus: "revoked",
+          note: payload.note,
+          metadata: payload.metadata,
+        });
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return this.getLgpdConsent(context, propertyId, consentId);
+    },
+    async listPlatformLgpdConsents(context, filter = {}) {
+      assertSuperadmin(context);
+      const status = filter.status ? normalizeEnum(filter.status, LGPD_CONSENT_STATUSES, "LGPD_CONSENT_STATUS_INVALID") : null;
+      const purpose = filter.consentPurpose || filter.consent_purpose
+        ? normalizeEnum(filter.consentPurpose ?? filter.consent_purpose, LGPD_CONSENT_PURPOSES, "LGPD_CONSENT_PURPOSE_INVALID")
+        : null;
+      const subjectGuestId = optionalText(filter.subjectGuestId ?? filter.subject_guest_id, 120);
+      const subjectUserId = optionalText(filter.subjectUserId ?? filter.subject_user_id, 120);
+      const result = await pool.query<LgpdConsentRow>(
+        `SELECT *
+         FROM lgpd_consents
+         WHERE tenant_id = $1 AND deleted_at IS NULL
+           AND ($2::text IS NULL OR status = $2)
+           AND ($3::text IS NULL OR consent_purpose = $3)
+           AND ($4::text IS NULL OR subject_guest_id = $4)
+           AND ($5::text IS NULL OR subject_user_id = $5)
+         ORDER BY created_at DESC
+         LIMIT $6`,
+        [
+          context.tenantId,
+          status,
+          purpose,
+          subjectGuestId,
+          subjectUserId,
+          normalizeLimit(filter.limit),
+        ],
+      );
+      return result.rows.map(fromConsentRow);
     },
   };
 };

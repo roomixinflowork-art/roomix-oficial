@@ -5939,6 +5939,46 @@ async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/properties/:propertyId/lgpd/requests/:requestId/export-preview",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_export_preview"),
+    asyncRoute(async (req, res) => {
+      const preview = await getLgpdRequestStore().buildLgpdExportPreview(
+        req.security!,
+        req.params.propertyId,
+        req.params.requestId,
+      );
+      await auditLgpdRequest(req, "lgpd_request.export_preview_generated", preview.request.id, {
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      res.json({ preview });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/lgpd/requests/:requestId/export-preview",
+    requireDbPropertyAccess,
+    requireLgpdPropertyRole("lgpd_request_export_preview"),
+    asyncRoute(async (req, res) => {
+      const preview = await getLgpdRequestStore().buildLgpdExportPreview(
+        req.security!,
+        req.params.propertyId,
+        req.params.requestId,
+      );
+      await auditLgpdRequest(req, "lgpd_request.export_preview_generated", preview.request.id, {
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      res.json({ preview });
+    }),
+  );
+
   app.patch(
     "/api/properties/:propertyId/lgpd/requests/:requestId/status",
     requireDbPropertyAccess,
@@ -5983,6 +6023,54 @@ async function startServer() {
         count: requests.length,
       });
       res.json({ requests });
+    }),
+  );
+
+  app.post(
+    "/api/platform/lgpd/requests/:requestId/export-preview",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_export_preview", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const preview = await getLgpdRequestStore().buildPlatformLgpdExportPreview(req.security!, req.params.requestId);
+      await recordPersistentAudit(req, "lgpd_request.export_preview_generated", "lgpd_request", preview.request.id, {
+        propertyId: preview.request.propertyId,
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      recordAuditEvent(req, "lgpd_request.export_preview_generated", "lgpd_request", preview.request.id, {
+        propertyId: preview.request.propertyId,
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      res.json({ preview });
+    }),
+  );
+
+  app.get(
+    "/api/platform/lgpd/requests/:requestId/export-preview",
+    requireDbPermission("compliance:diagnose"),
+    requirePlatformSuperadmin("lgpd_request_platform_export_preview", "lgpd_request"),
+    asyncRoute(async (req, res) => {
+      const preview = await getLgpdRequestStore().buildPlatformLgpdExportPreview(req.security!, req.params.requestId);
+      await recordPersistentAudit(req, "lgpd_request.export_preview_generated", "lgpd_request", preview.request.id, {
+        propertyId: preview.request.propertyId,
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      recordAuditEvent(req, "lgpd_request.export_preview_generated", "lgpd_request", preview.request.id, {
+        propertyId: preview.request.propertyId,
+        requestType: preview.request.requestType,
+        status: preview.request.status,
+        subjectType: preview.request.subjectType,
+        summary: preview.summary,
+      });
+      res.json({ preview });
     }),
   );
 

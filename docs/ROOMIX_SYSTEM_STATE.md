@@ -171,9 +171,11 @@ Implemented foundation:
 - immutable `lgpd_request_events`
 - protected internal APIs for creating, listing, reading and changing request status
 - platform superadmin APIs for cross-property LGPD queue review
-- audit logs for created, status changed, rejected and completed requests
+- read-only export preview APIs for `access_export` and `portability`
+- audit logs for created, status changed, rejected, completed and export preview events
 - subject e-mail/document stored as hashes when no direct internal ID is available
-- deletion/anonymization request types are recorded only; no export, delete, anonymization or retention automation runs in this phase
+- deletion/anonymization request types are recorded only; no delete, anonymization or retention automation runs in this phase
+- export preview returns JSON only, does not create public links/files, and omits or masks password/session/token/API key/full document/rendered communication body/provider payload fields
 
 Routes:
 
@@ -181,9 +183,13 @@ Routes:
 - `GET /api/properties/:propertyId/lgpd/requests`
 - `GET /api/properties/:propertyId/lgpd/requests/:requestId`
 - `PATCH /api/properties/:propertyId/lgpd/requests/:requestId/status`
+- `POST /api/properties/:propertyId/lgpd/requests/:requestId/export-preview`
+- `GET /api/properties/:propertyId/lgpd/requests/:requestId/export-preview`
 - `GET /api/platform/lgpd/requests`
 - `GET /api/platform/lgpd/requests/:requestId`
 - `PATCH /api/platform/lgpd/requests/:requestId/status`
+- `POST /api/platform/lgpd/requests/:requestId/export-preview`
+- `GET /api/platform/lgpd/requests/:requestId/export-preview`
 
 Validation: `npm run lgpd:test`.
 

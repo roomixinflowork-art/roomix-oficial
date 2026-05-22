@@ -30,7 +30,15 @@ export const LGPD_REQUEST_STATUSES = [
 
 export const LGPD_REQUESTER_TYPES = ["guest", "saas_user", "property_owner", "internal"] as const;
 export const LGPD_SUBJECT_TYPES = ["guest", "saas_user", "property", "reservation"] as const;
-export const LGPD_EVENT_TYPES = ["created", "status_changed", "event_added", "rejected", "completed", "canceled"] as const;
+export const LGPD_EVENT_TYPES = [
+  "created",
+  "status_changed",
+  "event_added",
+  "rejected",
+  "completed",
+  "canceled",
+  "export_preview_generated",
+] as const;
 
 export type LgpdRequestType = (typeof LGPD_REQUEST_TYPES)[number];
 export type LgpdRequestStatus = (typeof LGPD_REQUEST_STATUSES)[number];
@@ -86,6 +94,76 @@ export type LgpdRequestEventRecord = {
 export type LgpdRequestDetail = {
   request: LgpdRequestRecord;
   events: LgpdRequestEventRecord[];
+};
+
+export type LgpdExportPreview = {
+  generatedAt: string;
+  generatedBy: {
+    userId: string | null;
+    securityRole: string | null;
+  };
+  request: {
+    id: string;
+    propertyId: string | null;
+    requestType: LgpdRequestType;
+    status: LgpdRequestStatus;
+    requesterType: LgpdRequesterType;
+    requesterName: string | null;
+    requesterEmail: string | null;
+    requesterPhone: string | null;
+    subjectType: LgpdSubjectType;
+    subjectGuestId: string | null;
+    subjectUserId: string | null;
+    subjectReservationId: string | null;
+    subjectEmailHashPresent: boolean;
+    subjectDocumentHashPresent: boolean;
+    dueAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  subject: {
+    type: LgpdSubjectType;
+    directIdentifiers: {
+      guestId: string | null;
+      userId: string | null;
+      reservationId: string | null;
+    };
+  };
+  propertyContext: {
+    id: string | null;
+    name: string | null;
+    code: string | null;
+    timezone: string | null;
+    currency: string | null;
+  };
+  guestProfile: Record<string, unknown> | null;
+  saasUser: Record<string, unknown> | null;
+  reservations: Record<string, unknown>[];
+  communications: {
+    events: Record<string, unknown>[];
+    notifications: Record<string, unknown>[];
+    outbox: Record<string, unknown>[];
+  };
+  fnrh: {
+    reservationStatuses: Record<string, unknown>[];
+    submissionLogs: Record<string, unknown>[];
+  };
+  billing: {
+    invoices: Record<string, unknown>[];
+    paymentRecords: Record<string, unknown>[];
+  };
+  audit: {
+    requestEvents: LgpdRequestEventRecord[];
+    auditLogs: Record<string, unknown>[];
+  };
+  summary: {
+    reservationCount: number;
+    communicationCount: number;
+    fnrhCount: number;
+    billingCount: number;
+    warningCount: number;
+  };
+  warnings: string[];
 };
 
 export type CreateLgpdRequestInput = {
@@ -175,6 +253,8 @@ export type LgpdRequestStore = {
     requestId: string,
     input: UpdateLgpdRequestStatusInput,
   ): Promise<LgpdRequestDetail>;
+  buildLgpdExportPreview(context: AuthContext, propertyId: string, requestId: string): Promise<LgpdExportPreview>;
+  buildPlatformLgpdExportPreview(context: AuthContext, requestId: string): Promise<LgpdExportPreview>;
 };
 
 type PropertyScopeRow = {
@@ -310,6 +390,111 @@ const normalizeLimit = (value: unknown) => {
   return Math.max(1, Math.min(MAX_LIMIT, Math.round(parsed)));
 };
 
+const EXPORT_PREVIEW_REQUEST_TYPES = new Set<LgpdRequestType>(["access_export", "portability"]);
+const EXPORT_PREVIEW_STATUSES = new Set<LgpdRequestStatus>(["received", "reviewing", "approved"]);
+
+const maskEmail = (value: unknown) => {
+  const email = cleanText(value, 320);
+  if (!email || !email.includes("@")) return email || null;
+  const [local, domain] = email.split("@");
+  return `${local.slice(0, 2) || "*"}***@${domain}`;
+};
+
+const maskPhone = (value: unknown) => {
+  const phone = cleanText(value, 80);
+  if (!phone) return null;
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length <= 4) return "***";
+  return `***${digits.slice(-4)}`;
+};
+
+const maskDocument = (value: unknown) => {
+  const document = cleanText(value, 120);
+  if (!document) return null;
+  const compact = document.replace(/[^a-zA-Z0-9]/g, "");
+  if (compact.length <= 4) return "***";
+  return `${compact.slice(0, 2)}***${compact.slice(-2)}`;
+};
+
+const maskIdentifier = (value: unknown) => {
+  const identifier = cleanText(value, 180);
+  if (!identifier) return null;
+  if (identifier.length <= 8) return "***";
+  return `${identifier.slice(0, 4)}...${identifier.slice(-4)}`;
+};
+
+const toNumberOrNull = (value: unknown) => {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const EXPORT_SENSITIVE_METADATA_KEY_PATTERN =
+  /(password|secret|token|access[_-]?token|refresh[_-]?token|authorization|cookie|session|service[_-]?token|webhook|api[_-]?key|credential|document|passport|cpf|cnpj|rg|fnrh|credit|card|pan|cvv|payload|raw|payment[_-]?url|receipt[_-]?url|url|link)/i;
+const EXPORT_DOCUMENT_LIKE_PATTERN = /\b(?:\d[\s.\-/]*){9,14}\b/g;
+const EXPORT_SECRET_LIKE_PATTERN = /(Bearer\s+[A-Za-z0-9._-]+|roomix_session=[^;\s]+|postgres(?:ql)?:\/\/\S+)/gi;
+const EXPORT_DATABASE_URL_LIKE_PATTERN = new RegExp(`${["DATABASE", "URL"].join("[_\\s=-]*")}\\s*=\\s*\\S+`, "gi");
+
+const scrubExportText = (value: unknown, max = 500) =>
+  cleanText(value, max)
+    .replace(EXPORT_DATABASE_URL_LIKE_PATTERN, "***")
+    .replace(EXPORT_SECRET_LIKE_PATTERN, "***")
+    .replace(EXPORT_DOCUMENT_LIKE_PATTERN, (match) => maskDocument(match) || "***");
+
+const optionalExportText = (value: unknown, max = 500) => scrubExportText(value, max) || null;
+
+const sanitizeExportValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map((item) => sanitizeExportValue(item));
+  if (value && typeof value === "object") return sanitizeExportMetadata(value);
+  if (typeof value === "string") return scrubExportText(value, 1000);
+  return value;
+};
+
+const sanitizeExportMetadata = (value: unknown): Record<string, unknown> => {
+  const metadata = sanitizeAuditDetails(value) || {};
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, rawValue] of Object.entries(metadata)) {
+    if (EXPORT_SENSITIVE_METADATA_KEY_PATTERN.test(key)) {
+      sanitized[key] = "***";
+      continue;
+    }
+    sanitized[key] = sanitizeExportValue(rawValue);
+  }
+  return sanitized;
+};
+
+const parseJsonArray = (value: string | unknown[] | null | undefined): unknown[] => {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const assertExportPreviewAllowed = (request: LgpdRequestRow) => {
+  if (!EXPORT_PREVIEW_REQUEST_TYPES.has(request.request_type)) {
+    throw new SecurityError(409, "LGPD_EXPORT_NOT_ALLOWED_FOR_REQUEST_TYPE");
+  }
+  if (!EXPORT_PREVIEW_STATUSES.has(request.status)) {
+    throw new SecurityError(409, "LGPD_EXPORT_NOT_ALLOWED_FOR_STATUS");
+  }
+  if (!request.property_id) throw new SecurityError(400, "LGPD_EXPORT_PROPERTY_REQUIRED");
+};
+
+const summarizeExportPreview = (preview: Omit<LgpdExportPreview, "summary">): LgpdExportPreview["summary"] => ({
+  reservationCount: preview.reservations.length,
+  communicationCount:
+    preview.communications.events.length +
+    preview.communications.notifications.length +
+    preview.communications.outbox.length,
+  fnrhCount: preview.fnrh.reservationStatuses.length + preview.fnrh.submissionLogs.length,
+  billingCount: preview.billing.invoices.length + preview.billing.paymentRecords.length,
+  warningCount: preview.warnings.length,
+});
+
 const assertSuperadmin = (context: AuthContext) => {
   if (context.securityRole !== "SUPER_ADMIN_ROOMIX") throw new SecurityError(403, "SUPERADMIN_REQUIRED");
 };
@@ -363,6 +548,206 @@ const fromEventRow = (row: LgpdRequestEventRow): LgpdRequestEventRecord => ({
   note: row.note || null,
   metadata: parseJsonRecord(row.metadata_json),
   createdAt: toIsoString(row.created_at) || nowIso(),
+});
+
+const mapPropertyExport = (row: Record<string, unknown> | undefined | null): LgpdExportPreview["propertyContext"] => ({
+  id: row ? cleanText(row.id, 120) || null : null,
+  name: row ? cleanText(row.name, 220) || null : null,
+  code: row ? cleanText(row.code, 120) || null : null,
+  timezone: row ? cleanText(row.timezone, 80) || null : null,
+  currency: row ? cleanText(row.currency, 12) || null : null,
+});
+
+const mapGuestExport = (row: Record<string, unknown> | undefined | null) =>
+  row
+    ? {
+        id: cleanText(row.id, 120),
+        fullName: scrubExportText(row.full_name, 220),
+        email: optionalText(row.email, 320),
+        phone: optionalText(row.phone, 80),
+        documentType: optionalText(row.document_type, 80),
+        documentNumberMasked: maskDocument(row.document_number),
+        documentPresent: Boolean(optionalText(row.document_number, 120)),
+        country: optionalText(row.country, 80),
+        notes: optionalExportText(row.notes, 1200),
+        status: optionalText(row.status, 40),
+        createdAt: toIsoString(row.created_at as string | Date | null),
+        updatedAt: toIsoString(row.updated_at as string | Date | null),
+      }
+    : null;
+
+const mapUserExport = (row: Record<string, unknown> | undefined | null) =>
+  row
+    ? {
+        id: cleanText(row.id, 120),
+        name: scrubExportText(row.name, 220),
+        email: optionalText(row.email, 320),
+        securityRole: optionalText(row.security_role, 80),
+        status: optionalText(row.status, 40),
+        createdAt: toIsoString(row.created_at as string | Date | null),
+        updatedAt: toIsoString(row.updated_at as string | Date | null),
+      }
+    : null;
+
+const mapReservationExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  guestId: optionalText(row.guest_id, 120),
+  roomId: optionalText(row.room_id, 120),
+  roomTypeId: optionalText(row.room_type_id, 120),
+  reservationCode: optionalExportText(row.reservation_code, 120),
+  checkInDate: optionalText(row.check_in_date, 40),
+  checkOutDate: optionalText(row.check_out_date, 40),
+  status: optionalText(row.status, 40),
+  source: optionalText(row.source, 80),
+  adults: toNumberOrNull(row.adults),
+  children: toNumberOrNull(row.children),
+  totalAmount: toNumberOrNull(row.total_amount),
+  paidAmount: toNumberOrNull(row.paid_amount),
+  paymentStatus: optionalText(row.payment_status, 80),
+  paymentDueAt: toIsoString(row.payment_due_at as string | Date | null),
+  paymentConfirmedAt: toIsoString(row.payment_confirmed_at as string | Date | null),
+  manualPaymentMethod: optionalText(row.manual_payment_method, 80),
+  manualPaymentReferenceMasked: maskIdentifier(row.manual_payment_reference),
+  notes: optionalExportText(row.notes, 1200),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+  updatedAt: toIsoString(row.updated_at as string | Date | null),
+});
+
+const mapCommunicationEventExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  eventType: optionalText(row.event_type, 120),
+  source: optionalText(row.source, 120),
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json as string | Record<string, unknown> | null)),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+});
+
+const mapCommunicationNotificationExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  eventType: optionalText(row.event_type, 120),
+  source: optionalText(row.source, 120),
+  title: optionalExportText(row.title, 220),
+  summary: optionalExportText(row.summary, 800),
+  recipientType: optionalText(row.recipient_type, 80),
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json as string | Record<string, unknown> | null)),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+});
+
+const mapCommunicationOutboxExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  eventType: optionalText(row.event_type, 120),
+  channel: optionalText(row.channel, 80),
+  recipientType: optionalText(row.recipient_type, 80),
+  recipientEmailMasked: maskEmail(row.recipient_email),
+  recipientPhoneMasked: maskPhone(row.recipient_phone),
+  templateId: optionalText(row.template_id, 120),
+  subject: optionalExportText(row.subject, 220),
+  renderedContentIncluded: false,
+  renderedContentCharacterCount: cleanText(row.body_rendered, 10000).length,
+  status: optionalText(row.status, 80),
+  scheduledAt: toIsoString(row.scheduled_at as string | Date | null),
+  sentAt: toIsoString(row.sent_at as string | Date | null),
+  failedReason: optionalExportText(row.failed_reason, 600),
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json as string | Record<string, unknown> | null)),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+  updatedAt: toIsoString(row.updated_at as string | Date | null),
+});
+
+const mapFnrhReservationStatusExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  guestId: optionalText(row.guest_id, 120),
+  status: optionalText(row.status, 80),
+  fnrhExternalIdMasked: maskIdentifier(row.fnrh_external_id),
+  protocolNumberMasked: maskIdentifier(row.protocol_number),
+  lastPayloadHashPresent: Boolean(optionalText(row.last_payload_hash, 160)),
+  lastErrorCode: optionalText(row.last_error_code, 120),
+  lastErrorMessage: optionalExportText(row.last_error_message, 800),
+  lastAttemptAt: toIsoString(row.last_attempt_at as string | Date | null),
+  acceptedAt: toIsoString(row.accepted_at as string | Date | null),
+  missingFields: parseJsonArray(row.missing_fields_json as string | unknown[] | null),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+  updatedAt: toIsoString(row.updated_at as string | Date | null),
+});
+
+const mapFnrhSubmissionLogExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  guestId: optionalText(row.guest_id, 120),
+  action: optionalText(row.action, 80),
+  status: optionalText(row.status, 80),
+  environment: optionalText(row.environment, 80),
+  requestSummary: sanitizeExportMetadata(parseJsonRecord(row.request_summary_json as string | Record<string, unknown> | null)),
+  responseSummary: sanitizeExportMetadata(parseJsonRecord(row.response_summary_json as string | Record<string, unknown> | null)),
+  errorCode: optionalText(row.error_code, 120),
+  errorMessage: optionalExportText(row.error_message, 800),
+  createdByUserId: optionalText(row.created_by_user_id, 120),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+});
+
+const mapPaymentRecordExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  reservationId: optionalText(row.reservation_id, 120),
+  gatewayProvider: optionalText(row.gateway_provider, 80),
+  type: optionalText(row.type, 80),
+  status: optionalText(row.status, 80),
+  amount: toNumberOrNull(row.amount),
+  currency: optionalText(row.currency, 12),
+  description: optionalExportText(row.description, 600),
+  internalReferenceMasked: maskIdentifier(row.internal_reference),
+  externalPaymentIdMasked: maskIdentifier(row.external_payment_id),
+  externalOrderIdMasked: maskIdentifier(row.external_order_id),
+  paymentMethod: optionalText(row.payment_method, 80),
+  installments: toNumberOrNull(row.installments),
+  rawProviderStatus: optionalText(row.raw_provider_status, 120),
+  providerPayloadIncluded: false,
+  hasPaymentUrl: Boolean(optionalText(row.payment_url, 1000)),
+  hasReceiptUrl: Boolean(optionalText(row.receipt_url, 1000)),
+  paidAt: toIsoString(row.paid_at as string | Date | null),
+  expiresAt: toIsoString(row.expires_at as string | Date | null),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+  updatedAt: toIsoString(row.updated_at as string | Date | null),
+});
+
+const mapBillingInvoiceExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  invoiceNumber: optionalText(row.invoice_number, 120),
+  planName: optionalExportText(row.plan_name, 160),
+  billingCycle: optionalText(row.billing_cycle, 40),
+  amount: toNumberOrNull(row.amount),
+  currency: optionalText(row.currency, 12),
+  status: optionalText(row.status, 80),
+  issuedAt: toIsoString(row.issued_at as string | Date | null),
+  dueAt: toIsoString(row.due_at as string | Date | null),
+  paidAt: toIsoString(row.paid_at as string | Date | null),
+  externalReferenceMasked: maskIdentifier(row.external_reference),
+  gatewayProvider: optionalText(row.gateway_provider, 80),
+  externalInvoiceUrlIncluded: false,
+  pdfUrlIncluded: false,
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json as string | Record<string, unknown> | null)),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+  updatedAt: toIsoString(row.updated_at as string | Date | null),
+});
+
+const mapAuditLogExport = (row: Record<string, unknown>) => ({
+  id: cleanText(row.id, 120),
+  actorUserId: optionalText(row.actor_user_id, 120),
+  actorRole: optionalText(row.actor_role, 80),
+  action: optionalText(row.action, 160),
+  entityType: optionalText(row.entity_type, 120),
+  entityId: optionalText(row.entity_id, 120),
+  eventType: optionalText(row.event_type, 120),
+  severity: optionalText(row.severity, 40),
+  metadata: sanitizeExportMetadata(parseJsonRecord(row.metadata_json as string | Record<string, unknown> | null)),
+  createdAt: toIsoString(row.created_at as string | Date | null),
+});
+
+const mapRequestEventExport = (event: LgpdRequestEventRecord): LgpdRequestEventRecord => ({
+  ...event,
+  note: optionalExportText(event.note, 1000),
+  metadata: sanitizeExportMetadata(event.metadata),
 });
 
 const buildCreatePayload = (context: AuthContext, property: PropertyScopeRow, input: CreateLgpdRequestInput) => {
@@ -560,6 +945,266 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
     );
   };
 
+  const allByReservationIds = (sqlPrefix: string, params: string[], reservationIds: string[]) => {
+    if (!reservationIds.length) return [];
+    const placeholders = reservationIds.map(() => "?").join(", ");
+    return db.prepare(`${sqlPrefix} (${placeholders})`).all(...params, ...reservationIds) as Record<string, unknown>[];
+  };
+
+  const buildExportPreview = (context: AuthContext, requestRow: LgpdRequestRow): LgpdExportPreview => {
+    assertExportPreviewAllowed(requestRow);
+    const propertyId = requestRow.property_id || "";
+    const property = db
+      .prepare(
+        `SELECT id, name, code, timezone, currency
+         FROM properties
+         WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL
+         LIMIT 1`,
+      )
+      .get(propertyId, requestRow.tenant_id, requestRow.organization_id) as Record<string, unknown> | undefined;
+    if (!property) throw new SecurityError(404, "PROPERTY_NOT_FOUND");
+
+    const warnings: string[] = [];
+    if ((requestRow.subject_email_hash || requestRow.subject_document_hash) && !requestRow.subject_guest_id && !requestRow.subject_user_id && !requestRow.subject_reservation_id) {
+      warnings.push("subject_hash_only_requires_manual_review");
+    }
+
+    const reservationRowsById = new Map<string, Record<string, unknown>>();
+    const addReservationRows = (rows: Record<string, unknown>[]) => {
+      for (const row of rows) reservationRowsById.set(cleanText(row.id, 120), row);
+    };
+
+    let subjectGuestId = requestRow.subject_guest_id || null;
+    if (requestRow.subject_reservation_id) {
+      const reservation = db
+        .prepare(
+          `SELECT *
+           FROM reservations
+           WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+           LIMIT 1`,
+        )
+        .get(requestRow.subject_reservation_id, requestRow.tenant_id, propertyId) as Record<string, unknown> | undefined;
+      if (reservation) {
+        addReservationRows([reservation]);
+        subjectGuestId ||= optionalText(reservation.guest_id, 120);
+      } else {
+        warnings.push("subject_reservation_not_found_in_scope");
+      }
+    }
+
+    if (subjectGuestId) {
+      const rows = db
+        .prepare(
+          `SELECT *
+           FROM reservations
+           WHERE guest_id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+           ORDER BY check_in_date DESC, created_at DESC
+           LIMIT 100`,
+        )
+        .all(subjectGuestId, requestRow.tenant_id, propertyId) as Record<string, unknown>[];
+      addReservationRows(rows);
+    }
+
+    const reservationRows = [...reservationRowsById.values()];
+    const reservationIds = reservationRows.map((row) => cleanText(row.id, 120)).filter(Boolean);
+    const guestFromReservation = reservationRows.find((row) => optionalText(row.guest_id, 120))?.guest_id;
+    subjectGuestId ||= optionalText(guestFromReservation, 120);
+
+    const guestRow = subjectGuestId
+      ? (db
+          .prepare(
+            `SELECT *
+             FROM guests
+             WHERE id = ? AND tenant_id = ? AND property_id = ? AND deleted_at IS NULL
+             LIMIT 1`,
+          )
+          .get(subjectGuestId, requestRow.tenant_id, propertyId) as Record<string, unknown> | undefined)
+      : undefined;
+    if (requestRow.subject_type === "guest" && !guestRow) warnings.push("subject_guest_not_found_in_scope");
+
+    const userRow = requestRow.subject_user_id
+      ? (db
+          .prepare(
+            `SELECT u.id, u.name, u.email, u.security_role, u.status, u.created_at, u.updated_at
+             FROM users u
+             LEFT JOIN user_property_access upa
+               ON upa.user_id = u.id AND upa.property_id = ? AND upa.status = 'active' AND upa.deleted_at IS NULL
+             WHERE u.id = ? AND u.tenant_id = ? AND u.deleted_at IS NULL
+               AND (upa.id IS NOT NULL OR u.security_role = 'SUPER_ADMIN_ROOMIX')
+             LIMIT 1`,
+          )
+          .get(propertyId, requestRow.subject_user_id, requestRow.tenant_id) as Record<string, unknown> | undefined)
+      : undefined;
+    if (requestRow.subject_type === "saas_user" && !userRow) warnings.push("subject_user_not_found_in_scope");
+
+    const communicationEvents = allByReservationIds(
+      `SELECT *
+       FROM communication_events
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapCommunicationEventExport);
+
+    const communicationNotifications = allByReservationIds(
+      `SELECT *
+       FROM communication_notifications
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapCommunicationNotificationExport);
+
+    const communicationOutbox = allByReservationIds(
+      `SELECT *
+       FROM communication_outbox
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND recipient_type = 'guest'
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapCommunicationOutboxExport);
+
+    const fnrhStatuses = allByReservationIds(
+      `SELECT *
+       FROM fnrh_reservation_status
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapFnrhReservationStatusExport);
+
+    const fnrhLogs = allByReservationIds(
+      `SELECT *
+       FROM fnrh_submission_logs
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapFnrhSubmissionLogExport);
+
+    const paymentRecords = allByReservationIds(
+      `SELECT *
+       FROM payment_records
+       WHERE tenant_id = ?
+         AND organization_id = ?
+         AND property_id = ?
+         AND reservation_id IN`,
+      [requestRow.tenant_id, requestRow.organization_id, propertyId],
+      reservationIds,
+    ).map(mapPaymentRecordExport);
+
+    const invoices =
+      requestRow.subject_type === "property" || requestRow.subject_user_id
+        ? ((db
+            .prepare(
+              `SELECT *
+               FROM billing_invoices
+               WHERE tenant_id = ? AND organization_id = ? AND property_id = ? AND deleted_at IS NULL
+               ORDER BY due_at DESC, created_at DESC
+               LIMIT 50`,
+            )
+            .all(requestRow.tenant_id, requestRow.organization_id, propertyId) as Record<string, unknown>[])
+            .map(mapBillingInvoiceExport))
+        : [];
+
+    const auditLogs = (db
+      .prepare(
+        `SELECT id, actor_user_id, actor_role, action, entity_type, entity_id, event_type, severity, metadata_json, created_at
+         FROM audit_logs
+         WHERE tenant_id = ? AND property_id = ? AND entity_type = 'lgpd_request' AND entity_id = ?
+         ORDER BY created_at DESC
+         LIMIT 50`,
+      )
+      .all(requestRow.tenant_id, propertyId, requestRow.id) as Record<string, unknown>[]).map(mapAuditLogExport);
+
+    const base: Omit<LgpdExportPreview, "summary"> = {
+      generatedAt: nowIso(),
+      generatedBy: {
+        userId: context.actorUserId || null,
+        securityRole: context.securityRole || null,
+      },
+      request: {
+        id: requestRow.id,
+        propertyId,
+        requestType: requestRow.request_type,
+        status: requestRow.status,
+        requesterType: requestRow.requester_type,
+        requesterName: requestRow.requester_name || null,
+        requesterEmail: requestRow.requester_email || null,
+        requesterPhone: requestRow.requester_phone || null,
+        subjectType: requestRow.subject_type,
+        subjectGuestId: requestRow.subject_guest_id || null,
+        subjectUserId: requestRow.subject_user_id || null,
+        subjectReservationId: requestRow.subject_reservation_id || null,
+        subjectEmailHashPresent: Boolean(requestRow.subject_email_hash),
+        subjectDocumentHashPresent: Boolean(requestRow.subject_document_hash),
+        dueAt: toIsoString(requestRow.due_at),
+        createdAt: toIsoString(requestRow.created_at) || nowIso(),
+        updatedAt: toIsoString(requestRow.updated_at) || nowIso(),
+      },
+      subject: {
+        type: requestRow.subject_type,
+        directIdentifiers: {
+          guestId: subjectGuestId,
+          userId: requestRow.subject_user_id || null,
+          reservationId: requestRow.subject_reservation_id || null,
+        },
+      },
+      propertyContext: mapPropertyExport(property),
+      guestProfile: mapGuestExport(guestRow),
+      saasUser: mapUserExport(userRow),
+      reservations: reservationRows.map(mapReservationExport),
+      communications: {
+        events: communicationEvents,
+        notifications: communicationNotifications,
+        outbox: communicationOutbox,
+      },
+      fnrh: {
+        reservationStatuses: fnrhStatuses,
+        submissionLogs: fnrhLogs,
+      },
+      billing: {
+        invoices,
+        paymentRecords,
+      },
+      audit: {
+        requestEvents: [],
+        auditLogs,
+      },
+      warnings,
+    };
+    const summary = summarizeExportPreview(base);
+    addEvent(requestRow, context, {
+      eventType: "export_preview_generated",
+      fromStatus: requestRow.status,
+      toStatus: requestRow.status,
+      metadata: {
+        requestType: requestRow.request_type,
+        subjectType: requestRow.subject_type,
+        summary,
+      },
+    });
+    return {
+      ...base,
+      summary,
+      audit: {
+        ...base.audit,
+        requestEvents: listEvents(requestRow.id).map(mapRequestEventExport),
+      },
+    };
+  };
+
   return {
     provider: "sqlite",
     async close() {
@@ -747,6 +1392,14 @@ export const createSqliteLgpdRequestStore = (db: RoomixDatabase = openRoomixData
       const existing = getPlatformRequestRow(context, requestId);
       return this.updateLgpdRequestStatus(context, existing.property_id || "", requestId, input);
     },
+    async buildLgpdExportPreview(context, propertyId, requestId) {
+      const request = getPropertyRequest(context, propertyId, requestId);
+      return buildExportPreview(context, request);
+    },
+    async buildPlatformLgpdExportPreview(context, requestId) {
+      const request = getPlatformRequestRow(context, requestId);
+      return buildExportPreview(context, request);
+    },
   };
 };
 
@@ -866,6 +1519,268 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
         JSON.stringify(input.metadata || {}),
       ],
     );
+  };
+
+  const buildExportPreview = async (context: AuthContext, requestRow: LgpdRequestRow): Promise<LgpdExportPreview> => {
+    assertExportPreviewAllowed(requestRow);
+    const propertyId = requestRow.property_id || "";
+    const propertyResult = await pool.query<Record<string, unknown>>(
+      `SELECT id, name, code, timezone, currency
+       FROM properties
+       WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND deleted_at IS NULL
+       LIMIT 1`,
+      [propertyId, requestRow.tenant_id, requestRow.organization_id],
+    );
+    const property = propertyResult.rows[0];
+    if (!property) throw new SecurityError(404, "PROPERTY_NOT_FOUND");
+
+    const warnings: string[] = [];
+    if ((requestRow.subject_email_hash || requestRow.subject_document_hash) && !requestRow.subject_guest_id && !requestRow.subject_user_id && !requestRow.subject_reservation_id) {
+      warnings.push("subject_hash_only_requires_manual_review");
+    }
+
+    const reservationRowsById = new Map<string, Record<string, unknown>>();
+    const addReservationRows = (rows: Record<string, unknown>[]) => {
+      for (const row of rows) reservationRowsById.set(cleanText(row.id, 120), row);
+    };
+
+    let subjectGuestId = requestRow.subject_guest_id || null;
+    if (requestRow.subject_reservation_id) {
+      const reservationResult = await pool.query<Record<string, unknown>>(
+        `SELECT *
+         FROM reservations
+         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+         LIMIT 1`,
+        [requestRow.subject_reservation_id, requestRow.tenant_id, propertyId],
+      );
+      const reservation = reservationResult.rows[0];
+      if (reservation) {
+        addReservationRows([reservation]);
+        subjectGuestId ||= optionalText(reservation.guest_id, 120);
+      } else {
+        warnings.push("subject_reservation_not_found_in_scope");
+      }
+    }
+
+    if (subjectGuestId) {
+      const reservationsResult = await pool.query<Record<string, unknown>>(
+        `SELECT *
+         FROM reservations
+         WHERE guest_id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+         ORDER BY check_in_date DESC, created_at DESC
+         LIMIT 100`,
+        [subjectGuestId, requestRow.tenant_id, propertyId],
+      );
+      addReservationRows(reservationsResult.rows);
+    }
+
+    const reservationRows = [...reservationRowsById.values()];
+    const reservationIds = reservationRows.map((row) => cleanText(row.id, 120)).filter(Boolean);
+    const guestFromReservation = reservationRows.find((row) => optionalText(row.guest_id, 120))?.guest_id;
+    subjectGuestId ||= optionalText(guestFromReservation, 120);
+
+    const guestRow = subjectGuestId
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM guests
+             WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL
+             LIMIT 1`,
+            [subjectGuestId, requestRow.tenant_id, propertyId],
+          )
+        ).rows[0]
+      : undefined;
+    if (requestRow.subject_type === "guest" && !guestRow) warnings.push("subject_guest_not_found_in_scope");
+
+    const userRow = requestRow.subject_user_id
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT u.id, u.name, u.email, u.security_role, u.status, u.created_at, u.updated_at
+             FROM users u
+             LEFT JOIN user_property_access upa
+               ON upa.user_id = u.id AND upa.property_id = $1 AND upa.status = 'active' AND upa.deleted_at IS NULL
+             WHERE u.id = $2 AND u.tenant_id = $3 AND u.deleted_at IS NULL
+               AND (upa.id IS NOT NULL OR u.security_role = 'SUPER_ADMIN_ROOMIX')
+             LIMIT 1`,
+            [propertyId, requestRow.subject_user_id, requestRow.tenant_id],
+          )
+        ).rows[0]
+      : undefined;
+    if (requestRow.subject_type === "saas_user" && !userRow) warnings.push("subject_user_not_found_in_scope");
+
+    const communicationEvents = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM communication_events
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapCommunicationEventExport)
+      : [];
+
+    const communicationNotifications = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM communication_notifications
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapCommunicationNotificationExport)
+      : [];
+
+    const communicationOutbox = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM communication_outbox
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND recipient_type = 'guest'
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapCommunicationOutboxExport)
+      : [];
+
+    const fnrhStatuses = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM fnrh_reservation_status
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapFnrhReservationStatusExport)
+      : [];
+
+    const fnrhLogs = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM fnrh_submission_logs
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapFnrhSubmissionLogExport)
+      : [];
+
+    const paymentRecords = reservationIds.length
+      ? (
+          await pool.query<Record<string, unknown>>(
+            `SELECT *
+             FROM payment_records
+             WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3
+               AND reservation_id = ANY($4::text[])`,
+            [requestRow.tenant_id, requestRow.organization_id, propertyId, reservationIds],
+          )
+        ).rows.map(mapPaymentRecordExport)
+      : [];
+
+    const invoices =
+      requestRow.subject_type === "property" || requestRow.subject_user_id
+        ? (
+            await pool.query<Record<string, unknown>>(
+              `SELECT *
+               FROM billing_invoices
+               WHERE tenant_id = $1 AND organization_id = $2 AND property_id = $3 AND deleted_at IS NULL
+               ORDER BY due_at DESC, created_at DESC
+               LIMIT 50`,
+              [requestRow.tenant_id, requestRow.organization_id, propertyId],
+            )
+          ).rows.map(mapBillingInvoiceExport)
+        : [];
+
+    const auditLogs = (
+      await pool.query<Record<string, unknown>>(
+        `SELECT id, actor_user_id, actor_role, action, entity_type, entity_id, event_type, severity, metadata_json, created_at
+         FROM audit_logs
+         WHERE tenant_id = $1 AND property_id = $2 AND entity_type = 'lgpd_request' AND entity_id = $3
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [requestRow.tenant_id, propertyId, requestRow.id],
+      )
+    ).rows.map(mapAuditLogExport);
+
+    const base: Omit<LgpdExportPreview, "summary"> = {
+      generatedAt: nowIso(),
+      generatedBy: {
+        userId: context.actorUserId || null,
+        securityRole: context.securityRole || null,
+      },
+      request: {
+        id: requestRow.id,
+        propertyId,
+        requestType: requestRow.request_type,
+        status: requestRow.status,
+        requesterType: requestRow.requester_type,
+        requesterName: requestRow.requester_name || null,
+        requesterEmail: requestRow.requester_email || null,
+        requesterPhone: requestRow.requester_phone || null,
+        subjectType: requestRow.subject_type,
+        subjectGuestId: requestRow.subject_guest_id || null,
+        subjectUserId: requestRow.subject_user_id || null,
+        subjectReservationId: requestRow.subject_reservation_id || null,
+        subjectEmailHashPresent: Boolean(requestRow.subject_email_hash),
+        subjectDocumentHashPresent: Boolean(requestRow.subject_document_hash),
+        dueAt: toIsoString(requestRow.due_at),
+        createdAt: toIsoString(requestRow.created_at) || nowIso(),
+        updatedAt: toIsoString(requestRow.updated_at) || nowIso(),
+      },
+      subject: {
+        type: requestRow.subject_type,
+        directIdentifiers: {
+          guestId: subjectGuestId,
+          userId: requestRow.subject_user_id || null,
+          reservationId: requestRow.subject_reservation_id || null,
+        },
+      },
+      propertyContext: mapPropertyExport(property),
+      guestProfile: mapGuestExport(guestRow),
+      saasUser: mapUserExport(userRow),
+      reservations: reservationRows.map(mapReservationExport),
+      communications: {
+        events: communicationEvents,
+        notifications: communicationNotifications,
+        outbox: communicationOutbox,
+      },
+      fnrh: {
+        reservationStatuses: fnrhStatuses,
+        submissionLogs: fnrhLogs,
+      },
+      billing: {
+        invoices,
+        paymentRecords,
+      },
+      audit: {
+        requestEvents: [],
+        auditLogs,
+      },
+      warnings,
+    };
+    const summary = summarizeExportPreview(base);
+    await addEvent(pool, requestRow, context, {
+      eventType: "export_preview_generated",
+      fromStatus: requestRow.status,
+      toStatus: requestRow.status,
+      metadata: {
+        requestType: requestRow.request_type,
+        subjectType: requestRow.subject_type,
+        summary,
+      },
+    });
+    return {
+      ...base,
+      summary,
+      audit: {
+        ...base.audit,
+        requestEvents: (await listEvents(requestRow.id)).map(mapRequestEventExport),
+      },
+    };
   };
 
   return {
@@ -1054,6 +1969,14 @@ export const createPostgresLgpdRequestStore = (pool: RoomixPostgresPool = openPo
     async updatePlatformLgpdRequestStatus(context, requestId, input) {
       const existing = await getPlatformRequestRow(context, requestId);
       return this.updateLgpdRequestStatus(context, existing.property_id || "", requestId, input);
+    },
+    async buildLgpdExportPreview(context, propertyId, requestId) {
+      const request = await getPropertyRequest(context, propertyId, requestId);
+      return buildExportPreview(context, request);
+    },
+    async buildPlatformLgpdExportPreview(context, requestId) {
+      const request = await getPlatformRequestRow(context, requestId);
+      return buildExportPreview(context, request);
     },
   };
 };

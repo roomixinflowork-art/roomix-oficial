@@ -9,13 +9,15 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 process.env.NODE_ENV = "test";
-process.env.ROOMIX_DATABASE_PROVIDER = "sqlite";
 process.env.ROOMIX_AUTH_SECRET = "lgpd-smoke-secret-with-adequate-length";
 process.env.ROOMIX_LOGIN_RATE_LIMIT_MAX = "100";
 process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX = "1000";
 process.env.CHANNEL_MANAGER_MODE = "mock";
 process.env.PAYMENT_GATEWAY_REAL_CONNECT_ENABLED = "false";
 process.env.COMMUNICATION_AUTOMATION_WORKER_ENABLED = "false";
+
+const usePostgres = process.env.ROOMIX_LGPD_SMOKE_PROVIDER === "postgres";
+process.env.ROOMIX_DATABASE_PROVIDER = usePostgres ? "postgres" : "sqlite";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,10 +31,12 @@ const rawSubjectEmail = "subject.lgpd@example.invalid";
 const sensitiveLeakValues = new Set([rawSubjectDocument, rawSubjectEmail]);
 const databaseUrlEnvKey = ["DATABASE", "URL"].join("_");
 
-process.env[databaseUrlEnvKey] = `file:${databasePath}`;
 process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH = `scrypt:${seedHashSalt}:${crypto
   .scryptSync(password, seedHashSalt, 64)
   .toString("hex")}`;
+if (!usePostgres) {
+  process.env[databaseUrlEnvKey] = `file:${databasePath}`;
+}
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -111,6 +115,19 @@ const assertNoSensitiveSubjectLeak = (value: unknown, label: string) => {
   }
 };
 
+const assertNoExportSecretLeak = (value: unknown, label: string) => {
+  const serialized = JSON.stringify(value);
+  const databaseUrlMarker = databaseUrlEnvKey.replace("_", "[-_]");
+  const secretMarkerPattern = new RegExp(
+    `password_hash|passwordHash|session_hash|sessionHash|access_token|refresh_token|api_key|cookie|authorization|${databaseUrlMarker}|postgresql:\\/\\/`,
+    "i",
+  );
+  assert(
+    !secretMarkerPattern.test(serialized),
+    `${label}: leaked secret marker`,
+  );
+};
+
 type LgpdRequestPayload = {
   request: {
     id: string;
@@ -123,19 +140,67 @@ type LgpdRequestPayload = {
   events: Array<{ eventType: string; fromStatus?: string | null; toStatus?: string | null }>;
 };
 
+type LgpdExportPreviewPayload = {
+  preview: {
+    request: {
+      id: string;
+      propertyId: string;
+      requestType: string;
+      status: string;
+    };
+    guestProfile: { id: string; documentNumberMasked?: string; documentPresent?: boolean } | null;
+    reservations: Array<{ id: string; guestId?: string; status?: string }>;
+    communications: {
+      events: unknown[];
+      notifications: unknown[];
+      outbox: Array<{ recipientEmailMasked?: string | null; recipientPhoneMasked?: string | null }>;
+    };
+    fnrh: {
+      reservationStatuses: unknown[];
+      submissionLogs: unknown[];
+    };
+    billing: {
+      invoices: unknown[];
+      paymentRecords: unknown[];
+    };
+    audit: {
+      requestEvents: Array<{ eventType: string }>;
+      auditLogs: unknown[];
+    };
+    summary: {
+      reservationCount: number;
+      communicationCount: number;
+      fnrhCount: number;
+      billingCount: number;
+      warningCount: number;
+    };
+    warnings: string[];
+  };
+};
+
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 
 try {
-  const { openRoomixDatabase } = await import("../server/db/database.ts");
-  const { runMigrations } = await import("../server/db/migrate.ts");
-  const { seedQaFoundation } = await import("./db-seed.ts");
+  const { closePostgresPool, openPostgresPool, openRoomixDatabase } = await import("../server/db/database.ts");
+  const { runMigrations, runPostgresMigrations } = await import("../server/db/migrate.ts");
+  const { seedPostgresQaFoundation, seedQaFoundation } = await import("./db-seed.ts");
 
-  const db = openRoomixDatabase();
-  try {
-    runMigrations(db);
-    seedQaFoundation(db);
-  } finally {
-    db.close();
+  if (usePostgres) {
+    const pool = openPostgresPool();
+    try {
+      await runPostgresMigrations(pool);
+      await seedPostgresQaFoundation(pool);
+    } finally {
+      await closePostgresPool(pool);
+    }
+  } else {
+    const db = openRoomixDatabase();
+    try {
+      runMigrations(db);
+      seedQaFoundation(db);
+    } finally {
+      db.close();
+    }
   }
 
   const appPort = await getFreePort();
@@ -148,8 +213,8 @@ try {
     env: {
       ...process.env,
       NODE_ENV: "test",
-      ROOMIX_DATABASE_PROVIDER: "sqlite",
-      [databaseUrlEnvKey]: `file:${databasePath}`,
+      ROOMIX_DATABASE_PROVIDER: usePostgres ? "postgres" : "sqlite",
+      [databaseUrlEnvKey]: process.env[databaseUrlEnvKey] || `file:${databasePath}`,
       PORT: String(appPort),
       API_PORT: String(appPort),
       ROOMIX_AUTH_SECRET: process.env.ROOMIX_AUTH_SECRET || "",
@@ -191,6 +256,64 @@ try {
     return { data, cookie: setCookie.split(";")[0] };
   };
 
+  const getAlphaGuestSnapshot = async (): Promise<{ document_number: string; full_name: string; email: string }> => {
+    if (usePostgres) {
+      const pool = openPostgresPool();
+      try {
+        const result = await pool.query<{ document_number: string; full_name: string; email: string }>(
+          "SELECT document_number, full_name, email FROM guests WHERE id = $1",
+          ["guest-qa-alpha-ana"],
+        );
+        assert(result.rows[0], "Alpha guest fixture should exist in PostgreSQL.");
+        return result.rows[0];
+      } finally {
+        await closePostgresPool(pool);
+      }
+    }
+
+    const checkDb = openRoomixDatabase();
+    try {
+      const row = checkDb
+        .prepare("SELECT document_number, full_name, email FROM guests WHERE id = ?")
+        .get("guest-qa-alpha-ana") as { document_number: string; full_name: string; email: string };
+      assert(row, "Alpha guest fixture should exist in SQLite.");
+      return row;
+    } finally {
+      checkDb.close();
+    }
+  };
+
+  const getLgpdAuditRows = async () => {
+    if (usePostgres) {
+      const pool = openPostgresPool();
+      try {
+        const result = await pool.query<{ action: string; metadata_json: string | Record<string, unknown> | null }>(
+          `SELECT action, metadata_json
+           FROM audit_logs
+           WHERE action LIKE 'lgpd_request.%'
+           ORDER BY created_at ASC`,
+        );
+        return result.rows;
+      } finally {
+        await closePostgresPool(pool);
+      }
+    }
+
+    const auditDb = openRoomixDatabase();
+    try {
+      return auditDb
+        .prepare(
+          `SELECT action, metadata_json
+           FROM audit_logs
+           WHERE action LIKE 'lgpd_request.%'
+           ORDER BY created_at ASC`,
+        )
+        .all() as Array<{ action: string; metadata_json: string | null }>;
+    } finally {
+      auditDb.close();
+    }
+  };
+
   const owner = await login("owner@roomix.test");
   const viewer = await login("viewer.alpha@roomix.test");
   const superadmin = await login("superadmin@roomix.test");
@@ -198,16 +321,7 @@ try {
   assert.equal(viewer.data.user.securityRole, "VIEWER");
   assert.equal(superadmin.data.user.securityRole, "SUPER_ADMIN_ROOMIX");
 
-  const alphaGuestBefore = (() => {
-    const checkDb = openRoomixDatabase();
-    try {
-      return checkDb
-        .prepare("SELECT document_number, full_name, email FROM guests WHERE id = ?")
-        .get("guest-qa-alpha-ana") as { document_number: string; full_name: string; email: string };
-    } finally {
-      checkDb.close();
-    }
-  })();
+  const alphaGuestBefore = await getAlphaGuestSnapshot();
   sensitiveLeakValues.add(alphaGuestBefore.document_number);
 
   const createBody = {
@@ -300,6 +414,78 @@ try {
   assert(platformList.requests.some((request) => request.id === alphaDetail.request.id), "Platform list should include alpha request");
   assert(platformList.requests.some((request) => request.id === betaDetail.request.id), "Platform list should include beta request");
 
+  const ownerExportPreview = await expectJson<LgpdExportPreviewPayload>(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/export-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    200,
+    "owner generates LGPD export preview",
+  );
+  assert.equal(ownerExportPreview.preview.request.id, alphaDetail.request.id);
+  assert.equal(ownerExportPreview.preview.request.propertyId, "prop-qa-alpha");
+  assert.equal(ownerExportPreview.preview.guestProfile?.id, "guest-qa-alpha-ana");
+  assert(ownerExportPreview.preview.guestProfile?.documentPresent, "Export preview should signal document presence");
+  assert.notEqual(
+    ownerExportPreview.preview.guestProfile?.documentNumberMasked,
+    alphaGuestBefore.document_number,
+    "Export preview must not include the full document number",
+  );
+  assert(ownerExportPreview.preview.reservations.length >= 1, "Export preview should include scoped subject reservations");
+  assert(
+    ownerExportPreview.preview.reservations.every((reservation) => reservation.guestId === "guest-qa-alpha-ana"),
+    "Export preview reservations must stay scoped to the subject guest",
+  );
+  assert(
+    ownerExportPreview.preview.audit.requestEvents.some((event) => event.eventType === "export_preview_generated"),
+    "Export preview must append a request event",
+  );
+  assertNoSensitiveSubjectLeak(ownerExportPreview, "owner export preview");
+  assertNoExportSecretLeak(ownerExportPreview, "owner export preview");
+  assert(
+    !JSON.stringify(ownerExportPreview).includes("bodyRendered"),
+    "Export preview must not expose rendered communication body content",
+  );
+
+  await expectJson(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/export-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: viewer.cookie },
+    }),
+    403,
+    "viewer cannot generate LGPD export preview",
+  );
+
+  await expectJson(
+    await api(`/api/properties/prop-qa-beta/lgpd/requests/${betaDetail.request.id}/export-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    403,
+    "property A owner cannot export property B LGPD request",
+  );
+
+  const platformExportPreview = await expectJson<LgpdExportPreviewPayload>(
+    await api(`/api/platform/lgpd/requests/${betaDetail.request.id}/export-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: superadmin.cookie },
+    }),
+    200,
+    "superadmin generates platform LGPD export preview",
+  );
+  assert.equal(platformExportPreview.preview.request.id, betaDetail.request.id);
+  assert.equal(platformExportPreview.preview.request.propertyId, "prop-qa-beta");
+  assert(
+    platformExportPreview.preview.audit.requestEvents.some((event) => event.eventType === "export_preview_generated"),
+    "Platform export preview must append a request event",
+  );
+  assertNoSensitiveSubjectLeak(platformExportPreview, "platform export preview");
+  assertNoExportSecretLeak(platformExportPreview, "platform export preview");
+  assert(
+    !JSON.stringify(platformExportPreview).includes("bodyRendered"),
+    "Platform export preview must not expose rendered communication body content",
+  );
+
   for (const status of ["reviewing", "approved", "completed"]) {
     alphaDetail = await expectJson<LgpdRequestPayload>(
       await api(`/api/properties/prop-qa-alpha/lgpd/requests/${alphaDetail.request.id}/status`, {
@@ -333,6 +519,14 @@ try {
     "owner registers deletion request without deleting",
   );
   assert.equal(deletionDetail.request.requestType, "deletion");
+  await expectJson(
+    await api(`/api/properties/prop-qa-alpha/lgpd/requests/${deletionDetail.request.id}/export-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: owner.cookie },
+    }),
+    409,
+    "deletion requests cannot generate export preview",
+  );
   await expectJson<LgpdRequestPayload>(
     await api(`/api/platform/lgpd/requests/${deletionDetail.request.id}/status`, {
       method: "PATCH",
@@ -343,38 +537,16 @@ try {
     "superadmin rejects LGPD request",
   );
 
-  const alphaGuestAfter = (() => {
-    const checkDb = openRoomixDatabase();
-    try {
-      return checkDb
-        .prepare("SELECT document_number, full_name, email FROM guests WHERE id = ?")
-        .get("guest-qa-alpha-ana") as { document_number: string; full_name: string; email: string };
-    } finally {
-      checkDb.close();
-    }
-  })();
+  const alphaGuestAfter = await getAlphaGuestSnapshot();
   assert.deepEqual(alphaGuestAfter, alphaGuestBefore, "LGPD Fase 1 must not delete or anonymize guest data");
 
-  const auditRows = (() => {
-    const auditDb = openRoomixDatabase();
-    try {
-      return auditDb
-        .prepare(
-          `SELECT action, metadata_json
-           FROM audit_logs
-           WHERE action LIKE 'lgpd_request.%'
-           ORDER BY created_at ASC`,
-        )
-        .all() as Array<{ action: string; metadata_json: string | null }>;
-    } finally {
-      auditDb.close();
-    }
-  })();
+  const auditRows = await getLgpdAuditRows();
   for (const action of [
     "lgpd_request.created",
     "lgpd_request.status_changed",
     "lgpd_request.completed",
     "lgpd_request.rejected",
+    "lgpd_request.export_preview_generated",
   ]) {
     assert(auditRows.some((row) => row.action === action), `Audit log should include ${action}`);
   }

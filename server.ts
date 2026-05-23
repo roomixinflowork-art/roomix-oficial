@@ -2699,7 +2699,46 @@ async function startServer() {
       recordAuditEvent(req, "property_branding_updated", "property", property.id, {
         propertyId: property.id,
       });
-      res.json({ property });
+
+      // Channel Manager resync (fire-and-forget; never blocks the SaaS-side
+      // write). Records audit either way so the operator can see status in
+      // the property page UI.
+      let cmResyncStatus: "synced" | "failed" = "synced";
+      let cmError: string | undefined;
+      try {
+        await channelManagerClient.provisionProperty({
+          tenantId: property.tenantId,
+          externalWorkspaceId: property.workspaceId,
+          externalAccountId: property.organizationId,
+          externalPropertyId: buildChannelManagerExternalPropertyId(property),
+          internalPropertyCode: property.code || property.id,
+          propertyName: property.name,
+          ownerName: req.security!.user.name,
+          city: String((property as any).city || req.body?.city || ""),
+          state: String((property as any).state || req.body?.state || ""),
+          country: String((property as any).country || req.body?.country || ""),
+          units: [],
+        });
+      } catch (error) {
+        cmResyncStatus = "failed";
+        // Only the error CODE is captured — never the full message which may
+        // contain hostnames/tokens. channelManagerClient throws
+        // "CHANNEL_MANAGER_<STATUS>" already redacted.
+        cmError = error instanceof Error ? error.message : "CHANNEL_MANAGER_UNAVAILABLE";
+      }
+
+      await recordPersistentAudit(req, "property_channel_manager_resync", "property", property.id, {
+        propertyId: property.id,
+        cmResyncStatus,
+        cmError,
+        trigger: "patch_property",
+      });
+      recordAuditEvent(req, "property_channel_manager_resync", "property", property.id, {
+        propertyId: property.id,
+        cmResyncStatus,
+      });
+
+      res.json({ property, channelManagerResync: { status: cmResyncStatus, error: cmError } });
     }),
   );
 
@@ -2756,6 +2795,57 @@ async function startServer() {
           name: property.name,
           provisioningStatus: "provisioning_failed",
           error: "Channel Manager provisioning delayed.",
+        });
+      }
+    }),
+  );
+
+  // Manual "Reenviar ao Channel Manager" — SUPER_ADMIN_ROOMIX only.
+  // Re-fires provisionProperty for an existing SaaS property so the operator
+  // can recover from an earlier delayed provisioning. Records audit either way.
+  app.post(
+    "/api/properties/:propertyId/channel-manager/resync",
+    requireDbPropertyAccess,
+    requireSuperadmin("channel_manager_resync"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
+      const property = propertyContext.property as typeof propertyContext.property & Record<string, unknown>;
+
+      try {
+        const cmResult = await ensureChannelManagerPropertyProvisioned(req, propertyContext);
+        await recordPersistentAudit(req, "channel_manager_resync", "property", property.id, {
+          propertyId: property.id,
+          trigger: "manual_resync_button",
+          cmResyncStatus: "synced",
+        });
+        recordAuditEvent(req, "channel_manager_resync", "property", property.id, {
+          propertyId: property.id,
+          cmResyncStatus: "synced",
+        });
+        res.json({
+          ok: true,
+          channelManagerResync: { status: "synced", at: new Date().toISOString() },
+          externalPropertyId: propertyContext.externalPropertyId,
+          provisioning: {
+            internalPropertyId: (cmResult as any)?.internalPropertyId,
+            idempotent: (cmResult as any)?.idempotent,
+          },
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "CHANNEL_MANAGER_UNAVAILABLE";
+        await recordPersistentAudit(req, "channel_manager_resync_failed", "property", property.id, {
+          propertyId: property.id,
+          trigger: "manual_resync_button",
+          cmError: code,
+        });
+        recordAuditEvent(req, "channel_manager_resync_failed", "property", property.id, {
+          propertyId: property.id,
+          cmError: code,
+        });
+        res.status(502).json({
+          ok: false,
+          channelManagerResync: { status: "failed", at: new Date().toISOString() },
+          error: code,
         });
       }
     }),

@@ -241,11 +241,35 @@ export const inventoryApiService = {
   },
 
   async updateProperty(propertyId: string, payload: InventoryApiPropertyPayload) {
-    const data = await requestJson<{ property: InventoryApiProperty }>(propertyPath(propertyId), {
+    const data = await requestJson<{
+      property: InventoryApiProperty;
+      channelManagerResync?: { status: "synced" | "failed"; error?: string };
+    }>(propertyPath(propertyId), {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
+    // Legacy shape — callers expect just the property. The `channelManagerResync`
+    // metadata is exposed by the server but consumed by Audit / manual resync UI,
+    // not by the update path.
     return data.property;
+  },
+
+  /**
+   * Manual "Reenviar ao Channel Manager" — exige SUPER_ADMIN_ROOMIX no backend.
+   * Cookie/sessão é gerenciada pelo navegador. O service token nunca trafega
+   * pelo frontend; o servidor é quem assina a chamada ao Channel Manager.
+   */
+  async resyncToChannelManager(propertyId: string) {
+    const data = await requestJson<{
+      ok: boolean;
+      channelManagerResync: { status: "synced" | "failed"; at: string };
+      error?: string;
+      externalPropertyId?: string;
+    }>(propertyPath(propertyId, "/channel-manager/resync"), {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return data;
   },
 
   async listRoomTypes(propertyId: string) {

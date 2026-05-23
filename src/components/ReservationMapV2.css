@@ -270,6 +270,145 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   box-shadow: 0 0 0 2px var(--rmv2-hover-tint);
 }
 
+/* Date-pill calendar popover (replaces the native gray <input type="date">) */
+.roomix-map-v2 .rmv2-date-pill-wrap { position: relative; display: inline-flex; }
+.roomix-map-v2 .rmv2-calendar-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 296px;
+  z-index: 35;
+  padding: 14px;
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.6);
+  font-family: var(--rmv2-font-sans);
+  color: var(--rmv2-text);
+  animation: rmv2-calendar-pop-in 0.16s ease-out;
+}
+@keyframes rmv2-calendar-pop-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.roomix-map-v2 .rmv2-calendar-popover__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.roomix-map-v2 .rmv2-calendar-popover__month {
+  font: 600 13px var(--rmv2-font-sans);
+  color: var(--rmv2-text);
+  letter-spacing: 0.01em;
+  text-transform: capitalize;
+  flex: 1;
+  text-align: center;
+}
+.roomix-map-v2 .rmv2-calendar-popover__nav {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  background: var(--rmv2-surface-2);
+  border: 1px solid var(--rmv2-border);
+  border-radius: 8px;
+  color: var(--rmv2-text-dim);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.roomix-map-v2 .rmv2-calendar-popover__nav:hover {
+  color: var(--rmv2-text);
+  border-color: var(--rmv2-border-strong);
+}
+.roomix-map-v2 .rmv2-calendar-popover__dow-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.roomix-map-v2 .rmv2-calendar-popover__dow {
+  text-align: center;
+  font: 600 9px var(--rmv2-font-sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rmv2-text-faint);
+  padding: 4px 0;
+}
+.roomix-map-v2 .rmv2-calendar-popover__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell {
+  height: 32px;
+  display: grid;
+  place-items: center;
+  font: 500 12.5px var(--rmv2-font-mono);
+  color: var(--rmv2-text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell:hover {
+  background: var(--rmv2-hover-tint);
+  color: var(--rmv2-text);
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell.is-today {
+  color: var(--rmv2-mint);
+  border-color: var(--rmv2-mint-line);
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell.is-selected {
+  background: var(--rmv2-mint);
+  color: #06140c;
+  font-weight: 700;
+  border-color: var(--rmv2-mint);
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell.is-selected:hover {
+  background: var(--rmv2-mint-2);
+}
+.roomix-map-v2 .rmv2-calendar-popover__cell--blank {
+  cursor: default;
+  pointer-events: none;
+}
+.roomix-map-v2 .rmv2-calendar-popover__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rmv2-border);
+}
+.roomix-map-v2 .rmv2-calendar-popover__today {
+  padding: 5px 10px;
+  font: 600 10.5px var(--rmv2-font-sans);
+  letter-spacing: 0.06em;
+  background: var(--rmv2-mint-soft);
+  border: 1px solid var(--rmv2-mint-line);
+  border-radius: 8px;
+  color: var(--rmv2-mint);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.roomix-map-v2 .rmv2-calendar-popover__today:hover { background: var(--rmv2-mint-line); }
+.roomix-map-v2 .rmv2-calendar-popover__hint {
+  font: 500 10px var(--rmv2-font-sans);
+  color: var(--rmv2-text-faint);
+}
+.roomix-map-v2 .rmv2-calendar-popover__hint kbd {
+  font: 600 9px var(--rmv2-font-mono);
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--rmv2-surface-2);
+  border: 1px solid var(--rmv2-border-strong);
+  color: var(--rmv2-text-dim);
+}
+
 /* Right-click context menu on a reservation bar */
 .roomix-map-v2 .rmv2-context-menu {
   min-width: 200px;

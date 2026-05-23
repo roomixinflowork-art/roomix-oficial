@@ -235,6 +235,14 @@ import {
   ReservationMapV2,
   isReservationMapV2Enabled,
 } from "./components/ReservationMapV2";
+import {
+  SYSTEM_BLOCK_GUEST_NAME,
+  buildSystemBlockGuestEmail,
+  isSystemBlockGuest,
+  getRoomDisplayName as displayGetRoomDisplayName,
+  getReservationDisplayCode as displayGetReservationDisplayCode,
+  formatTechnicalId as displayFormatTechnicalId,
+} from "./utils/displayIdentity";
 import type {
   ApplyRatePayload,
   CopyRatePeriodPayload,
@@ -937,6 +945,10 @@ const TRANSLATIONS: Record<Language, any> = {
       pendingReview: "Pending Review",
       manualCheckin: "Manual Check-in",
       enterBookingDetails: "Enter booking details",
+      manualReservation: "Manual reservation",
+      manualReservationSubtitle: "Fill in reservation details",
+      rescheduleSubtitle: "Update the check-in and the length of stay.",
+      rescheduleConfirm: "Confirm change",
       guestIdentity: "Guest Identity",
       fullName: "Full Name",
       guestCount: "Guest Count",
@@ -2850,6 +2862,22 @@ const TRANSLATIONS: Record<Language, any> = {
       pix: "Pix / QR",
       method: "Método",
       notes: "Notas",
+      manualReservation: "Reserva manual",
+      manualReservationSubtitle: "Preencha os detalhes da reserva",
+      rescheduleAction: "Alterar datas da reserva",
+      rescheduleSubtitle: "Atualize o check-in e a duração da estadia.",
+      rescheduleConfirm: "Confirmar alteração",
+      rescheduleHelp: "A disponibilidade do quarto será validada antes de confirmar a alteração.",
+      rescheduleSuccess: "Datas atualizadas com sucesso.",
+      duration: "Duração (noites)",
+      blockTitle: "Bloquear período",
+      blockSubtitle: "Reserva indisponibilidade do quarto. Não dispara integração com OTAs.",
+      blockReasonLabel: "Motivo (opcional)",
+      blockReasonPlaceholder: "Ex.: Manutenção da unidade · indisponível · bloqueio manual",
+      blockConfirm: "Confirmar bloqueio",
+      blockSuccess: "Período bloqueado com sucesso.",
+      blockFailGeneric: "Não foi possível bloquear este período. Verifique se a unidade está disponível e tente novamente.",
+      blockFailConflict: "Já existe reserva ou bloqueio neste período. Escolha outras datas.",
       guestFlowCheckin: "Fluxo do Hóspede: Check-in",
       confirmCheckout: "Confirmar Check-out",
       forceCheckinDebt: "Forçar Check-in (Dívida)",
@@ -3794,6 +3822,22 @@ const TRANSLATIONS: Record<Language, any> = {
       pix: "Pix / QR",
       method: "Método",
       notes: "Notas",
+      manualReservation: "Reserva manual",
+      manualReservationSubtitle: "Completa los detalles de la reserva",
+      rescheduleAction: "Cambiar fechas de la reserva",
+      rescheduleSubtitle: "Actualiza el check-in y la duración de la estadía.",
+      rescheduleConfirm: "Confirmar cambio",
+      rescheduleHelp: "La disponibilidad de la habitación será validada antes de confirmar el cambio.",
+      rescheduleSuccess: "Fechas actualizadas con éxito.",
+      duration: "Duración (noches)",
+      blockTitle: "Bloquear período",
+      blockSubtitle: "Reserva indisponibilidad de la habitación. No dispara integración con OTAs.",
+      blockReasonLabel: "Motivo (opcional)",
+      blockReasonPlaceholder: "Ej.: Mantenimiento · indisponible · bloqueo manual",
+      blockConfirm: "Confirmar bloqueo",
+      blockSuccess: "Período bloqueado con éxito.",
+      blockFailGeneric: "No fue posible bloquear este período. Verifica si la habitación está disponible e inténtalo nuevamente.",
+      blockFailConflict: "Ya existe reserva o bloqueo en este período. Elige otras fechas.",
       guestFlowCheckin: "Flujo del Huésped: Check-in",
       confirmCheckout: "Confirmar Check-out",
       forceCheckinDebt: "Forzar Check-in (Deuda)",
@@ -13443,7 +13487,7 @@ const BookingModalContent_V1 = ({
                 </div>
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-2xl font-black uppercase tracking-tight text-text-main leading-tight italic">
+                    <h3 className="text-2xl font-bold tracking-tight text-text-main leading-tight">
                       {booking.guest}
                     </h3>
                     <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mt-1">
@@ -15317,7 +15361,7 @@ const InvoiceView = ({
               <p className="text-[10px] font-black uppercase tracking-[0.4em] text-text-muted">
                 {t("invoice.financialDoc")}
               </p>
-              <h2 className="text-5xl font-black italic text-text-main tracking-tighter uppercase leading-none pb-2">
+              <h2 className="text-5xl font-bold text-text-main tracking-tighter uppercase leading-none pb-2">
                 {t("invoice.folio")}
               </h2>
               <div className="pt-4 space-y-1">
@@ -32426,12 +32470,12 @@ const NewReservationFlow: React.FC<{
               <div className="p-2 bg-text-vibrant/10 rounded-lg text-text-vibrant">
                 <Plus size={16} strokeWidth={3} />
               </div>
-              <h3 className="text-xl font-black italic tracking-tight uppercase">
-                {t("reservation.manualCheckin")}
+              <h3 className="text-xl font-bold tracking-tight text-text-main">
+                {t("reservation.manualReservation") || "Reserva manual"}
               </h3>
             </div>
-            <p className="text-sm text-text-muted font-bold font-sans">
-              {t("reservation.enterBookingDetails")}
+            <p className="text-sm text-text-muted">
+              {t("reservation.manualReservationSubtitle") || "Preencha os detalhes da reserva"}
             </p>
           </div>
           <button
@@ -33711,10 +33755,14 @@ const FullReservationView: React.FC<{
 
         {activeModal === "reschedule" && (
           <ActionModal
-            title={t("reservation.rescheduleAction") || "Alterar datas"}
+            title={t("reservation.rescheduleAction") || "Alterar datas da reserva"}
             icon={CalendarPlus}
             confirmStyle="bg-text-main"
-            confirmText={isRescheduling ? t("common.saving") : t("common.confirm")}
+            confirmText={
+              isRescheduling
+                ? (t("common.saving") || "Salvando…")
+                : (t("reservation.rescheduleConfirm") || "Confirmar alteração")
+            }
             onConfirm={() => {
               if (isRescheduling || !onRescheduleReservation) {
                 closeModal();
@@ -33722,7 +33770,7 @@ const FullReservationView: React.FC<{
               }
               const nextStart = new Date(`${rescheduleCheckIn}T00:00:00`);
               if (!Number.isFinite(nextStart.getTime())) {
-                showToast(t("reservation.backendInvalidDates"), "error");
+                showToast(t("reservation.backendInvalidDates") || "Data inválida.", "error");
                 return;
               }
               const nextDuration = Math.max(1, Math.floor(Number(rescheduleDuration) || 1));
@@ -33738,21 +33786,30 @@ const FullReservationView: React.FC<{
             }}
           >
             <div className="space-y-4">
+              <p className="text-sm text-text-muted leading-relaxed -mt-1">
+                {t("reservation.rescheduleSubtitle") || "Atualize o check-in e a duração da estadia."}
+              </p>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                     {t("reservation.checkIn") || "Check-in"}
                   </label>
-                  <input
-                    type="date"
-                    value={rescheduleCheckIn}
-                    onChange={(event) => setRescheduleCheckIn(event.target.value)}
-                    className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                  <RoomixDatePicker
+                    value={(() => {
+                      const parsed = new Date(`${rescheduleCheckIn}T00:00:00`);
+                      return Number.isFinite(parsed.getTime()) ? parsed : booking.start;
+                    })()}
+                    onChange={(d) => {
+                      if (!d) return;
+                      const iso = d.toISOString().slice(0, 10);
+                      setRescheduleCheckIn(iso);
+                    }}
+                    lang={lang}
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
-                    {t("reservation.duration") || "Noites"}
+                    {t("reservation.duration") || "Duração (noites)"}
                   </label>
                   <input
                     type="number"
@@ -33762,12 +33819,15 @@ const FullReservationView: React.FC<{
                     onChange={(event) =>
                       setRescheduleDuration(Math.max(1, Math.floor(Number(event.target.value) || 1)))
                     }
-                    className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                    className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-semibold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                   />
                 </div>
               </div>
-              <p className="text-[10px] uppercase tracking-widest text-text-muted">
-                {t("reservation.rescheduleHelp") || "Disponibilidade será validada no servidor antes de confirmar."}
+              <p className="text-[11px] text-text-muted leading-relaxed">
+                {t("reservation.rescheduleHelp") || "A disponibilidade do quarto será validada antes de confirmar a alteração."}
+              </p>
+              <p className="text-[10px] text-text-faint">
+                {displayFormatTechnicalId(booking.id) || ""}
               </p>
             </div>
           </ActionModal>
@@ -50381,10 +50441,57 @@ export default function App() {
                                         onClick={async () => {
                                           const pending = v2PendingBlock;
                                           if (!pending) return;
+                                          // The reservations table has a NOT NULL FK on guest_id,
+                                          // so a "blocked" reservation still needs a guest row to
+                                          // satisfy the foreign key. We never put a real guest
+                                          // there — instead each property gets exactly ONE system
+                                          // stub guest with email block.<propertyId>@roomix-system.internal
+                                          // and that stub is reused for every block. The guests
+                                          // list UI filters it out so it never shows to humans
+                                          // (see isSystemBlockGuest in src/utils/displayIdentity.ts).
+                                          // This is what fixed the legacy GUEST_NOT_FOUND error
+                                          // that surfaced when the previous implementation passed
+                                          // a literal "system-block" string as guestId.
+                                          let systemGuestId: string | null = null;
+                                          try {
+                                            const blockEmail = buildSystemBlockGuestEmail(property.id);
+                                            const allGuests = await guestApiService.listGuests(property.id).catch(() => []);
+                                            const existing = allGuests.find(
+                                              (g) => (g.email || "").toLowerCase() === blockEmail,
+                                            );
+                                            if (existing) {
+                                              systemGuestId = existing.id;
+                                            } else {
+                                              const created = await guestApiService.createGuest(property.id, {
+                                                fullName: SYSTEM_BLOCK_GUEST_NAME,
+                                                email: blockEmail,
+                                                phone: null,
+                                                documentType: "other",
+                                                documentNumber: `BLOCK-${property.id.slice(-6).toUpperCase()}`,
+                                                notes: "Hóspede técnico para bloqueios operacionais. Não exibir em listas de hóspedes.",
+                                              } as never);
+                                              systemGuestId = created.id;
+                                            }
+                                          } catch (error) {
+                                            console.error("[v2-block] failed to obtain system-block guest", error);
+                                            showToast(
+                                              "Não foi possível bloquear este período. Tente novamente em instantes.",
+                                              "error",
+                                            );
+                                            return;
+                                          }
+                                          if (!systemGuestId) {
+                                            showToast(
+                                              "Não foi possível bloquear este período. Verifique se a unidade está disponível e tente novamente.",
+                                              "error",
+                                            );
+                                            return;
+                                          }
                                           const blockBooking = {
                                             id: `BLK-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
                                             roomId: pending.roomId,
-                                            guest: pending.reason.trim() || "Bloqueio operacional",
+                                            guest: pending.reason.trim() || SYSTEM_BLOCK_GUEST_NAME,
+                                            guestId: systemGuestId,
                                             email: undefined,
                                             phone: undefined,
                                             documentId: undefined,
@@ -50412,7 +50519,7 @@ export default function App() {
                                               property.id,
                                               mapBookingToReservationApiPayload(
                                                 scopedBooking,
-                                                "system-block",
+                                                systemGuestId,
                                                 enrichedRooms,
                                               ),
                                             );
@@ -50425,10 +50532,15 @@ export default function App() {
                                               ...(Array.isArray(prev) ? prev : []),
                                               { ...savedBooking, status: "blocked" } as never,
                                             ]);
-                                            showToast("Período bloqueado.", "success");
+                                            showToast("Período bloqueado com sucesso.", "success");
                                           } catch (error) {
-                                            const message = error instanceof Error ? error.message : "Falha ao bloquear período.";
-                                            showToast(message, "error");
+                                            // Never expose GUEST_NOT_FOUND or other raw codes to the user.
+                                            const friendly =
+                                              error instanceof Error && /conflict|RESERVATION_DATE_CONFLICT/i.test(error.message)
+                                                ? "Já existe reserva ou bloqueio neste período. Escolha outras datas."
+                                                : "Não foi possível bloquear este período. Verifique se a unidade está disponível e tente novamente.";
+                                            console.error("[v2-block] create failed", error);
+                                            showToast(friendly, "error");
                                           } finally {
                                             setV2PendingBlock(null);
                                           }

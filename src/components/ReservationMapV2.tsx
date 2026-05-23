@@ -666,28 +666,32 @@ const STATUS_FILTER_OPTIONS: Array<{ value: ResvStatusToken | "all"; label: stri
 const Topbar: React.FC<{
   rangeLabel: string;
   daysCount: number;
+  effectiveStart: Date;
   statusFilter: ResvStatusToken | "all";
   onStatusFilterChange: (filter: ResvStatusToken | "all") => void;
   onRangeChange: (days: number) => void;
   onPrev?: () => void;
   onNext?: () => void;
-  onDatePillClick?: () => void;
+  onSetStartDate: (date: Date) => void;
   onCreate?: () => void;
   viewMode: "timeline" | "list";
   onViewModeChange: (mode: "timeline" | "list") => void;
 }> = ({
   rangeLabel,
   daysCount,
+  effectiveStart,
   statusFilter,
   onStatusFilterChange,
   onRangeChange,
   onPrev,
   onNext,
-  onDatePillClick,
+  onSetStartDate,
   onCreate,
   viewMode,
   onViewModeChange,
 }) => {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const calendarWrapRef = React.useRef<HTMLDivElement | null>(null);
   const [rangeOpen, setRangeOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   // Close any open menu when the user clicks outside the topbar.
@@ -744,16 +748,33 @@ const Topbar: React.FC<{
             <polyline points="10 4 6 8 10 12" />
           </svg>
         </button>
-        <button type="button" className="rmv2-date-pill" onClick={onDatePillClick}>
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
-            <rect x="2" y="3" width="12" height="11" rx="1.5" />
-            <path d="M2 6h12M5 1.5v3M11 1.5v3" />
-          </svg>
-          <span>{rangeLabel}</span>
-          <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="3 5 6 8 9 5" />
-          </svg>
-        </button>
+        <div className="rmv2-date-pill-wrap" ref={calendarWrapRef}>
+          <button
+            type="button"
+            className="rmv2-date-pill"
+            aria-haspopup="dialog"
+            aria-expanded={calendarOpen}
+            onClick={() => setCalendarOpen((current) => !current)}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
+              <rect x="2" y="3" width="12" height="11" rx="1.5" />
+              <path d="M2 6h12M5 1.5v3M11 1.5v3" />
+            </svg>
+            <span>{rangeLabel}</span>
+            <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 5 6 8 9 5" />
+            </svg>
+          </button>
+          {calendarOpen && (
+            <RmvCalendarPopover
+              selectedDate={effectiveStart}
+              onSelect={(date) => {
+                onSetStartDate(date);
+              }}
+              onClose={() => setCalendarOpen(false)}
+            />
+          )}
+        </div>
         <button type="button" className="rmv2-icon-btn" aria-label="Próximo período" onClick={onNext}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="6 4 10 8 6 12" />
@@ -951,6 +972,125 @@ const KpiBar: React.FC<{
     </div>
   </div>
 );
+
+/**
+ * Compact month calendar styled with V2 tokens. Used inside the date-pill
+ * popover. Single-date selection only — the user picks a "start of period"
+ * and the grid jumps to that date.
+ *
+ * Anchored to the date pill via absolute positioning on its parent wrapper.
+ * Dark + light themes are handled by the CSS variables on .roomix-map-v2.
+ */
+const RmvCalendarPopover: React.FC<{
+  selectedDate: Date;
+  onSelect: (date: Date) => void;
+  onClose: () => void;
+}> = ({ selectedDate, onSelect, onClose }) => {
+  const [viewDate, setViewDate] = useState<Date>(() => startOfDay(selectedDate));
+  const ref = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    const handleClick = (event: MouseEvent) => {
+      if (!ref.current) return;
+      if (ref.current.contains(event.target as Node)) return;
+      onClose();
+    };
+    window.addEventListener("keydown", handleKey);
+    document.addEventListener("mousedown", handleClick);
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      document.removeEventListener("mousedown", handleClick);
+    };
+  }, [onClose]);
+
+  const year = viewDate.getFullYear();
+  const month = viewDate.getMonth();
+  const today = startOfDay(new Date());
+  const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(viewDate);
+  const firstDayOfMonth = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const padding = Array.from({ length: firstDayOfMonth }, (_, i) => i);
+  const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+  const dowLabels = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+  const isSameDate = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+  return (
+    <div ref={ref} className="rmv2-calendar-popover" role="dialog" aria-label="Selecionar data">
+      <div className="rmv2-calendar-popover__head">
+        <button
+          type="button"
+          className="rmv2-calendar-popover__nav"
+          aria-label="Mês anterior"
+          onClick={() => setViewDate(new Date(year, month - 1, 1))}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="10 4 6 8 10 12" />
+          </svg>
+        </button>
+        <span className="rmv2-calendar-popover__month">{monthLabel}</span>
+        <button
+          type="button"
+          className="rmv2-calendar-popover__nav"
+          aria-label="Próximo mês"
+          onClick={() => setViewDate(new Date(year, month + 1, 1))}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 4 10 8 6 12" />
+          </svg>
+        </button>
+      </div>
+      <div className="rmv2-calendar-popover__dow-row">
+        {dowLabels.map((d) => (
+          <span key={d} className="rmv2-calendar-popover__dow">{d}</span>
+        ))}
+      </div>
+      <div className="rmv2-calendar-popover__grid">
+        {padding.map((p) => (
+          <span key={`pad-${p}`} className="rmv2-calendar-popover__cell rmv2-calendar-popover__cell--blank" />
+        ))}
+        {days.map((day) => {
+          const date = new Date(year, month, day);
+          const isToday = isSameDate(date, today);
+          const isSelected = isSameDate(date, selectedDate);
+          return (
+            <button
+              key={day}
+              type="button"
+              className={`rmv2-calendar-popover__cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`}
+              onClick={() => {
+                onSelect(date);
+                onClose();
+              }}
+            >
+              {day}
+            </button>
+          );
+        })}
+      </div>
+      <div className="rmv2-calendar-popover__foot">
+        <button
+          type="button"
+          className="rmv2-calendar-popover__today"
+          onClick={() => {
+            onSelect(today);
+            onClose();
+          }}
+        >
+          Hoje
+        </button>
+        <span className="rmv2-calendar-popover__hint">Pressione <kbd>ESC</kbd> para fechar</span>
+      </div>
+    </div>
+  );
+};
 
 const ListView: React.FC<{
   preparedRooms: PreparedRoom[];
@@ -1314,17 +1454,11 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
     onNextPeriod?.();
   }, [shiftPeriod, daysCount, onNextPeriod]);
 
-  // Native date picker fallback for the date pill: when no custom picker is
-  // wired we just open a transient input to jump to any start date.
-  const datePillInputRef = React.useRef<HTMLInputElement | null>(null);
-  const handleDatePillClick = useCallback(() => {
-    datePillInputRef.current?.showPicker?.();
-    datePillInputRef.current?.focus();
-  }, []);
-  const handleDatePillChange = useCallback((value: string) => {
-    if (!value) return;
-    const next = new Date(`${value}T00:00:00`);
-    if (Number.isFinite(next.getTime())) setInternalStart(startOfDay(next));
+  // Setter for the date-pill calendar popover (jumps the visible range to any
+  // start date the user picks). Lives at parent level so the popover and the
+  // grid stay in sync.
+  const handleSetStartDate = useCallback((date: Date) => {
+    setInternalStart(startOfDay(date));
   }, []);
 
   // Keyboard shortcuts: ← → navigate; N opens create.
@@ -1354,12 +1488,13 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
       <Topbar
         rangeLabel={rangeLabel}
         daysCount={daysCount}
+        effectiveStart={effectiveStart}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}
         onRangeChange={(d) => setDaysCount(d)}
         onPrev={handlePrev}
         onNext={handleNext}
-        onDatePillClick={handleDatePillClick}
+        onSetStartDate={handleSetStartDate}
         onCreate={() => {
           if (preparedRoomsAll[0] && firstDay && onCreateReservation) {
             onCreateReservation({ roomId: preparedRoomsAll[0].room.id, date: firstDay.date });
@@ -1367,15 +1502,6 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
         }}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-      />
-      <input
-        ref={datePillInputRef}
-        type="date"
-        defaultValue={toDateKey(effectiveStart)}
-        onChange={(e) => handleDatePillChange(e.target.value)}
-        style={{ position: "absolute", opacity: 0, pointerEvents: "none", height: 0, width: 0 }}
-        aria-hidden="true"
-        tabIndex={-1}
       />
 
       <KpiBar

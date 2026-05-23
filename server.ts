@@ -1427,14 +1427,34 @@ async function startServer() {
   const buildChannelManagerExternalPropertyId = (property: Awaited<ReturnType<InventoryStore["getProperty"]>>) =>
     `ROOMIX-${property.id.toUpperCase()}`;
 
+  // Stable per-tenant workspace id sent to the Channel Manager. The CM
+  // schema enforces 1 OmnicsWorkspace per tenantId (both fields are
+  // @unique), so the SaaS must send the SAME workspaceId for every
+  // property of the same tenant — otherwise the upsert collides.
+  //
+  // The SaaS internal inventory stores a per-property workspaceId of the
+  // form `ws-${propertyId}`; that local value is fine for tenant
+  // isolation inside the SaaS, but it cannot be used as the CM-side
+  // external workspace id without breaking the contract.
+  //
+  // Priority: env var ROOMIX_DEFAULT_WORKSPACE_ID (set in production) →
+  // otherwise derive from tenantId for deterministic per-tenant grouping.
+  const buildChannelManagerExternalWorkspaceId = (tenantId: string) =>
+    process.env.ROOMIX_DEFAULT_WORKSPACE_ID || `ws-${tenantId}`;
+
   const getProvisionedChannelPropertyContext = async (req: express.Request): Promise<ChannelPropertyContext> => {
     const scoped = getChannelPropertyContext(req);
     const property = await getInventoryStore().getProperty(req.security!, req.params.propertyId);
+    const tenantId = property.tenantId || scoped.tenantId;
     return {
       ...scoped,
-      tenantId: property.tenantId || scoped.tenantId,
+      tenantId,
       organizationId: property.organizationId || scoped.organizationId,
-      workspaceId: property.workspaceId || scoped.workspaceId,
+      // For all outbound Channel Manager calls, use the stable per-tenant
+      // workspaceId. The per-property workspaceId stored locally on the SaaS
+      // side (`ws-${propertyId}`) cannot be sent to the CM because the CM
+      // enforces 1 OmnicsWorkspace per tenantId via @unique.
+      workspaceId: buildChannelManagerExternalWorkspaceId(tenantId),
       externalPropertyId: buildChannelManagerExternalPropertyId(property),
       propertyCode: property.code || property.id,
       property,
@@ -1448,7 +1468,7 @@ async function startServer() {
     const property = propertyContext.property as typeof propertyContext.property & Record<string, unknown>;
     return channelManagerClient.provisionProperty({
       tenantId: propertyContext.tenantId,
-      externalWorkspaceId: propertyContext.workspaceId,
+      externalWorkspaceId: buildChannelManagerExternalWorkspaceId(propertyContext.tenantId),
       externalAccountId: propertyContext.organizationId,
       externalPropertyId: propertyContext.externalPropertyId,
       internalPropertyCode: property.code || property.id,
@@ -2708,7 +2728,7 @@ async function startServer() {
       try {
         await channelManagerClient.provisionProperty({
           tenantId: property.tenantId,
-          externalWorkspaceId: property.workspaceId,
+          externalWorkspaceId: buildChannelManagerExternalWorkspaceId(property.tenantId),
           externalAccountId: property.organizationId,
           externalPropertyId: buildChannelManagerExternalPropertyId(property),
           internalPropertyCode: property.code || property.id,
@@ -2757,7 +2777,7 @@ async function startServer() {
       try {
         const cmResult = await channelManagerClient.provisionProperty({
           tenantId: property.tenantId,
-          externalWorkspaceId: property.workspaceId,
+          externalWorkspaceId: buildChannelManagerExternalWorkspaceId(property.tenantId),
           externalAccountId: property.organizationId,
           externalPropertyId: buildChannelManagerExternalPropertyId(property),
           internalPropertyCode: property.code || property.id,

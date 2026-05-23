@@ -16,7 +16,7 @@
  * already wired into the legacy component.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import "./ReservationMapV2.css";
 import { aggregateDashboardFinance } from "../utils/bookingFinance";
 
@@ -76,6 +76,10 @@ export interface ReservationMapV2Props {
   isReadOnly?: boolean;
   onOpenReservation?: (b: ReservationMapV2Booking) => void;
   onCreateReservation?: (params: { roomId: string; date: Date }) => void;
+  /** Optional row actions — when provided, surface in the right-click menu. */
+  onCheckIn?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+  onCheckOut?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+  onCollectPayment?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
   onPrevPeriod?: () => void;
   onNextPeriod?: () => void;
   onStatusFilterClick?: () => void;
@@ -322,7 +326,8 @@ const HeaderRow: React.FC<{ days: PreparedDay[]; stats: { ins: number; outs: num
 const ResvBar: React.FC<{
   resv: PreparedResv;
   onClick?: (b: ReservationMapV2Booking) => void;
-}> = ({ resv, onClick }) => {
+  onContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking) => void;
+}> = ({ resv, onClick, onContextMenu }) => {
   const { booking, status, startIdx, endIdx, nightly, total, action } = resv;
   const guest = booking.guest || "Sem hóspede";
   const nights = endIdx - startIdx;
@@ -332,6 +337,11 @@ const ResvBar: React.FC<{
       className={`rmv2-resv rmv2-resv--${status}`}
       style={{ gridColumn: `${startIdx + 2} / ${endIdx + 2}` }}
       onClick={() => onClick?.(booking)}
+      onContextMenu={(event) => {
+        if (!onContextMenu) return;
+        event.preventDefault();
+        onContextMenu(event, booking);
+      }}
     >
       <ChannelBadge channel={resv.channel} />
       <div className="rmv2-resv__main">
@@ -350,6 +360,93 @@ const ResvBar: React.FC<{
       </div>
       {action && <div className="rmv2-resv__action">{action}</div>}
     </button>
+  );
+};
+
+interface ResvContextMenuState {
+  booking: ReservationMapV2Booking;
+  status: ResvStatusToken;
+  x: number;
+  y: number;
+}
+
+const ResvContextMenu: React.FC<{
+  state: ResvContextMenuState;
+  onClose: () => void;
+  onOpen: (b: ReservationMapV2Booking) => void;
+  onCheckIn?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+  onCheckOut?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+  onCollectPayment?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+}> = ({ state, onClose, onOpen, onCheckIn, onCheckOut, onCollectPayment }) => {
+  useEffect(() => {
+    const handle = () => onClose();
+    window.addEventListener("mousedown", handle);
+    window.addEventListener("scroll", handle, true);
+    window.addEventListener("resize", handle);
+    return () => {
+      window.removeEventListener("mousedown", handle);
+      window.removeEventListener("scroll", handle, true);
+      window.removeEventListener("resize", handle);
+    };
+  }, [onClose]);
+  const { booking, status } = state;
+  const isCheckedIn = status === "checked";
+  const canCheckIn = !isCheckedIn && status !== "block";
+  const canCheckOut = isCheckedIn;
+  const canCollect = status === "parcial" || status === "pendente" || status === "vencido";
+  return (
+    <div
+      className="rmv2-context-menu"
+      style={{ position: "fixed", left: state.x, top: state.y, zIndex: 50 }}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="rmv2-context-menu__item"
+        onClick={() => {
+          onOpen(booking);
+          onClose();
+        }}
+      >
+        Abrir reserva
+      </button>
+      {onCheckIn && canCheckIn && (
+        <button
+          type="button"
+          className="rmv2-context-menu__item"
+          onClick={() => {
+            void onCheckIn(booking);
+            onClose();
+          }}
+        >
+          Realizar check-in
+        </button>
+      )}
+      {onCheckOut && canCheckOut && (
+        <button
+          type="button"
+          className="rmv2-context-menu__item"
+          onClick={() => {
+            void onCheckOut(booking);
+            onClose();
+          }}
+        >
+          Realizar check-out
+        </button>
+      )}
+      {onCollectPayment && canCollect && (
+        <button
+          type="button"
+          className="rmv2-context-menu__item"
+          onClick={() => {
+            void onCollectPayment(booking);
+            onClose();
+          }}
+        >
+          Cobrar pendência
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -410,8 +507,9 @@ const RoomRow: React.FC<{
   rateCells?: Record<string, ReservationMapV2Cell>;
   defaultPriceByRoom?: Record<string, number>;
   onResvClick?: (b: ReservationMapV2Booking) => void;
+  onResvContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking, resv: PreparedResv) => void;
   onCellClick?: (params: { roomId: string; date: Date }) => void;
-}> = ({ prepared, days, rateCells, defaultPriceByRoom, onResvClick, onCellClick }) => {
+}> = ({ prepared, days, rateCells, defaultPriceByRoom, onResvClick, onResvContextMenu, onCellClick }) => {
   const basePrice = defaultPriceByRoom?.[prepared.room.id] ?? 0;
   return (
     <div className="rmv2-row">
@@ -455,100 +553,240 @@ const RoomRow: React.FC<{
       })}
 
       {prepared.reservations.map((resv) => (
-        <ResvBar key={resv.booking.id} resv={resv} onClick={onResvClick} />
+        <ResvBar
+          key={resv.booking.id}
+          resv={resv}
+          onClick={onResvClick}
+          onContextMenu={
+            onResvContextMenu ? (event, b) => onResvContextMenu(event, b, resv) : undefined
+          }
+        />
       ))}
     </div>
   );
 };
 
+const RANGE_OPTIONS = [7, 14, 30, 60] as const;
+
+const STATUS_FILTER_OPTIONS: Array<{ value: ResvStatusToken | "all"; label: string; dotColor: string }> = [
+  { value: "all", label: "Todos os status", dotColor: "#eceef1" },
+  { value: "pago", label: "Totalmente pago", dotColor: "#22d18f" },
+  { value: "parcial", label: "Parcialmente pago", dotColor: "#ffb13d" },
+  { value: "pendente", label: "Pagamento pendente", dotColor: "#f4c947" },
+  { value: "vencido", label: "Vencido", dotColor: "#ef4f5e" },
+  { value: "checked", label: "Em casa", dotColor: "#56b7ff" },
+  { value: "block", label: "Bloqueio", dotColor: "#6e727a" },
+];
+
 const Topbar: React.FC<{
   rangeLabel: string;
-  rangeDaysLabel: string;
+  daysCount: number;
+  statusFilter: ResvStatusToken | "all";
+  onStatusFilterChange: (filter: ResvStatusToken | "all") => void;
+  onRangeChange: (days: number) => void;
   onPrev?: () => void;
   onNext?: () => void;
-  onStatusFilterClick?: () => void;
+  onDatePillClick?: () => void;
   onCreate?: () => void;
   viewMode: "timeline" | "list";
   onViewModeChange: (mode: "timeline" | "list") => void;
-}> = ({ rangeLabel, rangeDaysLabel, onPrev, onNext, onStatusFilterClick, onCreate, viewMode, onViewModeChange }) => (
-  <div className="rmv2-topbar">
-    <div className="rmv2-topbar__group">
-      <div className="rmv2-seg" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === "timeline"}
-          className={`rmv2-seg__btn ${viewMode === "timeline" ? "is-active" : ""}`}
-          onClick={() => onViewModeChange("timeline")}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M2 4h12M2 8h12M2 12h12" />
-            <circle cx="5" cy="4" r="1.5" fill="currentColor" />
-            <circle cx="10" cy="8" r="1.5" fill="currentColor" />
-            <circle cx="7" cy="12" r="1.5" fill="currentColor" />
+}> = ({
+  rangeLabel,
+  daysCount,
+  statusFilter,
+  onStatusFilterChange,
+  onRangeChange,
+  onPrev,
+  onNext,
+  onDatePillClick,
+  onCreate,
+  viewMode,
+  onViewModeChange,
+}) => {
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  // Close any open menu when the user clicks outside the topbar.
+  const rangeRef = React.useRef<HTMLDivElement | null>(null);
+  const filterRef = React.useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!rangeOpen && !filterOpen) return;
+    const handle = (event: MouseEvent) => {
+      if (rangeRef.current && rangeRef.current.contains(event.target as Node)) return;
+      if (filterRef.current && filterRef.current.contains(event.target as Node)) return;
+      setRangeOpen(false);
+      setFilterOpen(false);
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, [rangeOpen, filterOpen]);
+
+  return (
+    <div className="rmv2-topbar">
+      <div className="rmv2-topbar__group">
+        <div className="rmv2-seg" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "timeline"}
+            className={`rmv2-seg__btn ${viewMode === "timeline" ? "is-active" : ""}`}
+            onClick={() => onViewModeChange("timeline")}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M2 4h12M2 8h12M2 12h12" />
+              <circle cx="5" cy="4" r="1.5" fill="currentColor" />
+              <circle cx="10" cy="8" r="1.5" fill="currentColor" />
+              <circle cx="7" cy="12" r="1.5" fill="currentColor" />
+            </svg>
+            Linha do Tempo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "list"}
+            className={`rmv2-seg__btn ${viewMode === "list" ? "is-active" : ""}`}
+            onClick={() => onViewModeChange("list")}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <rect x="2" y="3" width="12" height="2.5" rx=".5" />
+              <rect x="2" y="7" width="12" height="2.5" rx=".5" />
+              <rect x="2" y="11" width="12" height="2.5" rx=".5" />
+            </svg>
+            Visualização em Lista
+          </button>
+        </div>
+        <button type="button" className="rmv2-icon-btn" aria-label="Período anterior" onClick={onPrev}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="10 4 6 8 10 12" />
           </svg>
-          Linha do Tempo
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === "list"}
-          className={`rmv2-seg__btn ${viewMode === "list" ? "is-active" : ""}`}
-          onClick={() => onViewModeChange("list")}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <rect x="2" y="3" width="12" height="2.5" rx=".5" />
-            <rect x="2" y="7" width="12" height="2.5" rx=".5" />
-            <rect x="2" y="11" width="12" height="2.5" rx=".5" />
+        <button type="button" className="rmv2-date-pill" onClick={onDatePillClick}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
+            <rect x="2" y="3" width="12" height="11" rx="1.5" />
+            <path d="M2 6h12M5 1.5v3M11 1.5v3" />
           </svg>
-          Visualização em Lista
+          <span>{rangeLabel}</span>
+          <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="3 5 6 8 9 5" />
+          </svg>
+        </button>
+        <button type="button" className="rmv2-icon-btn" aria-label="Próximo período" onClick={onNext}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 4 10 8 6 12" />
+          </svg>
+        </button>
+        <div className="rmv2-menu-wrap" ref={rangeRef}>
+          <button
+            type="button"
+            className="rmv2-range-pill"
+            aria-haspopup="menu"
+            aria-expanded={rangeOpen}
+            onClick={() => {
+              setFilterOpen(false);
+              setRangeOpen((current) => !current);
+            }}
+          >
+            <span>{daysCount} dias</span>
+            <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 5 6 8 9 5" />
+            </svg>
+          </button>
+          {rangeOpen && (
+            <div className="rmv2-menu" role="menu">
+              {RANGE_OPTIONS.map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={daysCount === days}
+                  className={`rmv2-menu__item ${daysCount === days ? "is-active" : ""}`}
+                  onClick={() => {
+                    onRangeChange(days);
+                    setRangeOpen(false);
+                  }}
+                >
+                  <span>{days} dias</span>
+                  {daysCount === days && (
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="2 7 5 10 10 3" />
+                    </svg>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="rmv2-topbar__group">
+        <div className="rmv2-menu-wrap" ref={filterRef}>
+          <button
+            type="button"
+            className={`rmv2-btn rmv2-btn--ghost ${statusFilter !== "all" ? "is-active" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={filterOpen}
+            onClick={() => {
+              setRangeOpen(false);
+              setFilterOpen((current) => !current);
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="2 3 14 3 9.5 9 9.5 13 6.5 13 6.5 9" />
+            </svg>
+            {statusFilter === "all"
+              ? "Filtrar por status"
+              : STATUS_FILTER_OPTIONS.find((o) => o.value === statusFilter)?.label || "Filtrar por status"}
+            {statusFilter !== "all" && (
+              <span
+                role="button"
+                aria-label="Limpar filtro"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onStatusFilterChange("all");
+                }}
+                className="rmv2-btn__clear"
+              >
+                ×
+              </span>
+            )}
+          </button>
+          {filterOpen && (
+            <div className="rmv2-menu rmv2-menu--right" role="menu">
+              {STATUS_FILTER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={statusFilter === opt.value}
+                  className={`rmv2-menu__item ${statusFilter === opt.value ? "is-active" : ""}`}
+                  onClick={() => {
+                    onStatusFilterChange(opt.value);
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="rmv2-menu__dot" style={{ background: opt.dotColor }} />
+                  <span>{opt.label}</span>
+                  {statusFilter === opt.value && (
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="2 7 5 10 10 3" />
+                    </svg>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button type="button" className="rmv2-btn rmv2-btn--primary" onClick={onCreate}>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+          Nova Reserva
         </button>
       </div>
-      <button type="button" className="rmv2-icon-btn" aria-label="Período anterior" onClick={onPrev}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="10 4 6 8 10 12" />
-        </svg>
-      </button>
-      <span className="rmv2-date-pill">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
-          <rect x="2" y="3" width="12" height="11" rx="1.5" />
-          <path d="M2 6h12M5 1.5v3M11 1.5v3" />
-        </svg>
-        <span>{rangeLabel}</span>
-        <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="3 5 6 8 9 5" />
-        </svg>
-      </span>
-      <button type="button" className="rmv2-icon-btn" aria-label="Próximo período" onClick={onNext}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="6 4 10 8 6 12" />
-        </svg>
-      </button>
-      <span className="rmv2-range-pill">
-        <span>{rangeDaysLabel}</span>
-        <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="3 5 6 8 9 5" />
-        </svg>
-      </span>
     </div>
-    <div className="rmv2-topbar__group">
-      <button type="button" className="rmv2-btn rmv2-btn--ghost" onClick={onStatusFilterClick}>
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="2 3 14 3 9.5 9 9.5 13 6.5 13 6.5 9" />
-        </svg>
-        Filtrar por status
-      </button>
-      <button type="button" className="rmv2-btn rmv2-btn--primary" onClick={onCreate}>
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <path d="M8 3v10M3 8h10" />
-        </svg>
-        Nova Reserva
-      </button>
-    </div>
-  </div>
-);
+  );
+};
 
 const KpiBar: React.FC<{
+  daysCount: number;
   occupancyPct: number;
   occupiedNights: number;
   totalNights: number;
@@ -558,12 +796,12 @@ const KpiBar: React.FC<{
   revPar: number;
   checkInsToday: number;
   checkOutsToday: number;
-}> = ({ occupancyPct, occupiedNights, totalNights, expectedRevenue, receivedRevenue, avgDaily, revPar, checkInsToday, checkOutsToday }) => (
+}> = ({ daysCount, occupancyPct, occupiedNights, totalNights, expectedRevenue, receivedRevenue, avgDaily, revPar, checkInsToday, checkOutsToday }) => (
   <div className="rmv2-kpi-bar">
     <div className="rmv2-kpi">
       <div className="rmv2-kpi__label">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M2 13L6 8l3 3 5-7" /></svg>
-        Ocupação · {totalNights / Math.max(1, Math.round(totalNights / 14))} dias
+        Ocupação · {daysCount} dias
       </div>
       <div className="rmv2-kpi__value">{occupancyPct}<span className="unit">%</span>
         <span className="small" style={{ marginLeft: "auto", color: "var(--rmv2-text-faint)" }}>{occupiedNights} / {totalNights} noites</span>
@@ -629,6 +867,84 @@ const KpiBar: React.FC<{
   </div>
 );
 
+const ListView: React.FC<{
+  preparedRooms: PreparedRoom[];
+  statusFilter: ResvStatusToken | "all";
+  onOpenReservation?: (b: ReservationMapV2Booking) => void;
+}> = ({ preparedRooms, statusFilter, onOpenReservation }) => {
+  const rows = useMemo(() => {
+    const all: Array<PreparedResv & { roomNumber: string; roomName: string }> = [];
+    preparedRooms.forEach((room) => {
+      room.reservations.forEach((resv) => {
+        if (statusFilter !== "all" && resv.status !== statusFilter) return;
+        all.push({ ...resv, roomNumber: room.number, roomName: room.name });
+      });
+    });
+    return all.sort((a, b) => a.booking.start.getTime() - b.booking.start.getTime());
+  }, [preparedRooms, statusFilter]);
+
+  return (
+    <div className="rmv2-list-wrap">
+      <table className="rmv2-list">
+        <thead>
+          <tr>
+            <th>Hóspede</th>
+            <th>Quarto</th>
+            <th>Check-in</th>
+            <th>Check-out</th>
+            <th>Noites</th>
+            <th>Canal</th>
+            <th>Status</th>
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const checkIn = startOfDay(row.booking.start);
+            const nights = row.endIdx - row.startIdx;
+            const checkOut = addDays(checkIn, Math.max(1, row.booking.duration || nights || 1));
+            return (
+              <tr
+                key={row.booking.id}
+                className={`rmv2-list__row rmv2-list__row--${row.status}`}
+                onClick={() => onOpenReservation?.(row.booking)}
+              >
+                <td className="rmv2-list__guest">
+                  <ChannelBadge channel={row.channel} />
+                  <span>{row.booking.guest}</span>
+                </td>
+                <td>
+                  <span className="rmv2-list__room-num">{row.roomNumber}</span>
+                  <span className="rmv2-list__room-name">{row.roomName}</span>
+                </td>
+                <td className="rmv2-list__date">{checkIn.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}</td>
+                <td className="rmv2-list__date">{checkOut.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })}</td>
+                <td className="rmv2-list__nights">{nights}n</td>
+                <td className="rmv2-list__channel">{CHANNEL_META[row.channel].label}</td>
+                <td>
+                  <span className={`rmv2-list__status rmv2-list__status--${row.status}`}>
+                    {STATUS_LABEL[row.status]}
+                  </span>
+                </td>
+                <td className="rmv2-list__total">
+                  <span className="currency">R$</span>{formatBRLNumber(row.total)}
+                </td>
+              </tr>
+            );
+          })}
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={8} className="rmv2-list__empty">
+                Nenhuma reserva encontrada para este filtro.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
 const Legend: React.FC = () => (
   <div className="rmv2-legend">
     <div className="rmv2-legend__group">
@@ -661,21 +977,39 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   roomTypes = [],
   bookings,
   startDate,
-  daysCount = 14,
+  daysCount: daysCountProp = 14,
   rateCells,
   defaultPriceByRoom,
   onOpenReservation,
   onCreateReservation,
   onPrevPeriod,
   onNextPeriod,
-  onStatusFilterClick,
+  onStatusFilterClick: _onStatusFilterClickUnused,
+  onCheckIn,
+  onCheckOut,
+  onCollectPayment,
   now,
 }) => {
   const referenceNow = useMemo(() => now ?? new Date(), [now]);
-  const effectiveStart = useMemo(
+  const initialStart = useMemo(
     () => startOfDay(startDate ?? referenceNow),
     [startDate, referenceNow],
   );
+
+  // Internal nav state — period start and range size are owned by V2 so the
+  // prev/next/range pill work without the parent rewiring anything. If parent
+  // passes onPrevPeriod/onNextPeriod we still call them (lift handlers) but
+  // we also shift our own state so the UI updates immediately.
+  const [internalStart, setInternalStart] = useState<Date>(initialStart);
+  const [daysCount, setDaysCount] = useState<number>(daysCountProp);
+  useEffect(() => {
+    setInternalStart(initialStart);
+  }, [initialStart]);
+  useEffect(() => {
+    setDaysCount(daysCountProp);
+  }, [daysCountProp]);
+
+  const effectiveStart = internalStart;
   const rangeEnd = useMemo(() => addDays(effectiveStart, daysCount), [effectiveStart, daysCount]);
   const days = useMemo(
     () => buildDays(effectiveStart, daysCount, referenceNow),
@@ -683,14 +1017,25 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   );
 
   const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
+  const [statusFilter, setStatusFilter] = useState<ResvStatusToken | "all">("all");
+  const [contextMenu, setContextMenu] = useState<ResvContextMenuState | null>(null);
 
-  const preparedRooms = useMemo(
+  const preparedRoomsAll = useMemo(
     () =>
       rooms
         .filter((r) => r.active !== false)
         .map((room) => prepareRoom(room, bookings, days, effectiveStart, rangeEnd, roomTypes, referenceNow)),
     [rooms, bookings, days, effectiveStart, rangeEnd, roomTypes, referenceNow],
   );
+  // Apply status filter to the reservation bars (keep free cells visible
+  // regardless — the user is filtering the bars, not hiding empty inventory).
+  const preparedRooms = useMemo(() => {
+    if (statusFilter === "all") return preparedRoomsAll;
+    return preparedRoomsAll.map((room) => ({
+      ...room,
+      reservations: room.reservations.filter((resv) => resv.status === statusFilter),
+    }));
+  }, [preparedRoomsAll, statusFilter]);
 
   const dayStats = useMemo(
     () =>
@@ -709,8 +1054,8 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
     [days, bookings],
   );
 
-  const totalCapacityNights = preparedRooms.length * days.length;
-  const occupiedNights = preparedRooms.reduce(
+  const totalCapacityNights = preparedRoomsAll.length * days.length;
+  const occupiedNights = preparedRoomsAll.reduce(
     (sum, r) => sum + r.coveredDays.filter(Boolean).length,
     0,
   );
@@ -740,56 +1085,102 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   const checkInsToday = dayStats.find((_, i) => days[i].today)?.ins ?? 0;
   const checkOutsToday = dayStats.find((_, i) => days[i].today)?.outs ?? 0;
 
-  const rangeLabel = `${days[0]?.num} de ${days[0]?.month}. – ${days[days.length - 1]?.num} de ${days[days.length - 1]?.month}. de ${effectiveStart.getFullYear()}`;
-  const rangeDaysLabel = `${daysCount} dias`;
+  const firstDay = days[0];
+  const lastDay = days[days.length - 1];
+  const sameYear = firstDay && lastDay && firstDay.date.getFullYear() === lastDay.date.getFullYear();
+  const rangeLabel = firstDay && lastDay
+    ? sameYear
+      ? `${firstDay.num} de ${firstDay.month}. – ${lastDay.num} de ${lastDay.month}. de ${lastDay.date.getFullYear()}`
+      : `${firstDay.num} ${firstDay.month}. ${firstDay.date.getFullYear()} – ${lastDay.num} ${lastDay.month}. ${lastDay.date.getFullYear()}`
+    : "";
   const todayDate = days.find((d) => d.today);
   const todayLabel = todayDate
     ? `${DOW_PT[todayDate.date.getDay()]} ${todayDate.num} de ${todayDate.month}. · hoje`
     : "";
 
-  // Set the grid columns based on daysCount via inline style on the map root.
   const mapStyle = { ["--rmv2-days" as unknown as string]: String(daysCount) } as React.CSSProperties;
+
+  const shiftPeriod = useCallback(
+    (delta: number) => {
+      setInternalStart((current) => addDays(current, delta));
+    },
+    [],
+  );
+  const handlePrev = useCallback(() => {
+    shiftPeriod(-daysCount);
+    onPrevPeriod?.();
+  }, [shiftPeriod, daysCount, onPrevPeriod]);
+  const handleNext = useCallback(() => {
+    shiftPeriod(daysCount);
+    onNextPeriod?.();
+  }, [shiftPeriod, daysCount, onNextPeriod]);
+
+  // Native date picker fallback for the date pill: when no custom picker is
+  // wired we just open a transient input to jump to any start date.
+  const datePillInputRef = React.useRef<HTMLInputElement | null>(null);
+  const handleDatePillClick = useCallback(() => {
+    datePillInputRef.current?.showPicker?.();
+    datePillInputRef.current?.focus();
+  }, []);
+  const handleDatePillChange = useCallback((value: string) => {
+    if (!value) return;
+    const next = new Date(`${value}T00:00:00`);
+    if (Number.isFinite(next.getTime())) setInternalStart(startOfDay(next));
+  }, []);
 
   // Keyboard shortcuts: ← → navigate; N opens create.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-      if (event.key === "ArrowLeft" && onPrevPeriod) {
+      if (event.key === "ArrowLeft") {
         event.preventDefault();
-        onPrevPeriod();
-      } else if (event.key === "ArrowRight" && onNextPeriod) {
+        handlePrev();
+      } else if (event.key === "ArrowRight") {
         event.preventDefault();
-        onNextPeriod();
-      } else if ((event.key === "n" || event.key === "N") && onCreateReservation && days[0]) {
-        const firstRoom = preparedRooms[0]?.room.id;
+        handleNext();
+      } else if ((event.key === "n" || event.key === "N") && onCreateReservation && firstDay) {
+        const firstRoom = preparedRoomsAll[0]?.room.id;
         if (firstRoom) {
           event.preventDefault();
-          onCreateReservation({ roomId: firstRoom, date: days[0].date });
+          onCreateReservation({ roomId: firstRoom, date: firstDay.date });
         }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onPrevPeriod, onNextPeriod, onCreateReservation, days, preparedRooms]);
+  }, [handlePrev, handleNext, onCreateReservation, firstDay, preparedRoomsAll]);
 
   return (
     <div className="roomix-map-v2">
       <Topbar
         rangeLabel={rangeLabel}
-        rangeDaysLabel={rangeDaysLabel}
-        onPrev={onPrevPeriod}
-        onNext={onNextPeriod}
-        onStatusFilterClick={onStatusFilterClick}
+        daysCount={daysCount}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        onRangeChange={(d) => setDaysCount(d)}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onDatePillClick={handleDatePillClick}
         onCreate={() => {
-          if (preparedRooms[0] && days[0] && onCreateReservation) {
-            onCreateReservation({ roomId: preparedRooms[0].room.id, date: days[0].date });
+          if (preparedRoomsAll[0] && firstDay && onCreateReservation) {
+            onCreateReservation({ roomId: preparedRoomsAll[0].room.id, date: firstDay.date });
           }
         }}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
       />
+      <input
+        ref={datePillInputRef}
+        type="date"
+        defaultValue={toDateKey(effectiveStart)}
+        onChange={(e) => handleDatePillChange(e.target.value)}
+        style={{ position: "absolute", opacity: 0, pointerEvents: "none", height: 0, width: 0 }}
+        aria-hidden="true"
+        tabIndex={-1}
+      />
 
       <KpiBar
+        daysCount={daysCount}
         occupancyPct={occupancyPct}
         occupiedNights={occupiedNights}
         totalNights={totalCapacityNights}
@@ -803,35 +1194,61 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
 
       <Legend />
 
-      <div className="rmv2-map-wrap">
-        <div className="rmv2-map" style={mapStyle}>
-          <HeaderRow days={days} stats={dayStats} />
-          {preparedRooms.map((prepared) => (
-            <RoomRow
-              key={prepared.room.id}
-              prepared={prepared}
-              days={days}
-              rateCells={rateCells}
-              defaultPriceByRoom={defaultPriceByRoom}
-              onResvClick={onOpenReservation}
-              onCellClick={onCreateReservation}
-            />
-          ))}
-          {preparedRooms.length === 0 && (
-            <div style={{ padding: "60px 24px", textAlign: "center", color: "var(--rmv2-text-faint)" }}>
-              Nenhum quarto cadastrado nesta propriedade.
-            </div>
-          )}
+      {viewMode === "timeline" ? (
+        <div className="rmv2-map-wrap">
+          <div className="rmv2-map" style={mapStyle}>
+            <HeaderRow days={days} stats={dayStats} />
+            {preparedRooms.map((prepared) => (
+              <RoomRow
+                key={prepared.room.id}
+                prepared={prepared}
+                days={days}
+                rateCells={rateCells}
+                defaultPriceByRoom={defaultPriceByRoom}
+                onResvClick={onOpenReservation}
+                onResvContextMenu={(event, booking, resv) => {
+                  setContextMenu({
+                    booking,
+                    status: resv.status,
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }}
+                onCellClick={onCreateReservation}
+              />
+            ))}
+            {preparedRooms.length === 0 && (
+              <div style={{ padding: "60px 24px", textAlign: "center", color: "var(--rmv2-text-faint)" }}>
+                Nenhum quarto cadastrado nesta propriedade.
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <ListView
+          preparedRooms={preparedRoomsAll}
+          statusFilter={statusFilter}
+          onOpenReservation={onOpenReservation}
+        />
+      )}
 
       {todayLabel && (
         <div className="rmv2-note">
           <span>{todayLabel}</span>
           <span>
-            <kbd>←</kbd> <kbd>→</kbd> navegar &nbsp;·&nbsp; <kbd>N</kbd> nova reserva
+            <kbd>←</kbd> <kbd>→</kbd> navegar &nbsp;·&nbsp; <kbd>N</kbd> nova reserva &nbsp;·&nbsp; <kbd>botão direito</kbd> em uma reserva: ações rápidas
           </span>
         </div>
+      )}
+      {contextMenu && (
+        <ResvContextMenu
+          state={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onOpen={(b) => onOpenReservation?.(b)}
+          onCheckIn={onCheckIn}
+          onCheckOut={onCheckOut}
+          onCollectPayment={onCollectPayment}
+        />
       )}
     </div>
   );

@@ -1,19 +1,26 @@
 /*
- * Reservations Map V2 — Inflowork dark theme
- * Source: Claude Design "Mapa de Reservas" (tmp/mapa-design.html).
- * Scoped under .roomix-map-v2 so the dark palette does NOT leak into the rest
- * of the app (which is still the existing light Roomix theme).
+ * Reservations Map V2 — Inflowork dark theme + light theme adapter.
+ * Source: Claude Design "Mapa de Reservas" (docs/design/mapa-reservas-design.html).
+ *
+ * All visual tokens live as CSS custom properties scoped under .roomix-map-v2.
+ * The default :root rules paint the dark theme. A second block keyed on
+ * html[data-roomix-theme="light"] flips the same tokens so the V2 follows the
+ * app-wide theme switch (resolved by App.tsx → root.dataset.roomixTheme).
  */
 .roomix-map-v2 {
+  /* Surfaces */
   --rmv2-bg: #08090b;
   --rmv2-surface: #101216;
   --rmv2-surface-2: #15181d;
   --rmv2-surface-3: #1c2026;
+  --rmv2-head-bg: #0b0d11;
   --rmv2-border: rgba(255, 255, 255, 0.055);
   --rmv2-border-strong: rgba(255, 255, 255, 0.10);
+  /* Text */
   --rmv2-text: #eceef1;
   --rmv2-text-dim: #8a8f99;
   --rmv2-text-faint: #555a63;
+  /* Accents */
   --rmv2-mint: #22d18f;
   --rmv2-mint-2: #2bdd9a;
   --rmv2-mint-soft: rgba(34, 209, 143, 0.12);
@@ -24,8 +31,33 @@
   --rmv2-rose: #ef4f5e;
   --rmv2-sky: #56b7ff;
   --rmv2-violet: #a88bff;
+  /* Subtle effects */
   --rmv2-weekend: rgba(168, 139, 255, 0.03);
   --rmv2-today-glow: rgba(34, 209, 143, 0.10);
+  --rmv2-hover-tint: rgba(255, 255, 255, 0.025);
+  --rmv2-track: rgba(255, 255, 255, 0.05);
+  --rmv2-row-divider: rgba(255, 255, 255, 0.08);
+  /* Reservation bar palettes (dark) */
+  --rmv2-rsv-pago-bg: rgba(34, 209, 143, 0.10);
+  --rmv2-rsv-pago-line: rgba(34, 209, 143, 0.28);
+  --rmv2-rsv-parcial-bg: rgba(255, 177, 61, 0.10);
+  --rmv2-rsv-parcial-line: rgba(255, 177, 61, 0.30);
+  --rmv2-rsv-pendente-bg: rgba(244, 201, 71, 0.09);
+  --rmv2-rsv-pendente-line: rgba(244, 201, 71, 0.26);
+  --rmv2-rsv-vencido-bg: rgba(239, 79, 94, 0.10);
+  --rmv2-rsv-vencido-line: rgba(239, 79, 94, 0.30);
+  --rmv2-rsv-checked-bg: rgba(86, 183, 255, 0.10);
+  --rmv2-rsv-checked-line: rgba(86, 183, 255, 0.30);
+  --rmv2-rsv-block-bg: rgba(255, 255, 255, 0.025);
+  --rmv2-rsv-block-stripe: rgba(255, 255, 255, 0.05);
+  --rmv2-rsv-block-border: rgba(255, 255, 255, 0.18);
+  /* No-rate cells */
+  --rmv2-no-rate-bg: rgba(255, 138, 61, 0.04);
+  --rmv2-no-rate-stripe: rgba(255, 138, 61, 0.08);
+  /* Backdrop gradient */
+  --rmv2-backdrop-1: rgba(34, 209, 143, 0.04);
+  --rmv2-backdrop-2: rgba(168, 139, 255, 0.025);
+  /* Fonts */
   --rmv2-font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --rmv2-font-mono: "JetBrains Mono", ui-monospace, monospace;
 
@@ -40,6 +72,42 @@
   text-rendering: optimizeLegibility;
 }
 
+/* Light theme — overrides driven by html[data-roomix-theme="light"]. */
+html[data-roomix-theme="light"] .roomix-map-v2 {
+  --rmv2-bg: #f6f7f9;
+  --rmv2-surface: #ffffff;
+  --rmv2-surface-2: #f3f4f6;
+  --rmv2-surface-3: #e5e7eb;
+  --rmv2-head-bg: #fafbfc;
+  --rmv2-border: rgba(15, 23, 42, 0.08);
+  --rmv2-border-strong: rgba(15, 23, 42, 0.16);
+  --rmv2-text: #111827;
+  --rmv2-text-dim: #4b5563;
+  --rmv2-text-faint: #9ca3af;
+  --rmv2-weekend: rgba(168, 139, 255, 0.07);
+  --rmv2-today-glow: rgba(34, 209, 143, 0.16);
+  --rmv2-hover-tint: rgba(15, 23, 42, 0.04);
+  --rmv2-track: rgba(15, 23, 42, 0.08);
+  --rmv2-row-divider: rgba(15, 23, 42, 0.07);
+  --rmv2-rsv-pago-bg: rgba(34, 209, 143, 0.16);
+  --rmv2-rsv-pago-line: rgba(34, 168, 117, 0.42);
+  --rmv2-rsv-parcial-bg: rgba(255, 177, 61, 0.18);
+  --rmv2-rsv-parcial-line: rgba(217, 137, 28, 0.5);
+  --rmv2-rsv-pendente-bg: rgba(244, 201, 71, 0.18);
+  --rmv2-rsv-pendente-line: rgba(202, 158, 26, 0.5);
+  --rmv2-rsv-vencido-bg: rgba(239, 79, 94, 0.14);
+  --rmv2-rsv-vencido-line: rgba(204, 49, 64, 0.45);
+  --rmv2-rsv-checked-bg: rgba(86, 183, 255, 0.14);
+  --rmv2-rsv-checked-line: rgba(36, 144, 226, 0.45);
+  --rmv2-rsv-block-bg: rgba(15, 23, 42, 0.04);
+  --rmv2-rsv-block-stripe: rgba(15, 23, 42, 0.08);
+  --rmv2-rsv-block-border: rgba(15, 23, 42, 0.22);
+  --rmv2-no-rate-bg: rgba(255, 138, 61, 0.08);
+  --rmv2-no-rate-stripe: rgba(255, 138, 61, 0.18);
+  --rmv2-backdrop-1: rgba(34, 209, 143, 0.06);
+  --rmv2-backdrop-2: rgba(168, 139, 255, 0.05);
+}
+
 .roomix-map-v2::before {
   content: "";
   position: absolute;
@@ -47,8 +115,8 @@
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(70vw 50vw at 0% 0%, rgba(34, 209, 143, 0.04), transparent 60%),
-    radial-gradient(60vw 50vw at 100% 100%, rgba(168, 139, 255, 0.025), transparent 60%);
+    radial-gradient(70vw 50vw at 0% 0%, var(--rmv2-backdrop-1), transparent 60%),
+    radial-gradient(60vw 50vw at 100% 100%, var(--rmv2-backdrop-2), transparent 60%);
 }
 
 .roomix-map-v2 > * { position: relative; z-index: 1; }
@@ -138,6 +206,182 @@
 }
 .roomix-map-v2 .rmv2-btn--primary:hover { background: var(--rmv2-mint-2); }
 .roomix-map-v2 .rmv2-btn--primary:active { transform: translateY(1px); }
+.roomix-map-v2 .rmv2-btn.is-active {
+  border-color: var(--rmv2-mint-line);
+  background: var(--rmv2-mint-soft);
+  color: var(--rmv2-text);
+}
+.roomix-map-v2 .rmv2-btn__clear {
+  margin-left: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--rmv2-surface-3);
+  color: var(--rmv2-text-dim);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.roomix-map-v2 .rmv2-btn__clear:hover { color: var(--rmv2-text); background: var(--rmv2-border-strong); }
+
+/* Dropdown menus (range pill + status filter) */
+.roomix-map-v2 .rmv2-menu-wrap { position: relative; display: inline-flex; }
+.roomix-map-v2 .rmv2-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px -16px rgba(0, 0, 0, 0.55);
+}
+.roomix-map-v2 .rmv2-menu--right { left: auto; right: 0; }
+.roomix-map-v2 .rmv2-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  font: 500 12.5px var(--rmv2-font-sans);
+  color: var(--rmv2-text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.roomix-map-v2 .rmv2-menu__item:hover { background: var(--rmv2-hover-tint); color: var(--rmv2-text); }
+.roomix-map-v2 .rmv2-menu__item.is-active { color: var(--rmv2-text); background: var(--rmv2-mint-soft); }
+.roomix-map-v2 .rmv2-menu__item.is-active svg { color: var(--rmv2-mint); margin-left: auto; }
+.roomix-map-v2 .rmv2-menu__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px var(--rmv2-hover-tint);
+}
+
+/* Right-click context menu on a reservation bar */
+.roomix-map-v2 .rmv2-context-menu {
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 22px 56px -18px rgba(0, 0, 0, 0.7);
+  font-family: var(--rmv2-font-sans);
+  color: var(--rmv2-text);
+}
+.roomix-map-v2 .rmv2-context-menu__item {
+  padding: 8px 10px;
+  font: 500 12.5px var(--rmv2-font-sans);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--rmv2-text-dim);
+  text-align: left;
+  cursor: pointer;
+}
+.roomix-map-v2 .rmv2-context-menu__item:hover {
+  background: var(--rmv2-hover-tint);
+  color: var(--rmv2-text);
+}
+
+/* List view */
+.roomix-map-v2 .rmv2-list-wrap {
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.roomix-map-v2 .rmv2-list {
+  width: 100%;
+  border-collapse: collapse;
+  font: 500 13px var(--rmv2-font-sans);
+  color: var(--rmv2-text);
+}
+.roomix-map-v2 .rmv2-list thead th {
+  text-align: left;
+  padding: 12px 16px;
+  font: 600 10.5px var(--rmv2-font-sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--rmv2-text-faint);
+  background: var(--rmv2-head-bg);
+  border-bottom: 1px solid var(--rmv2-border);
+}
+.roomix-map-v2 .rmv2-list__row {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.roomix-map-v2 .rmv2-list__row:hover { background: var(--rmv2-hover-tint); }
+.roomix-map-v2 .rmv2-list__row + .rmv2-list__row td {
+  border-top: 1px solid var(--rmv2-border);
+}
+.roomix-map-v2 .rmv2-list tbody td {
+  padding: 12px 16px;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.roomix-map-v2 .rmv2-list__guest {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+.roomix-map-v2 .rmv2-list__room-num {
+  font: 600 13px var(--rmv2-font-mono);
+  margin-right: 8px;
+}
+.roomix-map-v2 .rmv2-list__room-name {
+  color: var(--rmv2-text-dim);
+  font: 500 12px var(--rmv2-font-sans);
+}
+.roomix-map-v2 .rmv2-list__date,
+.roomix-map-v2 .rmv2-list__nights,
+.roomix-map-v2 .rmv2-list__channel {
+  color: var(--rmv2-text-dim);
+}
+.roomix-map-v2 .rmv2-list__status {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 3px 10px 3.5px;
+  border-radius: 999px;
+  font: 600 10px var(--rmv2-font-sans);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+.roomix-map-v2 .rmv2-list__status--pago { color: #22d18f; background: var(--rmv2-rsv-pago-bg); border: 1px solid var(--rmv2-rsv-pago-line); }
+.roomix-map-v2 .rmv2-list__status--parcial { color: #ffb13d; background: var(--rmv2-rsv-parcial-bg); border: 1px solid var(--rmv2-rsv-parcial-line); }
+.roomix-map-v2 .rmv2-list__status--pendente { color: #f4c947; background: var(--rmv2-rsv-pendente-bg); border: 1px solid var(--rmv2-rsv-pendente-line); }
+.roomix-map-v2 .rmv2-list__status--vencido { color: #ef4f5e; background: var(--rmv2-rsv-vencido-bg); border: 1px solid var(--rmv2-rsv-vencido-line); }
+.roomix-map-v2 .rmv2-list__status--checked { color: #56b7ff; background: var(--rmv2-rsv-checked-bg); border: 1px solid var(--rmv2-rsv-checked-line); }
+.roomix-map-v2 .rmv2-list__status--block { color: var(--rmv2-text-dim); background: var(--rmv2-rsv-block-bg); border: 1px dashed var(--rmv2-rsv-block-border); }
+.roomix-map-v2 .rmv2-list__total {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.roomix-map-v2 .rmv2-list__total .currency {
+  font-size: 10.5px;
+  color: var(--rmv2-text-dim);
+  margin-right: 2px;
+}
+.roomix-map-v2 .rmv2-list__empty {
+  text-align: center;
+  padding: 40px 16px !important;
+  color: var(--rmv2-text-faint);
+  font-style: italic;
+}
 
 /* KPI BAR */
 .roomix-map-v2 .rmv2-kpi-bar {
@@ -202,7 +446,7 @@
 
 .roomix-map-v2 .rmv2-occ-bar {
   height: 4px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--rmv2-track);
   border-radius: 2px;
   overflow: hidden;
   margin-top: 2px;
@@ -266,7 +510,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.03);
+  box-shadow: 0 0 0 3px var(--rmv2-hover-tint);
 }
 .roomix-map-v2 .rmv2-chip .swatch {
   width: 12px;
@@ -281,9 +525,9 @@
   width: 14px;
   height: 8px;
   border-radius: 3px;
-  background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(255, 255, 255, 0.18) 3px 4px);
-  background-color: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--rmv2-border-strong) 3px 4px);
+  background-color: var(--rmv2-hover-tint);
+  border: 1px solid var(--rmv2-border-strong);
 }
 .roomix-map-v2 .rmv2-legend-sep { width: 1px; height: 16px; background: var(--rmv2-border-strong); }
 
@@ -303,7 +547,7 @@
   min-width: 1340px;
 }
 .roomix-map-v2 .rmv2-map__head {
-  background: #0b0d11;
+  background: var(--rmv2-head-bg);
   border-bottom: 1px solid var(--rmv2-border);
   position: sticky;
   top: 0;
@@ -321,7 +565,7 @@
   border-right: 1px solid var(--rmv2-border);
   position: sticky;
   left: 0;
-  background: #0b0d11;
+  background: var(--rmv2-head-bg);
   z-index: 2;
 }
 .roomix-map-v2 .rmv2-head-label svg { color: var(--rmv2-text-faint); }
@@ -472,7 +716,7 @@
 .roomix-map-v2 .rmv2-room__bar {
   width: 38px;
   height: 3px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--rmv2-track);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -504,7 +748,7 @@
   text-align: left;
 }
 .roomix-map-v2 .rmv2-cell:last-of-type { border-right: 0; }
-.roomix-map-v2 .rmv2-cell:hover { background: rgba(255, 255, 255, 0.025); }
+.roomix-map-v2 .rmv2-cell:hover { background: var(--rmv2-hover-tint); }
 .roomix-map-v2 .rmv2-cell.is-weekend { background: var(--rmv2-weekend); }
 .roomix-map-v2 .rmv2-cell.is-weekend:hover { background: rgba(168, 139, 255, 0.05); }
 .roomix-map-v2 .rmv2-cell.is-today-col { background: rgba(34, 209, 143, 0.04); }
@@ -534,7 +778,7 @@
   font: 500 10px var(--rmv2-font-sans);
   color: var(--rmv2-text-faint);
   letter-spacing: 0.01em;
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--rmv2-hover-tint);
   border: 1px solid var(--rmv2-border);
   padding: 2px 6px 2.5px;
   border-radius: 5px;
@@ -549,10 +793,10 @@
 }
 .roomix-map-v2 .rmv2-cell__min.min-3 svg { color: var(--rmv2-violet); }
 .roomix-map-v2 .rmv2-cell--no-rate {
-  background-color: rgba(255, 138, 61, 0.04);
-  background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 138, 61, 0.08) 5px 6px);
+  background-color: var(--rmv2-no-rate-bg);
+  background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--rmv2-no-rate-stripe) 5px 6px);
 }
-.roomix-map-v2 .rmv2-cell--no-rate.is-weekend { background-color: rgba(255, 138, 61, 0.06); }
+.roomix-map-v2 .rmv2-cell--no-rate.is-weekend { background-color: var(--rmv2-no-rate-bg); }
 .roomix-map-v2 .rmv2-cell__no-rate {
   align-self: flex-start;
   font: 600 10px var(--rmv2-font-sans);
@@ -691,16 +935,16 @@
   line-height: 1;
 }
 
-/* Status palette */
-.roomix-map-v2 .rmv2-resv--pago { --rsv-color: #22d18f; --rsv-bg: rgba(34, 209, 143, 0.10); --rsv-line: rgba(34, 209, 143, 0.28); }
-.roomix-map-v2 .rmv2-resv--parcial { --rsv-color: #ffb13d; --rsv-bg: rgba(255, 177, 61, 0.10); --rsv-line: rgba(255, 177, 61, 0.30); }
-.roomix-map-v2 .rmv2-resv--pendente { --rsv-color: #f4c947; --rsv-bg: rgba(244, 201, 71, 0.09); --rsv-line: rgba(244, 201, 71, 0.26); }
-.roomix-map-v2 .rmv2-resv--vencido { --rsv-color: #ef4f5e; --rsv-bg: rgba(239, 79, 94, 0.10); --rsv-line: rgba(239, 79, 94, 0.30); }
-.roomix-map-v2 .rmv2-resv--checked { --rsv-color: #56b7ff; --rsv-bg: rgba(86, 183, 255, 0.10); --rsv-line: rgba(86, 183, 255, 0.30); }
+/* Status palette — drives --rsv-color / --rsv-bg / --rsv-line per booking. */
+.roomix-map-v2 .rmv2-resv--pago { --rsv-color: #22d18f; --rsv-bg: var(--rmv2-rsv-pago-bg); --rsv-line: var(--rmv2-rsv-pago-line); }
+.roomix-map-v2 .rmv2-resv--parcial { --rsv-color: #ffb13d; --rsv-bg: var(--rmv2-rsv-parcial-bg); --rsv-line: var(--rmv2-rsv-parcial-line); }
+.roomix-map-v2 .rmv2-resv--pendente { --rsv-color: #f4c947; --rsv-bg: var(--rmv2-rsv-pendente-bg); --rsv-line: var(--rmv2-rsv-pendente-line); }
+.roomix-map-v2 .rmv2-resv--vencido { --rsv-color: #ef4f5e; --rsv-bg: var(--rmv2-rsv-vencido-bg); --rsv-line: var(--rmv2-rsv-vencido-line); }
+.roomix-map-v2 .rmv2-resv--checked { --rsv-color: #56b7ff; --rsv-bg: var(--rmv2-rsv-checked-bg); --rsv-line: var(--rmv2-rsv-checked-line); }
 .roomix-map-v2 .rmv2-resv--block {
-  background-color: rgba(255, 255, 255, 0.025);
-  background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, 0.05) 5px 6px);
-  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background-color: var(--rmv2-rsv-block-bg);
+  background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--rmv2-rsv-block-stripe) 5px 6px);
+  border: 1px dashed var(--rmv2-rsv-block-border);
   border-left: 3px solid #6e727a;
   --rsv-color: #6e727a;
 }

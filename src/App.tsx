@@ -48414,6 +48414,13 @@ export default function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [selectedFullBooking, setSelectedFullBooking] =
     useState<Booking | null>(null);
+  // V2-only: when Map V2 is active, "Nova Reserva" / cell-click fires this
+  // request and the parent renders NewReservationFlow at root level so V2 can
+  // reuse the existing modal without lifting all of legacy ReservationMap.
+  const [v2PendingNewReservation, setV2PendingNewReservation] = useState<
+    { roomId: string; date: Date; initialNights?: number; bedId?: string } | null
+  >(null);
+  const [v2MapRateCells, setV2MapRateCells] = useState<RateCalendarCell[]>([]);
   const paymentInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckOutFlightRef = useRef<Set<string>>(new Set());
@@ -49309,6 +49316,59 @@ export default function App() {
     });
   }, [rooms, roomTypes, categories]);
 
+  // Load rate cells for V2 when it is the active map renderer. Window is wider
+  // than the visible range (−14 days back, +60 days forward from "today") so
+  // the user can navigate without re-fetching. Legacy loads its own copy
+  // internally; V2 uses this parent-level cache to keep state co-located with
+  // the create-flow modal that also needs the same data.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!isReservationMapV2Enabled()) return;
+    if (!property?.id || enrichedRooms.length === 0) {
+      setV2MapRateCells([]);
+      return;
+    }
+    let cancelled = false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const start = new Date(today);
+    start.setDate(start.getDate() - 14);
+    const end = new Date(today);
+    end.setDate(end.getDate() + 60);
+    const filters = {
+      startDate: toRoomixDateKey(start),
+      endDate: toRoomixDateKey(end),
+      scopeType: "room" as const,
+      roomIds: enrichedRooms.map((r) => r.id),
+    };
+    (async () => {
+      try {
+        const cells = await ratesApiService.getRateCalendar(property.id, filters, { fallback: "mock" });
+        if (!cancelled) setV2MapRateCells(cells);
+      } catch {
+        if (!cancelled) setV2MapRateCells([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [property.id, enrichedRooms]);
+
+  // Convert RateCalendarCell[] -> Record<"roomId|dateIso", cell> for V2.
+  const v2RateCellLookup = useMemo(() => {
+    const lookup: Record<string, { finalAmount: number | null; minNights: number; isMissingRate: boolean; sourceLabel: string }> = {};
+    v2MapRateCells.forEach((c) => {
+      if (!c.roomId || !c.date) return;
+      lookup[`${c.roomId}|${c.date}`] = {
+        finalAmount: c.finalAmount,
+        minNights: c.minNights || 1,
+        isMissingRate: Boolean(c.isMissingRate),
+        sourceLabel: c.sourceLabel || "",
+      };
+    });
+    return lookup;
+  }, [v2MapRateCells]);
+
   const confirmBookingPayment = useCallback(
     async (booking: Booking) => {
       if (isReadOnly) {
@@ -50089,23 +50149,99 @@ export default function App() {
                     >
                       <div className="roomix-standardized h-full min-h-0">
                         {isReservationMapV2Enabled() ? (
-                          <ReservationMapV2
-                            rooms={enrichedRooms as never}
-                            roomTypes={roomTypes as never}
-                            bookings={bookings as never}
-                            daysCount={14}
-                            isReadOnly={reservationMapReadOnly}
-                            onOpenReservation={(b) => {
-                              setSelectedFullBooking(b as never);
-                              handleSetView("full-reservation");
-                            }}
-                            onCreateReservation={() => {
-                              // V1: keep parity by opening the legacy "Nova Reserva"
-                              // flow via the existing entry point. The new design's
-                              // cell click could pass roomId/date — wired in V2 phase 2.
-                              handleSetView("map");
-                            }}
-                          />
+                          <>
+                            <ReservationMapV2
+                              rooms={enrichedRooms as never}
+                              roomTypes={roomTypes as never}
+                              bookings={bookings as never}
+                              daysCount={14}
+                              isReadOnly={reservationMapReadOnly}
+                              rateCells={v2RateCellLookup}
+                              defaultPriceByRoom={enrichedRooms.reduce((acc, room) => {
+                                const type = roomTypes.find((rt) => rt.id === (room.roomTypeId || room.typeId));
+                                const fallbackBlock = pricingBlocks.find((blk) => blk.roomTypeId === type?.id);
+                                const fallback = Number(fallbackBlock?.basePrice ?? room.defaultSalesBase) || 0;
+                                if (fallback > 0) acc[room.id] = fallback;
+                                return acc;
+                              }, {} as Record<string, number>)}
+                              onOpenReservation={(b) => {
+                                setSelectedFullBooking(b as never);
+                                handleSetView("full-reservation");
+                              }}
+                              onCheckIn={(b) => completeReservationCheckIn(b as never)}
+                              onCheckOut={(b) => completeReservationCheckOut(b as never)}
+                              onCollectPayment={(b) => confirmBookingPayment(b as never)}
+                              onCreateReservation={(params) => {
+                                const targetRoom = enrichedRooms.find((r) => r.id === params.roomId) || enrichedRooms[0];
+                                if (!targetRoom) {
+                                  showToast(t("reservation.noRoomsAvailable") || "Nenhum quarto disponível.", "warning");
+                                  return;
+                                }
+                                if (reservationMapReadOnly) {
+                                  showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+                                  return;
+                                }
+                                setV2PendingNewReservation({
+                                  roomId: targetRoom.id,
+                                  date: params.date,
+                                  initialNights: 1,
+                                });
+                              }}
+                            />
+                            {v2PendingNewReservation && (() => {
+                              const targetRoom = enrichedRooms.find((r) => r.id === v2PendingNewReservation.roomId);
+                              if (!targetRoom) return null;
+                              return (
+                                <NewReservationFlow
+                                  key={`v2-new-res-${v2PendingNewReservation.roomId}-${v2PendingNewReservation.date.toISOString()}`}
+                                  room={targetRoom}
+                                  rooms={enrichedRooms}
+                                  roomTypes={roomTypes}
+                                  pricingBlocks={pricingBlocks}
+                                  bed={undefined}
+                                  date={v2PendingNewReservation.date}
+                                  initialNights={v2PendingNewReservation.initialNights || 1}
+                                  mapRateCells={v2MapRateCells}
+                                  mapRateSource={v2MapRateCells.length > 0 ? "live" : "loading"}
+                                  onClose={() => setV2PendingNewReservation(null)}
+                                  onSave={async (newBooking) => {
+                                    const scopedBooking = normalizeBookingScope(withPropertyScope(newBooking, property));
+                                    let createdGuest: GuestApiGuest | null = null;
+                                    try {
+                                      const apiGuest = await guestApiService.createGuest(
+                                        property.id,
+                                        mapBookingToGuestApiPayload(scopedBooking),
+                                      );
+                                      createdGuest = apiGuest;
+                                      const apiReservation = await reservationApiService.createReservation(
+                                        property.id,
+                                        mapBookingToReservationApiPayload(scopedBooking, apiGuest.id, enrichedRooms),
+                                      );
+                                      const savedBooking = mapReservationApiToBooking(apiReservation, [apiGuest], property);
+                                      setBookings((prev) => [...(Array.isArray(prev) ? prev : []), savedBooking]);
+                                      setV2PendingNewReservation(null);
+                                      showToast(t("reservation.confirmed"), "success");
+                                    } catch (error) {
+                                      if (createdGuest && !shouldUseReservationFallback(error)) {
+                                        await guestApiService.deleteGuest(property.id, createdGuest.id).catch(() => undefined);
+                                      }
+                                      if (isGuestAccessError(error) || isReservationAccessError(error)) {
+                                        showToast(t("reservation.backendAccessDenied"), "error");
+                                        throw error;
+                                      }
+                                      showToast(getReservationApiErrorMessage(error, t), "error");
+                                      throw error;
+                                    }
+                                  }}
+                                  lang={lang}
+                                  showToast={showToast}
+                                  isReadOnly={reservationMapReadOnly}
+                                  guardAction={guardAction}
+                                  property={property}
+                                />
+                              );
+                            })()}
+                          </>
                         ) : (
                         <ReservationMap
                           rooms={enrichedRooms}

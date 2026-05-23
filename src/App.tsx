@@ -223,6 +223,18 @@ import {
   type RoomixAgentWidgetContext,
 } from "./components/RoomixAgentWidget";
 import { RoomixAgentCenter } from "./components/RoomixAgentCenter";
+import {
+  getBookingTotalAmount as financeGetBookingTotalAmount,
+  getBookingPaidAmount as financeGetBookingPaidAmount,
+  deriveBookingPaymentStatus as financeDeriveBookingPaymentStatus,
+  getBookingOutstandingBalance as financeGetBookingOutstandingBalance,
+  validateManualPaymentAmount as financeValidateManualPaymentAmount,
+  aggregateDashboardFinance as financeAggregateDashboard,
+} from "./utils/bookingFinance";
+import {
+  ReservationMapV2,
+  isReservationMapV2Enabled,
+} from "./components/ReservationMapV2";
 import type {
   ApplyRatePayload,
   CopyRatePeriodPayload,
@@ -4689,7 +4701,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.entitlement.add-on-ready": "Add-on ready",
     "network.entitlement.not-included": "Not included",
     "platform.totalUnitsRooms": "Total units/rooms",
-    "platform.sharedBeds": "Shared beds",
+    "platform.sharedBeds": "Beds in shared rooms",
     "platform.billingBasis": "Billing basis",
     "platform.billingBasis.perRoomUnit": "Per room/unit",
     "platform.billingBasis.perBed": "Per bed",
@@ -5654,7 +5666,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.entitlement.add-on-ready": "Pronto para add-on",
     "network.entitlement.not-included": "Nao incluido",
     "platform.totalUnitsRooms": "Total de unidades/quartos",
-    "platform.sharedBeds": "Camas compartilhadas",
+    "platform.sharedBeds": "Camas em quartos compartilhados",
     "platform.billingBasis": "Base de cobranca",
     "platform.billingBasis.perRoomUnit": "Por quarto/unidade",
     "platform.billingBasis.perBed": "Por cama",
@@ -6718,7 +6730,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.entitlement.add-on-ready": "Listo para add-on",
     "network.entitlement.not-included": "No incluido",
     "platform.totalUnitsRooms": "Total de unidades/habitaciones",
-    "platform.sharedBeds": "Camas compartidas",
+    "platform.sharedBeds": "Camas en habitaciones compartidas",
     "platform.billingBasis": "Base de facturacion",
     "platform.billingBasis.perRoomUnit": "Por habitacion/unidad",
     "platform.billingBasis.perBed": "Por cama",
@@ -8993,7 +9005,16 @@ const withPropertyLanguage = (
 const getPropertyCurrency = (property?: PropertyConfig | null) =>
   property?.currency || property?.preferences?.currency || property?.billingEstimate?.currency || "USD";
 
-const MAX_BRAND_LOGO_FILE_BYTES = 300 * 1024;
+// P1.3 — Raised from 300 KB to 2 MB so PNGs/JPEGs from real branding assets fit
+// without forcing aggressive client-side compression. Server-side limit (Express
+// JSON body) must remain at or above this value (current default: 10 MB).
+const MAX_BRAND_LOGO_FILE_BYTES = 2 * 1024 * 1024;
+const ACCEPTED_BRAND_LOGO_MIME_TYPES = new Set<string>([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/svg+xml",
+]);
 
 const getCurrencySymbol = (currency?: string) => {
   switch (currency) {
@@ -12336,40 +12357,26 @@ const mapReservationAmountsToPaymentStatus = (
   return "unpaid";
 };
 
-const getBookingTotalAmount = (booking: Partial<Booking> | null | undefined) => {
-  const total = Number(booking?.totalPrice ?? 0);
-  if (Number.isFinite(total) && total > 0) return total;
-  const nightly = Number(booking?.price ?? 0);
-  const duration = Math.max(1, Number(booking?.duration || 1));
-  return Number.isFinite(nightly) && nightly > 0 ? Math.round(nightly * duration * 100) / 100 : 0;
-};
+const getBookingTotalAmount = (booking: Partial<Booking> | null | undefined) =>
+  financeGetBookingTotalAmount(booking ?? null);
 
 const getBookingPaidAmount = (
   booking: Partial<Booking> | null | undefined,
   totalAmount = getBookingTotalAmount(booking),
-) => {
-  const explicitPaid = Number(booking?.paidAmount);
-  if (Number.isFinite(explicitPaid) && explicitPaid >= 0) {
-    return Math.min(totalAmount || explicitPaid, Math.round(explicitPaid * 100) / 100);
-  }
-  const status = String(booking?.paymentStatus || "").toLowerCase();
-  if (["fully-paid", "paid"].includes(status)) return totalAmount;
-  if (status === "partial") return Math.round(totalAmount * 0.5 * 100) / 100;
-  return 0;
-};
+) => financeGetBookingPaidAmount(booking ?? null, totalAmount);
 
 const deriveBookingPaymentStatus = (
   totalAmount: number,
   paidAmount: number,
   currentStatus?: Booking["paymentStatus"],
-): Booking["paymentStatus"] => {
-  if (currentStatus === "refunded") return "refunded";
-  if (currentStatus === "expired") return "expired";
-  if (currentStatus === "manual_pending" && paidAmount <= 0) return "manual_pending";
-  if (totalAmount > 0 && paidAmount >= totalAmount) return "fully-paid";
-  if (paidAmount > 0) return "partial";
-  return "unpaid";
-};
+): Booking["paymentStatus"] =>
+  financeDeriveBookingPaymentStatus(totalAmount, paidAmount, currentStatus ?? null) as Booking["paymentStatus"];
+
+const getBookingOutstandingBalance = (booking: Partial<Booking> | null | undefined) =>
+  financeGetBookingOutstandingBalance(booking ?? null);
+
+const validateManualPaymentAmount = (amount: number | string, totalAmount: number) =>
+  financeValidateManualPaymentAmount(amount, totalAmount);
 
 const withBookingPaymentAmounts = (
   booking: Booking,
@@ -12393,14 +12400,8 @@ const withBookingPaymentAmounts = (
   };
 };
 
-const mapBookingPaymentToPaidAmount = (booking: Booking) => {
-  const total = getBookingTotalAmount(booking);
-  const explicitPaid = Number(booking.paidAmount);
-  if (Number.isFinite(explicitPaid) && explicitPaid >= 0) return Math.min(total || explicitPaid, explicitPaid);
-  if (booking.paymentStatus === "fully-paid") return total;
-  if (booking.paymentStatus === "partial") return Math.max(0, Math.round(total * 0.5 * 100) / 100);
-  return 0;
-};
+const mapBookingPaymentToPaidAmount = (booking: Booking) =>
+  financeGetBookingPaidAmount(booking);
 
 const mapGuestApiToBookingContact = (guest?: GuestApiGuest) => ({
   guest: guest?.fullName || "",
@@ -14084,6 +14085,13 @@ const BookingModalContent_V1 = ({
           >
             {t("reservation.relocate")}
           </button>
+          <button
+            onClick={() => handleAction("reschedule")}
+            disabled={booking.status === "cancelled" || isReadOnly}
+            className="px-6 py-3 bg-white border border-border-subtle rounded-xl text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            <CalendarPlus size={14} /> {t("reservation.rescheduleAction") || "Alterar datas"}
+          </button>
         </div>
 
         <div className="flex gap-4">
@@ -14930,7 +14938,7 @@ const StatusBadge = ({ status, lang }: { status: string; lang: Language }) => {
   };
   return (
     <span
-      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${styles[status] || "bg-surface-muted text-text-muted"}`}
+      className={`inline-flex items-center justify-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider min-w-fit ${styles[status] || "bg-surface-muted text-text-muted"}`}
     >
       {t(`reservation.${keyByStatus[status] || status}`)}
     </span>
@@ -15025,7 +15033,9 @@ type ReservationMapAgentEvent =
   | "reservation_map_checkout_without_checkin_blocked"
   | "reservation_map_room_marked_dirty"
   | "reservation_map_payment_confirmed"
-  | "reservation_map_duplicate_charge_blocked";
+  | "reservation_map_duplicate_charge_blocked"
+  | "reservation_map_reservation_cancelled"
+  | "reservation_map_reservation_rescheduled";
 
 const sanitizeMapAgentMetadata = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(sanitizeMapAgentMetadata);
@@ -20961,7 +20971,8 @@ const PropertySetup = ({
   const handleLogoFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
+    const mime = (file.type || "").toLowerCase();
+    if (!ACCEPTED_BRAND_LOGO_MIME_TYPES.has(mime)) {
       showToast(t("setup.brandingUI.logoInvalidFile"), "error");
       event.target.value = "";
       return;
@@ -20972,6 +20983,10 @@ const PropertySetup = ({
       return;
     }
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast(t("setup.brandingUI.logoInvalidFile"), "error");
+      event.target.value = "";
+    };
     reader.onload = () => {
       const logo = typeof reader.result === "string" ? reader.result : "";
       if (!logo) return;
@@ -22051,7 +22066,7 @@ const PropertySetup = ({
                   <input
                     ref={logoInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
                     className="hidden"
                     onChange={handleLogoFileChange}
                   />
@@ -25110,6 +25125,42 @@ const PropertySetup = ({
                       </p>
                     )}
                   </div>
+                  <div className="p-3 bg-surface-muted rounded-2xl border border-border-subtle space-y-2">
+                    <div className="flex items-center gap-2">
+                      <LayersIcon size={14} className="text-text-muted" />
+                      <span className="text-[10px] font-black uppercase tracking-widest leading-none">
+                        {t("setup.roomType.isSuiteToggle") || "É suíte?"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { value: true, label: t("common.yes") },
+                        { value: false, label: t("common.no") },
+                      ].map((option) => (
+                        <button
+                          key={`suite-${option.value}`}
+                          type="button"
+                          onClick={() =>
+                            setEditingRoomType({
+                              ...editingRoomType,
+                              isSuite: option.value,
+                            })
+                          }
+                          className={`py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                            Boolean(editingRoomType.isSuite) === option.value
+                              ? "bg-text-vibrant text-white shadow-sm"
+                              : "bg-surface-base text-text-muted border border-border-subtle hover:text-text-main"
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[9px] font-bold text-text-muted leading-relaxed">
+                      {t("setup.roomType.isSuiteHelper") ||
+                        "Marque para quartos com banheiro privativo (suíte). Não força preço — controla apenas a etiqueta."}
+                    </p>
+                  </div>
                   <RoomixSelect
                     label={t("setup.roomType.genderRule")}
                     value={editingRoomType.genderRule}
@@ -26972,11 +27023,27 @@ const RateAutomationWorkspace = ({
     applyOnlyEmptyDates: behavior === "empty-only",
   });
   const showRatesApiError = (error: unknown) => {
-    const message =
-      error instanceof RatesApiError && error.status && canSeeTechnicalRatesState
-        ? `Ação bloqueada pela API de tarifas (${error.status}).`
-        : "Não foi possível concluir a ação de tarifas.";
-    showToast(message, "warning");
+    const ratesError = error instanceof RatesApiError ? error : null;
+    const status = ratesError?.status;
+    const code = ratesError?.code;
+    // Friendly per-status copy so the user knows whether to retry or whether
+    // the rate may already be saved despite the toast (see P0.1 root cause:
+    // the backend can commit then fail on a follow-up step).
+    let message: string;
+    if (status === 401 || status === 403) {
+      message = "Sem permissão para alterar tarifas nesta propriedade.";
+    } else if (status === 409) {
+      message = "Conflito ao salvar a tarifa. Recarregamos os dados — verifique e tente novamente.";
+    } else if (status && status >= 500) {
+      message = "Falha temporária na API de tarifas. Os dados foram recarregados; confirme antes de tentar novamente.";
+    } else if (code === "RATES_NETWORK_ERROR") {
+      message = "Sem conexão com a API de tarifas. Tente novamente em instantes.";
+    } else if (status && canSeeTechnicalRatesState) {
+      message = `Não foi possível concluir a tarifa (${status}${code ? ` · ${code}` : ""}).`;
+    } else {
+      message = "Não foi possível concluir a ação de tarifas.";
+    }
+    showToast(message, status && status >= 500 ? "warning" : "error");
   };
   const requestBackendPreview = async (
     payload: GenerateRatePreviewPayload,
@@ -27112,6 +27179,8 @@ const RateAutomationWorkspace = ({
       return;
     }
     if (hasRealRates && pendingBackendAction) {
+      const previewTitle = preview.title;
+      const previewNights = preview.nights;
       try {
         if (pendingBackendAction.kind === "copy" && pendingBackendAction.payload.actionType === "copy_period") {
           const { actionType: _actionType, ...payload } = pendingBackendAction.payload;
@@ -27126,18 +27195,25 @@ const RateAutomationWorkspace = ({
             { fallback: "none" },
           );
         }
-        setPreview(null);
-        setPendingBackendAction(null);
         setPendingChanges((current) =>
           [
-            { id: `rate-backend-${Date.now()}`, summary: `${preview.title}: ${preview.nights} noites` },
+            { id: `rate-backend-${Date.now()}`, summary: `${previewTitle}: ${previewNights} noites` },
             ...current,
           ].slice(0, 4),
         );
-        reloadRatesWorkspace();
         showToast("Aplicação confirmada para esta propriedade.", "success");
       } catch (error) {
+        // The backend may have partially persisted before the error surfaced
+        // (e.g. transaction committed but follow-up serialization failed).
+        // Reload the workspace so the UI re-syncs with the real backend state
+        // instead of misleadingly showing "saved" data the user cannot reach.
         showRatesApiError(error);
+      } finally {
+        // Always reset the preview/pending state so the form is editable again
+        // on retry; never leave the user stuck with locked fields (P0.1).
+        setPreview(null);
+        setPendingBackendAction(null);
+        reloadRatesWorkspace();
       }
       return;
     }
@@ -32062,7 +32138,17 @@ const NewReservationFlow: React.FC<{
     [roomTypes],
   );
   const fallbackRoom = room || safeRooms[0] || null;
-  const safeDate = toSafeDate(date, new Date());
+  const initialSafeDate = useMemo(() => toSafeDate(date, new Date()), [date]);
+  const [checkInDateInput, setCheckInDateInput] = useState<string>(() =>
+    initialSafeDate.toISOString().slice(0, 10),
+  );
+  React.useEffect(() => {
+    setCheckInDateInput(initialSafeDate.toISOString().slice(0, 10));
+  }, [initialSafeDate]);
+  const safeDate = useMemo(() => {
+    const parsed = new Date(`${checkInDateInput}T00:00:00`);
+    return Number.isFinite(parsed.getTime()) ? parsed : initialSafeDate;
+  }, [checkInDateInput, initialSafeDate]);
   const [guest, setGuest] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -32077,6 +32163,8 @@ const NewReservationFlow: React.FC<{
   const [paymentStatus, setPaymentStatus] = useState<
     "fully-paid" | "partial" | "unpaid"
   >("unpaid");
+  const [partialPaidAmount, setPartialPaidAmount] = useState<number | "">("");
+  const [partialPaidError, setPartialPaidError] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [isSavingReservation, setIsSavingReservation] = useState(false);
 
@@ -32135,6 +32223,26 @@ const NewReservationFlow: React.FC<{
     1,
   );
   const minNightsViolation = safeDuration < minNightsRequirement;
+  // P2.1 — Auto-bump the initial duration to the configured minimum so the
+  // form opens already valid. The bump runs ONLY when the user hasn't yet
+  // edited the duration (i.e. it's still equal to the original initialNights
+  // default). After that we respect manual edits even if they're below min —
+  // the minNightsViolation banner handles correction.
+  const initialDurationRef = useRef<number | null>(null);
+  React.useEffect(() => {
+    if (initialDurationRef.current === null) {
+      initialDurationRef.current = Math.max(1, Number(initialNights || 1));
+    }
+    const currentNum = Number(duration);
+    if (
+      Number.isFinite(currentNum) &&
+      currentNum === initialDurationRef.current &&
+      minNightsRequirement > currentNum
+    ) {
+      initialDurationRef.current = minNightsRequirement;
+      setDuration(minNightsRequirement);
+    }
+  }, [duration, initialNights, minNightsRequirement]);
   const basePrice = nightlyPricing.reduce((sum, item) => sum + item.rate, 0);
   const occupancyPricing = useMemo(
     () =>
@@ -32185,6 +32293,17 @@ const NewReservationFlow: React.FC<{
       setSelectedBedId("");
     }
   }, [fallbackRoom?.id, selectedRoom, selectedBedId, selectedRoomId]);
+
+  React.useEffect(() => {
+    if (paymentStatus !== "partial") return;
+    if (partialPaidAmount === "") return;
+    const numeric = Number(partialPaidAmount);
+    if (!Number.isFinite(numeric)) return;
+    if (totalPrice > 0 && numeric > totalPrice) {
+      setPartialPaidAmount(Math.round(totalPrice * 100) / 100);
+      setPartialPaidError(null);
+    }
+  }, [paymentStatus, partialPaidAmount, totalPrice]);
 
   const handleSave = async (bookingData: Booking) => {
     if (isReadOnly) {
@@ -32555,9 +32674,15 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.checkin")}
                 </label>
-                <div className="w-full bg-surface-muted/50 border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold text-text-muted select-none">
-                  {formatDate(safeDate)}
-                </div>
+                <input
+                  type="date"
+                  value={checkInDateInput}
+                  onChange={(e) => setCheckInDateInput(e.target.value)}
+                  className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold text-text-main outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                />
+                <p className="text-[9px] uppercase tracking-widest text-text-muted ml-1">
+                  {t("reservation.checkOutSummary") || "Check-out"}: {formatDate(checkOutDate)}
+                </p>
               </div>
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
@@ -32632,13 +32757,59 @@ const NewReservationFlow: React.FC<{
                   {(["unpaid", "partial", "fully-paid"] as const).map((p) => (
                     <button
                       key={p}
-                      onClick={() => setPaymentStatus(p)}
+                      onClick={() => {
+                        setPaymentStatus(p);
+                        setPartialPaidError(null);
+                        if (p !== "partial") setPartialPaidAmount("");
+                      }}
                       className={`py-3 rounded-xl text-[10px] font-black uppercase transition-all border ${paymentStatus === p ? "bg-text-main text-white border-text-main shadow-lg" : "bg-white text-text-muted border-border-subtle hover:border-text-main"}`}
                     >
                       {t(`reservation.${p === "fully-paid" ? "paid" : p}`)}
                     </button>
                   ))}
                 </div>
+                {paymentStatus === "partial" && (
+                  <div className="mt-3 space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                      {t("reservation.partialAmountLabel") || "Valor pago agora (R$)"}
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={Math.max(0, totalPrice)}
+                      step="0.01"
+                      value={partialPaidAmount}
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        if (raw === "") {
+                          setPartialPaidAmount("");
+                          setPartialPaidError(null);
+                          return;
+                        }
+                        const numeric = Number(raw);
+                        const validation = validateManualPaymentAmount(numeric, totalPrice);
+                        if (!validation.ok) {
+                          setPartialPaidAmount(numeric);
+                          setPartialPaidError(validation.message || "Valor inválido.");
+                          return;
+                        }
+                        setPartialPaidAmount(validation.clamped ?? numeric);
+                        setPartialPaidError(null);
+                      }}
+                      placeholder={`0 - ${totalPrice.toFixed(2)}`}
+                      className={`w-full bg-white border rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all ${partialPaidError ? "border-state-unpaid" : "border-border-subtle"}`}
+                    />
+                    <p className="text-[9px] uppercase tracking-widest text-text-muted">
+                      {partialPaidError
+                        ? partialPaidError
+                        : `${t("reservation.balanceRemaining") || "Saldo pendente"}: R$ ${Math.max(
+                            0,
+                            totalPrice - (Number(partialPaidAmount) || 0),
+                          ).toFixed(2)}`}
+                    </p>
+                  </div>
+                )}
               </div>
               <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
@@ -32823,6 +32994,24 @@ const NewReservationFlow: React.FC<{
                 showToast(t("reservation.mapMinNightsWarning", { count: minNightsRequirement }), "warning");
                 return;
               }
+              let resolvedPaidAmount = 0;
+              if (paymentStatus === "fully-paid") {
+                resolvedPaidAmount = totalPrice;
+              } else if (paymentStatus === "partial") {
+                const validation = validateManualPaymentAmount(
+                  partialPaidAmount === "" ? 0 : partialPaidAmount,
+                  totalPrice,
+                );
+                if (!validation.ok || (validation.clamped ?? 0) <= 0) {
+                  setPartialPaidError(validation.message || "Informe o valor pago agora.");
+                  showToast(
+                    validation.message || t("reservation.partialAmountRequired") || "Informe um valor pago válido.",
+                    "error",
+                  );
+                  return;
+                }
+                resolvedPaidAmount = validation.clamped ?? 0;
+              }
               guardAction("Create Reservation", "map", "operational", () => {
                 void handleSave({
                   id: "RES-" + Math.floor(Math.random() * 9000 + 1000),
@@ -32844,6 +33033,7 @@ const NewReservationFlow: React.FC<{
                   hasDebt: paymentStatus !== "fully-paid",
                   price: averageNightlyPrice,
                   totalPrice,
+                  paidAmount: resolvedPaidAmount,
                   baseRateTotal: basePrice,
                   occupancySupplement: occupancyPricing.totalSupplement,
                   adjustment: adjustmentType !== "none" ? {
@@ -32879,6 +33069,8 @@ const FullReservationView: React.FC<{
   onCollectPayment?: (b: Booking) => Promise<Booking | void> | Booking | void;
   onCheckIn?: (b: Booking) => Promise<Booking | void> | Booking | void;
   onCheckOut?: (b: Booking) => Promise<Booking | void> | Booking | void;
+  onCancelReservation?: (b: Booking, reason?: string) => Promise<Booking | void> | Booking | void;
+  onRescheduleReservation?: (b: Booking, nextStart: Date, nextDuration: number) => Promise<Booking | void> | Booking | void;
   isCheckingIn?: boolean;
   isCheckingOut?: boolean;
   showToast: (m: string, t?: any) => void;
@@ -32899,6 +33091,8 @@ const FullReservationView: React.FC<{
   onCollectPayment,
   onCheckIn,
   onCheckOut,
+  onCancelReservation,
+  onRescheduleReservation,
   isCheckingIn,
   isCheckingOut,
   showToast,
@@ -32918,6 +33112,19 @@ const FullReservationView: React.FC<{
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [isCollectingPayment, setIsCollectingPayment] = useState(false);
   const [isOperationalActionRunning, setIsOperationalActionRunning] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState<string>("Guest request");
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [rescheduleCheckIn, setRescheduleCheckIn] = useState<string>(
+    () => booking.start.toISOString().slice(0, 10),
+  );
+  const [rescheduleDuration, setRescheduleDuration] = useState<number>(
+    () => Math.max(1, Number(booking.duration) || 1),
+  );
+  const [isRescheduling, setIsRescheduling] = useState(false);
+  React.useEffect(() => {
+    setRescheduleCheckIn(booking.start.toISOString().slice(0, 10));
+    setRescheduleDuration(Math.max(1, Number(booking.duration) || 1));
+  }, [booking.id, booking.start, booking.duration]);
   const checkOutDate = new Date(
     booking.start.getTime() + booking.duration * 86400000,
   );
@@ -32971,6 +33178,7 @@ const FullReservationView: React.FC<{
       "send-email": { label: t("reservation.sendEmail"), severity: "operational" },
       cancel: { label: t("reservation.cancel"), severity: "operational" },
       relocate: { label: t("reservation.relocate"), severity: "operational" },
+      reschedule: { label: t("reservation.rescheduleAction") || "Alterar datas", severity: "structural" },
     };
 
     const actionInfo = actionMap[action] || {
@@ -33384,8 +33592,21 @@ const FullReservationView: React.FC<{
             icon={AlertCircle}
             confirmStyle="bg-state-unpaid"
             onConfirm={() => {
-              showToast(t("reservation.reservationCancelled"), "success");
-              closeModal();
+              if (isCancelling) return;
+              if (!onCancelReservation) {
+                showToast(t("reservation.reservationCancelled"), "success");
+                closeModal();
+                return;
+              }
+              setIsCancelling(true);
+              void (async () => {
+                try {
+                  await onCancelReservation(booking, cancellationReason);
+                  closeModal();
+                } finally {
+                  setIsCancelling(false);
+                }
+              })();
             }}
           >
             <div className="space-y-4">
@@ -33405,8 +33626,8 @@ const FullReservationView: React.FC<{
               <div className="space-y-1 mt-4">
                 <RoomixSelect
                   label={t("reservation.cancellationReason")}
-                  value="Guest request"
-                  onChange={() => {}}
+                  value={cancellationReason}
+                  onChange={(value) => setCancellationReason(String(value))}
                   options={[
                     {
                       value: "Guest request",
@@ -33431,6 +33652,70 @@ const FullReservationView: React.FC<{
                   lang={lang}
                 />
               </div>
+            </div>
+          </ActionModal>
+        )}
+
+        {activeModal === "reschedule" && (
+          <ActionModal
+            title={t("reservation.rescheduleAction") || "Alterar datas"}
+            icon={CalendarPlus}
+            confirmStyle="bg-text-main"
+            confirmText={isRescheduling ? t("common.saving") : t("common.confirm")}
+            onConfirm={() => {
+              if (isRescheduling || !onRescheduleReservation) {
+                closeModal();
+                return;
+              }
+              const nextStart = new Date(`${rescheduleCheckIn}T00:00:00`);
+              if (!Number.isFinite(nextStart.getTime())) {
+                showToast(t("reservation.backendInvalidDates"), "error");
+                return;
+              }
+              const nextDuration = Math.max(1, Math.floor(Number(rescheduleDuration) || 1));
+              setIsRescheduling(true);
+              void (async () => {
+                try {
+                  await onRescheduleReservation(booking, nextStart, nextDuration);
+                  closeModal();
+                } finally {
+                  setIsRescheduling(false);
+                }
+              })();
+            }}
+          >
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                    {t("reservation.checkIn") || "Check-in"}
+                  </label>
+                  <input
+                    type="date"
+                    value={rescheduleCheckIn}
+                    onChange={(event) => setRescheduleCheckIn(event.target.value)}
+                    className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                    {t("reservation.duration") || "Noites"}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={rescheduleDuration}
+                    onChange={(event) =>
+                      setRescheduleDuration(Math.max(1, Math.floor(Number(event.target.value) || 1)))
+                    }
+                    className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] uppercase tracking-widest text-text-muted">
+                {t("reservation.rescheduleHelp") || "Disponibilidade será validada no servidor antes de confirmar."}
+              </p>
             </div>
           </ActionModal>
         )}
@@ -34221,9 +34506,9 @@ const Dashboard = ({
                           </p>
                         </div>
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <span
-                          className={`text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-lg ${getPaymentStatusBadgeClass(b)}`}
+                          className={`inline-flex items-center whitespace-nowrap text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg ${getPaymentStatusBadgeClass(b)}`}
                         >
                           {t(`reservation.${getPaymentStatusKey(b)}`)}
                         </span>
@@ -34747,6 +35032,11 @@ const ReportsView = ({
   );
 
   const metrics = useMemo(() => {
+    // Source of truth for dashboard finance: src/utils/bookingFinance.ts.
+    // aggregateDashboardFinance already excludes cancelled/no_show, derives
+    // received/expected/pending from the canonical paidAmount field, and falls
+    // back to zero when paidAmount is missing (no 50% guess — see P0.6).
+    const financeSummary = financeAggregateDashboard(periodBookings);
     const activeBookings = periodBookings.filter((booking) => booking.status !== "cancelled");
     const bookedRoomNights = activeBookings.reduce((total, booking) => {
       const bookingStart = Math.max(
@@ -34763,16 +35053,15 @@ const ReportsView = ({
     return {
       totalReservations: periodBookings.length,
       occupancy: Math.round((bookedRoomNights / availableRoomNights) * 100),
-      revenue: activeBookings.reduce(
-        (sum, booking) =>
-          sum + (Number(booking.totalPrice) || Number(booking.price) * Math.max(1, booking.duration || 1) || 0),
-        0,
-      ),
+      revenue: financeSummary.expectedRevenue,
+      receivedRevenue: financeSummary.receivedRevenue,
+      pendingRevenue: financeSummary.pendingAmount,
+      activeReservations: financeSummary.activeCount,
       checkIns: periodBookings.filter((booking) => isDateInPeriod(toSafeDate(booking.start))).length,
       checkOuts: periodBookings.filter((booking) =>
         isDateInPeriod(ADD_DAYS(toSafeDate(booking.start), Math.max(1, booking.duration || 1))),
       ).length,
-      cancellations: periodBookings.filter((booking) => booking.status === "cancelled").length,
+      cancellations: financeSummary.cancelledCount,
       noShows: periodBookings.filter((booking) =>
         `${booking.status} ${booking.notes || ""}`.toLowerCase().includes("no-show"),
       ).length,
@@ -36703,6 +36992,10 @@ const ReservationMap = ({
 
   const filteredBookings = useMemo(() => {
     return safeBookings.filter((b) => {
+      // Cancelled/no-show reservations must not occupy a room cell on the map.
+      // The booking is preserved in storage (soft status) but excluded from
+      // the active grid; the dashboard already filters cancellations.
+      if (b.status === "cancelled") return false;
       const paymentStatus = getPaymentStatusKey(b);
       const matchesStatus = statusFilter === "all" || paymentStatus === statusFilter;
       const matchesQuery =
@@ -49352,6 +49645,102 @@ export default function App() {
     [markRoomForCheckoutCleaning, persistReservationOperationUpdate, property.id, reservationMapReadOnly, setBookings, showToast, t],
   );
 
+  const cancelReservationFromDetails = useCallback(
+    async (booking: Booking, reason?: string) => {
+      if (reservationMapReadOnly) {
+        showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+        return booking;
+      }
+      if (booking.status === "cancelled") {
+        showToast(t("reservation.reservationCancelled"), "info");
+        return booking;
+      }
+      const trimmedReason = (reason || "").trim();
+      const cancelledBooking: Booking = {
+        ...booking,
+        status: "cancelled",
+        cancellationReason: trimmedReason || booking.cancellationReason,
+        cancelledAt: new Date(),
+      };
+      try {
+        const persistedBooking = await persistReservationOperationUpdate(cancelledBooking, {
+          status: "cancelled",
+          cancellationReason: trimmedReason || booking.cancellationReason || null,
+          cancelledAt: cancelledBooking.cancelledAt?.toISOString() || null,
+        });
+        const savedBooking: Booking = { ...persistedBooking, status: "cancelled" };
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? savedBooking : item)),
+        );
+        setSelectedFullBooking((current) => (current?.id === booking.id ? savedBooking : current));
+        showToast(t("reservation.reservationCancelled"), "success");
+        logAudit("update", "reservation", `Reserva ${booking.id} cancelada${trimmedReason ? ` (${trimmedReason})` : ""}.`);
+        recordReservationMapAgentEvent("reservation_map_reservation_cancelled", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          reason: trimmedReason || undefined,
+        });
+        return savedBooking;
+      } catch (error) {
+        console.error("[ReservationMap] Failed to cancel reservation", error);
+        return booking;
+      }
+    },
+    [persistReservationOperationUpdate, property.id, reservationMapReadOnly, setBookings, showToast, t],
+  );
+
+  const rescheduleReservationFromDetails = useCallback(
+    async (booking: Booking, nextStart: Date, nextDuration: number) => {
+      if (reservationMapReadOnly) {
+        showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+        return booking;
+      }
+      if (booking.status === "cancelled") {
+        showToast(t("reservation.cancelled"), "warning");
+        return booking;
+      }
+      const safeStart = toSafeDate(nextStart, booking.start);
+      const safeDuration = Math.max(1, Math.floor(Number(nextDuration) || 1));
+      const newCheckOut = ADD_DAYS(safeStart, safeDuration);
+      if (newCheckOut.getTime() <= safeStart.getTime()) {
+        showToast(t("reservation.backendInvalidDates"), "error");
+        return booking;
+      }
+      const rescheduledBooking: Booking = {
+        ...booking,
+        start: safeStart,
+        duration: safeDuration,
+      };
+      try {
+        const persistedBooking = await persistReservationOperationUpdate(rescheduledBooking);
+        setBookings((previous) =>
+          previous.map((item) => (item.id === booking.id ? persistedBooking : item)),
+        );
+        setSelectedFullBooking((current) => (current?.id === booking.id ? persistedBooking : current));
+        showToast(t("reservation.rescheduleSuccess") || "Datas atualizadas.", "success");
+        logAudit(
+          "update",
+          "reservation",
+          `Reserva ${booking.id} remarcada para ${safeStart.toISOString().slice(0, 10)} (${safeDuration} noites).`,
+        );
+        recordReservationMapAgentEvent("reservation_map_reservation_rescheduled", {
+          propertyId: property.id,
+          reservationId: booking.id,
+          checkInDate: safeStart.toISOString().slice(0, 10),
+          duration: safeDuration,
+        });
+        return persistedBooking;
+      } catch (error) {
+        if (error instanceof ReservationApiError && error.code === "RESERVATION_DATE_CONFLICT") {
+          showToast(t("reservation.backendConflict"), "error");
+        }
+        console.error("[ReservationMap] Failed to reschedule reservation", error);
+        return booking;
+      }
+    },
+    [persistReservationOperationUpdate, property.id, reservationMapReadOnly, setBookings, showToast, t],
+  );
+
   const propertySavedOccupancyRules = useMemo(() => {
     const propertyRoomTypeIds = new Set(roomTypes.map((roomType) => roomType.id));
     return savedOccupancyRules.filter((rule) =>
@@ -49699,6 +50088,25 @@ export default function App() {
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">
+                        {isReservationMapV2Enabled() ? (
+                          <ReservationMapV2
+                            rooms={enrichedRooms as never}
+                            roomTypes={roomTypes as never}
+                            bookings={bookings as never}
+                            daysCount={14}
+                            isReadOnly={reservationMapReadOnly}
+                            onOpenReservation={(b) => {
+                              setSelectedFullBooking(b as never);
+                              handleSetView("full-reservation");
+                            }}
+                            onCreateReservation={() => {
+                              // V1: keep parity by opening the legacy "Nova Reserva"
+                              // flow via the existing entry point. The new design's
+                              // cell click could pass roomId/date — wired in V2 phase 2.
+                              handleSetView("map");
+                            }}
+                          />
+                        ) : (
                         <ReservationMap
                           rooms={enrichedRooms}
                           roomTypes={roomTypes}
@@ -49722,6 +50130,7 @@ export default function App() {
                           }}
                           guardAction={guardAction}
                         />
+                        )}
                       </div>
                     </SecureModuleLoader>
                   )}
@@ -49776,6 +50185,8 @@ export default function App() {
                         onCollectPayment={confirmBookingPayment}
                         onCheckIn={completeReservationCheckIn}
                         onCheckOut={completeReservationCheckOut}
+                        onCancelReservation={cancelReservationFromDetails}
+                        onRescheduleReservation={rescheduleReservationFromDetails}
                         isCheckingIn={reservationCheckingInIds.includes(selectedFullBooking.id)}
                         isCheckingOut={reservationCheckingOutIds.includes(selectedFullBooking.id)}
                         guardAction={guardAction}

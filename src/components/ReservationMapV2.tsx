@@ -1,0 +1,864 @@
+/**
+ * Reservation Map V2 — Inflowork dark theme.
+ *
+ * Ported from the Claude Design "Mapa de Reservas" deliverable
+ * (tmp/mapa-design.html). This is a parallel implementation that consumes
+ * the SAME props contract as the legacy ReservationMap so the surrounding
+ * App.tsx wiring (cancel, reschedule, payment, view-full, etc.) keeps
+ * working unchanged.
+ *
+ * Activation:
+ *   - Build-time:    set VITE_NEW_MAP_ENABLED=1
+ *   - Runtime opt-in: localStorage.setItem("roomix:new-map", "1") then reload
+ *
+ * V2 explicitly DOES NOT replace the legacy map. The feature flag chooses
+ * between the two so we can A/B in staging without risking the P0/P1 work
+ * already wired into the legacy component.
+ */
+
+import React, { useEffect, useMemo, useState } from "react";
+import "./ReservationMapV2.css";
+import { aggregateDashboardFinance } from "../utils/bookingFinance";
+
+export interface ReservationMapV2Booking {
+  id: string;
+  roomId: string;
+  guest: string;
+  status: string;
+  paymentStatus?: string;
+  start: Date;
+  duration: number;
+  totalPrice?: number | null;
+  price?: number | null;
+  paidAmount?: number | null;
+  channel?: string | null;
+}
+
+export interface ReservationMapV2Room {
+  id: string;
+  number?: string | number | null;
+  displayName?: string | null;
+  name?: string | null;
+  typeId?: string | null;
+  roomTypeId?: string | null;
+  capacity?: number | null;
+  active?: boolean;
+  isShared?: boolean;
+}
+
+export interface ReservationMapV2RoomType {
+  id: string;
+  name?: string | null;
+  capacity?: number | null;
+  defaultOccupancy?: number | null;
+  isSuite?: boolean | null;
+  isShared?: boolean | null;
+}
+
+export interface ReservationMapV2Cell {
+  finalAmount?: number | null;
+  minNights?: number | null;
+  isMissingRate?: boolean | null;
+  sourceLabel?: string | null;
+}
+
+export interface ReservationMapV2Props {
+  rooms: ReservationMapV2Room[];
+  roomTypes?: ReservationMapV2RoomType[];
+  bookings: ReservationMapV2Booking[];
+  startDate?: Date;
+  daysCount?: number;
+  /** Rate calendar lookup: keys "roomId|YYYY-MM-DD" → cell. */
+  rateCells?: Record<string, ReservationMapV2Cell>;
+  /** Fallback per-room base price (used when rateCells has no entry). */
+  defaultPriceByRoom?: Record<string, number>;
+  currency?: string;
+  isReadOnly?: boolean;
+  onOpenReservation?: (b: ReservationMapV2Booking) => void;
+  onCreateReservation?: (params: { roomId: string; date: Date }) => void;
+  onPrevPeriod?: () => void;
+  onNextPeriod?: () => void;
+  onStatusFilterClick?: () => void;
+  /** Optional override for the "today" timestamp (useful in tests). */
+  now?: Date;
+}
+
+type ResvStatusToken = "pago" | "parcial" | "pendente" | "vencido" | "checked" | "block";
+type ChannelToken = "direto" | "booking" | "airbnb" | "expedia" | "block";
+
+const toDateKey = (date: Date) => date.toISOString().slice(0, 10);
+const startOfDay = (date: Date) => {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+};
+const addDays = (date: Date, n: number) => {
+  const d = startOfDay(date);
+  d.setDate(d.getDate() + n);
+  return d;
+};
+const isSameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
+const formatBRLNumber = (value: number) =>
+  Math.round(value).toLocaleString("pt-BR");
+
+const DOW_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const MONTH_PT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+const resolveStatus = (b: ReservationMapV2Booking): ResvStatusToken => {
+  if (b.status === "cancelled" || b.status === "no_show") return "block";
+  if (b.status === "in-house" || b.status === "checked_in" || b.status === "in_stay") return "checked";
+  const pay = String(b.paymentStatus || "").toLowerCase();
+  if (pay === "expired" || pay === "overdue" || pay === "past_due") return "vencido";
+  if (pay === "fully-paid" || pay === "paid") return "pago";
+  if (pay === "partial" || pay === "partially-paid" || pay === "partially_paid") return "parcial";
+  return "pendente";
+};
+
+const STATUS_LABEL: Record<ResvStatusToken, string> = {
+  pago: "pago",
+  parcial: "parcial",
+  pendente: "pendente",
+  vencido: "vencido",
+  checked: "em casa",
+  block: "bloqueio",
+};
+
+const resolveChannel = (b: ReservationMapV2Booking): ChannelToken => {
+  const raw = String(b.channel || "").toLowerCase();
+  if (b.status === "cancelled" || b.status === "no_show") return "block";
+  if (raw.includes("booking")) return "booking";
+  if (raw.includes("airbnb")) return "airbnb";
+  if (raw.includes("expedia")) return "expedia";
+  return "direto";
+};
+
+const CHANNEL_META: Record<ChannelToken, { label: string; letter: string; cls: string }> = {
+  direto: { label: "Direto", letter: "D", cls: "rmv2-ch-direto" },
+  booking: { label: "Booking", letter: "B", cls: "rmv2-ch-booking" },
+  airbnb: { label: "Airbnb", letter: "A", cls: "rmv2-ch-airbnb" },
+  expedia: { label: "Expedia", letter: "E", cls: "rmv2-ch-expedia" },
+  block: { label: "Bloqueio", letter: "⏸", cls: "rmv2-ch-direto" },
+};
+
+interface PreparedDay {
+  date: Date;
+  iso: string;
+  dow: string;
+  num: number;
+  month: string;
+  weekend: boolean;
+  today: boolean;
+}
+
+interface PreparedResv {
+  booking: ReservationMapV2Booking;
+  startIdx: number;
+  endIdx: number;
+  status: ResvStatusToken;
+  channel: ChannelToken;
+  nightly: number;
+  total: number;
+  action: string | null;
+}
+
+interface PreparedRoom {
+  room: ReservationMapV2Room;
+  number: string;
+  name: string;
+  tag: string;
+  occupancyPct: number;
+  reservations: PreparedResv[];
+  coveredDays: boolean[];
+}
+
+const buildDays = (start: Date, count: number, now: Date): PreparedDay[] => {
+  const today = startOfDay(now);
+  return Array.from({ length: count }, (_, i) => {
+    const date = addDays(start, i);
+    return {
+      date,
+      iso: toDateKey(date),
+      dow: DOW_PT[date.getDay()],
+      num: date.getDate(),
+      month: MONTH_PT[date.getMonth()],
+      weekend: isWeekend(date),
+      today: isSameDay(date, today),
+    };
+  });
+};
+
+const computeAction = (b: ReservationMapV2Booking, now: Date): string | null => {
+  const today = startOfDay(now);
+  const checkIn = startOfDay(b.start);
+  const checkOut = addDays(checkIn, Math.max(1, b.duration || 1));
+  if (b.status === "in-house" || b.status === "checked_in" || b.status === "in_stay") {
+    return "in-house";
+  }
+  if (isSameDay(checkIn, today)) return "check-in hoje";
+  if (isSameDay(checkOut, today)) return "check-out hoje";
+  // Tomorrow check-in flag
+  const tomorrow = addDays(today, 1);
+  if (isSameDay(checkIn, tomorrow)) return "check-in amanhã";
+  return null;
+};
+
+const prepareRoom = (
+  room: ReservationMapV2Room,
+  bookings: ReservationMapV2Booking[],
+  days: PreparedDay[],
+  rangeStart: Date,
+  rangeEnd: Date,
+  roomTypes: ReservationMapV2RoomType[],
+  now: Date,
+): PreparedRoom => {
+  const typeId = room.roomTypeId || room.typeId || null;
+  const type = typeId ? roomTypes.find((rt) => rt.id === typeId) : undefined;
+  const capacity = Number(type?.capacity ?? type?.defaultOccupancy ?? room.capacity ?? 0);
+  const isSuite = Boolean(type?.isSuite);
+  const tagParts: string[] = [];
+  if (type?.name) tagParts.push(type.name);
+  else if (isSuite) tagParts.push("Suíte");
+  else if (room.isShared) tagParts.push("Compartilhado");
+  else tagParts.push("Standard");
+  if (capacity > 0) tagParts.push(`${capacity} hósp.`);
+  const tag = tagParts.join(" · ");
+  const number = String(room.number ?? "").padStart(2, "0") || "—";
+  const name = room.displayName || room.name || `Quarto ${number}`;
+
+  const myBookings = bookings.filter(
+    (b) => b.roomId === room.id && b.status !== "cancelled" && b.status !== "no_show",
+  );
+  const reservations: PreparedResv[] = [];
+  const coveredDays = new Array(days.length).fill(false);
+  let coveredNights = 0;
+
+  myBookings.forEach((b) => {
+    const checkIn = startOfDay(b.start);
+    const checkOut = addDays(checkIn, Math.max(1, b.duration || 1));
+    if (checkOut <= rangeStart) return;
+    if (checkIn >= rangeEnd) return;
+    const startIdx = Math.max(0, Math.floor((checkIn.getTime() - rangeStart.getTime()) / 86400000));
+    const endIdx = Math.min(days.length, Math.ceil((checkOut.getTime() - rangeStart.getTime()) / 86400000));
+    if (endIdx <= startIdx) return;
+    for (let i = startIdx; i < endIdx; i += 1) {
+      if (!coveredDays[i]) {
+        coveredDays[i] = true;
+        coveredNights += 1;
+      }
+    }
+    const totalNights = Math.max(1, b.duration || 1);
+    const totalPrice = Number(b.totalPrice ?? 0);
+    const nightly = totalPrice > 0
+      ? Math.round(totalPrice / totalNights)
+      : Math.round(Number(b.price ?? 0));
+    const total = totalPrice > 0 ? Math.round(totalPrice) : nightly * (endIdx - startIdx);
+    reservations.push({
+      booking: b,
+      startIdx,
+      endIdx,
+      status: resolveStatus(b),
+      channel: resolveChannel(b),
+      nightly,
+      total,
+      action: computeAction(b, now),
+    });
+  });
+
+  const occupancyPct = days.length > 0 ? Math.round((coveredNights / days.length) * 100) : 0;
+  return { room, number, name, tag, occupancyPct, reservations, coveredDays };
+};
+
+const KpiArrowUp = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor"><path d="M5 1l4 5H1z" /></svg>
+);
+
+const KpiArrowDown = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" style={{ transform: "rotate(180deg)" }}><path d="M5 1l4 5H1z" /></svg>
+);
+
+const ChannelBadge: React.FC<{ channel: ChannelToken }> = ({ channel }) => {
+  const meta = CHANNEL_META[channel];
+  return (
+    <span className={`rmv2-resv__channel ${meta.cls}`} title={meta.label}>
+      {meta.letter}
+    </span>
+  );
+};
+
+const HeaderRow: React.FC<{ days: PreparedDay[]; stats: { ins: number; outs: number }[] }> = ({ days, stats }) => (
+  <div className="rmv2-map__head">
+    <div className="rmv2-head-label">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <rect x="2" y="3" width="12" height="11" rx="1.5" />
+        <path d="M2 6h12M5 1.5v3M11 1.5v3" />
+      </svg>
+      Alocação de estadia
+    </div>
+    {days.map((d, i) => {
+      const stat = stats[i] || { ins: 0, outs: 0 };
+      const hasAction = stat.ins || stat.outs;
+      return (
+        <div
+          key={d.iso}
+          className={`rmv2-day ${d.weekend ? "is-weekend" : ""} ${d.today ? "is-today" : ""}`}
+        >
+          <div className="rmv2-day__dow">{d.dow}</div>
+          <div className="rmv2-day__num">{d.num}</div>
+          <div className="rmv2-day__month">{d.month}</div>
+          <div className={`rmv2-day__count ${hasAction ? "has-action" : ""}`}>
+            {stat.ins > 0 && <span className="pill in">↘ {stat.ins}</span>}
+            {stat.outs > 0 && <span className="pill out">↗ {stat.outs}</span>}
+          </div>
+        </div>
+      );
+    })}
+  </div>
+);
+
+const ResvBar: React.FC<{
+  resv: PreparedResv;
+  onClick?: (b: ReservationMapV2Booking) => void;
+}> = ({ resv, onClick }) => {
+  const { booking, status, startIdx, endIdx, nightly, total, action } = resv;
+  const guest = booking.guest || "Sem hóspede";
+  const nights = endIdx - startIdx;
+  return (
+    <button
+      type="button"
+      className={`rmv2-resv rmv2-resv--${status}`}
+      style={{ gridColumn: `${startIdx + 2} / ${endIdx + 2}` }}
+      onClick={() => onClick?.(booking)}
+    >
+      <ChannelBadge channel={resv.channel} />
+      <div className="rmv2-resv__main">
+        <span className="rmv2-resv__guest">{guest}</span>
+        <span className="rmv2-resv__meta">
+          <span className="status">{STATUS_LABEL[status]}</span>
+          <span className="sep">·</span>
+          <span>{nights}n</span>
+          <span className="sep">·</span>
+          <span>R$ {formatBRLNumber(nightly)}/noite</span>
+        </span>
+      </div>
+      <div className="rmv2-resv__price">
+        <span><span className="currency">R$</span>{formatBRLNumber(total)}</span>
+        <span className="per-night">total</span>
+      </div>
+      {action && <div className="rmv2-resv__action">{action}</div>}
+    </button>
+  );
+};
+
+const FreeCell: React.FC<{
+  dayIndex: number;
+  day: PreparedDay;
+  price: number | null;
+  minNights: number;
+  noRate: boolean;
+  basePrice: number;
+  onClick?: () => void;
+}> = ({ dayIndex, day, price, minNights, noRate, basePrice, onClick }) => {
+  const isPremium = day.weekend && price !== null && price >= basePrice * 1.1;
+  const minClass = minNights >= 3 ? "min-3" : "";
+  if (noRate) {
+    return (
+      <button
+        type="button"
+        className={`rmv2-cell rmv2-cell--no-rate ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""}`}
+        style={{ gridColumn: dayIndex + 2 }}
+        onClick={onClick}
+      >
+        <span className="rmv2-cell__no-rate">
+          <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+            <circle cx="6" cy="6" r="4.5" />
+            <path d="M3.5 8.5L8.5 3.5" />
+          </svg>
+          Sem tarifa
+        </span>
+        <span className="rmv2-cell__min">Configure a diária</span>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`rmv2-cell ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""}`}
+      style={{ gridColumn: dayIndex + 2 }}
+      onClick={onClick}
+    >
+      <span className={`rmv2-cell__price ${isPremium ? "is-premium" : ""}`}>
+        <span className="currency">R$</span>{price !== null ? formatBRLNumber(price) : "—"}
+      </span>
+      <span className={`rmv2-cell__min ${minClass}`}>
+        <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <path d="M5 1v4l2.5 1.5" />
+          <circle cx="5" cy="5" r="4" />
+        </svg>
+        Mín. {minNights} {minNights === 1 ? "noite" : "noites"}
+      </span>
+    </button>
+  );
+};
+
+const RoomRow: React.FC<{
+  prepared: PreparedRoom;
+  days: PreparedDay[];
+  rateCells?: Record<string, ReservationMapV2Cell>;
+  defaultPriceByRoom?: Record<string, number>;
+  onResvClick?: (b: ReservationMapV2Booking) => void;
+  onCellClick?: (params: { roomId: string; date: Date }) => void;
+}> = ({ prepared, days, rateCells, defaultPriceByRoom, onResvClick, onCellClick }) => {
+  const basePrice = defaultPriceByRoom?.[prepared.room.id] ?? 0;
+  return (
+    <div className="rmv2-row">
+      <div className="rmv2-room">
+        <span className="rmv2-room__num">{prepared.number}</span>
+        <span className="rmv2-room__dot" />
+        <span className="rmv2-room__divider" />
+        <div className="rmv2-room__body">
+          <span className="rmv2-room__name">{prepared.name}</span>
+          <span className="rmv2-room__tag">{prepared.tag}</span>
+        </div>
+        <div className="rmv2-room__meta">
+          <span className={`rmv2-room__occ ${prepared.occupancyPct >= 75 ? "high" : ""}`}>{prepared.occupancyPct}%</span>
+          <span className="rmv2-room__bar"><i style={{ width: `${prepared.occupancyPct}%` }} /></span>
+        </div>
+      </div>
+
+      {days.map((day, i) => {
+        if (prepared.coveredDays[i]) return null;
+        const key = `${prepared.room.id}|${day.iso}`;
+        const cell = rateCells?.[key];
+        const noRate = Boolean(cell?.isMissingRate) || (!cell && basePrice <= 0);
+        const price = cell && !cell.isMissingRate
+          ? Number(cell.finalAmount ?? basePrice)
+          : basePrice > 0
+            ? basePrice
+            : null;
+        const minNights = Math.max(1, Number(cell?.minNights || 1));
+        return (
+          <FreeCell
+            key={key}
+            dayIndex={i}
+            day={day}
+            price={noRate ? null : price}
+            minNights={minNights}
+            noRate={noRate}
+            basePrice={basePrice}
+            onClick={() => onCellClick?.({ roomId: prepared.room.id, date: day.date })}
+          />
+        );
+      })}
+
+      {prepared.reservations.map((resv) => (
+        <ResvBar key={resv.booking.id} resv={resv} onClick={onResvClick} />
+      ))}
+    </div>
+  );
+};
+
+const Topbar: React.FC<{
+  rangeLabel: string;
+  rangeDaysLabel: string;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onStatusFilterClick?: () => void;
+  onCreate?: () => void;
+  viewMode: "timeline" | "list";
+  onViewModeChange: (mode: "timeline" | "list") => void;
+}> = ({ rangeLabel, rangeDaysLabel, onPrev, onNext, onStatusFilterClick, onCreate, viewMode, onViewModeChange }) => (
+  <div className="rmv2-topbar">
+    <div className="rmv2-topbar__group">
+      <div className="rmv2-seg" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "timeline"}
+          className={`rmv2-seg__btn ${viewMode === "timeline" ? "is-active" : ""}`}
+          onClick={() => onViewModeChange("timeline")}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M2 4h12M2 8h12M2 12h12" />
+            <circle cx="5" cy="4" r="1.5" fill="currentColor" />
+            <circle cx="10" cy="8" r="1.5" fill="currentColor" />
+            <circle cx="7" cy="12" r="1.5" fill="currentColor" />
+          </svg>
+          Linha do Tempo
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "list"}
+          className={`rmv2-seg__btn ${viewMode === "list" ? "is-active" : ""}`}
+          onClick={() => onViewModeChange("list")}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <rect x="2" y="3" width="12" height="2.5" rx=".5" />
+            <rect x="2" y="7" width="12" height="2.5" rx=".5" />
+            <rect x="2" y="11" width="12" height="2.5" rx=".5" />
+          </svg>
+          Visualização em Lista
+        </button>
+      </div>
+      <button type="button" className="rmv2-icon-btn" aria-label="Período anterior" onClick={onPrev}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="10 4 6 8 10 12" />
+        </svg>
+      </button>
+      <span className="rmv2-date-pill">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
+          <rect x="2" y="3" width="12" height="11" rx="1.5" />
+          <path d="M2 6h12M5 1.5v3M11 1.5v3" />
+        </svg>
+        <span>{rangeLabel}</span>
+        <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="3 5 6 8 9 5" />
+        </svg>
+      </span>
+      <button type="button" className="rmv2-icon-btn" aria-label="Próximo período" onClick={onNext}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="6 4 10 8 6 12" />
+        </svg>
+      </button>
+      <span className="rmv2-range-pill">
+        <span>{rangeDaysLabel}</span>
+        <svg className="caret" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="3 5 6 8 9 5" />
+        </svg>
+      </span>
+    </div>
+    <div className="rmv2-topbar__group">
+      <button type="button" className="rmv2-btn rmv2-btn--ghost" onClick={onStatusFilterClick}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="2 3 14 3 9.5 9 9.5 13 6.5 13 6.5 9" />
+        </svg>
+        Filtrar por status
+      </button>
+      <button type="button" className="rmv2-btn rmv2-btn--primary" onClick={onCreate}>
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <path d="M8 3v10M3 8h10" />
+        </svg>
+        Nova Reserva
+      </button>
+    </div>
+  </div>
+);
+
+const KpiBar: React.FC<{
+  occupancyPct: number;
+  occupiedNights: number;
+  totalNights: number;
+  expectedRevenue: number;
+  receivedRevenue: number;
+  avgDaily: number;
+  revPar: number;
+  checkInsToday: number;
+  checkOutsToday: number;
+}> = ({ occupancyPct, occupiedNights, totalNights, expectedRevenue, receivedRevenue, avgDaily, revPar, checkInsToday, checkOutsToday }) => (
+  <div className="rmv2-kpi-bar">
+    <div className="rmv2-kpi">
+      <div className="rmv2-kpi__label">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M2 13L6 8l3 3 5-7" /></svg>
+        Ocupação · {totalNights / Math.max(1, Math.round(totalNights / 14))} dias
+      </div>
+      <div className="rmv2-kpi__value">{occupancyPct}<span className="unit">%</span>
+        <span className="small" style={{ marginLeft: "auto", color: "var(--rmv2-text-faint)" }}>{occupiedNights} / {totalNights} noites</span>
+      </div>
+      <div className="rmv2-occ-bar"><i style={{ width: `${occupancyPct}%` }} /></div>
+      <div className="rmv2-kpi__delta">
+        <KpiArrowUp />
+        ocupação ativa <span className="muted">no período</span>
+      </div>
+    </div>
+    <div className="rmv2-kpi">
+      <div className="rmv2-kpi__label">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M8 1v14M11 4H6.5a2 2 0 100 4h3a2 2 0 110 4H5" /></svg>
+        Receita prevista
+      </div>
+      <div className="rmv2-kpi__value"><span className="currency">R$</span>{formatBRLNumber(expectedRevenue)}</div>
+      <div className="rmv2-kpi__delta">
+        <KpiArrowUp />
+        R$ {formatBRLNumber(receivedRevenue)} <span className="muted">recebido</span>
+      </div>
+    </div>
+    <div className="rmv2-kpi">
+      <div className="rmv2-kpi__label">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="8" cy="8" r="6" /><path d="M8 4v4l3 2" /></svg>
+        Diária média
+      </div>
+      <div className="rmv2-kpi__value"><span className="currency">R$</span>{formatBRLNumber(avgDaily)}<span className="small">/noite</span></div>
+      <div className="rmv2-kpi__delta">
+        <span className="muted">média ponderada</span>
+      </div>
+    </div>
+    <div className="rmv2-kpi">
+      <div className="rmv2-kpi__label">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M2 13a6 6 0 0112 0" /><circle cx="8" cy="5" r="2.5" /></svg>
+        RevPAR
+      </div>
+      <div className="rmv2-kpi__value"><span className="currency">R$</span>{formatBRLNumber(revPar)}<span className="small">/uh</span></div>
+      <div className={`rmv2-kpi__delta ${revPar < avgDaily ? "down" : ""}`}>
+        {revPar < avgDaily ? <KpiArrowDown /> : <KpiArrowUp />}
+        <span className="muted">por unidade habitacional</span>
+      </div>
+    </div>
+    <div className="rmv2-kpi rmv2-kpi--split">
+      <div className="rmv2-kpi__label">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M3 8h10M10 5l3 3-3 3" /></svg>
+        Movimentação · hoje
+      </div>
+      <div className="rmv2-kpi__split-row">
+        <span className="label rmv2-arrow-in">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 6h8" /><polyline points="7 3 10 6 7 9" /></svg>
+          Check-ins
+        </span>
+        <span className="value">{checkInsToday}</span>
+      </div>
+      <div className="rmv2-kpi__split-row">
+        <span className="label rmv2-arrow-out">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M10 6H2" /><polyline points="5 3 2 6 5 9" /></svg>
+          Check-outs
+        </span>
+        <span className="value">{checkOutsToday}</span>
+      </div>
+    </div>
+  </div>
+);
+
+const Legend: React.FC = () => (
+  <div className="rmv2-legend">
+    <div className="rmv2-legend__group">
+      <span className="rmv2-legend__title">Status</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#22D18F" }} />Totalmente pago</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#FFB13D" }} />Parcial</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#F4C947" }} />Pendente</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#EF4F5E" }} />Vencido</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#56B7FF" }} />Em casa</span>
+    </div>
+    <span className="rmv2-legend-sep" />
+    <div className="rmv2-legend__group">
+      <span className="rmv2-legend__title">Diária</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "#ECEEF1", opacity: 0.9 }} />Disponível</span>
+      <span className="rmv2-chip"><span className="stripe" />Sem tarifa</span>
+    </div>
+    <span className="rmv2-legend-sep" />
+    <div className="rmv2-legend__group">
+      <span className="rmv2-legend__title">Canais</span>
+      <span className="rmv2-chip"><span className="swatch" style={{ background: "#1B221C", color: "#22D18F", border: "1px solid rgba(34,209,143,0.35)" }}>D</span>Direto</span>
+      <span className="rmv2-chip"><span className="swatch" style={{ background: "#003580" }}>B</span>Booking</span>
+      <span className="rmv2-chip"><span className="swatch" style={{ background: "#FF385C" }}>A</span>Airbnb</span>
+      <span className="rmv2-chip"><span className="swatch" style={{ background: "#FFC72C", color: "#102E5C" }}>E</span>Expedia</span>
+    </div>
+  </div>
+);
+
+export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
+  rooms,
+  roomTypes = [],
+  bookings,
+  startDate,
+  daysCount = 14,
+  rateCells,
+  defaultPriceByRoom,
+  onOpenReservation,
+  onCreateReservation,
+  onPrevPeriod,
+  onNextPeriod,
+  onStatusFilterClick,
+  now,
+}) => {
+  const referenceNow = useMemo(() => now ?? new Date(), [now]);
+  const effectiveStart = useMemo(
+    () => startOfDay(startDate ?? referenceNow),
+    [startDate, referenceNow],
+  );
+  const rangeEnd = useMemo(() => addDays(effectiveStart, daysCount), [effectiveStart, daysCount]);
+  const days = useMemo(
+    () => buildDays(effectiveStart, daysCount, referenceNow),
+    [effectiveStart, daysCount, referenceNow],
+  );
+
+  const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
+
+  const preparedRooms = useMemo(
+    () =>
+      rooms
+        .filter((r) => r.active !== false)
+        .map((room) => prepareRoom(room, bookings, days, effectiveStart, rangeEnd, roomTypes, referenceNow)),
+    [rooms, bookings, days, effectiveStart, rangeEnd, roomTypes, referenceNow],
+  );
+
+  const dayStats = useMemo(
+    () =>
+      days.map((d) => {
+        let ins = 0;
+        let outs = 0;
+        bookings.forEach((b) => {
+          if (b.status === "cancelled" || b.status === "no_show") return;
+          const checkIn = startOfDay(b.start);
+          const checkOut = addDays(checkIn, Math.max(1, b.duration || 1));
+          if (isSameDay(checkIn, d.date)) ins += 1;
+          if (isSameDay(checkOut, d.date)) outs += 1;
+        });
+        return { ins, outs };
+      }),
+    [days, bookings],
+  );
+
+  const totalCapacityNights = preparedRooms.length * days.length;
+  const occupiedNights = preparedRooms.reduce(
+    (sum, r) => sum + r.coveredDays.filter(Boolean).length,
+    0,
+  );
+  const occupancyPct = totalCapacityNights > 0
+    ? Math.round((occupiedNights / totalCapacityNights) * 100)
+    : 0;
+
+  const periodBookings = useMemo(
+    () =>
+      bookings.filter((b) => {
+        if (b.status === "cancelled" || b.status === "no_show") return false;
+        const checkIn = startOfDay(b.start);
+        const checkOut = addDays(checkIn, Math.max(1, b.duration || 1));
+        return checkOut > effectiveStart && checkIn < rangeEnd;
+      }),
+    [bookings, effectiveStart, rangeEnd],
+  );
+
+  const financeSummary = useMemo(() => aggregateDashboardFinance(periodBookings), [periodBookings]);
+  const avgDaily = occupiedNights > 0
+    ? Math.round(financeSummary.expectedRevenue / occupiedNights)
+    : 0;
+  const revPar = totalCapacityNights > 0
+    ? Math.round(financeSummary.expectedRevenue / totalCapacityNights)
+    : 0;
+
+  const checkInsToday = dayStats.find((_, i) => days[i].today)?.ins ?? 0;
+  const checkOutsToday = dayStats.find((_, i) => days[i].today)?.outs ?? 0;
+
+  const rangeLabel = `${days[0]?.num} de ${days[0]?.month}. – ${days[days.length - 1]?.num} de ${days[days.length - 1]?.month}. de ${effectiveStart.getFullYear()}`;
+  const rangeDaysLabel = `${daysCount} dias`;
+  const todayDate = days.find((d) => d.today);
+  const todayLabel = todayDate
+    ? `${DOW_PT[todayDate.date.getDay()]} ${todayDate.num} de ${todayDate.month}. · hoje`
+    : "";
+
+  // Set the grid columns based on daysCount via inline style on the map root.
+  const mapStyle = { ["--rmv2-days" as unknown as string]: String(daysCount) } as React.CSSProperties;
+
+  // Keyboard shortcuts: ← → navigate; N opens create.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.key === "ArrowLeft" && onPrevPeriod) {
+        event.preventDefault();
+        onPrevPeriod();
+      } else if (event.key === "ArrowRight" && onNextPeriod) {
+        event.preventDefault();
+        onNextPeriod();
+      } else if ((event.key === "n" || event.key === "N") && onCreateReservation && days[0]) {
+        const firstRoom = preparedRooms[0]?.room.id;
+        if (firstRoom) {
+          event.preventDefault();
+          onCreateReservation({ roomId: firstRoom, date: days[0].date });
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onPrevPeriod, onNextPeriod, onCreateReservation, days, preparedRooms]);
+
+  return (
+    <div className="roomix-map-v2">
+      <Topbar
+        rangeLabel={rangeLabel}
+        rangeDaysLabel={rangeDaysLabel}
+        onPrev={onPrevPeriod}
+        onNext={onNextPeriod}
+        onStatusFilterClick={onStatusFilterClick}
+        onCreate={() => {
+          if (preparedRooms[0] && days[0] && onCreateReservation) {
+            onCreateReservation({ roomId: preparedRooms[0].room.id, date: days[0].date });
+          }
+        }}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+      />
+
+      <KpiBar
+        occupancyPct={occupancyPct}
+        occupiedNights={occupiedNights}
+        totalNights={totalCapacityNights}
+        expectedRevenue={financeSummary.expectedRevenue}
+        receivedRevenue={financeSummary.receivedRevenue}
+        avgDaily={avgDaily}
+        revPar={revPar}
+        checkInsToday={checkInsToday}
+        checkOutsToday={checkOutsToday}
+      />
+
+      <Legend />
+
+      <div className="rmv2-map-wrap">
+        <div className="rmv2-map" style={mapStyle}>
+          <HeaderRow days={days} stats={dayStats} />
+          {preparedRooms.map((prepared) => (
+            <RoomRow
+              key={prepared.room.id}
+              prepared={prepared}
+              days={days}
+              rateCells={rateCells}
+              defaultPriceByRoom={defaultPriceByRoom}
+              onResvClick={onOpenReservation}
+              onCellClick={onCreateReservation}
+            />
+          ))}
+          {preparedRooms.length === 0 && (
+            <div style={{ padding: "60px 24px", textAlign: "center", color: "var(--rmv2-text-faint)" }}>
+              Nenhum quarto cadastrado nesta propriedade.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {todayLabel && (
+        <div className="rmv2-note">
+          <span>{todayLabel}</span>
+          <span>
+            <kbd>←</kbd> <kbd>→</kbd> navegar &nbsp;·&nbsp; <kbd>N</kbd> nova reserva
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ReservationMapV2;
+
+/**
+ * Helper: read the runtime feature flag. The legacy ReservationMap stays the
+ * default; this returns true only when explicitly opted in.
+ */
+export const isReservationMapV2Enabled = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    const ls = window.localStorage?.getItem("roomix:new-map");
+    if (ls === "1" || ls === "true") return true;
+  } catch {
+    // localStorage may throw in sandboxed iframes; ignore.
+  }
+  try {
+    const params = new URLSearchParams(window.location?.search || "");
+    if (params.get("new-map") === "1") return true;
+  } catch {
+    // ignore
+  }
+  // Vite build-time flag.
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  if (env?.VITE_NEW_MAP_ENABLED === "1" || env?.VITE_NEW_MAP_ENABLED === "true") return true;
+  return false;
+};

@@ -50148,6 +50148,11 @@ export default function App() {
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">
+                        {/* V2 is now the DEFAULT map. The legacy ReservationMap
+                            is only rendered when an emergency opt-out is set
+                            (?old-map=1 query param or localStorage
+                            roomix:old-map=1). To be deleted once V2 has been
+                            validated in production. */}
                         {isReservationMapV2Enabled() ? (
                           <>
                             <ReservationMapV2

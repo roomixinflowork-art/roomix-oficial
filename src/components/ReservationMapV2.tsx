@@ -1257,25 +1257,30 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
 export default ReservationMapV2;
 
 /**
- * Helper: read the runtime feature flag. The legacy ReservationMap stays the
- * default; this returns true only when explicitly opted in.
+ * Map V2 is now the DEFAULT for every user. The legacy ReservationMap is
+ * kept in the codebase as an emergency-only fallback: if anyone reports a
+ * blocker in the new map, they (or support) can opt them back into the
+ * legacy view via `?old-map=1` in the URL or
+ * `localStorage.setItem("roomix:old-map","1")`. After a successful
+ * production validation cycle the legacy map will be deleted entirely.
  */
 export const isReservationMapV2Enabled = (): boolean => {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return true;
   try {
-    const ls = window.localStorage?.getItem("roomix:new-map");
-    if (ls === "1" || ls === "true") return true;
+    const ls = window.localStorage?.getItem("roomix:old-map");
+    if (ls === "1" || ls === "true") return false;
   } catch {
     // localStorage may throw in sandboxed iframes; ignore.
   }
   try {
     const params = new URLSearchParams(window.location?.search || "");
-    if (params.get("new-map") === "1") return true;
+    if (params.get("old-map") === "1") return false;
   } catch {
     // ignore
   }
-  // Vite build-time flag.
+  // Build-time emergency kill switch (set VITE_NEW_MAP_DISABLED=1 to ship
+  // legacy as default again — only flip this if production explodes).
   const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
-  if (env?.VITE_NEW_MAP_ENABLED === "1" || env?.VITE_NEW_MAP_ENABLED === "true") return true;
-  return false;
+  if (env?.VITE_NEW_MAP_DISABLED === "1" || env?.VITE_NEW_MAP_DISABLED === "true") return false;
+  return true;
 };

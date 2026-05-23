@@ -19,6 +19,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import "./ReservationMapV2.css";
 import { aggregateDashboardFinance } from "../utils/bookingFinance";
+import {
+  DEFAULT_PAST_DAYS_OFFSET,
+  computeReservationMapStartDate,
+  normalizePastDaysOffset,
+} from "../utils/reservationMapDate";
 
 export interface ReservationMapV2Booking {
   id: string;
@@ -68,6 +73,13 @@ export interface ReservationMapV2Props {
   bookings: ReservationMapV2Booking[];
   startDate?: Date;
   daysCount?: number;
+  /**
+   * How many calendar days BEFORE today the map should render at initial open.
+   * Default = 2 (today lands in the 3rd column). Clamped 0..7 by
+   * normalizePastDaysOffset(). Configurable per property via the property
+   * preferences (Configurações da Propriedade → Operação / Reservas).
+   */
+  pastDaysOffset?: number;
   /** Rate calendar lookup: keys "roomId|YYYY-MM-DD" → cell. */
   rateCells?: Record<string, ReservationMapV2Cell>;
   /** Fallback per-room base price (used when rateCells has no entry). */
@@ -75,7 +87,20 @@ export interface ReservationMapV2Props {
   currency?: string;
   isReadOnly?: boolean;
   onOpenReservation?: (b: ReservationMapV2Booking) => void;
-  onCreateReservation?: (params: { roomId: string; date: Date }) => void;
+  /**
+   * Fired when the user finishes selecting a stay in the grid.
+   * `nights` is included when the user picked a range (two clicks);
+   * undefined when only the start date was provided (e.g. keyboard shortcut).
+   * Parent should open NewReservationFlow with these values pre-filled.
+   */
+  onCreateReservation?: (params: { roomId: string; date: Date; nights?: number }) => void;
+  /**
+   * Optional: fired when the user selects a range and chooses the "Bloquear
+   * período" action from the selection menu. Parent decides whether to open
+   * a block-creation modal or pass through to a backend mutation. When
+   * undefined, the block action is hidden from the menu.
+   */
+  onCreateBlock?: (params: { roomId: string; startDate: Date; nights: number }) => void;
   /** Optional row actions — when provided, surface in the right-click menu. */
   onCheckIn?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
   onCheckOut?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
@@ -450,6 +475,13 @@ const ResvContextMenu: React.FC<{
   );
 };
 
+interface FreeCellSelectionState {
+  isSelectionStart: boolean;
+  isInSelectionRange: boolean;
+  isHoverTarget: boolean;
+  awaitingCheckout: boolean;
+}
+
 const FreeCell: React.FC<{
   dayIndex: number;
   day: PreparedDay;
@@ -457,17 +489,28 @@ const FreeCell: React.FC<{
   minNights: number;
   noRate: boolean;
   basePrice: number;
-  onClick?: () => void;
-}> = ({ dayIndex, day, price, minNights, noRate, basePrice, onClick }) => {
+  selection: FreeCellSelectionState;
+  onClick?: (event: React.MouseEvent) => void;
+  onMouseEnter?: () => void;
+}> = ({ dayIndex, day, price, minNights, noRate, basePrice, selection, onClick, onMouseEnter }) => {
   const isPremium = day.weekend && price !== null && price >= basePrice * 1.1;
   const minClass = minNights >= 3 ? "min-3" : "";
+  const selectionClasses = [
+    selection.isSelectionStart ? "is-selection-start" : "",
+    selection.isInSelectionRange ? "is-in-selection" : "",
+    selection.isHoverTarget ? "is-selection-target" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   if (noRate) {
     return (
       <button
         type="button"
-        className={`rmv2-cell rmv2-cell--no-rate ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""}`}
+        className={`rmv2-cell rmv2-cell--no-rate ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""} ${selectionClasses}`}
         style={{ gridColumn: dayIndex + 2 }}
         onClick={onClick}
+        onMouseEnter={onMouseEnter}
+        title="Sem tarifa configurada para esta data"
       >
         <span className="rmv2-cell__no-rate">
           <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
@@ -480,13 +523,23 @@ const FreeCell: React.FC<{
       </button>
     );
   }
+  const priceLabel = price !== null ? `R$ ${price}` : "—";
+  const tooltip = `${priceLabel} · Mín. ${minNights} ${minNights === 1 ? "noite" : "noites"}`;
   return (
     <button
       type="button"
-      className={`rmv2-cell ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""}`}
+      className={`rmv2-cell ${day.weekend ? "is-weekend" : ""} ${day.today ? "is-today-col" : ""} ${selectionClasses}`}
       style={{ gridColumn: dayIndex + 2 }}
       onClick={onClick}
+      onMouseEnter={onMouseEnter}
+      title={tooltip}
     >
+      {selection.isSelectionStart && (
+        <span className="rmv2-cell__selection-tag">Início</span>
+      )}
+      {selection.isHoverTarget && !selection.isSelectionStart && (
+        <span className="rmv2-cell__selection-tag rmv2-cell__selection-tag--end">Check-out</span>
+      )}
       <span className={`rmv2-cell__price ${isPremium ? "is-premium" : ""}`}>
         <span className="currency">R$</span>{price !== null ? formatBRLNumber(price) : "—"}
       </span>
@@ -506,10 +559,24 @@ const RoomRow: React.FC<{
   days: PreparedDay[];
   rateCells?: Record<string, ReservationMapV2Cell>;
   defaultPriceByRoom?: Record<string, number>;
+  pendingSelection: { roomId: string; startDayIndex: number; startDate: Date } | null;
+  hoverPreview: { roomId: string; endDayIndex: number } | null;
   onResvClick?: (b: ReservationMapV2Booking) => void;
   onResvContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking, resv: PreparedResv) => void;
-  onCellClick?: (params: { roomId: string; date: Date }) => void;
-}> = ({ prepared, days, rateCells, defaultPriceByRoom, onResvClick, onResvContextMenu, onCellClick }) => {
+  onCellClick?: (params: { roomId: string; date: Date; dayIndex: number; event: React.MouseEvent }) => void;
+  onCellHover?: (params: { roomId: string; dayIndex: number }) => void;
+}> = ({
+  prepared,
+  days,
+  rateCells,
+  defaultPriceByRoom,
+  pendingSelection,
+  hoverPreview,
+  onResvClick,
+  onResvContextMenu,
+  onCellClick,
+  onCellHover,
+}) => {
   const basePrice = defaultPriceByRoom?.[prepared.room.id] ?? 0;
   return (
     <div className="rmv2-row">
@@ -538,6 +605,20 @@ const RoomRow: React.FC<{
             ? basePrice
             : null;
         const minNights = Math.max(1, Number(cell?.minNights || 1));
+        // Selection visual state for this cell. Only highlights when the
+        // pending selection belongs to THIS room; switching rooms during a
+        // selection silently resets the highlight in the abandoned row.
+        const isMyRoom = pendingSelection?.roomId === prepared.room.id;
+        const startIdx = isMyRoom ? pendingSelection!.startDayIndex : null;
+        const hoverIdx = hoverPreview?.roomId === prepared.room.id ? hoverPreview.endDayIndex : null;
+        const rangeEnd = startIdx !== null && hoverIdx !== null ? Math.max(startIdx, hoverIdx) : startIdx;
+        const selection: FreeCellSelectionState = {
+          isSelectionStart: startIdx === i,
+          isInSelectionRange:
+            startIdx !== null && rangeEnd !== null && i > startIdx && i <= rangeEnd,
+          isHoverTarget: hoverIdx === i && startIdx !== null && i > startIdx,
+          awaitingCheckout: startIdx !== null,
+        };
         return (
           <FreeCell
             key={key}
@@ -547,7 +628,11 @@ const RoomRow: React.FC<{
             minNights={minNights}
             noRate={noRate}
             basePrice={basePrice}
-            onClick={() => onCellClick?.({ roomId: prepared.room.id, date: day.date })}
+            selection={selection}
+            onClick={(event) =>
+              onCellClick?.({ roomId: prepared.room.id, date: day.date, dayIndex: i, event })
+            }
+            onMouseEnter={() => onCellHover?.({ roomId: prepared.room.id, dayIndex: i })}
           />
         );
       })}
@@ -978,6 +1063,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   bookings,
   startDate,
   daysCount: daysCountProp = 14,
+  pastDaysOffset = DEFAULT_PAST_DAYS_OFFSET,
   rateCells,
   defaultPriceByRoom,
   onOpenReservation,
@@ -988,18 +1074,34 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   onCheckIn,
   onCheckOut,
   onCollectPayment,
+  onCreateBlock,
   now,
 }) => {
   const referenceNow = useMemo(() => now ?? new Date(), [now]);
+  const safePastDaysOffset = useMemo(
+    () => normalizePastDaysOffset(pastDaysOffset),
+    [pastDaysOffset],
+  );
+
+  // Initial visible start: if the parent passed an explicit startDate we honor
+  // it; otherwise we anchor on today and shift back by pastDaysOffset so today
+  // lands at column (pastDaysOffset + 1). Computed via the centralized helper
+  // to keep timezone math out of React.
   const initialStart = useMemo(
-    () => startOfDay(startDate ?? referenceNow),
-    [startDate, referenceNow],
+    () =>
+      startDate
+        ? startOfDay(startDate)
+        : computeReservationMapStartDate(referenceNow, safePastDaysOffset),
+    [startDate, referenceNow, safePastDaysOffset],
   );
 
   // Internal nav state — period start and range size are owned by V2 so the
   // prev/next/range pill work without the parent rewiring anything. If parent
   // passes onPrevPeriod/onNextPeriod we still call them (lift handlers) but
-  // we also shift our own state so the UI updates immediately.
+  // we also shift our own state so the UI updates immediately. Manual
+  // prev/next does NOT re-apply the past-days offset — that only fires on
+  // initial open, on property switch (initialStart changes) and on the
+  // explicit "Hoje" reset (handleJumpToToday).
   const [internalStart, setInternalStart] = useState<Date>(initialStart);
   const [daysCount, setDaysCount] = useState<number>(daysCountProp);
   useEffect(() => {
@@ -1019,6 +1121,26 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
   const [statusFilter, setStatusFilter] = useState<ResvStatusToken | "all">("all");
   const [contextMenu, setContextMenu] = useState<ResvContextMenuState | null>(null);
+  // Two-click range selection state. Lives inside V2 so the parent never
+  // has to know about it. When set, the next free-cell click on the SAME
+  // room finishes the range and fires onCreateReservation with nights.
+  const [pendingSelection, setPendingSelection] = useState<
+    | { roomId: string; startDayIndex: number; startDate: Date }
+    | null
+  >(null);
+  // Hover preview — only renders when the user is mid-selection and hovers
+  // over a later cell in the same room.
+  const [hoverPreview, setHoverPreview] = useState<
+    | { roomId: string; endDayIndex: number }
+    | null
+  >(null);
+  // Tiny confirmation popover that appears after the second click and lets
+  // the user pick between "Nova reserva" and "Bloquear período" (when
+  // onCreateBlock is wired). Auto-dismisses on outside click / ESC.
+  const [selectionMenu, setSelectionMenu] = useState<
+    | { roomId: string; startDate: Date; nights: number; x: number; y: number }
+    | null
+  >(null);
 
   const preparedRoomsAll = useMemo(
     () =>
@@ -1099,6 +1221,83 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
     : "";
 
   const mapStyle = { ["--rmv2-days" as unknown as string]: String(daysCount) } as React.CSSProperties;
+
+  const clearSelection = useCallback(() => {
+    setPendingSelection(null);
+    setHoverPreview(null);
+    setSelectionMenu(null);
+  }, []);
+
+  // Free-cell click is the engine of the two-step range selection.
+  //   click 1 on a free cell  →  marker on that cell, wait for second click
+  //   click 2 on the SAME room, on a later date  →  open NewReservationFlow
+  //   click 2 on the same cell  →  treat as 1-night reservation
+  //   click 2 on a different room  →  reset selection to the new cell
+  //   click on a busy cell (handled elsewhere)  →  open detail
+  const handleFreeCellClick = useCallback(
+    (params: { roomId: string; date: Date; dayIndex: number; event?: React.MouseEvent }) => {
+      const { roomId, date, dayIndex, event } = params;
+      // No selection in flight → start one.
+      if (!pendingSelection || pendingSelection.roomId !== roomId) {
+        setPendingSelection({ roomId, startDayIndex: dayIndex, startDate: date });
+        setHoverPreview({ roomId, endDayIndex: dayIndex });
+        setSelectionMenu(null);
+        return;
+      }
+      // Selection in flight, same room.
+      const startIdx = pendingSelection.startDayIndex;
+      const endIdx = dayIndex;
+      if (endIdx < startIdx) {
+        // User clicked BEFORE the start — restart selection at that cell.
+        setPendingSelection({ roomId, startDayIndex: endIdx, startDate: date });
+        setHoverPreview({ roomId, endDayIndex: endIdx });
+        return;
+      }
+      const nights = Math.max(1, endIdx - startIdx);
+      // If onCreateBlock is wired we show a small menu; otherwise we go
+      // straight to the create-reservation flow (faster for the common case).
+      if (onCreateBlock) {
+        setSelectionMenu({
+          roomId,
+          startDate: pendingSelection.startDate,
+          nights,
+          x: event?.clientX ?? 0,
+          y: event?.clientY ?? 0,
+        });
+      } else {
+        onCreateReservation?.({ roomId, date: pendingSelection.startDate, nights });
+        clearSelection();
+      }
+    },
+    [pendingSelection, onCreateReservation, onCreateBlock, clearSelection],
+  );
+
+  // ESC anywhere clears selection.
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (pendingSelection || selectionMenu) {
+        event.preventDefault();
+        clearSelection();
+      }
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [pendingSelection, selectionMenu, clearSelection]);
+
+  // Click outside any cell / popover clears the selection.
+  useEffect(() => {
+    if (!pendingSelection && !selectionMenu) return;
+    const handle = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(".rmv2-cell")) return;
+      if (target.closest(".rmv2-selection-menu")) return;
+      clearSelection();
+    };
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
+  }, [pendingSelection, selectionMenu, clearSelection]);
 
   const shiftPeriod = useCallback(
     (delta: number) => {
@@ -1205,6 +1404,8 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
                 days={days}
                 rateCells={rateCells}
                 defaultPriceByRoom={defaultPriceByRoom}
+                pendingSelection={pendingSelection}
+                hoverPreview={hoverPreview}
                 onResvClick={onOpenReservation}
                 onResvContextMenu={(event, booking, resv) => {
                   setContextMenu({
@@ -1214,7 +1415,12 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
                     y: event.clientY,
                   });
                 }}
-                onCellClick={onCreateReservation}
+                onCellClick={handleFreeCellClick}
+                onCellHover={(params) => {
+                  if (!pendingSelection) return;
+                  if (pendingSelection.roomId !== params.roomId) return;
+                  setHoverPreview({ roomId: params.roomId, endDayIndex: params.dayIndex });
+                }}
               />
             ))}
             {preparedRooms.length === 0 && (
@@ -1249,6 +1455,60 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
           onCheckOut={onCheckOut}
           onCollectPayment={onCollectPayment}
         />
+      )}
+      {pendingSelection && !selectionMenu && (
+        <div className="rmv2-selection-hint" role="status" aria-live="polite">
+          <span className="rmv2-selection-hint__pulse" />
+          <span>Agora escolha a data de check-out · pressione <kbd>ESC</kbd> para cancelar</span>
+        </div>
+      )}
+      {selectionMenu && (
+        <div
+          className="rmv2-selection-menu"
+          style={{ position: "fixed", left: selectionMenu.x, top: selectionMenu.y, zIndex: 60 }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <div className="rmv2-selection-menu__title">
+            {selectionMenu.nights} {selectionMenu.nights === 1 ? "noite" : "noites"}
+          </div>
+          <button
+            type="button"
+            className="rmv2-selection-menu__item rmv2-selection-menu__item--primary"
+            onClick={() => {
+              onCreateReservation?.({
+                roomId: selectionMenu.roomId,
+                date: selectionMenu.startDate,
+                nights: selectionMenu.nights,
+              });
+              clearSelection();
+            }}
+          >
+            Nova reserva
+          </button>
+          {onCreateBlock && (
+            <button
+              type="button"
+              className="rmv2-selection-menu__item"
+              onClick={() => {
+                onCreateBlock({
+                  roomId: selectionMenu.roomId,
+                  startDate: selectionMenu.startDate,
+                  nights: selectionMenu.nights,
+                });
+                clearSelection();
+              }}
+            >
+              Bloquear período
+            </button>
+          )}
+          <button
+            type="button"
+            className="rmv2-selection-menu__item rmv2-selection-menu__item--muted"
+            onClick={clearSelection}
+          >
+            Cancelar
+          </button>
+        </div>
       )}
     </div>
   );

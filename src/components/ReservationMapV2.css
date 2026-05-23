@@ -58,7 +58,10 @@
   --rmv2-backdrop-1: rgba(34, 209, 143, 0.04);
   --rmv2-backdrop-2: rgba(168, 139, 255, 0.025);
   /* Fonts */
-  --rmv2-font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Use the same font the rest of the app loads (Plus Jakarta Sans via
+     src/index.css). Keeping a system fallback preserves legibility on
+     environments where the Google Fonts request is blocked. */
+  --rmv2-font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --rmv2-font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   position: relative;
@@ -961,6 +964,132 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   transition: border-color 0.15s;
 }
 .roomix-map-v2 .rmv2-cell:hover::after { border-color: var(--rmv2-border-strong); }
+
+/* Cursor states (Task E). Free cells default to crosshair so the user knows
+   they can start a stay selection; reservation bars stay pointer; the
+   no-rate variant signals "do not start a selection here". */
+.roomix-map-v2 .rmv2-cell { cursor: crosshair; }
+.roomix-map-v2 .rmv2-cell.rmv2-cell--no-rate { cursor: not-allowed; }
+.roomix-map-v2 .rmv2-resv { cursor: pointer; }
+
+/* Two-click range selection visuals (Task C) */
+.roomix-map-v2 .rmv2-cell.is-selection-start {
+  background: var(--rmv2-mint-soft);
+  box-shadow: inset 0 0 0 1px var(--rmv2-mint-line);
+}
+.roomix-map-v2 .rmv2-cell.is-in-selection {
+  background: rgba(34, 209, 143, 0.16);
+}
+.roomix-map-v2 .rmv2-cell.is-selection-target {
+  box-shadow: inset 0 0 0 1.5px var(--rmv2-mint);
+}
+.roomix-map-v2 .rmv2-cell__selection-tag {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font: 700 8.5px var(--rmv2-font-sans);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--rmv2-mint);
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-mint-line);
+  padding: 1.5px 5px 2px;
+  border-radius: 4px;
+  line-height: 1;
+  pointer-events: none;
+}
+.roomix-map-v2 .rmv2-cell__selection-tag--end {
+  color: var(--rmv2-mint-2);
+  border-color: var(--rmv2-mint-2);
+}
+
+/* Floating "Selecione check-out" hint pill */
+.roomix-map-v2 .rmv2-selection-hint {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-mint-line);
+  border-radius: 12px;
+  color: var(--rmv2-text);
+  font: 500 12px var(--rmv2-font-sans);
+  box-shadow: 0 22px 56px -18px rgba(0, 0, 0, 0.7);
+  z-index: 40;
+}
+.roomix-map-v2 .rmv2-selection-hint kbd {
+  font: 600 10px var(--rmv2-font-mono);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--rmv2-surface-2);
+  border: 1px solid var(--rmv2-border-strong);
+  color: var(--rmv2-text-dim);
+  margin: 0 1px;
+}
+.roomix-map-v2 .rmv2-selection-hint__pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rmv2-mint);
+  box-shadow: 0 0 0 4px rgba(34, 209, 143, 0.2);
+  animation: rmv2-pulse 1.4s ease-in-out infinite;
+}
+@keyframes rmv2-pulse {
+  0%, 100% { opacity: 0.7; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* Selection action menu (Nova reserva / Bloquear período) */
+.roomix-map-v2 .rmv2-selection-menu {
+  min-width: 220px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--rmv2-surface);
+  border: 1px solid var(--rmv2-border-strong);
+  border-radius: 12px;
+  box-shadow: 0 22px 56px -18px rgba(0, 0, 0, 0.7);
+}
+.roomix-map-v2 .rmv2-selection-menu__title {
+  padding: 6px 10px 8px;
+  font: 600 10px var(--rmv2-font-sans);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--rmv2-text-faint);
+  border-bottom: 1px solid var(--rmv2-border);
+  margin-bottom: 4px;
+}
+.roomix-map-v2 .rmv2-selection-menu__item {
+  padding: 9px 12px;
+  font: 600 13px var(--rmv2-font-sans);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--rmv2-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.roomix-map-v2 .rmv2-selection-menu__item:hover {
+  background: var(--rmv2-hover-tint);
+}
+.roomix-map-v2 .rmv2-selection-menu__item--primary {
+  background: var(--rmv2-mint);
+  color: #06140c;
+  margin-bottom: 2px;
+}
+.roomix-map-v2 .rmv2-selection-menu__item--primary:hover {
+  background: var(--rmv2-mint-2);
+}
+.roomix-map-v2 .rmv2-selection-menu__item--muted {
+  color: var(--rmv2-text-dim);
+  font-weight: 500;
+}
 
 /* Scrollbars */
 .roomix-map-v2 .rmv2-map::-webkit-scrollbar { height: 10px; }

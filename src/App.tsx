@@ -8696,6 +8696,14 @@ interface GlobalPreferences {
   reportEmail?: string;
   autoOfferApplication?: boolean;
   mapDefaultNights?: number;
+  /**
+   * How many calendar days the Reservation Map shows BEFORE today when it
+   * opens. Default = 2 (today appears in the 3rd column). Range 0..7,
+   * persisted per property. Frontend never invents this — it is read from
+   * the property document fetched from the backend; missing/invalid values
+   * fall back to normalizePastDaysOffset() in src/utils/reservationMapDate.ts.
+   */
+  mapPastDaysOffset?: number;
   debtAlertValue?: number;
   allowPaymentAfterCheckout?: boolean;
   blockCheckoutWithDebt?: boolean;
@@ -24323,6 +24331,51 @@ const PropertySetup = ({
                               className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${property.preferences.housekeepingEnabled ? "left-6" : "left-1"}`}
                             />
                           </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
+                            {t("setup.dna.mapPastDaysOffset") || "Dias anteriores visíveis no mapa"}
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={7}
+                            step={1}
+                            placeholder="2"
+                            value={
+                              property.preferences.mapPastDaysOffset === undefined
+                                ? ""
+                                : property.preferences.mapPastDaysOffset
+                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setProperty({
+                                ...property,
+                                preferences: {
+                                  ...property.preferences,
+                                  mapPastDaysOffset:
+                                    raw === "" ? undefined : Math.max(0, Math.min(7, Math.floor(Number(raw) || 0))),
+                                },
+                              });
+                            }}
+                            onBlur={(e) => {
+                              if (e.target.value === "") {
+                                setProperty({
+                                  ...property,
+                                  preferences: {
+                                    ...property.preferences,
+                                    mapPastDaysOffset: 2,
+                                  },
+                                });
+                              }
+                            }}
+                            className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none"
+                          />
+                          <p className="text-[9px] text-text-muted font-medium leading-relaxed ml-1 mt-1">
+                            {t("setup.dna.mapPastDaysOffsetHelper") ||
+                              "Quantos dias anteriores aparecem antes do dia de hoje no Mapa de Reservas. Padrão 2 (hoje fica na 3ª coluna). Mínimo 0, máximo 7."}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -48420,6 +48473,12 @@ export default function App() {
   const [v2PendingNewReservation, setV2PendingNewReservation] = useState<
     { roomId: string; date: Date; initialNights?: number; bedId?: string } | null
   >(null);
+  // Pending block (status="blocked" reservation) confirmation. The data model
+  // already supports status="blocked" — we just need to ask the user before
+  // persisting and then create a reservation with that status.
+  const [v2PendingBlock, setV2PendingBlock] = useState<
+    { roomId: string; startDate: Date; nights: number; reason: string } | null
+  >(null);
   const [v2MapRateCells, setV2MapRateCells] = useState<RateCalendarCell[]>([]);
   const paymentInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckInFlightRef = useRef<Set<string>>(new Set());
@@ -50160,6 +50219,7 @@ export default function App() {
                               roomTypes={roomTypes as never}
                               bookings={bookings as never}
                               daysCount={14}
+                              pastDaysOffset={property.preferences?.mapPastDaysOffset}
                               isReadOnly={reservationMapReadOnly}
                               rateCells={v2RateCellLookup}
                               defaultPriceByRoom={enrichedRooms.reduce((acc, room) => {
@@ -50189,7 +50249,20 @@ export default function App() {
                                 setV2PendingNewReservation({
                                   roomId: targetRoom.id,
                                   date: params.date,
-                                  initialNights: 1,
+                                  initialNights: Math.max(1, params.nights || 1),
+                                });
+                              }}
+                              onCreateBlock={(params) => {
+                                if (reservationMapReadOnly) {
+                                  showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+                                  return;
+                                }
+                                if (!enrichedRooms.find((r) => r.id === params.roomId)) return;
+                                setV2PendingBlock({
+                                  roomId: params.roomId,
+                                  startDate: params.startDate,
+                                  nights: params.nights,
+                                  reason: "",
                                 });
                               }}
                             />
@@ -50244,6 +50317,128 @@ export default function App() {
                                   guardAction={guardAction}
                                   property={property}
                                 />
+                              );
+                            })()}
+                            {v2PendingBlock && (() => {
+                              const room = enrichedRooms.find((r) => r.id === v2PendingBlock.roomId);
+                              if (!room) return null;
+                              const startISO = v2PendingBlock.startDate.toISOString().slice(0, 10);
+                              const endDate = new Date(v2PendingBlock.startDate);
+                              endDate.setDate(endDate.getDate() + v2PendingBlock.nights);
+                              const endISO = endDate.toISOString().slice(0, 10);
+                              const roomLabel = (room as { displayName?: string; name?: string; number?: string | number }).displayName
+                                || (room as { name?: string }).name
+                                || `Quarto ${(room as { number?: string | number }).number ?? room.id}`;
+                              return (
+                                <div
+                                  className="fixed inset-0 z-[1500] flex items-center justify-center p-4"
+                                  onClick={() => setV2PendingBlock(null)}
+                                  role="dialog"
+                                  aria-modal="true"
+                                  aria-labelledby="v2-block-title"
+                                >
+                                  <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+                                  <div
+                                    className="relative z-10 bg-white rounded-3xl border border-border-subtle shadow-2xl max-w-md w-full p-7"
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
+                                    <h3 id="v2-block-title" className="text-xl font-black uppercase tracking-tight text-text-main mb-1">
+                                      Bloquear período
+                                    </h3>
+                                    <p className="text-[11px] font-bold text-text-muted uppercase tracking-widest mb-5">
+                                      {roomLabel} · {startISO} → {endISO} · {v2PendingBlock.nights} {v2PendingBlock.nights === 1 ? "noite" : "noites"}
+                                    </p>
+                                    <label className="block text-[10px] font-black uppercase tracking-widest text-text-muted mb-1.5">
+                                      Motivo (opcional)
+                                    </label>
+                                    <textarea
+                                      value={v2PendingBlock.reason}
+                                      onChange={(e) =>
+                                        setV2PendingBlock((prev) =>
+                                          prev ? { ...prev, reason: e.target.value } : prev,
+                                        )
+                                      }
+                                      placeholder="Ex.: Manutenção da unidade · indisponível · bloqueio manual"
+                                      className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-medium outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 min-h-[88px] resize-none"
+                                      rows={3}
+                                    />
+                                    <p className="text-[10px] text-text-muted leading-relaxed mt-3">
+                                      Esta ação cria um bloqueio interno no período. A unidade ficará
+                                      indisponível para novas reservas e o intervalo aparece destacado
+                                      no mapa. Bloqueios não disparam integração com OTAs.
+                                    </p>
+                                    <div className="mt-6 flex gap-2 justify-end">
+                                      <button
+                                        type="button"
+                                        className="px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest text-text-muted hover:text-text-main border border-border-subtle hover:border-text-main transition-colors"
+                                        onClick={() => setV2PendingBlock(null)}
+                                      >
+                                        Cancelar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest bg-text-main text-white hover:bg-black transition-colors"
+                                        onClick={async () => {
+                                          const pending = v2PendingBlock;
+                                          if (!pending) return;
+                                          const blockBooking = {
+                                            id: `BLK-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                                            roomId: pending.roomId,
+                                            guest: pending.reason.trim() || "Bloqueio operacional",
+                                            email: undefined,
+                                            phone: undefined,
+                                            documentId: undefined,
+                                            guestCount: 0,
+                                            adultCount: 0,
+                                            childCount: 0,
+                                            guests: [],
+                                            start: pending.startDate,
+                                            duration: pending.nights,
+                                            status: "blocked" as const,
+                                            paymentStatus: "unpaid" as const,
+                                            channel: "block",
+                                            hasDebt: false,
+                                            price: 0,
+                                            totalPrice: 0,
+                                            paidAmount: 0,
+                                            notes: pending.reason,
+                                            createdAt: new Date(),
+                                          };
+                                          const scopedBooking = normalizeBookingScope(
+                                            withPropertyScope(blockBooking as never, property),
+                                          );
+                                          try {
+                                            const apiReservation = await reservationApiService.createReservation(
+                                              property.id,
+                                              mapBookingToReservationApiPayload(
+                                                scopedBooking,
+                                                "system-block",
+                                                enrichedRooms,
+                                              ),
+                                            );
+                                            const savedBooking = mapReservationApiToBooking(
+                                              apiReservation,
+                                              [],
+                                              property,
+                                            );
+                                            setBookings((prev) => [
+                                              ...(Array.isArray(prev) ? prev : []),
+                                              { ...savedBooking, status: "blocked" } as never,
+                                            ]);
+                                            showToast("Período bloqueado.", "success");
+                                          } catch (error) {
+                                            const message = error instanceof Error ? error.message : "Falha ao bloquear período.";
+                                            showToast(message, "error");
+                                          } finally {
+                                            setV2PendingBlock(null);
+                                          }
+                                        }}
+                                      >
+                                        Confirmar bloqueio
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
                               );
                             })()}
                           </>

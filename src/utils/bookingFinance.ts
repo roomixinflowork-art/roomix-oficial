@@ -151,7 +151,18 @@ export interface DashboardFinanceSummary {
 const isCancelledStatus = (status?: string | null) => {
   if (!status) return false;
   const value = String(status).toLowerCase();
-  return value === "cancelled" || value === "canceled" || value === "no_show";
+  // "blocked" is an operational availability block (e.g. maintenance) — it
+  // removes commercial availability but is NOT revenue and is NOT a guest
+  // reservation. Treat it the same way as cancelled for finance aggregation:
+  // count it in the cancelled bucket so it never leaks into expectedRevenue,
+  // receivedRevenue, pendingAmount or activeCount. UI surfaces blocks via a
+  // dedicated counter, not via the reservation metrics.
+  return (
+    value === "cancelled" ||
+    value === "canceled" ||
+    value === "no_show" ||
+    value === "blocked"
+  );
 };
 
 /**

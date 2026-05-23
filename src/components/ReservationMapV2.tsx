@@ -17,6 +17,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import ReactDOM from "react-dom";
 import "./ReservationMapV2.css";
 import { aggregateDashboardFinance } from "../utils/bookingFinance";
 import {
@@ -105,6 +106,13 @@ export interface ReservationMapV2Props {
   onCheckIn?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
   onCheckOut?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
   onCollectPayment?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
+  /**
+   * Remove an operational block (status="blocked"). When present, the block
+   * detail panel shows a "Remover bloqueio" action. Implemented at the parent
+   * by setting the reservation's status to "cancelled" (which removes it from
+   * the grid via the existing cancellation filter in P0.4).
+   */
+  onRemoveBlock?: (b: ReservationMapV2Booking) => void | Promise<unknown>;
   onPrevPeriod?: () => void;
   onNextPeriod?: () => void;
   onStatusFilterClick?: () => void;
@@ -692,6 +700,28 @@ const Topbar: React.FC<{
 }) => {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const datePillBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  // Anchor rect for the portaled calendar popover. Captured every time the
+  // popover opens (and on viewport resize, so the popover keeps its alignment
+  // if the topbar layout shifts).
+  const [calendarAnchorRect, setCalendarAnchorRect] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!calendarOpen) {
+      setCalendarAnchorRect(null);
+      return;
+    }
+    const sync = () => {
+      const rect = datePillBtnRef.current?.getBoundingClientRect() || null;
+      setCalendarAnchorRect(rect);
+    };
+    sync();
+    window.addEventListener("resize", sync);
+    window.addEventListener("scroll", sync, true);
+    return () => {
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("scroll", sync, true);
+    };
+  }, [calendarOpen]);
   const [rangeOpen, setRangeOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   // Close any open menu when the user clicks outside the topbar.
@@ -750,6 +780,7 @@ const Topbar: React.FC<{
         </button>
         <div className="rmv2-date-pill-wrap" ref={calendarWrapRef}>
           <button
+            ref={datePillBtnRef}
             type="button"
             className="rmv2-date-pill"
             aria-haspopup="dialog"
@@ -768,6 +799,7 @@ const Topbar: React.FC<{
           {calendarOpen && (
             <RmvCalendarPopover
               selectedDate={effectiveStart}
+              anchorRect={calendarAnchorRect}
               onSelect={(date) => {
                 onSetStartDate(date);
               }}
@@ -974,6 +1006,144 @@ const KpiBar: React.FC<{
 );
 
 /**
+ * Block detail panel.
+ *
+ * Shown when the user clicks a status="blocked" bar on the map. Critical
+ * design decision: blocks are NOT reservations and must never reach
+ * FullReservationView (which surfaces guest, payment, FNRH, chat, folio,
+ * invoice — all irrelevant for an availability block). This panel
+ * deliberately shows only the data that exists on a block: room, dates,
+ * reason. The optional "Remover bloqueio" action calls the parent so the
+ * reservation gets transitioned to status="cancelled" (and disappears
+ * from the grid via the P0.4 cancellation filter).
+ */
+const BlockDetailPanel: React.FC<{
+  booking: ReservationMapV2Booking;
+  resv: PreparedResv;
+  onClose: () => void;
+  onRemove?: () => void | Promise<unknown>;
+}> = ({ booking, resv, onClose, onRemove }) => {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
+  const start = startOfDay(booking.start);
+  const nights = Math.max(1, resv.endIdx - resv.startIdx);
+  const end = addDays(start, nights);
+  const reason = (booking.guest || "").trim();
+  const fmt = (d: Date) =>
+    d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" });
+  return ReactDOM.createPortal(
+    <div
+      className="fixed inset-0 z-[2000] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rmv2-block-detail-title"
+      onClick={onClose}
+    >
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+      <div
+        className="relative z-10 w-full max-w-md rounded-2xl bg-white border border-border-subtle shadow-2xl p-6"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-surface-muted border border-border-subtle flex items-center justify-center text-text-muted">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0110 0v4" />
+            </svg>
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
+              Bloqueio operacional
+            </p>
+            <h3 id="rmv2-block-detail-title" className="text-lg font-bold text-text-main leading-tight">
+              {reason && !reason.toLowerCase().includes("bloqueio") ? reason : "Período indisponível"}
+            </h3>
+          </div>
+          <button
+            type="button"
+            className="text-text-muted hover:text-text-main p-1 -mr-1 -mt-1"
+            onClick={onClose}
+            aria-label="Fechar"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <dl className="space-y-3 text-sm">
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="text-text-muted text-[12px] uppercase tracking-wider font-semibold">Unidade</dt>
+            <dd className="text-text-main font-semibold truncate">
+              {/* booking.guest holds the block reason; the room name we want
+                  lives one level up in the prepared room. */}
+              {/* Fallback chain: prepared.roomNumber via resv (not exposed here),
+                  so we surface what we have. */}
+              Quarto {String(booking.roomId).slice(-4).toUpperCase()}
+            </dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="text-text-muted text-[12px] uppercase tracking-wider font-semibold">Período</dt>
+            <dd className="text-text-main font-semibold">
+              {fmt(start)} → {fmt(end)}
+            </dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-4">
+            <dt className="text-text-muted text-[12px] uppercase tracking-wider font-semibold">Duração</dt>
+            <dd className="text-text-main font-semibold">
+              {nights} {nights === 1 ? "noite" : "noites"}
+            </dd>
+          </div>
+          {reason && (
+            <div className="flex items-baseline justify-between gap-4">
+              <dt className="text-text-muted text-[12px] uppercase tracking-wider font-semibold">Motivo</dt>
+              <dd className="text-text-main font-semibold text-right truncate max-w-[60%]">{reason}</dd>
+            </div>
+          )}
+        </dl>
+        <p className="text-[11px] text-text-muted leading-relaxed mt-5">
+          Bloqueios não geram hóspede, fatura, pagamento ou check-in. Servem
+          apenas para marcar a unidade como indisponível no período.
+        </p>
+        <div className="mt-6 flex gap-2 justify-end">
+          <button
+            type="button"
+            className="px-4 py-2 rounded-xl text-[12px] font-semibold text-text-muted hover:text-text-main border border-border-subtle hover:border-text-main transition-colors"
+            onClick={onClose}
+          >
+            Fechar
+          </button>
+          {onRemove && (
+            <button
+              type="button"
+              disabled={busy}
+              className="px-4 py-2 rounded-xl text-[12px] font-bold bg-state-unpaid text-white hover:bg-red-600 transition-colors disabled:opacity-60"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRemove();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Removendo…" : "Remover bloqueio"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+/**
  * Compact month calendar styled with V2 tokens. Used inside the date-pill
  * popover. Single-date selection only — the user picks a "start of period"
  * and the grid jumps to that date.
@@ -985,7 +1155,12 @@ const RmvCalendarPopover: React.FC<{
   selectedDate: Date;
   onSelect: (date: Date) => void;
   onClose: () => void;
-}> = ({ selectedDate, onSelect, onClose }) => {
+  /** DOMRect of the anchor element (the date pill). We use it to position
+   *  the calendar via fixed coords once it's portaled out of the topbar — this
+   *  is what fixes the "popover hidden behind the grid" bug: the popover no
+   *  longer lives inside any container that creates a stacking context. */
+  anchorRect?: DOMRect | null;
+}> = ({ selectedDate, onSelect, onClose, anchorRect }) => {
   const [viewDate, setViewDate] = useState<Date>(() => startOfDay(selectedDate));
   const ref = React.useRef<HTMLDivElement | null>(null);
 
@@ -1009,6 +1184,16 @@ const RmvCalendarPopover: React.FC<{
     };
   }, [onClose]);
 
+  // Resolve absolute position from the anchor rect. Caps to viewport bounds so
+  // the calendar never renders off-screen (right-edge case on mobile).
+  const positionStyle: React.CSSProperties = useMemo(() => {
+    if (!anchorRect) return { position: "relative" };
+    const calendarWidth = 296;
+    const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - calendarWidth - 8));
+    const top = anchorRect.bottom + 6;
+    return { position: "fixed", top, left, zIndex: 1100, width: calendarWidth };
+  }, [anchorRect]);
+
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
   const today = startOfDay(new Date());
@@ -1022,8 +1207,8 @@ const RmvCalendarPopover: React.FC<{
   const isSameDate = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-  return (
-    <div ref={ref} className="rmv2-calendar-popover" role="dialog" aria-label="Selecionar data">
+  const calendarNode = (
+    <div ref={ref} className="rmv2-calendar-popover roomix-map-v2" role="dialog" aria-label="Selecionar data" style={positionStyle}>
       <div className="rmv2-calendar-popover__head">
         <button
           type="button"
@@ -1090,6 +1275,12 @@ const RmvCalendarPopover: React.FC<{
       </div>
     </div>
   );
+  // Portal the popover to document.body so it escapes any ancestor that has
+  // overflow:hidden or creates a stacking context (the .rmv2-map-wrap grid
+  // does both). Without this, the calendar was painted UNDER the grid.
+  return anchorRect && typeof document !== "undefined"
+    ? ReactDOM.createPortal(calendarNode, document.body)
+    : calendarNode;
 };
 
 const ListView: React.FC<{
@@ -1215,6 +1406,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   onCheckOut,
   onCollectPayment,
   onCreateBlock,
+  onRemoveBlock,
   now,
 }) => {
   const referenceNow = useMemo(() => now ?? new Date(), [now]);
@@ -1261,6 +1453,14 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   const [viewMode, setViewMode] = useState<"timeline" | "list">("timeline");
   const [statusFilter, setStatusFilter] = useState<ResvStatusToken | "all">("all");
   const [contextMenu, setContextMenu] = useState<ResvContextMenuState | null>(null);
+  // Block detail panel — opens when the user clicks a status="blocked" bar.
+  // Critical: blocks must NEVER route through onOpenReservation (which leads
+  // to FullReservationView with guest/payment/FNRH/chat). They have their own
+  // minimal detail UI with only room/dates/reason/remove action.
+  const [blockDetail, setBlockDetail] = useState<{
+    booking: ReservationMapV2Booking;
+    resv: PreparedResv;
+  } | null>(null);
   // Two-click range selection state. Lives inside V2 so the parent never
   // has to know about it. When set, the next free-cell click on the SAME
   // room finishes the range and fires onCreateReservation with nights.
@@ -1532,8 +1732,22 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
                 defaultPriceByRoom={defaultPriceByRoom}
                 pendingSelection={pendingSelection}
                 hoverPreview={hoverPreview}
-                onResvClick={onOpenReservation}
+                onResvClick={(b) => {
+                  // Block bars never reach FullReservationView — they have
+                  // their own minimal detail panel (no guest, no payment,
+                  // no FNRH, no chat). Reservations keep the existing path.
+                  if (b.status === "blocked") {
+                    const resv = prepared.reservations.find((r) => r.booking.id === b.id);
+                    if (resv) setBlockDetail({ booking: b, resv });
+                    return;
+                  }
+                  onOpenReservation?.(b);
+                }}
                 onResvContextMenu={(event, booking, resv) => {
+                  if (booking.status === "blocked") {
+                    setBlockDetail({ booking, resv });
+                    return;
+                  }
                   setContextMenu({
                     booking,
                     status: resv.status,
@@ -1580,6 +1794,21 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
           onCheckIn={onCheckIn}
           onCheckOut={onCheckOut}
           onCollectPayment={onCollectPayment}
+        />
+      )}
+      {blockDetail && (
+        <BlockDetailPanel
+          booking={blockDetail.booking}
+          resv={blockDetail.resv}
+          onClose={() => setBlockDetail(null)}
+          onRemove={
+            onRemoveBlock
+              ? async () => {
+                  await onRemoveBlock(blockDetail.booking);
+                  setBlockDetail(null);
+                }
+              : undefined
+          }
         />
       )}
       {pendingSelection && !selectionMenu && (

@@ -11628,6 +11628,17 @@ const ContextMenu = ({
   </>
 );
 
+/**
+ * Operational notification toast.
+ * Anchored top-right near the notifications bell (was previously bottom-center
+ * / 50%-translateX, which floated big banners over the map). Compact card,
+ * dark/light themed, never blocks the user's view of the active screen.
+ *
+ * Tenant isolation: notifications are scoped per active property via the
+ * canDisplayOperationalEvent guard in src/utils/notificationScope.ts. The
+ * showToast pipeline filters cross-property events before reaching this
+ * component.
+ */
 const Toast = ({
   message,
   type,
@@ -11641,52 +11652,70 @@ const Toast = ({
     onClick: () => void;
   };
   onClose: () => void;
-}) => (
-  <motion.div
-    initial={{ opacity: 0, y: 50, x: "-50%" }}
-    animate={{ opacity: 1, y: 0, x: "-50%" }}
-    exit={{ opacity: 0, y: 50, x: "-50%" }}
-    role={action ? "button" : "status"}
-    tabIndex={action ? 0 : undefined}
-    onClick={action?.onClick}
-    onKeyDown={(event) => {
-      if (!action) return;
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        action.onClick();
-      }
-    }}
-    className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[200] px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-4 min-w-[320px] max-w-md ${
-      type === "error"
-        ? "bg-state-unpaid text-white"
-        : type === "success"
-          ? "bg-state-paid text-white"
-          : type === "warning"
-            ? "bg-state-pending text-white"
-            : "bg-text-main text-white"
-    } ${action ? "cursor-pointer" : ""}`}
-  >
-    {type === "error" && <XCircle size={20} />}
-    {type === "success" && <CheckCircle2 size={20} />}
-    {type === "warning" && <AlertCircle size={20} />}
-    {type === "info" && <Info size={20} />}
-    <p className="text-sm font-bold flex-1">{message}</p>
-    {action && (
-      <span className="rounded-md bg-white/20 px-2.5 py-1 text-xs font-black uppercase tracking-wide">
-        {action.label}
-      </span>
-    )}
-    <button
-      onClick={(event) => {
-        event.stopPropagation();
-        onClose();
+}) => {
+  const accent =
+    type === "error"
+      ? { border: "border-state-unpaid/40", chip: "bg-state-unpaid/10 text-state-unpaid", icon: <XCircle size={18} className="text-state-unpaid" /> }
+      : type === "success"
+        ? { border: "border-state-paid/40", chip: "bg-state-paid/10 text-state-paid", icon: <CheckCircle2 size={18} className="text-state-paid" /> }
+        : type === "warning"
+          ? { border: "border-state-pending/40", chip: "bg-state-pending/10 text-state-pending", icon: <AlertCircle size={18} className="text-state-pending" /> }
+          : { border: "border-text-vibrant/30", chip: "bg-text-vibrant/10 text-text-vibrant", icon: <Info size={18} className="text-text-vibrant" /> };
+  // Split message at " · " or "\n" into title + lines. Falls back to a single
+  // line. This lets showToast("Title · body") render with hierarchy without a
+  // separate component change.
+  const segments = message.split(/\s+·\s+|\n/).map((s) => s.trim()).filter(Boolean);
+  const title = segments[0] || message;
+  const body = segments.slice(1);
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -8, x: 8 }}
+      animate={{ opacity: 1, y: 0, x: 0 }}
+      exit={{ opacity: 0, y: -8, x: 8 }}
+      transition={{ duration: 0.18 }}
+      role={action ? "button" : "status"}
+      tabIndex={action ? 0 : undefined}
+      onClick={action?.onClick}
+      onKeyDown={(event) => {
+        if (!action) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          action.onClick();
+        }
       }}
-      className="p-1 hover:bg-white/20 rounded-full transition-colors"
+      className={`fixed top-20 right-6 z-[3000] w-[340px] max-w-[calc(100vw-3rem)] bg-white border rounded-2xl shadow-2xl flex items-start gap-3 p-4 ${accent.border} ${action ? "cursor-pointer hover:-translate-y-0.5" : ""} transition-transform`}
     >
-      <X size={16} />
-    </button>
-  </motion.div>
-);
+      <div className={`shrink-0 w-9 h-9 rounded-xl flex items-center justify-center ${accent.chip}`}>
+        {accent.icon}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-bold text-text-main leading-snug">{title}</p>
+        {body.length > 0 && (
+          <div className="mt-1 space-y-0.5">
+            {body.map((line, i) => (
+              <p key={i} className="text-[12px] text-text-muted leading-relaxed truncate">{line}</p>
+            ))}
+          </div>
+        )}
+        {action && (
+          <span className={`inline-flex items-center mt-2 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${accent.chip}`}>
+            {action.label}
+          </span>
+        )}
+      </div>
+      <button
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
+        className="shrink-0 p-1 -mr-1 -mt-1 text-text-muted hover:text-text-main hover:bg-surface-muted rounded-md transition-colors"
+        aria-label="Fechar notificação"
+      >
+        <X size={14} />
+      </button>
+    </motion.div>
+  );
+};
 
 const TransferConfirmationModal = ({
   booking,
@@ -14570,40 +14599,77 @@ const EditReservationWorkspace = ({
             </div>
           </section>
 
-          {/* Section 4: Resource Allocation */}
-          <section className="space-y-6">
-            <div className="flex items-center gap-3 border-l-4 border-text-main pl-6 py-1">
-              <h3 className="text-lg font-black uppercase tracking-tight text-text-main italic">
-                {t("reservation.resourceAllocation")}
+          {/* Section 4: Resource Allocation
+              Rewritten to drop the giant UUID avatar + italic title that the
+              user flagged ("RECURSO ALOCAÇÃO" with UUID as headline).
+              Uses displayGetRoomDisplayName for the friendly name and only
+              surfaces the technical id as a discreet "ID técnico" line. */}
+          <section className="space-y-4">
+            <div className="flex items-center gap-3 border-l-4 border-text-main pl-5">
+              <h3 className="text-lg font-bold tracking-tight text-text-main">
+                {t("reservation.resourceAllocation") || "Alocação da reserva"}
               </h3>
             </div>
-            <div className="bg-white p-10 rounded-[32px] border border-border-subtle shadow-xl flex items-center justify-between group">
-              <div className="flex items-center gap-6">
-                <div className="w-20 h-20 rounded-3xl bg-surface-muted border-2 border-dashed border-border-subtle flex items-center justify-center text-3xl font-black text-text-main italic group-hover:bg-text-vibrant/5 group-hover:border-text-vibrant/30 transition-all">
-                  {booking.roomId}
-                </div>
-                <div>
-                  <h4 className="text-xl font-black uppercase tracking-tighter text-text-main mb-1">
-                    {t("reservation.room")} {booking.roomId}{" "}
-                    {t("reservation.allocation")}
-                  </h4>
-                  <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
-                    {booking.bedId
-                      ? `${t("reservation.bed")} ${booking.bedId.toUpperCase()} • ${t("reservation.sharedInventory")}`
-                      : `${t("reservation.privateUnit")} • ${t("reservation.dedicatedResource")}`}
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => {
-                    alert(t("reservation.relocationTriggered"));
-                  }}
-                  className="px-6 py-3 bg-white border border-border-subtle rounded-xl text-[9px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all shadow-sm active:scale-95"
-                >
-                  {t("reservation.relocateShort")}
-                </button>
-              </div>
+            <div className="bg-white p-6 rounded-2xl border border-border-subtle shadow-sm">
+              {(() => {
+                // EditReservationWorkspace does not receive the full rooms
+                // collection — we rely on whatever is on the booking itself
+                // plus the centralized helper's safe fallback. The friendly
+                // name is best-effort (the FullReservationView path has the
+                // full room context; here we still avoid the raw UUID).
+                const roomLabel = displayGetRoomDisplayName({
+                  id: booking.roomId,
+                });
+                const technicalId = displayFormatTechnicalId(booking.roomId, {
+                  prefix: "ID técnico",
+                  length: 6,
+                });
+                return (
+                  <div className="flex flex-wrap items-start justify-between gap-5">
+                    <div className="flex-1 min-w-[240px] space-y-3">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-text-muted mb-1">
+                          {t("reservation.currentUnit") || "Unidade atual"}
+                        </p>
+                        <h4 className="text-xl font-bold tracking-tight text-text-main">
+                          {roomLabel}
+                        </h4>
+                      </div>
+                      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                        <dt className="text-text-muted">{t("reservation.allocationType") || "Tipo"}</dt>
+                        <dd className="font-semibold text-text-main">
+                          {booking.bedId
+                            ? t("reservation.sharedInventory") || "Alocação compartilhada"
+                            : t("reservation.privateAllocation") || "Alocação privativa"}
+                        </dd>
+                        {booking.bedId && (
+                          <>
+                            <dt className="text-text-muted">{t("reservation.bed") || "Cama"}</dt>
+                            <dd className="font-semibold text-text-main truncate">
+                              {String(booking.bedId).toUpperCase()}
+                            </dd>
+                          </>
+                        )}
+                      </dl>
+                      {technicalId && (
+                        <p className="text-[10px] text-text-faint pt-1 font-mono">{technicalId}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // EditReservationWorkspace doesn't expose a relocate
+                        // handler — keep the historical alert so the user
+                        // still understands the action target.
+                        alert(t("reservation.relocationTriggered"));
+                      }}
+                      className="px-5 py-2.5 bg-text-main text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-black transition-colors shadow-sm active:scale-95"
+                    >
+                      {t("reservation.changeUnit") || "Alterar unidade"}
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </section>
         </div>
@@ -32771,11 +32837,20 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.checkin")}
                 </label>
-                <input
-                  type="date"
-                  value={checkInDateInput}
-                  onChange={(e) => setCheckInDateInput(e.target.value)}
-                  className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold text-text-main outline-none focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 transition-all"
+                {/* Use the standard Roomix calendar instead of the native
+                    browser date input (which renders the gray, generic
+                    calendar the user reported). RoomixDatePicker uses the
+                    same design tokens as the rest of the app. */}
+                <RoomixDatePicker
+                  value={(() => {
+                    const parsed = new Date(`${checkInDateInput}T00:00:00`);
+                    return Number.isFinite(parsed.getTime()) ? parsed : safeDate;
+                  })()}
+                  onChange={(date) => {
+                    if (!date) return;
+                    setCheckInDateInput(date.toISOString().slice(0, 10));
+                  }}
+                  lang={lang}
                 />
                 <p className="text-[9px] uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.checkOutSummary") || "Check-out"}: {formatDate(checkOutDate)}
@@ -50324,6 +50399,49 @@ export default function App() {
                                   nights: params.nights,
                                   reason: "",
                                 });
+                              }}
+                              onRemoveBlock={async (b) => {
+                                // Reuse the cancel path — a "removed" block
+                                // gets status="cancelled" so the existing
+                                // cancellation filter (P0.4) hides it from
+                                // the grid. We never delete the row to keep
+                                // an audit trail for ops/security review.
+                                try {
+                                  const scopedBooking = normalizeBookingScope(
+                                    withPropertyScope(b as never, property),
+                                  );
+                                  if (!scopedBooking.guestId) {
+                                    showToast(
+                                      "Não foi possível remover o bloqueio. Recarregue a página e tente novamente.",
+                                      "error",
+                                    );
+                                    return;
+                                  }
+                                  await reservationApiService.updateReservation(
+                                    property.id,
+                                    scopedBooking.id,
+                                    {
+                                      ...mapBookingToReservationApiPayload(
+                                        scopedBooking,
+                                        scopedBooking.guestId,
+                                        enrichedRooms,
+                                      ),
+                                      status: "cancelled",
+                                    },
+                                  );
+                                  setBookings((prev) =>
+                                    (Array.isArray(prev) ? prev : []).map((item) =>
+                                      item.id === b.id ? ({ ...item, status: "cancelled" } as never) : item,
+                                    ),
+                                  );
+                                  showToast("Bloqueio removido com sucesso.", "success");
+                                } catch (error) {
+                                  console.error("[v2-block] remove failed", error);
+                                  showToast(
+                                    "Não foi possível remover o bloqueio. Tente novamente em instantes.",
+                                    "error",
+                                  );
+                                }
                               }}
                             />
                             {v2PendingNewReservation && (() => {

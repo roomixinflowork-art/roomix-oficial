@@ -138,7 +138,7 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   margin-bottom: 14px;
   flex-wrap: wrap;
   position: relative;
-  z-index: 1050;
+  z-index: 80;
 }
 .roomix-map-v2 .rmv2-topbar__group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .roomix-map-v2 .rmv2-seg {
@@ -279,11 +279,14 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
 
 /* Date-pill calendar popover (replaces the native gray <input type="date">) */
 .roomix-map-v2 .rmv2-date-pill-wrap { position: relative; display: inline-flex; }
-.roomix-map-v2 .rmv2-calendar-popover {
+.roomix-map-v2 .rmv2-calendar-popover,
+.roomix-map-v2.rmv2-calendar-popover {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
   width: 296px;
+  min-height: auto;
+  box-sizing: border-box;
   z-index: 35;
   padding: 14px;
   background: var(--rmv2-surface);
@@ -293,6 +296,9 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   font-family: var(--rmv2-font-sans);
   color: var(--rmv2-text);
   animation: rmv2-calendar-pop-in 0.16s ease-out;
+}
+.roomix-map-v2.rmv2-calendar-popover::before {
+  content: none;
 }
 @keyframes rmv2-calendar-pop-in {
   from { opacity: 0; transform: translateY(-4px); }
@@ -309,9 +315,27 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   font: 600 13px var(--rmv2-font-sans);
   color: var(--rmv2-text);
   letter-spacing: 0.01em;
-  text-transform: capitalize;
   flex: 1;
   text-align: center;
+}
+.roomix-map-v2 .rmv2-calendar-popover__title-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 5px;
+  margin: 0 -1px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.roomix-map-v2 .rmv2-calendar-popover__title-btn:hover {
+  background: var(--rmv2-hover-tint);
+  color: var(--rmv2-mint);
 }
 .roomix-map-v2 .rmv2-calendar-popover__nav {
   width: 28px;
@@ -381,6 +405,35 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
 .roomix-map-v2 .rmv2-calendar-popover__cell--blank {
   cursor: default;
   pointer-events: none;
+}
+.roomix-map-v2 .rmv2-calendar-popover__choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 6px 0 2px;
+}
+.roomix-map-v2 .rmv2-calendar-popover__choice {
+  min-height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--rmv2-text-dim);
+  cursor: pointer;
+  font: 700 10.5px var(--rmv2-font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.roomix-map-v2 .rmv2-calendar-popover__choice:hover {
+  background: var(--rmv2-hover-tint);
+  color: var(--rmv2-text);
+}
+.roomix-map-v2 .rmv2-calendar-popover__choice.is-selected {
+  background: var(--rmv2-mint);
+  border-color: var(--rmv2-mint);
+  color: #06140c;
 }
 .roomix-map-v2 .rmv2-calendar-popover__foot {
   display: flex;

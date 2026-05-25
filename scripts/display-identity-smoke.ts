@@ -40,11 +40,19 @@ c("getRoomDisplayName prefers displayName", () => {
 c("getRoomDisplayName ignores a UUID stored as name", () => {
   assert.equal(
     getRoomDisplayName({
-      name: "UNIDADED991B6A0-EE12-4116-9D6F-C3D0767B7831",
+      name: "UNIDADE D991B6A0-EE12-4116-9D6F-C3D0767B7831",
       number: 10,
     }),
     "Quarto 10",
   );
+});
+
+c("getRoomDisplayName ignores UUID stored as room number", () => {
+  const name = getRoomDisplayName({
+    id: "D991B6A0-EE12-4116-9D6F-C3D0767B7831",
+    number: "D991B6A0-EE12-4116-9D6F-C3D0767B7831",
+  });
+  assert.equal(name, "Quarto …7831");
 });
 
 c("getRoomDisplayName falls back to room number", () => {
@@ -70,6 +78,14 @@ c("getRoomShortCode pads numeric", () => {
 
 c("getRoomShortCode uses tail when no number", () => {
   const code = getRoomShortCode({ id: "D991B6A0-EE12-4116-9D6F-C3D0767B7831" });
+  assert.equal(code, "U-7831");
+});
+
+c("getRoomShortCode ignores UUID stored as room number", () => {
+  const code = getRoomShortCode({
+    id: "D991B6A0-EE12-4116-9D6F-C3D0767B7831",
+    unitNumber: "D991B6A0-EE12-4116-9D6F-C3D0767B7831",
+  });
   assert.equal(code, "U-7831");
 });
 

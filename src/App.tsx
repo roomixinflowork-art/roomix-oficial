@@ -240,7 +240,9 @@ import {
   buildSystemBlockGuestEmail,
   isSystemBlockGuest,
   getRoomDisplayName as displayGetRoomDisplayName,
+  getRoomShortCode as displayGetRoomShortCode,
   getReservationDisplayCode as displayGetReservationDisplayCode,
+  getInvoiceDisplayCode as displayGetInvoiceDisplayCode,
   formatTechnicalId as displayFormatTechnicalId,
 } from "./utils/displayIdentity";
 import type {
@@ -254,7 +256,18 @@ import type {
   RateScopeType,
   RateWeekday,
 } from "./types/rates";
+
 import { motion, AnimatePresence } from "motion/react";
+
+const ROOMIX_LAYER_Z = {
+  appBase: 0,
+  sticky: 80,
+  popover: 1000,
+  toast: 3000,
+  modalBackdrop: 2000,
+  modalContent: 2100,
+  modalPopover: 2200,
+} as const;
 
 // --- Translation Layer ---
 type Language = "en" | "pt-BR" | "es";
@@ -2913,8 +2926,8 @@ const TRANSLATIONS: Record<Language, any> = {
       mapRateSourceError: "Tarifas indisponiveis",
       mapNoRateShort: "Sem tarifa",
       mapSelectCheckout: "Selecione a data de check-out na mesma unidade.",
-      mapSelectedNights: "{{count}} noite(s) selecionada(s)",
-      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noite(s).",
+      mapSelectedNights: "{{count}} noites selecionadas",
+      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noites.",
       mapAdjustToMinimum: "Ajustar",
       mapMissingRateDates: "{{count}} data(s) sem tarifa.",
       sendToGuest: "Enviar ao hóspede",
@@ -3800,8 +3813,8 @@ const TRANSLATIONS: Record<Language, any> = {
       mapRateSourceError: "Tarifas no disponibles",
       mapNoRateShort: "Sin tarifa",
       mapSelectCheckout: "Selecciona la fecha de check-out en la misma unidad.",
-      mapSelectedNights: "{{count}} noche(s) seleccionada(s)",
-      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noche(s).",
+      mapSelectedNights: "{{count}} noches seleccionadas",
+      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noches.",
       mapAdjustToMinimum: "Ajustar",
       mapMissingRateDates: "{{count}} fecha(s) sin tarifa.",
       extendStay: "Extender estadía",
@@ -5162,6 +5175,14 @@ const MISSING_KEY_FALLBACKS: Record<
     "reservation.bedRequired": "Selecione uma cama para reservar este quarto compartilhado.",
     "reservation.bedNotAllowed": "Camas só podem ser usadas em quartos compartilhados.",
     "reservation.bedUnavailable": "Cama indisponível para esta propriedade.",
+    "reservation.guestIdentity": "Identidade do hóspede",
+    "reservation.fullName": "Nome completo",
+    "reservation.guestCount": "Quantidade de hóspedes",
+    "reservation.stayDetails": "Detalhes da estadia",
+    "reservation.bookingSource": "Origem da reserva",
+    "reservation.staffNotes": "Notas da equipe",
+    "reservation.checkOutSummary": "Resumo do check-out",
+    "reservation.mapSelectedNights": "{{count}} noites selecionadas",
     "reservation.pastDateWarning": "Esta data já passou. Confira se deseja registrar uma reserva retroativa.",
     "reservation.unitRelocated": "Unidade realocada com sucesso.",
     "reservation.relocationTriggered": "Fluxo de realocação aberto.",
@@ -6028,6 +6049,11 @@ const MISSING_KEY_FALLBACKS: Record<
     "dashboard.operationalSynchronized": "Operativo y sincronizado",
     "dashboard.otaSyncActive": "Sincronización OTA activa",
     "finance.total": "Total",
+    "reservation.stayDetails": "Detalles de la estadia",
+    "reservation.bookingSource": "Origen de la reserva",
+    "reservation.staffNotes": "Notas del equipo",
+    "reservation.checkOutSummary": "Resumen del check-out",
+    "reservation.mapSelectedNights": "{{count}} noches seleccionadas",
     "housekeeping.out-of-service": "Fuera de servicio",
     "housekeeping.notes.vipGuest": "Huésped VIP.",
     "housekeeping.notes.deepClean": "Limpieza profunda necesaria.",
@@ -9107,10 +9133,16 @@ const reserveUniqueRoomUnitNumber = (baseName: string, reserved: Set<string>) =>
 const getRoomDisplayReference = (
   room?: Pick<Room, "id" | "unitNumber" | "displayName" | "name"> | null,
 ) => {
-  const explicit = room?.displayName?.trim() || room?.name?.trim();
-  if (explicit) return explicit;
-  const id = room?.id?.trim();
-  return id && !getRoomUnitNumber(room) ? id : "";
+  if (!room) return "";
+  const unitNumber = getRoomUnitNumber(room);
+  const displayName = displayGetRoomDisplayName({
+    id: room.id,
+    unitNumber: room.unitNumber,
+    displayName: room.displayName,
+    name: room.name,
+  });
+  if (unitNumber && displayName === `Quarto ${unitNumber}`) return "";
+  return displayName;
 };
 
 const getRoomInitials = (
@@ -11737,6 +11769,18 @@ const TransferConfirmationModal = ({
   const currentBed = currentRoom?.beds?.find((b) => b.id === booking.bedId);
   const targetRoom = INITIAL_ROOMS.find((r) => r.id === newRoomId);
   const targetBed = targetRoom?.beds?.find((b) => b.id === newBedId);
+  const currentRoomName = displayGetRoomDisplayName({
+    id: booking.roomId,
+    unitNumber: currentRoom?.unitNumber,
+    displayName: currentRoom?.displayName,
+    name: currentRoom?.name,
+  });
+  const targetRoomName = displayGetRoomDisplayName({
+    id: newRoomId,
+    unitNumber: targetRoom?.unitNumber,
+    displayName: targetRoom?.displayName,
+    name: targetRoom?.name,
+  });
 
   // Mock price logic
   const currentPrice = booking.price || 0;
@@ -11749,7 +11793,7 @@ const TransferConfirmationModal = ({
   const adjustment = targetPrice - currentPrice;
 
   return (
-    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -11762,6 +11806,7 @@ const TransferConfirmationModal = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
         className="relative bg-white w-full max-w-lg rounded-[32px] shadow-2xl overflow-hidden"
+        style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}
       >
         <div className="p-10">
           <div className="w-16 h-16 bg-surface-muted rounded-2xl flex items-center justify-center mb-8">
@@ -11783,7 +11828,7 @@ const TransferConfirmationModal = ({
                   {t("common.current")}
                 </p>
                 <p className="text-lg font-black">
-                  {booking.roomId}
+                  {currentRoomName}
                   {booking.bedId
                     ? ` - ${getLocalizedBedLabel(currentBed?.label, t)}`
                     : ""}
@@ -11800,7 +11845,7 @@ const TransferConfirmationModal = ({
                   {t("reservation.newAllocation")}
                 </p>
                 <p className="text-lg font-black text-text-vibrant">
-                  {newRoomId}
+                  {targetRoomName}
                   {newBedId
                     ? ` - ${getLocalizedBedLabel(targetBed?.label, t)}`
                     : ""}
@@ -13403,6 +13448,13 @@ const BookingModalContent_V1 = ({
     [formatCurrency, property],
   );
   const [activeModal, setActiveModal] = useState<string | null>(null);
+  const reservationDisplayCode = displayGetReservationDisplayCode(booking);
+  const roomDisplayName = displayGetRoomDisplayName({
+    id: booking.roomId,
+    unitNumber: room?.unitNumber,
+    displayName: room?.displayName,
+    name: room?.name,
+  });
   return (
     <>
       {/* Compact Operational Header */}
@@ -13423,7 +13475,7 @@ const BookingModalContent_V1 = ({
           <div>
             <div className="flex items-center gap-3">
               <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted font-mono bg-surface-muted px-2 py-0.5 rounded border border-border-subtle">
-                #{booking.id}
+                {reservationDisplayCode}
               </span>
               <h2 className="text-xl font-black uppercase tracking-tight text-text-main">
                 {t("reservation.details")}
@@ -13543,7 +13595,7 @@ const BookingModalContent_V1 = ({
                           {t("reservation.contactEmail")}
                         </p>
                         <p className="text-xs font-bold text-text-main">
-                          guest_{booking.id.toLowerCase()}@roomix-service.com
+                          {booking.email || reservationDisplayCode}
                         </p>
                       </div>
                     </div>
@@ -13776,7 +13828,7 @@ const BookingModalContent_V1 = ({
                 </h4>
                 <div className="flex items-center gap-3">
                   <span className="text-[9px] font-black uppercase tracking-widest text-text-muted px-3 py-1 bg-white border border-border-subtle rounded-lg shadow-sm">
-                    {t("reservation.unit")} {booking.roomId}{" "}
+                    {t("reservation.unit")} {roomDisplayName}{" "}
                     {booking.bedId
                       ? `• ${t("reservation.bed")} ${booking.bedId.toUpperCase()}`
                       : ""}
@@ -13835,7 +13887,7 @@ const BookingModalContent_V1 = ({
                                 : t("reservation.privateAllocation")}
                             </span>
                             <span className="text-[9px] font-black uppercase tracking-widest text-text-muted px-3 py-1 bg-white border border-border-subtle rounded-lg shadow-sm">
-                              {t("reservation.unit")} {booking.roomId}{" "}
+                              {t("reservation.unit")} {roomDisplayName}{" "}
                               {booking.bedId
                                 ? `• ${t("reservation.bed")} ${booking.bedId.toUpperCase()}`
                                 : ""}
@@ -13853,7 +13905,7 @@ const BookingModalContent_V1 = ({
                               <p className="text-sm font-black text-text-main uppercase tracking-tight leading-none mb-1">
                                 {booking.bedId
                                   ? `${t("reservation.bed")} ${booking.bedId.toUpperCase()}`
-                                  : `${t("reservation.room")} ${booking.roomId}`}
+                                  : roomDisplayName}
                               </p>
                               <p className="text-[10px] font-black uppercase tracking-[0.1em] text-text-muted">
                                 {getLocalizedRoomLabel(
@@ -13861,7 +13913,7 @@ const BookingModalContent_V1 = ({
                                   t,
                                 )}{" "}
                                 {booking.bedId
-                                  ? `• ${t("reservation.room")} ${booking.roomId}`
+                                  ? `• ${roomDisplayName}`
                                   : ""}
                               </p>
                             </div>
@@ -14245,6 +14297,7 @@ const EditReservationWorkspace = ({
 }) => {
   const { t, formatDate, formatCurrency } = useRoomixTranslation(lang);
   const [formData, setFormData] = useState({ ...booking });
+  const reservationDisplayCode = displayGetReservationDisplayCode(booking);
   const isOTA = ["Booking.com", "Airbnb", "Expedia", "Agoda"].includes(
     booking.channel,
   );
@@ -14280,7 +14333,7 @@ const EditReservationWorkspace = ({
                 {t("reservation.editReservation")}
               </h2>
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted font-mono bg-surface-muted inline-block px-2 py-0.5 rounded border border-border-subtle">
-                {t("reservation.editingMode")} • #{booking.id}
+                {t("reservation.editingMode")} • {reservationDisplayCode}
               </p>
             </div>
           </div>
@@ -14411,7 +14464,7 @@ const EditReservationWorkspace = ({
                   </label>
                   <input
                     type="email"
-                    defaultValue={`guest_${booking.id.toLowerCase()}@roomix-service.com`}
+                    defaultValue={booking.email || ""}
                     className="w-full bg-surface-muted/50 border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold outline-none focus:ring-4 focus:ring-text-vibrant/10 focus:bg-white transition-all shadow-inner"
                   />
                 </div>
@@ -14708,9 +14761,10 @@ const RoomixDatePicker = ({
     openUp: boolean;
   } | null>(null);
 
-  const updateCoords = useCallback(() => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
+  const updateCoords = useCallback((anchor?: HTMLElement | null) => {
+    const target = anchor || containerRef.current;
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
     const estimatedHeight = 360;
     const estimatedWidth = Math.max(320, Math.min(rect.width, 380));
     const openUp = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
@@ -14726,9 +14780,9 @@ const RoomixDatePicker = ({
     });
   }, []);
 
-  const openPicker = useCallback(() => {
+  const openPicker = useCallback((anchor?: HTMLElement | null) => {
     if (disabled) return;
-    updateCoords();
+    updateCoords(anchor);
     setIsOpen(true);
   }, [disabled, updateCoords]);
 
@@ -14771,7 +14825,6 @@ const RoomixDatePicker = ({
       onMouseDown={(event) => {
         if (disabled) return;
         event.stopPropagation();
-        if (!isOpen) openPicker();
       }}
     >
       {label && (
@@ -14785,13 +14838,25 @@ const RoomixDatePicker = ({
         onMouseDown={(event) => {
           event.stopPropagation();
           event.preventDefault();
-          updateCoords();
-          setIsOpen((open) => !open);
+          if (isOpen) {
+            setIsOpen(false);
+            return;
+          }
+          openPicker(event.currentTarget);
         }}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!isOpen) openPicker();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (isOpen) {
+            setIsOpen(false);
+            return;
+          }
+          openPicker(event.currentTarget);
         }}
         className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 group hover:border-text-vibrant/30 transition-all focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 outline-none"
       >
@@ -14834,7 +14899,7 @@ const RoomixDatePicker = ({
               left: coords.left,
               width: coords.width,
               maxWidth: "calc(100vw - 16px)",
-              zIndex: 100000,
+              zIndex: ROOMIX_LAYER_Z.modalPopover,
             }}
             ref={dropdownRef}
             className="bg-surface-base rounded-[32px] shadow-3xl border border-border-strong p-1 pointer-events-auto"
@@ -15012,7 +15077,7 @@ const OccupancyPricingDateField = ({
               left: resolvedCoords.left,
               width: resolvedCoords.width,
               maxWidth: "calc(100vw - 16px)",
-              zIndex: 120000,
+              zIndex: ROOMIX_LAYER_Z.modalPopover,
             }}
             className="pointer-events-auto"
             onPointerDown={(event) => event.stopPropagation()}
@@ -15340,7 +15405,18 @@ const InvoiceView = ({
   const paidAmount = getBookingPaidAmount(booking, totalAccommodation);
   const balance = Math.max(0, totalAccommodation - paidAmount);
   const room = rooms.find((r) => r.id === booking.roomId);
-
+  const reservationDisplayCode = displayGetReservationDisplayCode(booking);
+  const invoiceDisplayCode = displayGetInvoiceDisplayCode({
+    id: booking.id,
+    reservationId: booking.id,
+    issueDate: new Date(),
+  });
+  const roomDisplayName = displayGetRoomDisplayName({
+    id: booking.roomId,
+    unitNumber: room?.unitNumber,
+    displayName: room?.displayName,
+    name: room?.name,
+  });
   const handlePrint = () => {
     window.print();
   };
@@ -15351,7 +15427,7 @@ const InvoiceView = ({
     } else {
       alert(
         t("invoice.emailFallback", {
-          email: `guest_${booking.id.toLowerCase()}@roomix-service.com`,
+          email: booking.email || reservationDisplayCode,
         }),
       );
     }
@@ -15435,7 +15511,7 @@ const InvoiceView = ({
                   <span className="text-text-muted uppercase text-[10px] tracking-widest mr-2">
                     {t("invoice.number")}
                   </span>{" "}
-                  #{booking.id.replace("RES", "INV")}-2024
+                  {invoiceDisplayCode}
                 </p>
                 <p className="text-sm font-bold text-text-main">
                   <span className="text-text-muted uppercase text-[10px] tracking-widest mr-2">
@@ -15447,7 +15523,7 @@ const InvoiceView = ({
                   <span className="text-text-muted uppercase text-[10px] tracking-widest mr-2">
                     {t("invoice.reference")}
                   </span>{" "}
-                  {booking.id}
+                  {reservationDisplayCode}
                 </p>
               </div>
             </div>
@@ -15466,7 +15542,7 @@ const InvoiceView = ({
                   {booking.guest}
                 </p>
                 <p className="text-sm font-bold text-text-muted leading-relaxed">
-                  guest_{booking.id.toLowerCase()}@roomix-service.com
+                  {booking.email || reservationDisplayCode}
                   <br />
                   +49 176 0000 0000
                   <br />
@@ -15517,7 +15593,7 @@ const InvoiceView = ({
                     {t("invoice.allocatedRoom")}
                   </p>
                   <p className="text-sm font-bold text-text-main uppercase">
-                    #{booking.roomId}
+                    {roomDisplayName}
                   </p>
                 </div>
               </div>
@@ -15565,7 +15641,7 @@ const InvoiceView = ({
                         </td>
                         <td className="py-4 px-4">
                           <p className="text-[10px] font-black uppercase text-text-main">
-                            {t("reservation.unit")} {booking.roomId} •{" "}
+                            {t("reservation.unit")} {roomDisplayName} •{" "}
                             {getLocalizedRoomLabel(room?.category, t) ||
                               t("reservation.unit")}
                           </p>
@@ -15889,7 +15965,7 @@ const RoomixSelect = ({
               left: coords.left,
               width: Math.max(coords.width, 200),
               maxHeight: coords.maxHeight + 10,
-              zIndex: 1000000,
+              zIndex: ROOMIX_LAYER_Z.modalPopover,
               pointerEvents: "auto",
               transformOrigin: coords.placement === "top" ? "bottom" : "top",
             }}
@@ -17194,7 +17270,7 @@ const IntegrationsView = ({
 
       {/* Integration Control Panel Modal */}
       {selectedChannel && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/20 backdrop-blur-sm"
             onClick={() => setSelectedChannel(null)}
@@ -18737,7 +18813,14 @@ const RomixChannel = ({
                               <select value={draft.roomId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
                                 <option value="">Selecionar unidade</option>
                                 {rooms.map((room) => (
-                                  <option key={room.id} value={room.id}>{room.name || room.id}</option>
+                                  <option key={room.id} value={room.id}>
+                                    {displayGetRoomDisplayName({
+                                      id: room.id,
+                                      unitNumber: room.unitNumber,
+                                      displayName: room.displayName,
+                                      name: room.name,
+                                    })}
+                                  </option>
                                 ))}
                               </select>
                             </label>
@@ -22465,7 +22548,14 @@ const PropertySetup = ({
                     const inactiveCount = Math.max(0, unitsCount - activeCount);
                     const roomPreview = linkedRooms
                       .slice(0, 4)
-                      .map((room) => getRoomUnitNumber(room) || getRoomDisplayReference(room) || room.id);
+                      .map((room) =>
+                        displayGetRoomDisplayName({
+                          id: room.id,
+                          unitNumber: room.unitNumber,
+                          displayName: room.displayName,
+                          name: room.name,
+                        }),
+                      );
                     return (
                       <div
                         key={type.id}
@@ -25186,7 +25276,7 @@ const PropertySetup = ({
       </div>
 
       {editingRoomType && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => setEditingRoomType(null)}
@@ -25639,7 +25729,7 @@ const PropertySetup = ({
       )}
 
       {editingRoom && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => {
@@ -26356,7 +26446,7 @@ const RateModuleDateField = ({
               width: coords.width,
               maxWidth: "calc(100vw - 24px)",
               maxHeight: coords.maxHeight,
-              zIndex: 120000,
+              zIndex: ROOMIX_LAYER_Z.modalPopover,
               pointerEvents: "auto",
             }}
             className="rate-date-popover bg-surface-base rounded-xl shadow-xl border border-border-strong p-1 overflow-auto custom-scrollbar"
@@ -30835,7 +30925,7 @@ const RatesAvailabilityView = ({
 
       {/* Pricing Form Modal */}
       {editingPricing && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => setEditingPricing(null)}
@@ -31035,7 +31125,13 @@ const RatesAvailabilityView = ({
                           className={`p-4 rounded-3xl border transition-all text-left ${editingPricing.roomIds?.includes(room.id) ? "bg-text-main text-white border-text-main shadow-lg shadow-black/20" : "bg-surface-muted text-text-muted border-border-subtle hover:border-text-main/30"}`}
                         >
                           <p className="text-[10px] font-black uppercase tracking-tighter truncate">
-                            {roomNameById.get(room.id) || room.id}
+                            {roomNameById.get(room.id) ||
+                              displayGetRoomDisplayName({
+                                id: room.id,
+                                unitNumber: room.unitNumber,
+                                displayName: room.displayName,
+                                name: room.name,
+                              })}
                           </p>
                           <p className={`text-[8px] font-bold uppercase mt-1 ${editingPricing.roomIds?.includes(room.id) ? "text-white/60" : "text-text-muted/60"}`}>
                             {t("rates.physicalUnitTarget")}
@@ -31273,7 +31369,7 @@ const RatesAvailabilityView = ({
 
       {/* Availability Rule Modal */}
       {editingRule && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => setEditingRule(null)}
@@ -31637,7 +31733,7 @@ const RatesAvailabilityView = ({
 
       {/* Rate Plan Form Modal (Simplified) */}
       {editingPlan && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => setEditingPlan(null)}
@@ -31903,6 +31999,8 @@ const ReservationModal: React.FC<{
   const paymentIsPaid = isBookingPaid(booking);
   const checkedIn = isBookingCheckedIn(booking);
   const checkedOut = isBookingCheckedOut(booking);
+  const reservationDisplayCode = displayGetReservationDisplayCode(booking);
+  const roomDisplayName = displayGetRoomDisplayName({ id: booking.roomId });
 
   // Fake mock logic for payment method based on channel
   const paymentMethod =
@@ -31982,7 +32080,7 @@ const ReservationModal: React.FC<{
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <div
         className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
         onClick={onClose}
@@ -31992,6 +32090,7 @@ const ReservationModal: React.FC<{
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
         className="relative bg-white w-full max-w-[640px] rounded-[32px] shadow-3xl overflow-hidden border border-white/50 flex flex-col"
+        style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}
       >
         <div className="px-8 py-6 bg-surface-muted/30 border-b border-border-subtle flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -32054,14 +32153,14 @@ const ReservationModal: React.FC<{
                 {t("reservation.bookingId")}
               </p>
               <p className="text-xs font-bold text-text-main font-mono mb-3">
-                {booking.id}
+                {reservationDisplayCode}
               </p>
 
               <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
                 {t("reservation.allocation")}
               </p>
               <p className="text-xs font-bold text-text-main uppercase tracking-tight">
-                {t("reservation.unit")} {booking.roomId}{" "}
+                {t("reservation.unit")} {roomDisplayName}{" "}
                 {booking.bedId
                   ? `• ${t("reservation.bed")} ${booking.bedId.toUpperCase()}`
                   : ""}
@@ -32312,6 +32411,60 @@ const NewReservationFlow: React.FC<{
     const parsed = new Date(`${checkInDateInput}T00:00:00`);
     return Number.isFinite(parsed.getTime()) ? parsed : initialSafeDate;
   }, [checkInDateInput, initialSafeDate]);
+  const checkInButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const checkInCalendarRef = React.useRef<HTMLDivElement | null>(null);
+  const [checkInCalendarOpen, setCheckInCalendarOpen] = useState(false);
+  const [checkInCalendarCoords, setCheckInCalendarCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
+  const updateCheckInCalendarCoords = useCallback(() => {
+    const rect = checkInButtonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const calendarWidth = Math.max(320, Math.min(rect.width, 380));
+    const calendarHeight = 400;
+    const openUp = rect.bottom + calendarHeight > window.innerHeight && rect.top > calendarHeight;
+    setCheckInCalendarCoords({
+      top: openUp ? rect.top : rect.bottom,
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - calendarWidth - 8)),
+      width: calendarWidth,
+      openUp,
+    });
+  }, []);
+  const openCheckInCalendar = useCallback(() => {
+    updateCheckInCalendarCoords();
+    setCheckInCalendarOpen(true);
+  }, [updateCheckInCalendarCoords]);
+  useLayoutEffect(() => {
+    if (!checkInCalendarOpen) return;
+    updateCheckInCalendarCoords();
+    window.addEventListener("resize", updateCheckInCalendarCoords);
+    window.addEventListener("scroll", updateCheckInCalendarCoords, true);
+    return () => {
+      window.removeEventListener("resize", updateCheckInCalendarCoords);
+      window.removeEventListener("scroll", updateCheckInCalendarCoords, true);
+    };
+  }, [checkInCalendarOpen, updateCheckInCalendarCoords]);
+  React.useEffect(() => {
+    if (!checkInCalendarOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (checkInButtonRef.current?.contains(target)) return;
+      if (checkInCalendarRef.current?.contains(target)) return;
+      setCheckInCalendarOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCheckInCalendarOpen(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [checkInCalendarOpen]);
   const [guest, setGuest] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -32493,9 +32646,9 @@ const NewReservationFlow: React.FC<{
 
   if (!selectedRoom) {
     return createPortal(
-      <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+      <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
         <div className="absolute inset-0 bg-text-main/40 backdrop-blur-md" onClick={onClose} />
-        <div className="relative bg-white w-full max-w-md rounded-[32px] shadow-2xl border border-border-subtle p-8 text-center">
+        <div className="relative bg-white w-full max-w-md rounded-[32px] shadow-2xl border border-border-subtle p-8 text-center" style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}>
           <AlertTriangle size={32} className="mx-auto text-state-unpaid mb-4" />
           <h3 className="text-lg font-black uppercase tracking-tight text-text-main mb-2">
             {t("reservation.noRoomsAvailable")}
@@ -32516,7 +32669,7 @@ const NewReservationFlow: React.FC<{
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -32528,7 +32681,8 @@ const NewReservationFlow: React.FC<{
         initial={{ opacity: 0, scale: 0.9, y: 30 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.9, y: 30 }}
-        className="relative bg-white w-full max-w-3xl rounded-[32px] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative bg-white w-full max-w-3xl rounded-[32px] shadow-2xl overflow-hidden flex flex-col max-h-[96vh]"
+        style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}
       >
         <div className="px-10 py-8 border-b border-border-subtle bg-surface-muted/30 flex items-center justify-between">
           <div>
@@ -32552,7 +32706,7 @@ const NewReservationFlow: React.FC<{
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-10 custom-scrollbar space-y-10">
+        <div className="flex-1 overflow-y-auto p-10 pb-36 custom-scrollbar space-y-10">
           {/* Guest Identity */}
           <section className="space-y-4">
             <h4 className="text-[10px] font-black uppercase tracking-widest text-text-vibrant">
@@ -32563,11 +32717,11 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.fullName")}
                 </label>
-                <input
-                  autoFocus
-                  value={guest}
-                  onChange={(e) => setGuest(e.target.value)}
-                  placeholder="e.g. John Doe"
+                  <input
+                    autoFocus
+                    value={guest}
+                    onChange={(e) => setGuest(e.target.value)}
+                    placeholder="Ex.: Maria Silva"
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -32575,10 +32729,10 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.documentId") || "Document ID / Passport"}
                 </label>
-                <input
-                  value={documentId}
-                  onChange={(e) => setDocumentId(e.target.value)}
-                  placeholder="ID Number"
+                  <input
+                    value={documentId}
+                    onChange={(e) => setDocumentId(e.target.value)}
+                    placeholder="Numero do documento"
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -32785,7 +32939,12 @@ const NewReservationFlow: React.FC<{
                   icon={Building2}
                   options={safeRooms.map((r) => ({
                     value: r.id,
-                    label: `${getRoomUnitNumber(r) || getRoomInitials(r)}${getRoomDisplayReference(r) ? ` - ${getRoomDisplayReference(r)}` : ""}`,
+                    label: displayGetRoomDisplayName({
+                      id: r.id,
+                      unitNumber: r.unitNumber,
+                      displayName: r.displayName,
+                      name: r.name,
+                    }),
                   }))}
                   lang={lang}
                 />
@@ -32837,21 +32996,60 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.checkin")}
                 </label>
-                {/* Use the standard Roomix calendar instead of the native
-                    browser date input (which renders the gray, generic
-                    calendar the user reported). RoomixDatePicker uses the
-                    same design tokens as the rest of the app. */}
-                <RoomixDatePicker
-                  value={(() => {
-                    const parsed = new Date(`${checkInDateInput}T00:00:00`);
-                    return Number.isFinite(parsed.getTime()) ? parsed : safeDate;
-                  })()}
-                  onChange={(date) => {
-                    if (!date) return;
-                    setCheckInDateInput(date.toISOString().slice(0, 10));
+                <button
+                  ref={checkInButtonRef}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.stopPropagation();
+                    event.preventDefault();
                   }}
-                  lang={lang}
-                />
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (checkInCalendarOpen) {
+                      setCheckInCalendarOpen(false);
+                      return;
+                    }
+                    openCheckInCalendar();
+                  }}
+                  className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 px-5 text-sm font-bold flex items-center gap-3 group hover:border-text-vibrant/30 transition-all focus:bg-white focus:ring-2 focus:ring-text-vibrant/20 outline-none"
+                >
+                  <Calendar
+                    size={16}
+                    className="text-text-muted group-hover:text-text-vibrant transition-colors"
+                  />
+                  <span className="flex-1 text-left">{formatDate(safeDate)}</span>
+                </button>
+                {checkInCalendarOpen && checkInCalendarCoords && createPortal(
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                    style={{
+                      position: "fixed",
+                      top: checkInCalendarCoords.openUp ? undefined : checkInCalendarCoords.top + 8,
+                      bottom: checkInCalendarCoords.openUp
+                        ? window.innerHeight - checkInCalendarCoords.top + 8
+                        : undefined,
+                      left: checkInCalendarCoords.left,
+                      width: checkInCalendarCoords.width,
+                      maxWidth: "calc(100vw - 16px)",
+                      zIndex: ROOMIX_LAYER_Z.modalPopover,
+                    }}
+                    ref={checkInCalendarRef}
+                    className="bg-surface-base rounded-[32px] shadow-3xl border border-border-strong p-1 pointer-events-auto"
+                  >
+                    <RoomixCalendar
+                      selectedDate={safeDate}
+                      onSelect={(date) => {
+                        setCheckInDateInput(date.toISOString().slice(0, 10));
+                        setCheckInCalendarOpen(false);
+                      }}
+                      lang={lang}
+                    />
+                  </motion.div>,
+                  document.body,
+                )}
                 <p className="text-[9px] uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.checkOutSummary") || "Check-out"}: {formatDate(checkOutDate)}
                 </p>
@@ -32987,10 +33185,10 @@ const NewReservationFlow: React.FC<{
                 <label className="text-[10px] font-black uppercase tracking-widest text-text-muted ml-1">
                   {t("reservation.staffNotes")}
                 </label>
-                <textarea
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g. Guest demands high floor, quiet room..."
+                  <textarea
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Ex.: hospede solicita andar alto e quarto silencioso."
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-6 text-sm font-medium focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white h-[44px] resize-none"
                 />
               </div>
@@ -33058,7 +33256,7 @@ const NewReservationFlow: React.FC<{
                    <input
                       value={adjustmentReason}
                       onChange={(e) => setAdjustmentReason(e.target.value)}
-                      placeholder="e.g. Early bird, VIP..."
+                       placeholder="Ex.: promocao antecipada, VIP..."
                       className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                    />
                 </div>
@@ -33144,7 +33342,7 @@ const NewReservationFlow: React.FC<{
           </section>
         </div>
 
-        <div className="p-10 border-t border-border-subtle bg-surface-muted/10 flex gap-4">
+        <div className="shrink-0 p-8 border-t border-border-subtle bg-surface-muted/10 flex gap-4">
           <button
             onClick={onClose}
             className="flex-1 py-4 border border-border-subtle rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-surface-muted transition-all"
@@ -33300,16 +33498,29 @@ const FullReservationView: React.FC<{
   const checkOutDate = new Date(
     booking.start.getTime() + booking.duration * 86400000,
   );
+  const room = rooms.find((r) => r.id === booking.roomId);
+  const reservationDisplayCode = displayGetReservationDisplayCode(booking);
+  const invoiceDisplayCode = displayGetInvoiceDisplayCode({
+    id: booking.id,
+    reservationId: booking.id,
+    issueDate: new Date(),
+  });
+  const roomDisplayName = displayGetRoomDisplayName({
+    id: booking.roomId,
+    unitNumber: room?.unitNumber,
+    displayName: room?.displayName,
+    name: room?.name,
+  });
   const [emailData, setEmailData] = useState({
-    to: `guest_${booking.id.toLowerCase()}@roomix-service.com`,
+    to: booking.email || "",
     subject: t("invoice.emailSubjectTemplate", {
-      id: booking.id.replace("RES", "INV"),
+      id: invoiceDisplayCode,
       name: property.name,
     }),
     message: t("invoice.emailMessageTemplate", {
       guest: booking.guest,
       property: property.name,
-      id: booking.id,
+      id: reservationDisplayCode,
       start: formatDate(booking.start),
       end: formatDate(checkOutDate),
     }),
@@ -33317,8 +33528,6 @@ const FullReservationView: React.FC<{
   const totalAccommodation = booking.totalPrice ?? (booking.price ? booking.price * booking.duration : 0);
   const paidAmount = getBookingPaidAmount(booking, totalAccommodation);
   const balance = Math.max(0, totalAccommodation - paidAmount);
-
-  const room = rooms.find((r) => r.id === booking.roomId);
 
   const nights = Array.from({ length: booking.duration }).map((_, i) => {
     const date = new Date(booking.start.getTime() + i * 86400000);
@@ -33440,7 +33649,7 @@ const FullReservationView: React.FC<{
     confirmStyle = "bg-text-vibrant",
     maxWidth = "max-w-lg",
   }: any) => (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -33453,6 +33662,7 @@ const FullReservationView: React.FC<{
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
         className={`relative bg-white w-full ${maxWidth} rounded-[32px] shadow-2xl overflow-hidden border border-border-subtle`}
+        style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}
       >
         <div className="p-8">
           <div className="flex items-center gap-4 mb-6">
@@ -33464,7 +33674,7 @@ const FullReservationView: React.FC<{
                 {title}
               </h3>
               <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest">
-                {t("reservation.id")}: {booking.id}
+                {t("reservation.id")}: {reservationDisplayCode}
               </p>
             </div>
           </div>
@@ -33535,7 +33745,7 @@ const FullReservationView: React.FC<{
                         </h3>
                         <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted mt-1 font-mono">
                           {t("invoice.folio")} #
-                          {booking.id.replace("RES", "INV")}-2024
+                          {invoiceDisplayCode}
                         </p>
                       </div>
                     </div>
@@ -33678,7 +33888,7 @@ const FullReservationView: React.FC<{
                   </div>
                   <input
                     type="email"
-                    defaultValue={`guest_${booking.id.toLowerCase()}@roomix.com`}
+                    defaultValue={booking.email || ""}
                     className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3.5 pl-12 pr-4 text-xs font-bold outline-none focus:ring-4 focus:ring-text-vibrant/10 focus:bg-white transition-all shadow-inner"
                   />
                 </div>
@@ -33739,7 +33949,7 @@ const FullReservationView: React.FC<{
                   <p className="text-[9px] font-black uppercase text-text-muted mb-1">
                     {t("common.current")}
                   </p>
-                  <p className="text-lg font-black">{booking.roomId}</p>
+                  <p className="text-lg font-black">{roomDisplayName}</p>
                 </div>
                 <ChevronRight className="text-text-muted/30" />
                 <div className="text-center flex-1">
@@ -34125,7 +34335,7 @@ const FullReservationView: React.FC<{
                         {t("reservation.assignedResource")}
                       </p>
                       <h4 className="text-lg font-black uppercase tracking-tighter text-text-main">
-                        {t("reservation.unit")} {booking.roomId}{" "}
+                        {t("reservation.unit")} {roomDisplayName}{" "}
                         {booking.bedId
                           ? `• ${t("reservation.bed")} ${booking.bedId.toUpperCase()}`
                           : ""}
@@ -34667,42 +34877,52 @@ const Dashboard = ({
                     </p>
                   </div>
                 ) : (
-                  recentBookings.map((b) => (
-                    <div
-                      key={b.id}
-                      onClick={() => {
-                        onOpenBooking?.(b);
-                      }}
-                      className="p-4 rounded-3xl hover:bg-surface-muted/50 transition-all flex items-center justify-between group cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-surface-muted border border-border-subtle flex items-center justify-center font-black text-text-vibrant group-hover:bg-white group-hover:shadow-md transition-all">
-                          <CalendarCheck size={16} />
+                  recentBookings.map((b) => {
+                    const bookingRoom = rooms.find((room) => room.id === b.roomId);
+                    const reservationCode = displayGetReservationDisplayCode(b);
+                    const roomName = displayGetRoomDisplayName({
+                      id: b.roomId,
+                      unitNumber: bookingRoom?.unitNumber,
+                      displayName: bookingRoom?.displayName,
+                      name: bookingRoom?.name,
+                    });
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => {
+                          onOpenBooking?.(b);
+                        }}
+                        className="p-4 rounded-3xl hover:bg-surface-muted/50 transition-all flex items-center justify-between group cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-2xl bg-surface-muted border border-border-subtle flex items-center justify-center font-black text-text-vibrant group-hover:bg-white group-hover:shadow-md transition-all">
+                            <CalendarCheck size={16} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-black text-text-main">
+                              {b.guest}
+                            </p>
+                            <p className="text-[10px] text-text-muted font-bold">
+                              {reservationCode} · {formatDate(b.start, "short")}
+                            </p>
+                            <p className="text-[9px] text-text-muted/70 font-black uppercase tracking-widest mt-1">
+                              {t("dashboard.roomNights", {
+                                roomId: roomName,
+                                count: b.duration,
+                              })}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-xs font-black text-text-main">
-                            {b.guest}
-                          </p>
-                          <p className="text-[10px] text-text-muted font-bold">
-                            {(b.reservationCode || b.id)} · {formatDate(b.start, "short")}
-                          </p>
-                          <p className="text-[9px] text-text-muted/70 font-black uppercase tracking-widest mt-1">
-                            {t("dashboard.roomNights", {
-                              roomId: b.roomId,
-                              count: b.duration,
-                            })}
-                          </p>
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`inline-flex items-center whitespace-nowrap text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg ${getPaymentStatusBadgeClass(b)}`}
+                          >
+                            {t(`reservation.${getPaymentStatusKey(b)}`)}
+                          </span>
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <span
-                          className={`inline-flex items-center whitespace-nowrap text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg ${getPaymentStatusBadgeClass(b)}`}
-                        >
-                          {t(`reservation.${getPaymentStatusKey(b)}`)}
-                        </span>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -35705,7 +35925,7 @@ const CheckinQueueView = ({
                           {booking.guestName}
                         </h4>
                         <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest mt-1">
-                          Room {booking.roomNumber} • {t("checkin.pendingInspection")}
+                          {displayGetRoomDisplayName({ id: booking.roomNumber, number: booking.roomNumber })} • {t("checkin.pendingInspection")}
                         </p>
                       </div>
                     </div>
@@ -36563,7 +36783,7 @@ const InventoryView = ({
 
       <AnimatePresence>
         {editingProduct && (
-          <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
+          <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -36703,7 +36923,7 @@ const InventoryView = ({
           </div>
         )}
         {selectingGuest && (
-          <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
+          <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
              <motion.div 
                initial={{ opacity: 0 }} 
                animate={{ opacity: 1 }} 
@@ -36741,13 +36961,13 @@ const InventoryView = ({
                        className="w-full p-4 rounded-2xl border border-border-subtle hover:border-text-vibrant/40 hover:bg-text-vibrant/5 transition-all text-left flex items-center justify-between group"
                      >
                        <div className="flex items-center gap-4">
-                          <div className="w-10 h-10 rounded-xl bg-surface-muted flex items-center justify-center text-xs font-black group-hover:bg-text-vibrant group-hover:text-white transition-all">
-                             {b.roomNumber}
-                          </div>
-                          <div>
-                             <h4 className="text-xs font-black uppercase tracking-tight">{b.guestName}</h4>
-                             <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest opacity-60">Ref: {b.id}</p>
-                          </div>
+                             <div className="w-10 h-10 rounded-xl bg-surface-muted flex items-center justify-center text-xs font-black group-hover:bg-text-vibrant group-hover:text-white transition-all">
+                              {displayGetRoomShortCode({ id: b.roomNumber, number: b.roomNumber })}
+                           </div>
+                           <div>
+                              <h4 className="text-xs font-black uppercase tracking-tight">{b.guestName}</h4>
+                              <p className="text-[9px] font-bold text-text-muted uppercase tracking-widest opacity-60">Ref: {displayGetReservationDisplayCode(b)}</p>
+                           </div>
                        </div>
                        <div className="text-[9px] font-black uppercase tracking-widest text-text-muted opacity-40 group-hover:text-text-vibrant group-hover:opacity-100 transition-all flex items-center gap-2">
                           Select <ArrowRight size={12} />
@@ -38159,10 +38379,13 @@ const ReservationMap = ({
                   )}
                   {filteredBookings.map((b) => {
                     const bookingRoom = safeRooms.find((r) => r.id === b.roomId);
-                    const bookingRoomLabel =
-                      getRoomUnitNumber(bookingRoom) ||
-                      getRoomDisplayReference(bookingRoom) ||
-                      b.roomId;
+                    const bookingRoomLabel = displayGetRoomDisplayName({
+                      id: b.roomId,
+                      unitNumber: bookingRoom?.unitNumber,
+                      displayName: bookingRoom?.displayName,
+                      name: bookingRoom?.name,
+                    });
+                    const reservationCode = displayGetReservationDisplayCode(b);
                     return (
                     <tr
                       key={b.id}
@@ -38171,7 +38394,7 @@ const ReservationMap = ({
                       <td className="px-8 py-5">
                         <div className="flex items-center gap-3">
                           <span className="text-[10px] font-black text-text-main font-mono bg-surface-muted p-1.5 rounded-lg border border-border-subtle">
-                            {b.id}
+                            {reservationCode}
                           </span>
                           {b.hasDebt && (
                             <div className="w-1.5 h-1.5 rounded-full bg-state-unpaid shadow-[0_0_8px_rgba(239,68,68,1)] animate-pulse" />
@@ -39608,7 +39831,7 @@ const MessagesView = ({
 
       {/* Template Editor Modal */}
       {editingTemplate && (
-        <div className="fixed inset-0 z-[600] flex items-center justify-center p-4">
+        <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <div
             className="absolute inset-0 bg-text-main/40 backdrop-blur-md"
             onClick={() => setEditingTemplate(null)}
@@ -42915,7 +43138,7 @@ const OwnerActivationModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -44913,8 +45136,12 @@ const NetworkMapPreview = ({
                     ) : (
                       propertyRooms.map((room) => {
                         const roomBookings = bookingsByRoom[room.id] || [];
-                        const roomLabel =
-                          getRoomUnitNumber(room) || getRoomDisplayReference(room) || room.id;
+                        const roomLabel = displayGetRoomDisplayName({
+                          id: room.id,
+                          unitNumber: room.unitNumber,
+                          displayName: room.displayName,
+                          name: room.name,
+                        });
                         const roomReference =
                           getRoomDisplayReference(room) || room.type || room.typeId || t("reservation.unit");
                         return (
@@ -44976,7 +45203,7 @@ const NetworkMapPreview = ({
                                   <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
                                       <p className="text-[11px] font-black uppercase text-text-main truncate">
-                                        {booking.guest || booking.id}
+                                        {booking.guest || displayGetReservationDisplayCode(booking)}
                                       </p>
                                       <p className="mt-1 text-[8px] font-bold text-text-muted truncate">
                                         {formatDate(booking.start, { day: "2-digit", month: "short" })} - {" "}
@@ -45055,8 +45282,20 @@ const NetworkMapPreview = ({
                 <PropertyTagBadge property={selectedReservation.property} lang={lang} />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
-                    [t("reservation.guest"), selectedReservation.booking.guest || selectedReservation.booking.id],
-                    [t("reservation.unit"), getRoomUnitNumber(selectedReservation.room) || getRoomDisplayReference(selectedReservation.room) || selectedReservation.room.id],
+                    [
+                      t("reservation.guest"),
+                      selectedReservation.booking.guest ||
+                        displayGetReservationDisplayCode(selectedReservation.booking),
+                    ],
+                    [
+                      t("reservation.unit"),
+                      displayGetRoomDisplayName({
+                        id: selectedReservation.room.id,
+                        unitNumber: selectedReservation.room.unitNumber,
+                        displayName: selectedReservation.room.displayName,
+                        name: selectedReservation.room.name,
+                      }),
+                    ],
                     [t("reservation.status"), getLocalizedBookingStatus(selectedReservation.booking, t)],
                     [t("reservation.paymentStatus"), getLocalizedBookingPaymentStatus(selectedReservation.booking, t)],
                     [t("reservation.source"), selectedReservation.booking.channel || t("channels.direct")],
@@ -46068,7 +46307,7 @@ const SupportSessionModal = ({
   const [duration, setDuration] = useState("1h");
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+    <div className="fixed inset-0 flex items-center justify-center p-4" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -46578,7 +46817,7 @@ const PromotionsManager = ({
 
       {/* Promotion Add/Edit Modal */}
       {(isAdding || editingItem) && (
-        <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4 sm:p-6 md:p-8">
+        <div className="fixed inset-0 flex items-center justify-center p-4 sm:p-6 md:p-8" style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -48622,6 +48861,12 @@ export default function App() {
   const [reservationCheckingOutIds, setReservationCheckingOutIds] = useState<string[]>([]);
   useEffect(() => {
     setSelectedFullBooking(null);
+    setV2PendingNewReservation(null);
+    setV2PendingBlock(null);
+    setReservationCheckingInIds([]);
+    setReservationCheckingOutIds([]);
+    reservationCheckInFlightRef.current.clear();
+    reservationCheckOutFlightRef.current.clear();
   }, [property.id]);
   const [showSupportLauncher, setShowSupportLauncher] = useState<{
     mode: "read-only" | "elevated";
@@ -49708,7 +49953,12 @@ export default function App() {
   const createCheckoutCleaningTask = useCallback(
     async (booking: Booking, room: Room) => {
       if (!getEnabledModulesForProperty(property).includes("housekeeping")) return null;
-      const roomName = getRoomDisplayReference(room) || room.displayName || room.id;
+      const roomName = displayGetRoomDisplayName({
+        id: room.id,
+        unitNumber: room.unitNumber,
+        displayName: room.displayName,
+        name: room.name,
+      });
       try {
         const result = await housekeepingApiService.createTask(property.id, {
           roomId: room.id,
@@ -50052,7 +50302,7 @@ export default function App() {
         ? {
             type: "reservation",
             id: selectedFullBooking.id,
-            label: selectedFullBooking.reservationCode || selectedFullBooking.id,
+            label: displayGetReservationDisplayCode(selectedFullBooking),
           }
         : activeScope === "NETWORK"
           ? {
@@ -50355,6 +50605,7 @@ export default function App() {
                               bookings={bookings as never}
                               daysCount={14}
                               pastDaysOffset={property.preferences?.mapPastDaysOffset}
+                              locale={lang}
                               isReadOnly={reservationMapReadOnly}
                               rateCells={v2RateCellLookup}
                               defaultPriceByRoom={enrichedRooms.reduce((acc, room) => {
@@ -50504,12 +50755,17 @@ export default function App() {
                               const endDate = new Date(v2PendingBlock.startDate);
                               endDate.setDate(endDate.getDate() + v2PendingBlock.nights);
                               const endISO = endDate.toISOString().slice(0, 10);
-                              const roomLabel = (room as { displayName?: string; name?: string; number?: string | number }).displayName
-                                || (room as { name?: string }).name
-                                || `Quarto ${(room as { number?: string | number }).number ?? room.id}`;
+                              const roomLabel = displayGetRoomDisplayName({
+                                id: room.id,
+                                number: (room as { number?: string | number }).number,
+                                unitNumber: room.unitNumber,
+                                displayName: room.displayName,
+                                name: room.name,
+                              });
                               return (
                                 <div
-                                  className="fixed inset-0 z-[1500] flex items-center justify-center p-4"
+                                  className="fixed inset-0 flex items-center justify-center p-4"
+                                  style={{ zIndex: ROOMIX_LAYER_Z.modalBackdrop }}
                                   onClick={() => setV2PendingBlock(null)}
                                   role="dialog"
                                   aria-modal="true"
@@ -50517,7 +50773,8 @@ export default function App() {
                                 >
                                   <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
                                   <div
-                                    className="relative z-10 bg-white rounded-3xl border border-border-subtle shadow-2xl max-w-md w-full p-7"
+                                    className="relative bg-white rounded-3xl border border-border-subtle shadow-2xl max-w-md w-full p-7"
+                                    style={{ zIndex: ROOMIX_LAYER_Z.modalContent }}
                                     onClick={(event) => event.stopPropagation()}
                                   >
                                     <h3 id="v2-block-title" className="text-xl font-black uppercase tracking-tight text-text-main mb-1">

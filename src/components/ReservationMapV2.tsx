@@ -25,6 +25,20 @@ import {
   computeReservationMapStartDate,
   normalizePastDaysOffset,
 } from "../utils/reservationMapDate";
+import { getRoomDisplayName, getRoomShortCode } from "../utils/displayIdentity";
+import {
+  ReservationMapCalendarMode,
+  getReservationMapCalendarMonthLabels,
+  getReservationMapCalendarTitleParts,
+  getReservationMapCalendarWeekdayLabels,
+  getReservationMapCalendarYearBlock,
+  shiftReservationMapCalendarViewDate,
+} from "../utils/reservationMapCalendar";
+
+const RMV2_LAYER_Z = {
+  floatingMenu: 1000,
+  popover: 1000,
+} as const;
 
 export interface ReservationMapV2Booking {
   id: string;
@@ -43,6 +57,7 @@ export interface ReservationMapV2Booking {
 export interface ReservationMapV2Room {
   id: string;
   number?: string | number | null;
+  unitNumber?: string | number | null;
   displayName?: string | null;
   name?: string | null;
   typeId?: string | null;
@@ -86,6 +101,7 @@ export interface ReservationMapV2Props {
   /** Fallback per-room base price (used when rateCells has no entry). */
   defaultPriceByRoom?: Record<string, number>;
   currency?: string;
+  locale?: string;
   isReadOnly?: boolean;
   onOpenReservation?: (b: ReservationMapV2Booking) => void;
   /**
@@ -263,8 +279,8 @@ const prepareRoom = (
   else tagParts.push("Standard");
   if (capacity > 0) tagParts.push(`${capacity} hósp.`);
   const tag = tagParts.join(" · ");
-  const number = String(room.number ?? "").padStart(2, "0") || "—";
-  const name = room.displayName || room.name || `Quarto ${number}`;
+  const number = getRoomShortCode(room);
+  const name = getRoomDisplayName(room);
 
   const myBookings = bookings.filter(
     (b) => b.roomId === room.id && b.status !== "cancelled" && b.status !== "no_show",
@@ -682,6 +698,7 @@ const Topbar: React.FC<{
   onNext?: () => void;
   onSetStartDate: (date: Date) => void;
   onCreate?: () => void;
+  locale?: string;
   viewMode: "timeline" | "list";
   onViewModeChange: (mode: "timeline" | "list") => void;
 }> = ({
@@ -695,6 +712,7 @@ const Topbar: React.FC<{
   onNext,
   onSetStartDate,
   onCreate,
+  locale,
   viewMode,
   onViewModeChange,
 }) => {
@@ -705,23 +723,27 @@ const Topbar: React.FC<{
   // popover opens (and on viewport resize, so the popover keeps its alignment
   // if the topbar layout shifts).
   const [calendarAnchorRect, setCalendarAnchorRect] = useState<DOMRect | null>(null);
+  const syncCalendarAnchor = useCallback(() => {
+    const rect =
+      datePillBtnRef.current?.getBoundingClientRect() ||
+      calendarWrapRef.current?.getBoundingClientRect() ||
+      null;
+    setCalendarAnchorRect(rect);
+    return rect;
+  }, []);
   useEffect(() => {
     if (!calendarOpen) {
       setCalendarAnchorRect(null);
       return;
     }
-    const sync = () => {
-      const rect = datePillBtnRef.current?.getBoundingClientRect() || null;
-      setCalendarAnchorRect(rect);
-    };
-    sync();
-    window.addEventListener("resize", sync);
-    window.addEventListener("scroll", sync, true);
+    syncCalendarAnchor();
+    window.addEventListener("resize", syncCalendarAnchor);
+    window.addEventListener("scroll", syncCalendarAnchor, true);
     return () => {
-      window.removeEventListener("resize", sync);
-      window.removeEventListener("scroll", sync, true);
+      window.removeEventListener("resize", syncCalendarAnchor);
+      window.removeEventListener("scroll", syncCalendarAnchor, true);
     };
-  }, [calendarOpen]);
+  }, [calendarOpen, syncCalendarAnchor]);
   const [rangeOpen, setRangeOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   // Close any open menu when the user clicks outside the topbar.
@@ -785,7 +807,18 @@ const Topbar: React.FC<{
             className="rmv2-date-pill"
             aria-haspopup="dialog"
             aria-expanded={calendarOpen}
-            onClick={() => setCalendarOpen((current) => !current)}
+            onClick={() => {
+              setRangeOpen(false);
+              setFilterOpen(false);
+              setCalendarOpen((current) => {
+                if (current) {
+                  setCalendarAnchorRect(null);
+                  return false;
+                }
+                syncCalendarAnchor();
+                return true;
+              });
+            }}
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="mint">
               <rect x="2" y="3" width="12" height="11" rx="1.5" />
@@ -796,7 +829,7 @@ const Topbar: React.FC<{
               <polyline points="3 5 6 8 9 5" />
             </svg>
           </button>
-          {calendarOpen && (
+          {calendarOpen && calendarAnchorRect && (
             <RmvCalendarPopover
               selectedDate={effectiveStart}
               anchorRect={calendarAnchorRect}
@@ -804,6 +837,7 @@ const Topbar: React.FC<{
                 onSetStartDate(date);
               }}
               onClose={() => setCalendarOpen(false)}
+              locale={locale}
             />
           )}
         </div>
@@ -912,7 +946,16 @@ const Topbar: React.FC<{
             </div>
           )}
         </div>
-        <button type="button" className="rmv2-btn rmv2-btn--primary" onClick={onCreate}>
+        <button
+          type="button"
+          className="rmv2-btn rmv2-btn--primary"
+          onClick={() => {
+            setCalendarOpen(false);
+            setRangeOpen(false);
+            setFilterOpen(false);
+            onCreate?.();
+          }}
+        >
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M8 3v10M3 8h10" />
           </svg>
@@ -1081,11 +1124,7 @@ const BlockDetailPanel: React.FC<{
           <div className="flex items-baseline justify-between gap-4">
             <dt className="text-text-muted text-[12px] uppercase tracking-wider font-semibold">Unidade</dt>
             <dd className="text-text-main font-semibold truncate">
-              {/* booking.guest holds the block reason; the room name we want
-                  lives one level up in the prepared room. */}
-              {/* Fallback chain: prepared.roomNumber via resv (not exposed here),
-                  so we surface what we have. */}
-              Quarto {String(booking.roomId).slice(-4).toUpperCase()}
+              {getRoomDisplayName({ id: booking.roomId })}
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-4">
@@ -1155,13 +1194,15 @@ const RmvCalendarPopover: React.FC<{
   selectedDate: Date;
   onSelect: (date: Date) => void;
   onClose: () => void;
+  locale?: string;
   /** DOMRect of the anchor element (the date pill). We use it to position
    *  the calendar via fixed coords once it's portaled out of the topbar — this
    *  is what fixes the "popover hidden behind the grid" bug: the popover no
    *  longer lives inside any container that creates a stacking context. */
   anchorRect?: DOMRect | null;
-}> = ({ selectedDate, onSelect, onClose, anchorRect }) => {
+}> = ({ selectedDate, onSelect, onClose, locale, anchorRect }) => {
   const [viewDate, setViewDate] = useState<Date>(() => startOfDay(selectedDate));
+  const [calendarMode, setCalendarMode] = useState<ReservationMapCalendarMode>("day");
   const ref = React.useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1174,6 +1215,7 @@ const RmvCalendarPopover: React.FC<{
     const handleClick = (event: MouseEvent) => {
       if (!ref.current) return;
       if (ref.current.contains(event.target as Node)) return;
+      if (event.target instanceof Element && event.target.closest(".rmv2-date-pill")) return;
       onClose();
     };
     window.addEventListener("keydown", handleKey);
@@ -1187,22 +1229,24 @@ const RmvCalendarPopover: React.FC<{
   // Resolve absolute position from the anchor rect. Caps to viewport bounds so
   // the calendar never renders off-screen (right-edge case on mobile).
   const positionStyle: React.CSSProperties = useMemo(() => {
-    if (!anchorRect) return { position: "relative" };
+    if (!anchorRect) return { position: "fixed", top: 8, left: 8, zIndex: RMV2_LAYER_Z.popover, width: 296 };
     const calendarWidth = 296;
     const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - calendarWidth - 8));
     const top = anchorRect.bottom + 6;
-    return { position: "fixed", top, left, zIndex: 1100, width: calendarWidth };
+    return { position: "fixed", top, left, zIndex: RMV2_LAYER_Z.popover, width: calendarWidth };
   }, [anchorRect]);
 
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
   const today = startOfDay(new Date());
-  const monthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(viewDate);
+  const titleParts = getReservationMapCalendarTitleParts(viewDate, locale);
+  const monthLabels = getReservationMapCalendarMonthLabels(locale);
+  const yearBlock = getReservationMapCalendarYearBlock(year);
   const firstDayOfMonth = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const padding = Array.from({ length: firstDayOfMonth }, (_, i) => i);
   const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-  const dowLabels = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  const dowLabels = getReservationMapCalendarWeekdayLabels(locale);
 
   const isSameDate = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -1213,53 +1257,134 @@ const RmvCalendarPopover: React.FC<{
         <button
           type="button"
           className="rmv2-calendar-popover__nav"
-          aria-label="Mês anterior"
-          onClick={() => setViewDate(new Date(year, month - 1, 1))}
+          aria-label="Periodo anterior"
+          onClick={() =>
+            setViewDate((current) => shiftReservationMapCalendarViewDate(current, calendarMode, -1))
+          }
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="10 4 6 8 10 12" />
           </svg>
         </button>
-        <span className="rmv2-calendar-popover__month">{monthLabel}</span>
+        <div className="rmv2-calendar-popover__month" aria-live="polite">
+          {calendarMode === "day" &&
+            titleParts.map((part, index) => {
+              if (part.type === "month") {
+                return (
+                  <button
+                    key={`${part.type}-${index}`}
+                    type="button"
+                    className="rmv2-calendar-popover__title-btn"
+                    onClick={() => setCalendarMode("month")}
+                  >
+                    {part.value}
+                  </button>
+                );
+              }
+              if (part.type === "year") {
+                return (
+                  <button
+                    key={`${part.type}-${index}`}
+                    type="button"
+                    className="rmv2-calendar-popover__title-btn"
+                    onClick={() => setCalendarMode("year")}
+                  >
+                    {part.value}
+                  </button>
+                );
+              }
+              return <span key={`${part.type}-${index}`}>{part.value}</span>;
+            })}
+          {calendarMode === "month" && (
+            <button
+              type="button"
+              className="rmv2-calendar-popover__title-btn"
+              onClick={() => setCalendarMode("year")}
+            >
+              {year}
+            </button>
+          )}
+          {calendarMode === "year" && `${yearBlock[0]} - ${yearBlock[yearBlock.length - 1]}`}
+        </div>
         <button
           type="button"
           className="rmv2-calendar-popover__nav"
-          aria-label="Próximo mês"
-          onClick={() => setViewDate(new Date(year, month + 1, 1))}
+          aria-label="Proximo periodo"
+          onClick={() =>
+            setViewDate((current) => shiftReservationMapCalendarViewDate(current, calendarMode, 1))
+          }
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="6 4 10 8 6 12" />
           </svg>
         </button>
       </div>
-      <div className="rmv2-calendar-popover__dow-row">
-        {dowLabels.map((d) => (
-          <span key={d} className="rmv2-calendar-popover__dow">{d}</span>
-        ))}
-      </div>
-      <div className="rmv2-calendar-popover__grid">
-        {padding.map((p) => (
-          <span key={`pad-${p}`} className="rmv2-calendar-popover__cell rmv2-calendar-popover__cell--blank" />
-        ))}
-        {days.map((day) => {
-          const date = new Date(year, month, day);
-          const isToday = isSameDate(date, today);
-          const isSelected = isSameDate(date, selectedDate);
-          return (
+      {calendarMode === "day" && (
+        <>
+          <div className="rmv2-calendar-popover__dow-row">
+            {dowLabels.map((d) => (
+              <span key={d} className="rmv2-calendar-popover__dow">{d}</span>
+            ))}
+          </div>
+          <div className="rmv2-calendar-popover__grid">
+            {padding.map((p) => (
+              <span key={`pad-${p}`} className="rmv2-calendar-popover__cell rmv2-calendar-popover__cell--blank" />
+            ))}
+            {days.map((day) => {
+              const date = new Date(year, month, day);
+              const isToday = isSameDate(date, today);
+              const isSelected = isSameDate(date, selectedDate);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className={`rmv2-calendar-popover__cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`}
+                  onClick={() => {
+                    onSelect(date);
+                    onClose();
+                  }}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {calendarMode === "month" && (
+        <div className="rmv2-calendar-popover__choice-grid" role="grid" aria-label="Selecionar mes">
+          {monthLabels.map((label, index) => (
             <button
-              key={day}
+              key={label}
               type="button"
-              className={`rmv2-calendar-popover__cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}`}
+              className={`rmv2-calendar-popover__choice ${index === month ? "is-selected" : ""}`}
               onClick={() => {
-                onSelect(date);
-                onClose();
+                setViewDate(new Date(year, index, 1));
+                setCalendarMode("day");
               }}
             >
-              {day}
+              {label}
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
+      {calendarMode === "year" && (
+        <div className="rmv2-calendar-popover__choice-grid" role="grid" aria-label="Selecionar ano">
+          {yearBlock.map((candidateYear) => (
+            <button
+              key={candidateYear}
+              type="button"
+              className={`rmv2-calendar-popover__choice ${candidateYear === year ? "is-selected" : ""}`}
+              onClick={() => {
+                setViewDate(new Date(candidateYear, month, 1));
+                setCalendarMode("month");
+              }}
+            >
+              {candidateYear}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="rmv2-calendar-popover__foot">
         <button
           type="button"
@@ -1397,6 +1522,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   pastDaysOffset = DEFAULT_PAST_DAYS_OFFSET,
   rateCells,
   defaultPriceByRoom,
+  locale,
   onOpenReservation,
   onCreateReservation,
   onPrevPeriod,
@@ -1700,6 +1826,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
             onCreateReservation({ roomId: preparedRoomsAll[0].room.id, date: firstDay.date });
           }
         }}
+        locale={locale}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
       />
@@ -1820,7 +1947,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
       {selectionMenu && (
         <div
           className="rmv2-selection-menu"
-          style={{ position: "fixed", left: selectionMenu.x, top: selectionMenu.y, zIndex: 60 }}
+          style={{ position: "fixed", left: selectionMenu.x, top: selectionMenu.y, zIndex: RMV2_LAYER_Z.floatingMenu }}
           onMouseDown={(event) => event.stopPropagation()}
         >
           <div className="rmv2-selection-menu__title">

@@ -41,16 +41,23 @@ export interface InvoiceDisplayInput {
 }
 
 /** A heuristic to detect "this looks like a UUID/opaque id" vs a friendly code. */
+const UUID_PATTERN = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/i;
+
 const looksLikeUuid = (value: string): boolean => {
-  // RFC 4122 v4 pattern OR generic opaque id (>= 16 hex/dash chars with hyphens).
+  // RFC 4122 pattern, including labels like "UNIDADE <uuid>".
   const trimmed = value.trim();
+  if (UUID_PATTERN.test(trimmed)) return true;
   if (trimmed.length < 16) return false;
-  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/i.test(trimmed)) {
-    return true;
-  }
   // Fallback: 24+ char string with no spaces and at least one hyphen.
   if (trimmed.length >= 24 && /^[A-Za-z0-9-]+$/.test(trimmed) && trimmed.includes("-")) return true;
   return false;
+};
+
+const friendlyNumber = (value?: string | number | null): string => {
+  if (value === undefined || value === null) return "";
+  const text = String(value).trim();
+  if (!text || looksLikeUuid(text)) return "";
+  return text;
 };
 
 /** Last 4 or 6 chars of an id, uppercase. Used for short-codes and discreet labels. */
@@ -91,9 +98,9 @@ export const getRoomDisplayName = (room?: RoomDisplayInput | null): string => {
     const text = raw?.trim();
     if (text && !looksLikeUuid(text)) return text;
   }
-  const number = room.number ?? room.unitNumber;
-  if (number !== undefined && number !== null && String(number).trim() !== "") {
-    return `Quarto ${String(number).trim()}`;
+  const number = friendlyNumber(room.number ?? room.unitNumber);
+  if (number) {
+    return `Quarto ${number}`;
   }
   const id = room.id?.trim();
   if (id) return `Quarto …${formatTruncatedId(id, 4)}`;
@@ -106,9 +113,9 @@ export const getRoomDisplayName = (room?: RoomDisplayInput | null): string => {
  */
 export const getRoomShortCode = (room?: RoomDisplayInput | null): string => {
   if (!room) return "U-?";
-  const number = room.number ?? room.unitNumber;
-  if (number !== undefined && number !== null && String(number).trim() !== "") {
-    return `U-${String(number).trim().padStart(3, "0")}`;
+  const number = friendlyNumber(room.number ?? room.unitNumber);
+  if (number) {
+    return `U-${number.padStart(3, "0")}`;
   }
   const id = room.id?.trim();
   if (id) return `U-${formatTruncatedId(id, 4)}`;

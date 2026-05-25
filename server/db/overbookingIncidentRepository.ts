@@ -133,6 +133,26 @@ export interface OverbookingIncidentStore {
     context: AuthContext,
     propertyId: string,
   ): Promise<number>;
+  /**
+   * Rooms available to host the EXISTING reservation pointed to by the
+   * incident. Filters out any room that has a conflicting active reservation
+   * (other than the incident's existing_reservation_id itself) in the
+   * [checkInDate, checkOutDate) window. Used by the relocation picker.
+   *
+   * Does NOT mutate anything. Backend remains source of truth: even after
+   * the UI presents these options, the actual relocation re-runs
+   * `ensureNoReservationConflict` inside updateReservation, so a race
+   * between picker and another booking still 409s correctly.
+   */
+  listAvailableRoomsForIncident(
+    context: AuthContext,
+    propertyId: string,
+    incidentId: string,
+  ): Promise<{
+    incident: OverbookingIncidentRecord;
+    currentRoomId: string;
+    availableRooms: Array<{ id: string; code: string | null; name: string | null; isCurrent: boolean }>;
+  }>;
 }
 
 type PropertyRow = {
@@ -476,6 +496,52 @@ export const createSqliteOverbookingIncidentStore = (
         .get(context.tenantId, propertyId) as { count: number | string } | undefined;
       return Number(row?.count || 0);
     },
+    async listAvailableRoomsForIncident(context, propertyId, incidentId) {
+      getPropertyRow(context, propertyId);
+      const incidentRow = fetchById(context.tenantId, propertyId, incidentId);
+      if (!incidentRow) throw new SecurityError(404, "OVERBOOKING_INCIDENT_NOT_FOUND");
+      const incident = recordFromRow(incidentRow);
+      const checkIn = incident.checkInDate;
+      const checkOut = incident.checkOutDate;
+      const exceptId = incident.existingReservationId || null;
+      const rows = db
+        .prepare(
+          `SELECT r.id, r.code, r.name
+           FROM rooms r
+           WHERE r.tenant_id = ? AND r.property_id = ? AND r.deleted_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM reservations rsv
+               WHERE rsv.tenant_id = r.tenant_id
+                 AND rsv.property_id = r.property_id
+                 AND rsv.room_id = r.id
+                 AND rsv.deleted_at IS NULL
+                 AND rsv.status IN ('pending','confirmed','pre_checkin','checked_in','in_stay','blocked')
+                 AND rsv.check_in_date < ?
+                 AND rsv.check_out_date > ?
+                 AND (? IS NULL OR rsv.id <> ?)
+             )
+           ORDER BY r.code, r.name`,
+        )
+        .all(
+          context.tenantId,
+          propertyId,
+          checkOut,
+          checkIn,
+          exceptId,
+          exceptId,
+        ) as Array<{ id: string; code: string | null; name: string | null }>;
+      const currentRoomId = incident.roomId;
+      return {
+        incident,
+        currentRoomId,
+        availableRooms: rows.map((r) => ({
+          id: r.id,
+          code: r.code,
+          name: r.name,
+          isCurrent: r.id === currentRoomId,
+        })),
+      };
+    },
   };
 };
 
@@ -633,6 +699,51 @@ export const createPostgresOverbookingIncidentStore = (
         [context.tenantId, propertyId],
       );
       return Number(result.rows[0]?.count || 0);
+    },
+    async listAvailableRoomsForIncident(context, propertyId, incidentId) {
+      await getPropertyRow(context, propertyId);
+      const incidentRow = await fetchById(context.tenantId, propertyId, incidentId);
+      if (!incidentRow) throw new SecurityError(404, "OVERBOOKING_INCIDENT_NOT_FOUND");
+      const incident = recordFromRow(incidentRow);
+      const checkIn = incident.checkInDate;
+      const checkOut = incident.checkOutDate;
+      const exceptId = incident.existingReservationId || null;
+      const result = await pool.query<{ id: string; code: string | null; name: string | null }>(
+        `SELECT r.id, r.code, r.name
+         FROM rooms r
+         WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.deleted_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM reservations rsv
+             WHERE rsv.tenant_id = r.tenant_id
+               AND rsv.property_id = r.property_id
+               AND rsv.room_id = r.id
+               AND rsv.deleted_at IS NULL
+               AND rsv.status = ANY($5::text[])
+               AND rsv.check_in_date < $3::date
+               AND rsv.check_out_date > $4::date
+               AND ($6::text IS NULL OR rsv.id <> $6)
+           )
+         ORDER BY r.code, r.name`,
+        [
+          context.tenantId,
+          propertyId,
+          checkOut,
+          checkIn,
+          ["pending", "confirmed", "pre_checkin", "checked_in", "in_stay", "blocked"],
+          exceptId,
+        ],
+      );
+      const currentRoomId = incident.roomId;
+      return {
+        incident,
+        currentRoomId,
+        availableRooms: result.rows.map((r) => ({
+          id: r.id,
+          code: r.code,
+          name: r.name,
+          isCurrent: r.id === currentRoomId,
+        })),
+      };
     },
   };
 };

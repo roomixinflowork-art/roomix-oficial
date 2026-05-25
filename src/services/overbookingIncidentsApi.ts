@@ -166,4 +166,32 @@ export const overbookingIncidentsApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  /**
+   * Rooms available to host the existing reservation pointed to by the
+   * incident. Backend filters by tenant + property + window conflict.
+   */
+  async listAvailableRooms(propertyId: string, incidentId: string) {
+    return requestJson<{
+      incident: OverbookingIncidentDto;
+      currentRoomId: string;
+      availableRooms: Array<{ id: string; code: string | null; name: string | null; isCurrent: boolean }>;
+    }>(base(propertyId, `/incidents/${encodeURIComponent(incidentId)}/available-rooms`));
+  },
+
+  /**
+   * Move the existing reservation pointed to by the incident to a new room.
+   * Backend re-validates conflict; on success the incident is auto-resolved
+   * with resolutionType="relocated".
+   */
+  async relocate(
+    propertyId: string,
+    incidentId: string,
+    payload: { newRoomId: string; newBedId?: string | null; notes?: string },
+  ) {
+    return requestJson<{ reservation: unknown; incident: OverbookingIncidentDto }>(
+      base(propertyId, `/incidents/${encodeURIComponent(incidentId)}/relocate`),
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+  },
 };

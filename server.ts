@@ -4841,6 +4841,121 @@ async function startServer() {
     }),
   );
 
+  // List rooms available to host the EXISTING reservation pointed to by the
+  // incident. Filters by tenant + property + (no active conflicting
+  // reservation other than the incident's existing reservation itself) for
+  // the [checkInDate, checkOutDate) window. Frontend uses this to render the
+  // "Realocar" picker. Backend remains source of truth — the actual
+  // relocation step re-runs ensureNoReservationConflict so a race between
+  // picker and another mutation still 409s.
+  app.get(
+    "/api/properties/:propertyId/overbooking/incidents/:incidentId/available-rooms",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      try {
+        const result = await getOverbookingIncidentStore().listAvailableRoomsForIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+        );
+        res.json(result);
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  // Relocate the EXISTING reservation pointed to by the incident to a new
+  // room. The flow is:
+  //   1. Validate the body has newRoomId.
+  //   2. Look up the incident (scope-checked) — must reference an existing
+  //      reservation we can move; otherwise 400.
+  //   3. Call getGuestReservationStore().updateReservation({ roomId, bedId }).
+  //      That call re-runs ensureNoReservationConflict; on 409 the
+  //      relocation is aborted and the incident is left OPEN.
+  //   4. On success: resolveOverbookingIncident with resolutionType=
+  //      "relocated" + caller notes (truncated to 2000 chars by the store).
+  // The incident is only marked resolved AFTER the reservation actually
+  // moved. If step 3 fails, status stays "open" so the operator can retry.
+  app.post(
+    "/api/properties/:propertyId/overbooking/incidents/:incidentId/relocate",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      const body = (req.body || {}) as { newRoomId?: string; newBedId?: string | null; notes?: string };
+      const newRoomId = String(body.newRoomId || "").trim();
+      if (!newRoomId) {
+        sendError(res, 400, "OVERBOOKING_RELOCATE_ROOM_REQUIRED");
+        return;
+      }
+      try {
+        const incident = await getOverbookingIncidentStore().getOverbookingIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+        );
+        if (!incident) {
+          sendError(res, 404, "OVERBOOKING_INCIDENT_NOT_FOUND");
+          return;
+        }
+        if (incident.status !== "open") {
+          sendError(res, 409, "OVERBOOKING_INCIDENT_ALREADY_CLOSED");
+          return;
+        }
+        if (!incident.existingReservationId) {
+          sendError(res, 400, "OVERBOOKING_NO_RESERVATION_TO_RELOCATE");
+          return;
+        }
+        const updated = await getGuestReservationStore().updateReservation(
+          req.security!,
+          req.params.propertyId,
+          incident.existingReservationId,
+          { roomId: newRoomId, bedId: body.newBedId ?? null } as never,
+        );
+        const resolved = await getOverbookingIncidentStore().resolveOverbookingIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+          {
+            resolutionType: "relocated",
+            notes: typeof body.notes === "string" ? body.notes : null,
+            resolvedByUserId: req.security?.actorUserId || null,
+          },
+        );
+        await recordPersistentAudit(
+          req,
+          "overbooking_incident_relocated",
+          "overbooking_incident",
+          resolved.id,
+          {
+            propertyId: resolved.propertyId,
+            reservationId: incident.existingReservationId,
+            fromRoomId: incident.roomId,
+            toRoomId: newRoomId,
+          },
+        );
+        recordAuditEvent(req, "overbooking_incident_relocated", "overbooking_incident", resolved.id, {
+          propertyId: resolved.propertyId,
+          reservationId: incident.existingReservationId,
+          fromRoomId: incident.roomId,
+          toRoomId: newRoomId,
+        });
+        res.json({ reservation: updated, incident: resolved });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
   // Simulated OTA inbound. NOT a real OTA wire — used by operators / QA to
   // exercise the conflict-to-incident flow. The endpoint:
   //   1. Tries to create a reservation against the existing backend guard.

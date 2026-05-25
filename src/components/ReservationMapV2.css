@@ -1603,3 +1603,58 @@ html[data-roomix-theme="light"] .rmv2-ovb-panel__resolve textarea {
   background: #fff;
   border-color: #d1d5db;
 }
+
+/* Relocation picker — radio list of available rooms returned by the
+   backend. We never trust the client booking cache for this list; it comes
+   straight from the property-scoped SQL query that mirrors the conflict
+   guard. */
+.rmv2-ovb-panel__relocate .rmv2-ovb-panel__meta {
+  margin-bottom: 8px;
+}
+.rmv2-ovb-panel__rooms {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  border-radius: 6px;
+  background: var(--rmv2-surface-2, #1c1f25);
+}
+.rmv2-ovb-panel__room {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.rmv2-ovb-panel__room:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.rmv2-ovb-panel__room input[type="radio"] {
+  accent-color: #ff4d4f;
+}
+.rmv2-ovb-panel__room-id {
+  font-weight: 700;
+  color: var(--rmv2-text, #e6e8ec);
+}
+.rmv2-ovb-panel__room-name {
+  color: var(--rmv2-text-dim, #8c9098);
+  font-size: 11px;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__rooms {
+  background: #f9fafb;
+  border-color: #d1d5db;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__room:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__room-id {
+  color: #1f2937;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__room-name {
+  color: #6b7280;
+}

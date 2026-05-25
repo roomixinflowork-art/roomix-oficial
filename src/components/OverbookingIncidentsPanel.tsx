@@ -76,6 +76,18 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
   const [resolveDraft, setResolveDraft] = useState<{ id: string; type: OverbookingResolutionType; notes: string } | null>(
     null,
   );
+  // Relocation state — one incident at a time, with the list of rooms loaded
+  // from the backend (the picker source of truth; we don't trust client-side
+  // booking caches for this list).
+  const [relocateDraft, setRelocateDraft] = useState<{
+    incidentId: string;
+    loading: boolean;
+    error: string | null;
+    currentRoomId: string | null;
+    selectedRoomId: string;
+    notes: string;
+    availableRooms: Array<{ id: string; code: string | null; name: string | null; isCurrent: boolean }>;
+  } | null>(null);
 
   // Defensive: close the panel automatically if the active property changes
   // from under us. We never render incidents from a property the user is not
@@ -144,6 +156,77 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
     },
     [propertyId, fetchIncidents, onIncidentsChanged],
   );
+
+  const startRelocation = useCallback(
+    async (incident: OverbookingIncidentDto) => {
+      // Loads the backend-validated availability list. We always re-load even
+      // if the operator reopens the picker — the picker is only as fresh as
+      // the moment it was opened, and the actual relocation re-validates
+      // server-side anyway.
+      setRelocateDraft({
+        incidentId: incident.id,
+        loading: true,
+        error: null,
+        currentRoomId: null,
+        selectedRoomId: "",
+        notes: incident.notes || "",
+        availableRooms: [],
+      });
+      try {
+        const data = await overbookingIncidentsApi.listAvailableRooms(propertyId, incident.id);
+        const rooms = data.availableRooms.filter((r) => !r.isCurrent);
+        setRelocateDraft({
+          incidentId: incident.id,
+          loading: false,
+          error: rooms.length === 0 ? "OVERBOOKING_NO_AVAILABLE_ROOMS" : null,
+          currentRoomId: data.currentRoomId,
+          selectedRoomId: rooms[0]?.id || "",
+          notes: incident.notes || "",
+          availableRooms: rooms,
+        });
+      } catch (e) {
+        const err = e as { code?: string; message?: string };
+        setRelocateDraft({
+          incidentId: incident.id,
+          loading: false,
+          error: err.code || err.message || "OVERBOOKING_AVAILABLE_ROOMS_ERROR",
+          currentRoomId: null,
+          selectedRoomId: "",
+          notes: incident.notes || "",
+          availableRooms: [],
+        });
+      }
+    },
+    [propertyId],
+  );
+
+  const confirmRelocation = useCallback(async () => {
+    if (!relocateDraft) return;
+    const { incidentId, selectedRoomId, notes } = relocateDraft;
+    if (!selectedRoomId) return;
+    setBusyId(incidentId);
+    try {
+      await overbookingIncidentsApi.relocate(propertyId, incidentId, {
+        newRoomId: selectedRoomId,
+        notes: notes || undefined,
+      });
+      await fetchIncidents();
+      onIncidentsChanged?.();
+      setRelocateDraft(null);
+    } catch (e) {
+      const err = e as { code?: string; message?: string };
+      setRelocateDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              error: err.code || err.message || "OVERBOOKING_RELOCATE_ERROR",
+            }
+          : prev,
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }, [relocateDraft, propertyId, fetchIncidents, onIncidentsChanged]);
 
   const counts = useMemo(() => {
     const out = { open: 0, resolved: 0, ignored: 0 };
@@ -243,7 +326,78 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
                 ) : null}
               </div>
               {incident.status === "open" ? (
-                resolveDraft && resolveDraft.id === incident.id ? (
+                relocateDraft && relocateDraft.incidentId === incident.id ? (
+                  <div className="rmv2-ovb-panel__resolve rmv2-ovb-panel__relocate">
+                    <div className="rmv2-ovb-panel__meta">
+                      Realocar reserva para outro quarto do período{" "}
+                      {formatDateRange(incident.checkInDate, incident.checkOutDate)}.
+                      Backend revalida o conflito antes de salvar.
+                    </div>
+                    {relocateDraft.loading ? (
+                      <div className="rmv2-ovb-panel__loading">Carregando disponibilidade…</div>
+                    ) : relocateDraft.availableRooms.length === 0 ? (
+                      <div className="rmv2-ovb-panel__error">
+                        {relocateDraft.error || "Nenhum quarto livre no período."}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rmv2-ovb-panel__rooms">
+                          {relocateDraft.availableRooms.map((room) => (
+                            <label key={room.id} className="rmv2-ovb-panel__room">
+                              <input
+                                type="radio"
+                                name={`relocate-${incident.id}`}
+                                value={room.id}
+                                checked={relocateDraft.selectedRoomId === room.id}
+                                onChange={() =>
+                                  setRelocateDraft({ ...relocateDraft, selectedRoomId: room.id })
+                                }
+                              />
+                              <span className="rmv2-ovb-panel__room-id">
+                                {room.code || room.name || `${room.id.slice(0, 8)}…`}
+                              </span>
+                              {room.name && room.code ? (
+                                <span className="rmv2-ovb-panel__room-name">{room.name}</span>
+                              ) : null}
+                            </label>
+                          ))}
+                        </div>
+                        <textarea
+                          value={relocateDraft.notes}
+                          placeholder="Notas (opcional)"
+                          onChange={(e) =>
+                            setRelocateDraft({ ...relocateDraft, notes: e.target.value })
+                          }
+                        />
+                        {relocateDraft.error ? (
+                          <div className="rmv2-ovb-panel__error">{relocateDraft.error}</div>
+                        ) : null}
+                      </>
+                    )}
+                    <div className="rmv2-ovb-panel__actions">
+                      <button
+                        type="button"
+                        className="rmv2-ovb-panel__btn rmv2-ovb-panel__btn--primary"
+                        disabled={
+                          busyId === incident.id ||
+                          relocateDraft.loading ||
+                          !relocateDraft.selectedRoomId ||
+                          relocateDraft.availableRooms.length === 0
+                        }
+                        onClick={() => void confirmRelocation()}
+                      >
+                        Confirmar realocação
+                      </button>
+                      <button
+                        type="button"
+                        className="rmv2-ovb-panel__btn"
+                        onClick={() => setRelocateDraft(null)}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : resolveDraft && resolveDraft.id === incident.id ? (
                   <div className="rmv2-ovb-panel__resolve">
                     <select
                       value={resolveDraft.type}
@@ -282,9 +436,19 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
                   </div>
                 ) : (
                   <div className="rmv2-ovb-panel__actions">
+                    {incident.existingReservationId ? (
+                      <button
+                        type="button"
+                        className="rmv2-ovb-panel__btn rmv2-ovb-panel__btn--primary"
+                        disabled={busyId === incident.id}
+                        onClick={() => void startRelocation(incident)}
+                      >
+                        Realocar
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      className="rmv2-ovb-panel__btn rmv2-ovb-panel__btn--primary"
+                      className="rmv2-ovb-panel__btn"
                       disabled={busyId === incident.id}
                       onClick={() =>
                         setResolveDraft({ id: incident.id, type: "relocated", notes: incident.notes || "" })

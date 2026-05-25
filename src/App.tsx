@@ -240,6 +240,7 @@ import {
   overbookingIncidentsApi,
   type OverbookingIncidentDto,
 } from "./services/overbookingIncidentsApi";
+import { selectNewOverbookingNotifications } from "./utils/overbookingNotificationDiff";
 import {
   SYSTEM_BLOCK_GUEST_NAME,
   buildSystemBlockGuestEmail,
@@ -49810,20 +49811,74 @@ export default function App() {
   // Overbooking incidents — fetched per active property. Always scoped to
   // property.id; never aggregates across properties. The fetcher is exposed
   // as a useCallback so the panel can call it after mutations.
-  const refreshOverbookingIncidents = useCallback(async () => {
-    if (!property?.id || !isReservationMapV2Enabled()) return;
-    try {
-      const data = await overbookingIncidentsApi.list(property.id, { status: "open" });
-      setV2OverbookingIncidents(data.incidents || []);
-      setV2OverbookingOpenCount(Number(data.openCount || 0));
-    } catch {
-      // Swallow — if the endpoint is missing in old deploys we keep the
-      // existing state so we don't flicker. Smoke + endpoint tests cover
-      // the success path.
-    }
-  }, [property?.id]);
+  //
+  // A "seen" ref tracks ids the user has already been notified about. The
+  // poll diff-checks open incidents against this set, and showToast() fires
+  // ONLY for first-sight ids — replay/idempotent backend creates do not
+  // re-toast, and the toast disappears in 4s without burying the operator.
+  // The set is scoped to property.id and cleared on property switch via the
+  // existing useEffect that resets v2Overbooking* state.
+  const overbookingSeenIdsRef = useRef<Set<string>>(new Set());
+  const refreshOverbookingIncidents = useCallback(
+    async (options: { silent?: boolean } = {}) => {
+      if (!property?.id || !isReservationMapV2Enabled()) return;
+      try {
+        const data = await overbookingIncidentsApi.list(property.id, { status: "open" });
+        const incidents = data.incidents || [];
+        setV2OverbookingIncidents(incidents);
+        setV2OverbookingOpenCount(Number(data.openCount || 0));
+        // Toast for newly-seen open incidents. The diff helper enforces:
+        //   - status === "open"
+        //   - id NOT in seenIds
+        //   - event scope matches active scope (defense in depth via
+        //     canDisplayOperationalEvent — see notificationScope.ts).
+        // Pure helper isolated in src/utils/overbookingNotificationDiff.ts
+        // so it can be unit-tested.
+        if (!options.silent) {
+          const fresh = selectNewOverbookingNotifications(incidents, {
+            seenIds: overbookingSeenIdsRef.current,
+            activeScope: {
+              propertyId: property.id,
+              tenantId: property.tenantId,
+              accountId: property.accountId,
+            },
+          });
+          for (const inc of fresh) {
+            overbookingSeenIdsRef.current.add(inc.id);
+            const roomShort = inc.roomId ? inc.roomId.slice(0, 8) : "—";
+            showToast(
+              `Overbooking detectado · ${inc.sourceChannel} enviou reserva para ${roomShort}… em período já ocupado.`,
+              "warning",
+              { label: "Ver conflito", onClick: () => setV2OverbookingPanelOpen(true) },
+            );
+          }
+        } else {
+          // On a silent refresh (initial load / post-mutation) we still want
+          // to seed the seen set so the next real poll doesn't fire a toast
+          // for ids that were already present.
+          for (const inc of incidents) {
+            if (inc.status === "open") overbookingSeenIdsRef.current.add(inc.id);
+          }
+        }
+      } catch {
+        // Swallow — if the endpoint is missing in old deploys we keep the
+        // existing state so we don't flicker. Smoke + endpoint tests cover
+        // the success path.
+      }
+    },
+    [property?.id, property?.tenantId, property?.accountId, showToast],
+  );
   useEffect(() => {
-    void refreshOverbookingIncidents();
+    // Reset the seen set on property switch so the next poll fires toasts
+    // for THIS property's open incidents (we don't re-toast stale alerts
+    // from an old session, but we DO want the operator to know about
+    // unattended incidents the first time they land on a property).
+    overbookingSeenIdsRef.current = new Set();
+    void refreshOverbookingIncidents({ silent: true });
+    const interval = setInterval(() => {
+      void refreshOverbookingIncidents();
+    }, 30_000);
+    return () => clearInterval(interval);
   }, [refreshOverbookingIncidents]);
 
   // Set of reservation ids that should render with the OVERBOOKING badge.

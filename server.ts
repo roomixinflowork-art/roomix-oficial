@@ -26,6 +26,23 @@ import {
   type OverbookingSourceChannel,
 } from "./server/db/overbookingIncidentRepository.ts";
 import {
+  channelManagerInboundRoomMappingStore,
+  seedRoomMappingsFromEnv,
+} from "./server/channelManagerInboundRoomMapping.ts";
+import {
+  ALLOWED_INBOUND_MODES,
+  normalizeInboundReservationPayload,
+  computeInboundIdempotencyKey,
+  sanitizeInboundForLogging,
+  type ChannelManagerInboundChannel,
+  type ChannelManagerInboundMode,
+  type InboundOutcome,
+} from "./src/utils/channelManagerInboundContract.ts";
+import {
+  buildChannelManagerInboundContext,
+  SYSTEM_INBOUND_USER_ID,
+} from "./server/channelManagerInboundAuth.ts";
+import {
   createPaymentCheckout,
   getPaymentProvider,
   mercadoPagoProvider,
@@ -2212,6 +2229,392 @@ async function startServer() {
     recordAuditEvent(req, "channel_manager_webhook_received", "webhook", String(req.body?.eventType || "unknown"));
     res.status(200).send("OK");
   });
+
+  // ----------------------------------------------------------------------
+  // Channel Manager INBOUND reservation webhook (homologation).
+  //
+  // Pipeline:
+  //   1. HMAC signature validation (validateWebhookSignature, same gate as
+  //      the existing /api/webhooks/channel-manager).
+  //   2. Feature flag gate: CHANNEL_MANAGER_INBOUND_ENABLED must be "true",
+  //      and CHANNEL_MANAGER_INBOUND_MODE must be a known value
+  //      (mock|homologation|production). Production also requires the
+  //      operator to have explicitly authorized real OTA — but at this
+  //      layer we just record the value; no real OTA call is ever made
+  //      from this endpoint.
+  //   3. Payload validation (normalizeInboundReservationPayload from the
+  //      contract module — every field is checked; PII never logged).
+  //   4. Property lookup (channelManagerInboundProperties helper) → synth
+  //      system AuthContext for downstream stores.
+  //   5. Room mapping (channel + externalListingId → internal roomId). NO
+  //      fallback to any other room. Missing mapping returns 422.
+  //   6. Idempotency check via inboundLedger (process-local Map keyed by
+  //      computeInboundIdempotencyKey).
+  //   7. Guest auto-create (system inbound flag) — minimum field set.
+  //   8. Try createReservation with the mapped roomId + source=channel +
+  //      metadata.externalReservationId/Listing. ensureNoReservationConflict
+  //      runs server-side. On 409 → recordOverbookingIncident (idempotent
+  //      via the existing UNIQUE index).
+  //   9. Audit log: outcome + sanitized payload (NO guest name/email/doc).
+  //
+  // NO REAL OTA CALL. CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED is not toggled.
+  // ----------------------------------------------------------------------
+
+  // Process-local inbound replay ledger. Surviving the same Node process,
+  // wiped on deploy. A future sprint can promote this to a Postgres table
+  // (channel_manager_inbound_events) — the contract is already keyed by
+  // (tenantId, propertyId, channel, externalReservationId) via
+  // computeInboundIdempotencyKey.
+  type InboundLedgerEntry =
+    | { kind: "reservation"; reservationId: string; outcome: "reservation_created"; at: string }
+    | { kind: "incident"; incidentId: string; outcome: "incident_opened"; at: string };
+  const inboundLedger = new Map<string, InboundLedgerEntry>();
+
+  // Seed mappings from env (homologation determinism).
+  const seededMappings = seedRoomMappingsFromEnv(channelManagerInboundRoomMappingStore);
+  if (seededMappings > 0) {
+    console.log(`[channel-manager-inbound] seeded ${seededMappings} room mappings from env`);
+  }
+
+  const getInboundMode = (): ChannelManagerInboundMode | null => {
+    const raw = String(process.env.CHANNEL_MANAGER_INBOUND_MODE || "").trim().toLowerCase();
+    if (!ALLOWED_INBOUND_MODES.has(raw as ChannelManagerInboundMode)) return null;
+    return raw as ChannelManagerInboundMode;
+  };
+  const isInboundEnabled = (): boolean =>
+    String(process.env.CHANNEL_MANAGER_INBOUND_ENABLED || "").toLowerCase() === "true";
+
+  app.post("/api/webhooks/channel-manager/inbound", asyncRoute(async (req, res) => {
+    const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";
+    if (!validateWebhookSignature(req, rawBody)) {
+      sendError(res, 401, "WEBHOOK_SIGNATURE_INVALID");
+      return;
+    }
+    if (!isInboundEnabled()) {
+      sendError(res, 503, "CHANNEL_MANAGER_INBOUND_DISABLED");
+      return;
+    }
+    const mode = getInboundMode();
+    if (!mode) {
+      sendError(res, 503, "CHANNEL_MANAGER_INBOUND_MODE_INVALID");
+      return;
+    }
+    const validation = normalizeInboundReservationPayload(req.body);
+    if (validation.ok === false) {
+      const validationCode = validation.code;
+      recordAuditEvent(req, "channel_manager_inbound_invalid", "channel_manager_inbound", validationCode, {
+        code: validationCode,
+      });
+      sendError(res, 400, validationCode);
+      return;
+    }
+    const payload = validation.payload;
+    // Look up the target property to discover its tenantId. The lookup
+    // throws if the property doesn't exist or is deleted; we map that to
+    // 404 so the channel partner can surface a clear "property not found"
+    // upstream.
+    let property;
+    try {
+      // Use a temporary super-admin context that allowAll, then we tighten
+      // to the property's actual tenant for downstream calls.
+      const bootstrapContext = buildChannelManagerInboundContext({
+        tenantId: "__bootstrap__",
+        organizationId: "__bootstrap__",
+        workspaceId: "__bootstrap__",
+        propertyId: payload.propertyId,
+      });
+      property = await getInventoryStore().getProperty(bootstrapContext, payload.propertyId);
+    } catch (error) {
+      if (error instanceof SecurityError && error.status === 403) {
+        sendError(res, 404, "CHANNEL_MANAGER_INBOUND_PROPERTY_NOT_FOUND");
+        return;
+      }
+      throw error;
+    }
+    if (!property?.id) {
+      sendError(res, 404, "CHANNEL_MANAGER_INBOUND_PROPERTY_NOT_FOUND");
+      return;
+    }
+    const context = buildChannelManagerInboundContext({
+      tenantId: property.tenantId,
+      organizationId: property.organizationId,
+      workspaceId: property.workspaceId,
+      propertyId: property.id,
+    });
+    const idempotencyKey = computeInboundIdempotencyKey({
+      tenantId: context.tenantId,
+      propertyId: property.id,
+      channel: payload.channel,
+      externalReservationId: payload.externalReservationId,
+    });
+    // Replay short-circuit.
+    const prior = inboundLedger.get(idempotencyKey);
+    if (prior) {
+      const outcome: InboundOutcome =
+        prior.kind === "reservation" ? "reservation_replayed" : "incident_replayed";
+      recordAuditEvent(req, "channel_manager_inbound_replay", "channel_manager_inbound", idempotencyKey, {
+        outcome,
+        mode,
+        ...sanitizeInboundForLogging(payload),
+      });
+      res.status(200).json({
+        outcome,
+        ...(prior.kind === "reservation"
+          ? { reservationId: prior.reservationId }
+          : { incidentId: prior.incidentId }),
+      });
+      return;
+    }
+    // Resolve room mapping (mandatory).
+    const mapping = channelManagerInboundRoomMappingStore.resolve({
+      tenantId: context.tenantId,
+      propertyId: property.id,
+      channel: payload.channel,
+      externalListingId: payload.externalListingId,
+    });
+    if (!mapping) {
+      await recordPersistentAudit(
+        req,
+        "channel_manager_inbound_mapping_missing",
+        "channel_manager_inbound",
+        idempotencyKey,
+        {
+          mode,
+          ...sanitizeInboundForLogging(payload),
+        },
+      );
+      recordAuditEvent(req, "channel_manager_inbound_mapping_missing", "channel_manager_inbound", idempotencyKey, {
+        mode,
+        channel: payload.channel,
+        externalListingId: payload.externalListingId,
+      });
+      sendError(res, 422, "CHANNEL_MANAGER_INBOUND_ROOM_MAPPING_MISSING");
+      return;
+    }
+    // Auto-create a guest record from the inbound payload. This is
+    // intentional in homologation; production should use OTA-provided guest
+    // ids when available. The guest is REAL (not the system-block stub) so
+    // FNRH / housekeeping flows can attach to it.
+    let guestId: string;
+    try {
+      const guest = await getGuestReservationStore().createGuest(context, property.id, {
+        fullName: payload.guestName,
+        email: payload.guestEmail || "",
+        documentType: payload.guestDocument ? "passport" : "other",
+        documentNumber: payload.guestDocument || null,
+        country: "BR",
+        status: "active",
+      } as never);
+      guestId = guest.id;
+    } catch (error) {
+      if (error instanceof SecurityError) {
+        sendError(res, error.status, error.code);
+        return;
+      }
+      throw error;
+    }
+    // Try createReservation. The store's ensureNoReservationConflict runs
+    // server-side; on 409 we record an incident instead.
+    try {
+      const reservation = await getGuestReservationStore().createReservation(
+        context,
+        property.id,
+        {
+          guestId,
+          roomId: mapping.internalRoomId,
+          bedId: null,
+          checkInDate: payload.checkInDate,
+          checkOutDate: payload.checkOutDate,
+          status: "confirmed",
+          source: payload.channel,
+          adults: payload.adults,
+          children: payload.children,
+          totalAmount: payload.totalAmount,
+          notes: payload.notes,
+          metadata: {
+            channelManagerInbound: {
+              channel: payload.channel,
+              externalReservationId: payload.externalReservationId,
+              externalListingId: payload.externalListingId,
+              idempotencyKey,
+              mode,
+              receivedAt: new Date().toISOString(),
+            },
+          },
+        } as never,
+      );
+      inboundLedger.set(idempotencyKey, {
+        kind: "reservation",
+        reservationId: reservation.id,
+        outcome: "reservation_created",
+        at: new Date().toISOString(),
+      });
+      await recordPersistentAudit(
+        req,
+        "channel_manager_inbound_reservation_created",
+        "reservation",
+        reservation.id,
+        {
+          propertyId: property.id,
+          channel: payload.channel,
+          externalReservationId: payload.externalReservationId,
+          mode,
+        },
+      );
+      recordAuditEvent(req, "channel_manager_inbound_reservation_created", "reservation", reservation.id, {
+        propertyId: property.id,
+        channel: payload.channel,
+        mode,
+      });
+      res.status(201).json({ outcome: "reservation_created", reservation });
+      return;
+    } catch (error) {
+      if (error instanceof SecurityError && error.code === "RESERVATION_DATE_CONFLICT") {
+        const { incident, created } = await getOverbookingIncidentStore().recordOverbookingIncident(
+          context,
+          property.id,
+          {
+            tenantId: context.tenantId,
+            propertyId: property.id,
+            roomId: mapping.internalRoomId,
+            sourceChannel: payload.channel as OverbookingSourceChannel,
+            externalReservationId: payload.externalReservationId,
+            checkInDate: payload.checkInDate,
+            checkOutDate: payload.checkOutDate,
+            severity: "warning",
+            notes: payload.notes || `Inbound ${payload.channel} · external ${payload.externalReservationId}`,
+            createdByUserId: SYSTEM_INBOUND_USER_ID,
+          },
+        );
+        if (created) {
+          inboundLedger.set(idempotencyKey, {
+            kind: "incident",
+            incidentId: incident.id,
+            outcome: "incident_opened",
+            at: new Date().toISOString(),
+          });
+        }
+        await recordPersistentAudit(
+          req,
+          created ? "channel_manager_inbound_incident_opened" : "channel_manager_inbound_incident_replay",
+          "overbooking_incident",
+          incident.id,
+          {
+            propertyId: property.id,
+            channel: payload.channel,
+            externalReservationId: payload.externalReservationId,
+            mode,
+          },
+        );
+        recordAuditEvent(
+          req,
+          created ? "channel_manager_inbound_incident_opened" : "channel_manager_inbound_incident_replay",
+          "overbooking_incident",
+          incident.id,
+          {
+            propertyId: property.id,
+            channel: payload.channel,
+            mode,
+          },
+        );
+        res.status(202).json({
+          outcome: created ? "incident_opened" : "incident_replayed",
+          incident,
+        });
+        return;
+      }
+      if (error instanceof SecurityError) {
+        sendError(res, error.status, error.code);
+        return;
+      }
+      throw error;
+    }
+  }));
+
+  // Admin endpoints for room mapping management (homologation). Once a
+  // future sprint moves the mapping to a real table, these endpoints stay
+  // the same shape.
+  app.get(
+    "/api/properties/:propertyId/channel-manager/inbound/mappings",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    asyncRoute(async (req, res) => {
+      const mappings = channelManagerInboundRoomMappingStore.list({
+        tenantId: req.security!.tenantId,
+        propertyId: req.params.propertyId,
+      });
+      res.json({ propertyId: req.params.propertyId, mappings });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/channel-manager/inbound/mappings",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    asyncRoute(async (req, res) => {
+      const body = (req.body || {}) as {
+        channel?: ChannelManagerInboundChannel;
+        externalListingId?: string;
+        internalRoomId?: string;
+      };
+      if (!body.channel || !body.externalListingId || !body.internalRoomId) {
+        sendError(res, 400, "CHANNEL_MANAGER_INBOUND_MAPPING_FIELDS_REQUIRED");
+        return;
+      }
+      try {
+        const mapping = channelManagerInboundRoomMappingStore.register({
+          tenantId: req.security!.tenantId,
+          propertyId: req.params.propertyId,
+          channel: body.channel,
+          externalListingId: body.externalListingId,
+          internalRoomId: body.internalRoomId,
+        });
+        await recordPersistentAudit(
+          req,
+          "channel_manager_inbound_mapping_registered",
+          "channel_manager_inbound_mapping",
+          mapping.id,
+          {
+            channel: mapping.channel,
+            externalListingId: mapping.externalListingId,
+            internalRoomId: mapping.internalRoomId,
+            propertyId: mapping.propertyId,
+          },
+        );
+        res.status(201).json({ mapping });
+      } catch (error) {
+        if (error instanceof Error && /ROOM_MAPPING_/.test(error.message)) {
+          sendError(res, 400, error.message);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/channel-manager/inbound/mappings/:mappingId",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    asyncRoute(async (req, res) => {
+      const mapping = channelManagerInboundRoomMappingStore.deactivate(
+        { tenantId: req.security!.tenantId, propertyId: req.params.propertyId },
+        req.params.mappingId,
+      );
+      if (!mapping) {
+        sendError(res, 404, "CHANNEL_MANAGER_INBOUND_MAPPING_NOT_FOUND");
+        return;
+      }
+      await recordPersistentAudit(
+        req,
+        "channel_manager_inbound_mapping_deactivated",
+        "channel_manager_inbound_mapping",
+        mapping.id,
+        { propertyId: mapping.propertyId },
+      );
+      res.json({ mapping });
+    }),
+  );
 
   const handleMercadoPagoPaymentWebhook = asyncRoute(async (req, res) => {
     const payload = req.body || {};

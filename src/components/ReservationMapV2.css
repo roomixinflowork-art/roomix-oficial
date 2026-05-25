@@ -1315,3 +1315,291 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   border: 1px solid var(--rmv2-border-strong);
   color: var(--rmv2-text-dim);
 }
+
+/* ---------------------------------------------------------------------- */
+/* Overbooking — visible cue on reservation bars that have an open        */
+/* incident, plus a topbar chip showing the open count for the active     */
+/* property. Tuned to be impossible to miss but not to destroy the map.   */
+/* ---------------------------------------------------------------------- */
+
+.roomix-map-v2 .rmv2-resv--overbooking {
+  /* The bar keeps its base status color; we add a critical outline + an
+     overlay badge. Box-shadow uses the warning red so the cell stands out
+     in both dark and light themes (red is high-contrast in both). */
+  box-shadow: 0 0 0 2px #ff4d4f, 0 0 0 4px rgba(255, 77, 79, 0.22);
+  position: relative;
+  z-index: 2;
+}
+
+.roomix-map-v2 .rmv2-resv__overbooking-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  z-index: 3;
+  padding: 1px 6px;
+  font: 800 9px/1 var(--rmv2-font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-radius: 4px;
+  background: #ff4d4f;
+  color: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+html[data-roomix-theme="light"] .roomix-map-v2 .rmv2-resv--overbooking {
+  box-shadow: 0 0 0 2px #d4322f, 0 0 0 4px rgba(212, 50, 47, 0.18);
+}
+html[data-roomix-theme="light"] .roomix-map-v2 .rmv2-resv__overbooking-badge {
+  background: #d4322f;
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+/* Topbar chip — operator sees the open count on the active property only. */
+.roomix-map-v2 .rmv2-btn--overbooking {
+  background: rgba(255, 77, 79, 0.14);
+  color: #ff4d4f;
+  border: 1px solid rgba(255, 77, 79, 0.55);
+  font-weight: 700;
+}
+.roomix-map-v2 .rmv2-btn--overbooking:hover {
+  background: rgba(255, 77, 79, 0.22);
+  color: #ff5e60;
+}
+html[data-roomix-theme="light"] .roomix-map-v2 .rmv2-btn--overbooking {
+  background: rgba(212, 50, 47, 0.08);
+  color: #b3251f;
+  border-color: rgba(212, 50, 47, 0.45);
+}
+html[data-roomix-theme="light"] .roomix-map-v2 .rmv2-btn--overbooking:hover {
+  background: rgba(212, 50, 47, 0.14);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Overbooking incidents side panel                                       */
+/* ---------------------------------------------------------------------- */
+.rmv2-ovb-panel-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 1500;
+  display: flex;
+  justify-content: flex-end;
+}
+.rmv2-ovb-panel {
+  width: 460px;
+  max-width: 95vw;
+  background: var(--rmv2-surface-1, #15171b);
+  color: var(--rmv2-text, #e6e8ec);
+  border-left: 1px solid var(--rmv2-border, #2a2d33);
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.45 var(--rmv2-font-sans, -apple-system, "Segoe UI", sans-serif);
+  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+.rmv2-ovb-panel__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-ovb-panel__title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+}
+.rmv2-ovb-panel__sub {
+  font-size: 11px;
+  color: var(--rmv2-text-dim, #8c9098);
+  margin: 4px 0 0;
+}
+.rmv2-ovb-panel__close {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+  padding: 0 6px;
+}
+.rmv2-ovb-panel__filters {
+  display: flex;
+  gap: 6px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-ovb-panel__filter {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rmv2-text-dim, #8c9098);
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  cursor: pointer;
+}
+.rmv2-ovb-panel__filter.is-active {
+  background: rgba(255, 77, 79, 0.16);
+  color: #ff8587;
+  border-color: rgba(255, 77, 79, 0.55);
+}
+.rmv2-ovb-panel__error,
+.rmv2-ovb-panel__loading,
+.rmv2-ovb-panel__empty {
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--rmv2-text-dim, #8c9098);
+}
+.rmv2-ovb-panel__error {
+  color: #ff7a7c;
+}
+.rmv2-ovb-panel__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+.rmv2-ovb-panel__item {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-ovb-panel__item-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11px;
+  margin-bottom: 8px;
+}
+.rmv2-ovb-panel__badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 77, 79, 0.18);
+  color: #ff8587;
+  text-transform: uppercase;
+}
+.rmv2-ovb-panel__item--resolved .rmv2-ovb-panel__badge {
+  background: rgba(34, 209, 143, 0.16);
+  color: #6fe2b0;
+}
+.rmv2-ovb-panel__item--ignored .rmv2-ovb-panel__badge {
+  background: rgba(140, 144, 152, 0.18);
+  color: var(--rmv2-text-dim, #8c9098);
+}
+.rmv2-ovb-panel__channel {
+  font-weight: 600;
+}
+.rmv2-ovb-panel__period {
+  color: var(--rmv2-text-dim, #8c9098);
+}
+.rmv2-ovb-panel__item-body {
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+.rmv2-ovb-panel__meta,
+.rmv2-ovb-panel__notes {
+  color: var(--rmv2-text-dim, #8c9098);
+  font-size: 11px;
+}
+.rmv2-ovb-panel__notes {
+  white-space: pre-wrap;
+}
+.rmv2-ovb-panel__resolve {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.rmv2-ovb-panel__resolve select,
+.rmv2-ovb-panel__resolve textarea {
+  background: var(--rmv2-surface-2, #1c1f25);
+  color: inherit;
+  border: 1px solid var(--rmv2-border-strong, #353941);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  resize: vertical;
+  min-height: 60px;
+}
+.rmv2-ovb-panel__actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rmv2-ovb-panel__btn {
+  background: var(--rmv2-surface-2, #1c1f25);
+  color: inherit;
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: 600 11px/1 var(--rmv2-font-sans, sans-serif);
+  cursor: pointer;
+}
+.rmv2-ovb-panel__btn:hover {
+  border-color: var(--rmv2-border-strong, #353941);
+}
+.rmv2-ovb-panel__btn--primary {
+  background: rgba(255, 77, 79, 0.22);
+  color: #fff;
+  border-color: rgba(255, 77, 79, 0.7);
+}
+.rmv2-ovb-panel__btn--primary:hover {
+  background: rgba(255, 77, 79, 0.32);
+}
+.rmv2-ovb-panel__btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Light theme */
+html[data-roomix-theme="light"] .rmv2-ovb-panel {
+  background: #fff;
+  color: #222;
+  border-left-color: #e5e7eb;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__header,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__filters,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__item {
+  border-bottom-color: #e5e7eb;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__filter {
+  border-color: #d1d5db;
+  color: #6b7280;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__sub,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__period,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__meta,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__notes,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__empty,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__loading {
+  color: #6b7280;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__badge {
+  background: rgba(212, 50, 47, 0.12);
+  color: #b3251f;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__btn {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__btn--primary {
+  background: #d4322f;
+  color: #fff;
+  border-color: #b3251f;
+}
+html[data-roomix-theme="light"] .rmv2-ovb-panel__resolve select,
+html[data-roomix-theme="light"] .rmv2-ovb-panel__resolve textarea {
+  background: #fff;
+  border-color: #d1d5db;
+}

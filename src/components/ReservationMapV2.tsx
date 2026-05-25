@@ -132,6 +132,16 @@ export interface ReservationMapV2Props {
   onPrevPeriod?: () => void;
   onNextPeriod?: () => void;
   onStatusFilterClick?: () => void;
+  /**
+   * Bookings (by id) that have an OPEN overbooking incident. The map renders
+   * an OVERBOOKING badge over the corresponding ResvBar. The list comes from
+   * the parent (App.tsx) which fetches /api/.../overbooking/incidents.
+   */
+  overbookingBookingIds?: ReadonlySet<string>;
+  /** Number of OPEN overbooking incidents for this property — drives the topbar chip. */
+  overbookingOpenCount?: number;
+  /** Fired when the user clicks the topbar overbooking chip. */
+  onOpenOverbookingPanel?: () => void;
   /** Optional override for the "today" timestamp (useful in tests). */
   now?: Date;
 }
@@ -374,16 +384,24 @@ const HeaderRow: React.FC<{ days: PreparedDay[]; stats: { ins: number; outs: num
 
 const ResvBar: React.FC<{
   resv: PreparedResv;
+  hasOverbooking?: boolean;
   onClick?: (b: ReservationMapV2Booking) => void;
   onContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking) => void;
-}> = ({ resv, onClick, onContextMenu }) => {
+}> = ({ resv, hasOverbooking, onClick, onContextMenu }) => {
   const { booking, status, startIdx, endIdx, nightly, total, action } = resv;
   const guest = booking.guest || "Sem hóspede";
   const nights = endIdx - startIdx;
+  const className = [
+    "rmv2-resv",
+    `rmv2-resv--${status}`,
+    hasOverbooking ? "rmv2-resv--overbooking" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <button
       type="button"
-      className={`rmv2-resv rmv2-resv--${status}`}
+      className={className}
       style={{ gridColumn: `${startIdx + 2} / ${endIdx + 2}` }}
       onClick={() => onClick?.(booking)}
       onContextMenu={(event) => {
@@ -391,8 +409,21 @@ const ResvBar: React.FC<{
         event.preventDefault();
         onContextMenu(event, booking);
       }}
+      aria-label={
+        hasOverbooking
+          ? `Reserva ${guest} (OVERBOOKING ABERTO)`
+          : `Reserva ${guest}`
+      }
     >
       <ChannelBadge channel={resv.channel} />
+      {hasOverbooking ? (
+        <span
+          className="rmv2-resv__overbooking-badge"
+          title="Conflito de disponibilidade aberto (overbooking)"
+        >
+          OVERBOOKING
+        </span>
+      ) : null}
       <div className="rmv2-resv__main">
         <span className="rmv2-resv__guest">{guest}</span>
         <span className="rmv2-resv__meta">
@@ -585,6 +616,7 @@ const RoomRow: React.FC<{
   defaultPriceByRoom?: Record<string, number>;
   pendingSelection: { roomId: string; startDayIndex: number; startDate: Date } | null;
   hoverPreview: { roomId: string; endDayIndex: number } | null;
+  overbookingBookingIds?: ReadonlySet<string>;
   onResvClick?: (b: ReservationMapV2Booking) => void;
   onResvContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking, resv: PreparedResv) => void;
   onCellClick?: (params: { roomId: string; date: Date; dayIndex: number; event: React.MouseEvent }) => void;
@@ -596,6 +628,7 @@ const RoomRow: React.FC<{
   defaultPriceByRoom,
   pendingSelection,
   hoverPreview,
+  overbookingBookingIds,
   onResvClick,
   onResvContextMenu,
   onCellClick,
@@ -665,6 +698,7 @@ const RoomRow: React.FC<{
         <ResvBar
           key={resv.booking.id}
           resv={resv}
+          hasOverbooking={overbookingBookingIds?.has(resv.booking.id)}
           onClick={onResvClick}
           onContextMenu={
             onResvContextMenu ? (event, b) => onResvContextMenu(event, b, resv) : undefined
@@ -701,6 +735,8 @@ const Topbar: React.FC<{
   locale?: string;
   viewMode: "timeline" | "list";
   onViewModeChange: (mode: "timeline" | "list") => void;
+  overbookingOpenCount?: number;
+  onOpenOverbookingPanel?: () => void;
 }> = ({
   rangeLabel,
   daysCount,
@@ -715,6 +751,8 @@ const Topbar: React.FC<{
   locale,
   viewMode,
   onViewModeChange,
+  overbookingOpenCount,
+  onOpenOverbookingPanel,
 }) => {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarWrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -946,6 +984,22 @@ const Topbar: React.FC<{
             </div>
           )}
         </div>
+        {overbookingOpenCount && overbookingOpenCount > 0 && onOpenOverbookingPanel ? (
+          <button
+            type="button"
+            className="rmv2-btn rmv2-btn--overbooking"
+            onClick={onOpenOverbookingPanel}
+            aria-label={`${overbookingOpenCount} overbooking abertos. Abrir lista de incidentes.`}
+            title="Conflitos de disponibilidade pendentes"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 1.5l6.5 11.5h-13z" />
+              <line x1="8" y1="6" x2="8" y2="9.5" />
+              <circle cx="8" cy="11.5" r="0.7" fill="currentColor" />
+            </svg>
+            {overbookingOpenCount} overbooking{overbookingOpenCount > 1 ? "s" : ""}
+          </button>
+        ) : null}
         <button
           type="button"
           className="rmv2-btn rmv2-btn--primary"
@@ -1533,6 +1587,9 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   onCollectPayment,
   onCreateBlock,
   onRemoveBlock,
+  overbookingBookingIds,
+  overbookingOpenCount,
+  onOpenOverbookingPanel,
   now,
 }) => {
   const referenceNow = useMemo(() => now ?? new Date(), [now]);
@@ -1829,6 +1886,8 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
         locale={locale}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
+        overbookingOpenCount={overbookingOpenCount}
+        onOpenOverbookingPanel={onOpenOverbookingPanel}
       />
 
       <KpiBar
@@ -1859,6 +1918,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
                 defaultPriceByRoom={defaultPriceByRoom}
                 pendingSelection={pendingSelection}
                 hoverPreview={hoverPreview}
+                overbookingBookingIds={overbookingBookingIds}
                 onResvClick={(b) => {
                   // Block bars never reach FullReservationView — they have
                   // their own minimal detail panel (no guest, no payment,

@@ -235,6 +235,11 @@ import {
   ReservationMapV2,
   isReservationMapV2Enabled,
 } from "./components/ReservationMapV2";
+import { OverbookingIncidentsPanel } from "./components/OverbookingIncidentsPanel";
+import {
+  overbookingIncidentsApi,
+  type OverbookingIncidentDto,
+} from "./services/overbookingIncidentsApi";
 import {
   SYSTEM_BLOCK_GUEST_NAME,
   buildSystemBlockGuestEmail,
@@ -48854,6 +48859,12 @@ export default function App() {
     { roomId: string; startDate: Date; nights: number; reason: string } | null
   >(null);
   const [v2MapRateCells, setV2MapRateCells] = useState<RateCalendarCell[]>([]);
+  // Overbooking — incidents for the active property only. Loaded on mount /
+  // property change. The map renders an OVERBOOKING badge on bars whose id
+  // is in v2OverbookingIncidents and the topbar shows the open count.
+  const [v2OverbookingIncidents, setV2OverbookingIncidents] = useState<OverbookingIncidentDto[]>([]);
+  const [v2OverbookingOpenCount, setV2OverbookingOpenCount] = useState<number>(0);
+  const [v2OverbookingPanelOpen, setV2OverbookingPanelOpen] = useState<boolean>(false);
   const paymentInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckOutFlightRef = useRef<Set<string>>(new Set());
@@ -48863,6 +48874,9 @@ export default function App() {
     setSelectedFullBooking(null);
     setV2PendingNewReservation(null);
     setV2PendingBlock(null);
+    setV2OverbookingIncidents([]);
+    setV2OverbookingOpenCount(0);
+    setV2OverbookingPanelOpen(false);
     setReservationCheckingInIds([]);
     setReservationCheckingOutIds([]);
     reservationCheckInFlightRef.current.clear();
@@ -49793,6 +49807,36 @@ export default function App() {
     };
   }, [property.id, enrichedRooms]);
 
+  // Overbooking incidents — fetched per active property. Always scoped to
+  // property.id; never aggregates across properties. The fetcher is exposed
+  // as a useCallback so the panel can call it after mutations.
+  const refreshOverbookingIncidents = useCallback(async () => {
+    if (!property?.id || !isReservationMapV2Enabled()) return;
+    try {
+      const data = await overbookingIncidentsApi.list(property.id, { status: "open" });
+      setV2OverbookingIncidents(data.incidents || []);
+      setV2OverbookingOpenCount(Number(data.openCount || 0));
+    } catch {
+      // Swallow — if the endpoint is missing in old deploys we keep the
+      // existing state so we don't flicker. Smoke + endpoint tests cover
+      // the success path.
+    }
+  }, [property?.id]);
+  useEffect(() => {
+    void refreshOverbookingIncidents();
+  }, [refreshOverbookingIncidents]);
+
+  // Set of reservation ids that should render with the OVERBOOKING badge.
+  const v2OverbookingBookingIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const inc of v2OverbookingIncidents) {
+      if (inc.status === "open" && inc.existingReservationId) {
+        ids.add(inc.existingReservationId);
+      }
+    }
+    return ids;
+  }, [v2OverbookingIncidents]);
+
   // Convert RateCalendarCell[] -> Record<"roomId|dateIso", cell> for V2.
   const v2RateCellLookup = useMemo(() => {
     const lookup: Record<string, { finalAmount: number | null; minNights: number; isMissingRate: boolean; sourceLabel: string }> = {};
@@ -50607,6 +50651,9 @@ export default function App() {
                               pastDaysOffset={property.preferences?.mapPastDaysOffset}
                               locale={lang}
                               isReadOnly={reservationMapReadOnly}
+                              overbookingBookingIds={v2OverbookingBookingIds}
+                              overbookingOpenCount={v2OverbookingOpenCount}
+                              onOpenOverbookingPanel={() => setV2OverbookingPanelOpen(true)}
                               rateCells={v2RateCellLookup}
                               defaultPriceByRoom={enrichedRooms.reduce((acc, room) => {
                                 const type = roomTypes.find((rt) => rt.id === (room.roomTypeId || room.typeId));
@@ -50694,6 +50741,22 @@ export default function App() {
                                   );
                                 }
                               }}
+                            />
+                            <OverbookingIncidentsPanel
+                              propertyId={property.id}
+                              activePropertyId={property.id}
+                              isOpen={v2OverbookingPanelOpen}
+                              onClose={() => setV2OverbookingPanelOpen(false)}
+                              onIncidentsChanged={refreshOverbookingIncidents}
+                              onOpenReservation={(reservationId) => {
+                                const target = bookings.find((b) => b.id === reservationId);
+                                if (target) {
+                                  setSelectedFullBooking(target as never);
+                                  handleSetView("full-reservation");
+                                  setV2OverbookingPanelOpen(false);
+                                }
+                              }}
+                              initialIncidents={v2OverbookingIncidents}
                             />
                             {v2PendingNewReservation && (() => {
                               const targetRoom = enrichedRooms.find((r) => r.id === v2PendingNewReservation.roomId);

@@ -20,6 +20,12 @@ import {
   type ChannelManagerOutboxStore,
 } from "./server/db/channelManagerOutboxRepository.ts";
 import {
+  createConfiguredOverbookingIncidentStore,
+  type OverbookingIncidentStore,
+  type OverbookingResolutionType,
+  type OverbookingSourceChannel,
+} from "./server/db/overbookingIncidentRepository.ts";
+import {
   createPaymentCheckout,
   getPaymentProvider,
   mercadoPagoProvider,
@@ -135,6 +141,7 @@ let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
 let channelManagerOutboxStore: ChannelManagerOutboxStore | null = null;
+let overbookingIncidentStore: OverbookingIncidentStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
 let billingStore: BillingStore | null = null;
@@ -182,6 +189,11 @@ const getPaymentGatewayStore = () => {
 const getChannelManagerOutboxStore = () => {
   channelManagerOutboxStore ||= createConfiguredChannelManagerOutboxStore();
   return channelManagerOutboxStore;
+};
+
+const getOverbookingIncidentStore = () => {
+  overbookingIncidentStore ||= createConfiguredOverbookingIncidentStore();
+  return overbookingIncidentStore;
 };
 
 const getCommunicationAutomationStore = () => {
@@ -4674,6 +4686,271 @@ async function startServer() {
         status: event?.status,
       });
       res.json({ event });
+    }),
+  );
+
+  // ----------------------------------------------------------------------
+  // Overbooking incidents
+  //
+  // Operator-visible record of conflicts that the backend
+  // ensureNoReservationConflict (guestReservationRepository) rejected (409),
+  // typically from an OTA channel delivering a reservation for a period
+  // already held. The reservation itself was NOT created — these endpoints
+  // only manage the audit/resolution record.
+  //
+  // Scope: every route goes through requireDbPropertyAccess (asserts the user
+  // can see the property) and the repository filters all queries by
+  // (tenant_id, property_id). Cross-property access returns 403 / 404.
+  // ----------------------------------------------------------------------
+
+  app.get(
+    "/api/properties/:propertyId/overbooking/incidents",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const status =
+        req.query.status === "open" ||
+        req.query.status === "resolved" ||
+        req.query.status === "ignored"
+          ? req.query.status
+          : undefined;
+      const sourceChannel =
+        typeof req.query.sourceChannel === "string"
+          ? (req.query.sourceChannel as OverbookingSourceChannel)
+          : undefined;
+      const roomId = typeof req.query.roomId === "string" ? req.query.roomId : undefined;
+      const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+      const incidents = await getOverbookingIncidentStore().listOverbookingIncidents(
+        req.security!,
+        req.params.propertyId,
+        { status, sourceChannel, roomId, limit },
+      );
+      const openCount = await getOverbookingIncidentStore().countOpenOverbookingIncidents(
+        req.security!,
+        req.params.propertyId,
+      );
+      recordAuditEvent(req, "overbooking_incidents_read", "overbooking_incident", req.params.propertyId, {
+        count: incidents.length,
+        openCount,
+        status,
+      });
+      res.json({ propertyId: req.params.propertyId, incidents, openCount });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/overbooking/incidents/:incidentId",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      try {
+        const incident = await getOverbookingIncidentStore().getOverbookingIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+        );
+        if (!incident) {
+          sendError(res, 404, "OVERBOOKING_INCIDENT_NOT_FOUND");
+          return;
+        }
+        res.json({ incident });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/overbooking/incidents/:incidentId/resolve",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as { resolutionType?: string; notes?: string };
+        const resolutionType = (body.resolutionType || "") as OverbookingResolutionType;
+        const incident = await getOverbookingIncidentStore().resolveOverbookingIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+          {
+            resolutionType,
+            notes: typeof body.notes === "string" ? body.notes : null,
+            resolvedByUserId: req.security?.actorUserId || null,
+          },
+        );
+        await recordPersistentAudit(
+          req,
+          "overbooking_incident_resolved",
+          "overbooking_incident",
+          incident.id,
+          { resolutionType, propertyId: incident.propertyId },
+        );
+        recordAuditEvent(req, "overbooking_incident_resolved", "overbooking_incident", incident.id, {
+          resolutionType,
+          propertyId: incident.propertyId,
+        });
+        res.json({ incident });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/overbooking/incidents/:incidentId/ignore",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as { notes?: string };
+        const incident = await getOverbookingIncidentStore().ignoreOverbookingIncident(
+          req.security!,
+          req.params.propertyId,
+          req.params.incidentId,
+          {
+            notes: typeof body.notes === "string" ? body.notes : null,
+            resolvedByUserId: req.security?.actorUserId || null,
+          },
+        );
+        await recordPersistentAudit(
+          req,
+          "overbooking_incident_ignored",
+          "overbooking_incident",
+          incident.id,
+          { propertyId: incident.propertyId },
+        );
+        recordAuditEvent(req, "overbooking_incident_ignored", "overbooking_incident", incident.id, {
+          propertyId: incident.propertyId,
+        });
+        res.json({ incident });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  // Simulated OTA inbound. NOT a real OTA wire — used by operators / QA to
+  // exercise the conflict-to-incident flow. The endpoint:
+  //   1. Tries to create a reservation against the existing backend guard.
+  //   2. If guard returns 409 RESERVATION_DATE_CONFLICT, records an
+  //      overbooking incident with the incoming payload and returns 202.
+  //   3. Otherwise the reservation is created normally and returned (201).
+  // No real OTA call is made; no external inventory is touched.
+  //
+  // Guarded by reservations:write + superadmin so QA can test without OTA
+  // worker being on. CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED is NOT touched.
+  app.post(
+    "/api/properties/:propertyId/overbooking/simulate-inbound",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:write"),
+    requireSuperadmin("overbooking_simulate_inbound"),
+    asyncRoute(async (req, res) => {
+      const body = (req.body || {}) as {
+        roomId?: string;
+        bedId?: string | null;
+        guestId?: string;
+        checkInDate?: string;
+        checkOutDate?: string;
+        sourceChannel?: OverbookingSourceChannel;
+        externalReservationId?: string;
+        adults?: number;
+        children?: number;
+        existingReservationId?: string;
+        notes?: string;
+      };
+      const sourceChannel = (body.sourceChannel || "booking") as OverbookingSourceChannel;
+      const roomId = String(body.roomId || "").trim();
+      const checkInDate = String(body.checkInDate || "").trim();
+      const checkOutDate = String(body.checkOutDate || "").trim();
+      if (!roomId || !checkInDate || !checkOutDate) {
+        sendError(res, 400, "OVERBOOKING_SIMULATE_FIELDS_REQUIRED");
+        return;
+      }
+      // First try to actually create the reservation (will surface real conflict).
+      try {
+        if (body.guestId) {
+          const reservation = await getGuestReservationStore().createReservation(
+            req.security!,
+            req.params.propertyId,
+            {
+              guestId: body.guestId,
+              roomId,
+              bedId: body.bedId || null,
+              checkInDate,
+              checkOutDate,
+              status: "confirmed",
+              adults: body.adults ?? 1,
+              children: body.children ?? 0,
+              source: sourceChannel,
+              notes: body.notes || `Inbound simulado · canal ${sourceChannel}`,
+            } as never,
+          );
+          recordAuditEvent(req, "overbooking_simulate_created", "reservation", reservation.id, {
+            propertyId: req.params.propertyId,
+            sourceChannel,
+          });
+          res.status(201).json({ outcome: "reservation_created", reservation });
+          return;
+        }
+      } catch (error) {
+        if (error instanceof SecurityError && error.code === "RESERVATION_DATE_CONFLICT") {
+          // Fall through to record incident.
+        } else if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        } else {
+          throw error;
+        }
+      }
+      // Either no guestId was supplied (pure incident test) OR the
+      // reservation creation failed with a real conflict. Record the
+      // incident now.
+      const { incident, created } = await getOverbookingIncidentStore().recordOverbookingIncident(
+        req.security!,
+        req.params.propertyId,
+        {
+          tenantId: req.security!.tenantId,
+          propertyId: req.params.propertyId,
+          roomId,
+          bedId: body.bedId || null,
+          existingReservationId: body.existingReservationId || null,
+          incomingReservationId: null,
+          sourceChannel,
+          externalReservationId: body.externalReservationId || null,
+          checkInDate,
+          checkOutDate,
+          severity: "warning",
+          notes: body.notes || `Inbound simulado · canal ${sourceChannel}`,
+          createdByUserId: req.security?.actorUserId || "system",
+        },
+      );
+      await recordPersistentAudit(
+        req,
+        created ? "overbooking_incident_opened" : "overbooking_incident_replay",
+        "overbooking_incident",
+        incident.id,
+        { propertyId: incident.propertyId, sourceChannel, externalReservationId: incident.externalReservationId },
+      );
+      recordAuditEvent(req, created ? "overbooking_incident_opened" : "overbooking_incident_replay", "overbooking_incident", incident.id, {
+        propertyId: incident.propertyId,
+        sourceChannel,
+      });
+      res.status(created ? 202 : 200).json({
+        outcome: created ? "incident_opened" : "incident_replayed",
+        incident,
+      });
     }),
   );
 

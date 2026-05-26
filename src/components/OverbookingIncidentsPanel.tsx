@@ -19,6 +19,11 @@ interface OverbookingIncidentsPanelProps {
   onIncidentsChanged?: () => void;
   /** Optional jump-to-reservation helper. When provided the "Abrir reserva" action becomes live. */
   onOpenReservation?: (reservationId: string) => void;
+  /**
+   * Opens the Channel Manager Inbound mappings view from the panel header.
+   * Surfaces the route to "Reserva externa não processada" pending events.
+   */
+  onOpenChannelManagerMappings?: () => void;
   initialIncidents?: OverbookingIncidentDto[];
 }
 
@@ -66,6 +71,7 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
   onClose,
   onIncidentsChanged,
   onOpenReservation,
+  onOpenChannelManagerMappings,
   initialIncidents,
 }) => {
   const [incidents, setIncidents] = useState<OverbookingIncidentDto[]>(initialIncidents || []);
@@ -257,9 +263,21 @@ export const OverbookingIncidentsPanel: React.FC<OverbookingIncidentsPanelProps>
               {counts.ignored !== 1 ? "s" : ""}
             </p>
           </div>
-          <button type="button" className="rmv2-ovb-panel__close" onClick={onClose} aria-label="Fechar">
-            ×
-          </button>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            {onOpenChannelManagerMappings ? (
+              <button
+                type="button"
+                className="rmv2-ovb-panel__btn"
+                onClick={onOpenChannelManagerMappings}
+                title="Gerenciar mapeamento de quartos do Channel Manager"
+              >
+                Mapeamento CM
+              </button>
+            ) : null}
+            <button type="button" className="rmv2-ovb-panel__close" onClick={onClose} aria-label="Fechar">
+              ×
+            </button>
+          </div>
         </div>
 
         <div className="rmv2-ovb-panel__filters">

@@ -241,6 +241,7 @@ import {
   type OverbookingIncidentDto,
 } from "./services/overbookingIncidentsApi";
 import { selectNewOverbookingNotifications } from "./utils/overbookingNotificationDiff";
+import { ChannelManagerInboundMappingsView } from "./components/ChannelManagerInboundMappingsView";
 import {
   SYSTEM_BLOCK_GUEST_NAME,
   buildSystemBlockGuestEmail,
@@ -48866,6 +48867,7 @@ export default function App() {
   const [v2OverbookingIncidents, setV2OverbookingIncidents] = useState<OverbookingIncidentDto[]>([]);
   const [v2OverbookingOpenCount, setV2OverbookingOpenCount] = useState<number>(0);
   const [v2OverbookingPanelOpen, setV2OverbookingPanelOpen] = useState<boolean>(false);
+  const [v2CmInboundMappingsOpen, setV2CmInboundMappingsOpen] = useState<boolean>(false);
   const paymentInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckInFlightRef = useRef<Set<string>>(new Set());
   const reservationCheckOutFlightRef = useRef<Set<string>>(new Set());
@@ -48878,6 +48880,7 @@ export default function App() {
     setV2OverbookingIncidents([]);
     setV2OverbookingOpenCount(0);
     setV2OverbookingPanelOpen(false);
+    setV2CmInboundMappingsOpen(false);
     setReservationCheckingInIds([]);
     setReservationCheckingOutIds([]);
     reservationCheckInFlightRef.current.clear();
@@ -50811,8 +50814,19 @@ export default function App() {
                                   setV2OverbookingPanelOpen(false);
                                 }
                               }}
+                              onOpenChannelManagerMappings={() => {
+                                setV2CmInboundMappingsOpen(true);
+                              }}
                               initialIncidents={v2OverbookingIncidents}
                             />
+                            {v2CmInboundMappingsOpen ? (
+                              <ChannelManagerInboundMappingsView
+                                propertyId={property.id}
+                                roomLabel={(roomId) => displayGetRoomDisplayName(enrichedRooms.find((r) => r.id === roomId) as never) || roomId.slice(0, 8) + "…"}
+                                rooms={enrichedRooms.map((r) => ({ id: r.id, name: (r as { name?: string }).name, code: (r as { code?: string }).code }))}
+                                onClose={() => setV2CmInboundMappingsOpen(false)}
+                              />
+                            ) : null}
                             {v2PendingNewReservation && (() => {
                               const targetRoom = enrichedRooms.find((r) => r.id === v2PendingNewReservation.roomId);
                               if (!targetRoom) return null;

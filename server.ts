@@ -1,5 +1,6 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
+import * as nodeCrypto from "node:crypto";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -29,6 +30,12 @@ import {
   channelManagerInboundRoomMappingStore,
   seedRoomMappingsFromEnv,
 } from "./server/channelManagerInboundRoomMapping.ts";
+import {
+  createConfiguredChannelManagerInboundStore,
+  type ChannelManagerInboundStore,
+  type ChannelManagerInboundChannelDb,
+  type ChannelManagerInboundOutcomeDb,
+} from "./server/db/channelManagerInboundRepository.ts";
 import {
   ALLOWED_INBOUND_MODES,
   normalizeInboundReservationPayload,
@@ -159,6 +166,7 @@ let bookingEngineStore: BookingEngineStore | null = null;
 let paymentGatewayStore: PaymentGatewayStore | null = null;
 let channelManagerOutboxStore: ChannelManagerOutboxStore | null = null;
 let overbookingIncidentStore: OverbookingIncidentStore | null = null;
+let channelManagerInboundStore: ChannelManagerInboundStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
 let billingStore: BillingStore | null = null;
@@ -211,6 +219,11 @@ const getChannelManagerOutboxStore = () => {
 const getOverbookingIncidentStore = () => {
   overbookingIncidentStore ||= createConfiguredOverbookingIncidentStore();
   return overbookingIncidentStore;
+};
+
+const getChannelManagerInboundStore = () => {
+  channelManagerInboundStore ||= createConfiguredChannelManagerInboundStore();
+  return channelManagerInboundStore;
 };
 
 const getCommunicationAutomationStore = () => {
@@ -2260,21 +2273,58 @@ async function startServer() {
   // NO REAL OTA CALL. CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED is not toggled.
   // ----------------------------------------------------------------------
 
-  // Process-local inbound replay ledger. Surviving the same Node process,
-  // wiped on deploy. A future sprint can promote this to a Postgres table
-  // (channel_manager_inbound_events) — the contract is already keyed by
-  // (tenantId, propertyId, channel, externalReservationId) via
-  // computeInboundIdempotencyKey.
-  type InboundLedgerEntry =
-    | { kind: "reservation"; reservationId: string; outcome: "reservation_created"; at: string }
-    | { kind: "incident"; incidentId: string; outcome: "incident_opened"; at: string };
-  const inboundLedger = new Map<string, InboundLedgerEntry>();
-
-  // Seed mappings from env (homologation determinism).
+  // Persistent inbound ledger is now in DB (channel_manager_inbound_events).
+  // The in-memory ledger from the previous sprint is removed — replay survives
+  // restart because UNIQUE(idempotency_key) on the events table is the source
+  // of truth. The legacy env-seed for the in-memory mapping store stays for
+  // back-compat in non-Postgres dev environments; new prod uses the DB.
   const seededMappings = seedRoomMappingsFromEnv(channelManagerInboundRoomMappingStore);
   if (seededMappings > 0) {
-    console.log(`[channel-manager-inbound] seeded ${seededMappings} room mappings from env`);
+    console.log(`[channel-manager-inbound] seeded ${seededMappings} legacy in-memory mappings from env`);
   }
+
+  // Guest dedup helper (property-scoped). Searches by email + documentNumber
+  // exact match within the SAME property/tenant. NEVER searches across
+  // properties — cross-property reuse is explicitly forbidden by the spec.
+  // Returns null when no match (or when both email and document are empty),
+  // letting the caller create a new guest.
+  const findExistingGuestForInbound = async (
+    context: AuthContext,
+    propertyId: string,
+    payload: { guestEmail?: string | null; guestDocument?: string | null },
+  ): Promise<{ guestId: string; reused: "email" | "document" } | null> => {
+    const email = (payload.guestEmail || "").trim().toLowerCase();
+    const doc = (payload.guestDocument || "").trim();
+    if (!email && !doc) return null;
+    try {
+      const guests = await getGuestReservationStore().listGuests(context, propertyId);
+      // Prefer email match (typically more reliable on OTAs).
+      if (email) {
+        const byEmail = guests.find(
+          (g) => (g.email || "").trim().toLowerCase() === email,
+        );
+        if (byEmail) return { guestId: byEmail.id, reused: "email" };
+      }
+      if (doc) {
+        // GuestRecord exposes only `documentNumberMasked` (PII redaction).
+        // Match by the last-4-digit mask the repository constructs:
+        // `***{digits.slice(-4)}`. If the inbound document is too short to
+        // produce 4 digits, fall through to "no match".
+        const digits = doc.replace(/\D/g, "");
+        if (digits.length >= 4) {
+          const expectedMask = `***${digits.slice(-4)}`;
+          const byDoc = guests.find(
+            (g) => (g.documentNumberMasked || "") === expectedMask,
+          );
+          if (byDoc) return { guestId: byDoc.id, reused: "document" };
+        }
+      }
+    } catch {
+      // If listGuests fails, fall back to creating a new guest. Never
+      // crash the inbound on dedup failure.
+    }
+    return null;
+  };
 
   const getInboundMode = (): ChannelManagerInboundMode | null => {
     const raw = String(process.env.CHANNEL_MANAGER_INBOUND_MODE || "").trim().toLowerCase();
@@ -2347,71 +2397,101 @@ async function startServer() {
       channel: payload.channel,
       externalReservationId: payload.externalReservationId,
     });
-    // Replay short-circuit.
-    const prior = inboundLedger.get(idempotencyKey);
-    if (prior) {
-      const outcome: InboundOutcome =
-        prior.kind === "reservation" ? "reservation_replayed" : "incident_replayed";
+    const payloadHash = nodeCrypto.createHash("sha256").update(rawBody).digest("hex");
+    const channelDb = payload.channel as ChannelManagerInboundChannelDb;
+    // Persistent replay short-circuit. Survives container restart because
+    // UNIQUE(idempotency_key) lives on channel_manager_inbound_events.
+    const priorEvent = await getChannelManagerInboundStore().getInboundEventByIdempotency(
+      context,
+      property.id,
+      idempotencyKey,
+    );
+    if (priorEvent) {
+      const replayOutcome: ChannelManagerInboundOutcomeDb =
+        priorEvent.outcome === "reservation_created"
+          ? "reservation_replayed"
+          : priorEvent.outcome === "incident_opened"
+            ? "incident_replayed"
+            : priorEvent.outcome;
       recordAuditEvent(req, "channel_manager_inbound_replay", "channel_manager_inbound", idempotencyKey, {
-        outcome,
+        outcome: replayOutcome,
         mode,
         ...sanitizeInboundForLogging(payload),
       });
       res.status(200).json({
-        outcome,
-        ...(prior.kind === "reservation"
-          ? { reservationId: prior.reservationId }
-          : { incidentId: prior.incidentId }),
+        outcome: replayOutcome,
+        ...(priorEvent.reservationId ? { reservationId: priorEvent.reservationId } : {}),
+        ...(priorEvent.incidentId ? { incidentId: priorEvent.incidentId } : {}),
       });
       return;
     }
-    // Resolve room mapping (mandatory).
-    const mapping = channelManagerInboundRoomMappingStore.resolve({
-      tenantId: context.tenantId,
-      propertyId: property.id,
-      channel: payload.channel,
-      externalListingId: payload.externalListingId,
-    });
+    // Resolve room mapping (DB-backed; reactivation-aware). NO fallback.
+    const mapping = await getChannelManagerInboundStore().resolveInboundRoomMapping(
+      context,
+      property.id,
+      channelDb,
+      payload.externalListingId,
+    );
     if (!mapping) {
+      const eventInput = {
+        channel: channelDb,
+        externalReservationId: payload.externalReservationId,
+        externalListingId: payload.externalListingId,
+        idempotencyKey,
+        outcome: "mapping_missing" as ChannelManagerInboundOutcomeDb,
+        payloadHash,
+        status: "processed" as const,
+        errorCode: "CHANNEL_MANAGER_INBOUND_ROOM_MAPPING_MISSING",
+        notes: null,
+        metadata: { mode, ...sanitizeInboundForLogging(payload) },
+      };
+      await getChannelManagerInboundStore().recordInboundEvent(context, property.id, eventInput);
       await recordPersistentAudit(
         req,
         "channel_manager_inbound_mapping_missing",
         "channel_manager_inbound",
         idempotencyKey,
-        {
-          mode,
-          ...sanitizeInboundForLogging(payload),
-        },
+        { mode, ...sanitizeInboundForLogging(payload) },
       );
-      recordAuditEvent(req, "channel_manager_inbound_mapping_missing", "channel_manager_inbound", idempotencyKey, {
-        mode,
-        channel: payload.channel,
-        externalListingId: payload.externalListingId,
-      });
+      recordAuditEvent(
+        req,
+        "channel_manager_inbound_mapping_missing",
+        "channel_manager_inbound",
+        idempotencyKey,
+        { mode, channel: payload.channel, externalListingId: payload.externalListingId },
+      );
       sendError(res, 422, "CHANNEL_MANAGER_INBOUND_ROOM_MAPPING_MISSING");
       return;
     }
-    // Auto-create a guest record from the inbound payload. This is
-    // intentional in homologation; production should use OTA-provided guest
-    // ids when available. The guest is REAL (not the system-block stub) so
-    // FNRH / housekeeping flows can attach to it.
+    // Guest dedup: try to reuse an existing guest in this PROPERTY (never
+    // across properties) by email or document. Fall back to a new guest.
     let guestId: string;
-    try {
-      const guest = await getGuestReservationStore().createGuest(context, property.id, {
-        fullName: payload.guestName,
-        email: payload.guestEmail || "",
-        documentType: payload.guestDocument ? "passport" : "other",
-        documentNumber: payload.guestDocument || null,
-        country: "BR",
-        status: "active",
-      } as never);
-      guestId = guest.id;
-    } catch (error) {
-      if (error instanceof SecurityError) {
-        sendError(res, error.status, error.code);
-        return;
+    let guestReused: "email" | "document" | null = null;
+    const reuse = await findExistingGuestForInbound(context, property.id, {
+      guestEmail: payload.guestEmail,
+      guestDocument: payload.guestDocument,
+    });
+    if (reuse) {
+      guestId = reuse.guestId;
+      guestReused = reuse.reused;
+    } else {
+      try {
+        const guest = await getGuestReservationStore().createGuest(context, property.id, {
+          fullName: payload.guestName,
+          email: payload.guestEmail || "",
+          documentType: payload.guestDocument ? "passport" : "other",
+          documentNumber: payload.guestDocument || null,
+          country: "BR",
+          status: "active",
+        } as never);
+        guestId = guest.id;
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
       }
-      throw error;
     }
     // Try createReservation. The store's ensureNoReservationConflict runs
     // server-side; on 409 we record an incident instead.
@@ -2438,16 +2518,22 @@ async function startServer() {
               externalListingId: payload.externalListingId,
               idempotencyKey,
               mode,
+              guestReused,
               receivedAt: new Date().toISOString(),
             },
           },
         } as never,
       );
-      inboundLedger.set(idempotencyKey, {
-        kind: "reservation",
-        reservationId: reservation.id,
+      await getChannelManagerInboundStore().recordInboundEvent(context, property.id, {
+        channel: channelDb,
+        externalReservationId: payload.externalReservationId,
+        externalListingId: payload.externalListingId,
+        idempotencyKey,
         outcome: "reservation_created",
-        at: new Date().toISOString(),
+        reservationId: reservation.id,
+        payloadHash,
+        status: "processed",
+        metadata: { mode, guestReused, channel: payload.channel },
       });
       await recordPersistentAudit(
         req,
@@ -2459,14 +2545,16 @@ async function startServer() {
           channel: payload.channel,
           externalReservationId: payload.externalReservationId,
           mode,
+          guestReused,
         },
       );
       recordAuditEvent(req, "channel_manager_inbound_reservation_created", "reservation", reservation.id, {
         propertyId: property.id,
         channel: payload.channel,
         mode,
+        guestReused,
       });
-      res.status(201).json({ outcome: "reservation_created", reservation });
+      res.status(201).json({ outcome: "reservation_created", reservation, guestReused });
       return;
     } catch (error) {
       if (error instanceof SecurityError && error.code === "RESERVATION_DATE_CONFLICT") {
@@ -2486,14 +2574,17 @@ async function startServer() {
             createdByUserId: SYSTEM_INBOUND_USER_ID,
           },
         );
-        if (created) {
-          inboundLedger.set(idempotencyKey, {
-            kind: "incident",
-            incidentId: incident.id,
-            outcome: "incident_opened",
-            at: new Date().toISOString(),
-          });
-        }
+        await getChannelManagerInboundStore().recordInboundEvent(context, property.id, {
+          channel: channelDb,
+          externalReservationId: payload.externalReservationId,
+          externalListingId: payload.externalListingId,
+          idempotencyKey,
+          outcome: created ? "incident_opened" : "incident_replayed",
+          incidentId: incident.id,
+          payloadHash,
+          status: "processed",
+          metadata: { mode, channel: payload.channel },
+        });
         await recordPersistentAudit(
           req,
           created ? "channel_manager_inbound_incident_opened" : "channel_manager_inbound_incident_replay",
@@ -2531,19 +2622,37 @@ async function startServer() {
     }
   }));
 
-  // Admin endpoints for room mapping management (homologation). Once a
-  // future sprint moves the mapping to a real table, these endpoints stay
-  // the same shape.
+  // Admin endpoints for room mapping management — DB-backed via
+  // channel_manager_inbound_room_mappings table. Property scope enforced by
+  // requireDbPropertyAccess + the repository's getPropertyRow.
   app.get(
     "/api/properties/:propertyId/channel-manager/inbound/mappings",
     requireDbPropertyAccess,
     requireDbPermission("channel:read"),
     asyncRoute(async (req, res) => {
-      const mappings = channelManagerInboundRoomMappingStore.list({
-        tenantId: req.security!.tenantId,
-        propertyId: req.params.propertyId,
-      });
-      res.json({ propertyId: req.params.propertyId, mappings });
+      try {
+        const channel =
+          typeof req.query.channel === "string"
+            ? (req.query.channel as ChannelManagerInboundChannelDb)
+            : undefined;
+        const activeRaw = typeof req.query.active === "string" ? req.query.active : undefined;
+        const filter: { channel?: ChannelManagerInboundChannelDb; active?: boolean } = {};
+        if (channel) filter.channel = channel;
+        if (activeRaw === "true") filter.active = true;
+        if (activeRaw === "false") filter.active = false;
+        const mappings = await getChannelManagerInboundStore().listInboundRoomMappings(
+          req.security!,
+          req.params.propertyId,
+          filter,
+        );
+        res.json({ propertyId: req.params.propertyId, mappings });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
     }),
   );
 
@@ -2553,22 +2662,29 @@ async function startServer() {
     requireDbPermission("channel:write"),
     asyncRoute(async (req, res) => {
       const body = (req.body || {}) as {
-        channel?: ChannelManagerInboundChannel;
+        channel?: ChannelManagerInboundChannelDb;
         externalListingId?: string;
+        externalListingName?: string | null;
         internalRoomId?: string;
+        metadata?: Record<string, unknown>;
       };
       if (!body.channel || !body.externalListingId || !body.internalRoomId) {
         sendError(res, 400, "CHANNEL_MANAGER_INBOUND_MAPPING_FIELDS_REQUIRED");
         return;
       }
       try {
-        const mapping = channelManagerInboundRoomMappingStore.register({
-          tenantId: req.security!.tenantId,
-          propertyId: req.params.propertyId,
-          channel: body.channel,
-          externalListingId: body.externalListingId,
-          internalRoomId: body.internalRoomId,
-        });
+        const mapping = await getChannelManagerInboundStore().registerInboundRoomMapping(
+          req.security!,
+          req.params.propertyId,
+          {
+            channel: body.channel,
+            externalListingId: body.externalListingId,
+            externalListingName: body.externalListingName ?? null,
+            internalRoomId: body.internalRoomId,
+            createdByUserId: req.security?.actorUserId || null,
+            metadata: body.metadata,
+          },
+        );
         await recordPersistentAudit(
           req,
           "channel_manager_inbound_mapping_registered",
@@ -2583,8 +2699,8 @@ async function startServer() {
         );
         res.status(201).json({ mapping });
       } catch (error) {
-        if (error instanceof Error && /ROOM_MAPPING_/.test(error.message)) {
-          sendError(res, 400, error.message);
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
           return;
         }
         throw error;
@@ -2597,22 +2713,98 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("channel:write"),
     asyncRoute(async (req, res) => {
-      const mapping = channelManagerInboundRoomMappingStore.deactivate(
-        { tenantId: req.security!.tenantId, propertyId: req.params.propertyId },
-        req.params.mappingId,
-      );
-      if (!mapping) {
-        sendError(res, 404, "CHANNEL_MANAGER_INBOUND_MAPPING_NOT_FOUND");
-        return;
+      try {
+        const mapping = await getChannelManagerInboundStore().deactivateInboundRoomMapping(
+          req.security!,
+          req.params.propertyId,
+          req.params.mappingId,
+        );
+        if (!mapping) {
+          sendError(res, 404, "CHANNEL_MANAGER_INBOUND_MAPPING_NOT_FOUND");
+          return;
+        }
+        await recordPersistentAudit(
+          req,
+          "channel_manager_inbound_mapping_deactivated",
+          "channel_manager_inbound_mapping",
+          mapping.id,
+          { propertyId: mapping.propertyId },
+        );
+        res.json({ mapping });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
       }
-      await recordPersistentAudit(
-        req,
-        "channel_manager_inbound_mapping_deactivated",
-        "channel_manager_inbound_mapping",
-        mapping.id,
-        { propertyId: mapping.propertyId },
-      );
-      res.json({ mapping });
+    }),
+  );
+
+  // Inbound events list — operator view. Defaults to "mapping_missing" pending
+  // items but supports a generic outcome filter. Read-only.
+  app.get(
+    "/api/properties/:propertyId/channel-manager/inbound/events",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:read"),
+    asyncRoute(async (req, res) => {
+      try {
+        const outcome =
+          typeof req.query.outcome === "string"
+            ? (req.query.outcome as ChannelManagerInboundOutcomeDb)
+            : undefined;
+        const pendingMappingOnly = req.query.pendingMappingOnly === "true";
+        const limit = Math.max(1, Math.min(500, Number(req.query.limit || 100)));
+        const events = await getChannelManagerInboundStore().listInboundEvents(
+          req.security!,
+          req.params.propertyId,
+          { outcome, pendingMappingOnly, limit },
+        );
+        res.json({ propertyId: req.params.propertyId, events });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  // Mark an inbound event resolved (e.g., after the operator mapped the room
+  // and chose to dismiss the "mapping missing" alert).
+  app.post(
+    "/api/properties/:propertyId/channel-manager/inbound/events/:eventId/resolve",
+    requireDbPropertyAccess,
+    requireDbPermission("channel:write"),
+    asyncRoute(async (req, res) => {
+      const body = (req.body || {}) as { notes?: string };
+      try {
+        const event = await getChannelManagerInboundStore().resolveInboundEvent(
+          req.security!,
+          req.params.propertyId,
+          req.params.eventId,
+          { notes: typeof body.notes === "string" ? body.notes : null },
+        );
+        if (!event) {
+          sendError(res, 404, "CHANNEL_MANAGER_INBOUND_EVENT_NOT_FOUND");
+          return;
+        }
+        await recordPersistentAudit(
+          req,
+          "channel_manager_inbound_event_resolved",
+          "channel_manager_inbound_event",
+          event.id,
+          { propertyId: event.propertyId, outcome: event.outcome },
+        );
+        res.json({ event });
+      } catch (error) {
+        if (error instanceof SecurityError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        throw error;
+      }
     }),
   );
 

@@ -1,5 +1,13 @@
 # Channel Manager Inbound (Homologation)
 
+**Status (2026-05-26):** Homologation mode is **LIVE** in production.
+- `CHANNEL_MANAGER_INBOUND_ENABLED=true`
+- `CHANNEL_MANAGER_INBOUND_MODE=homologation`
+- `CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED=false` (real OTA outbound stays off)
+- HMAC signature gate verified live (401 without sig, 401 with bad sig).
+- Migrations `030_overbooking_incidents` + `031_channel_manager_inbound`
+  applied to Postgres production (verified via `[db:migrate]` log).
+
 Endpoint that accepts external reservations from a Channel Manager
 (Booking / Airbnb / Expedia / OTA) and turns them into a real ROOMIX
 reservation or an operator-visible overbooking incident, without making any
@@ -111,17 +119,71 @@ Audit logs use `sanitizeInboundForLogging` to redact `guestName`,
 `guestEmail`, `guestDocument`, and `notes`. Channel + reservation ids are
 fine to log.
 
+## How to compute the HMAC signature
+
+```js
+const crypto = require("crypto");
+const body = JSON.stringify(payload);            // EXACT string sent in body
+const sig  = crypto.createHmac("sha256", secret) // CHANNEL_MANAGER_WEBHOOK_SECRET
+  .update(body)
+  .digest("hex");                                // lowercase hex
+// Header: x-roomix-signature: <sig>
+```
+
+Validator (server side) is `validateWebhookSignature` in `server/security.ts`.
+Comparison uses `crypto.timingSafeEqual` against the same hex string.
+
+### Signed request example (Node 18+, fetch)
+
+```js
+await fetch("https://roomix.com.br/api/webhooks/channel-manager/inbound", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "x-roomix-signature": sig,
+  },
+  body,
+});
+```
+
+The shell `curl` equivalent works too, but be aware the signature ends up in
+the process command line. Prefer the in-process fetch for tests against
+production. Never commit the secret or the signature.
+
+## Checklist before flipping to production mode
+
+1. ✅ Migration `031_channel_manager_inbound.sql` applied (current).
+2. ✅ HMAC gate verified live (401 without/with bad signature).
+3. ✅ `INBOUND_ENABLED=true` + `MODE=homologation` set (current).
+4. Run end-to-end against a real test propertyId (operator-side):
+   - Register a mapping via UI "Mapeamento CM" or admin API.
+   - Send signed payload → expect 201 `reservation_created`.
+   - Resend same payload → expect 200 `reservation_replayed` (no duplicate).
+   - Send signed payload with unmapped listing → expect 422
+     `mapping_missing`; verify it surfaces in the UI alerts.
+   - Send signed payload with conflicting dates → expect 202
+     `incident_opened`; verify badge + chip + panel.
+5. Verify guest dedup: two reservations with the same email reuse the
+   same `guestId`.
+6. Verify tenant isolation: mapping/event/reservation in property A does
+   not appear in property B.
+7. Verify Railway logs do not contain PII or secret values.
+8. Only then consider flipping `CHANNEL_MANAGER_INBOUND_MODE=production` —
+   that requires explicit user approval and a new ADR.
+
 ## What's left for production
 
-1. **Persistent inbound ledger** — currently process-local `Map`. A future
-   migration `channel_manager_inbound_events` will give us cross-restart
-   replay detection. The contract (idempotency key) is already DB-friendly.
-2. **DB-backed room mapping** — same shape, just promote
-   `channelManagerInboundRoomMappingStore` to a table.
-3. **Webhook delivery retries** — the partner is responsible today; we
-   accept that retries hit idempotency.
-4. **Real OTA outbound sync** — closing availability on Booking after a
+1. **Real OTA outbound sync** — closing availability on Booking after a
    ROOMIX-side reservation. Out of scope for the inbound layer.
+2. **Race-elegant idempotency** — current UNIQUE constraint protects, but
+   parallel webhooks may collide and 500 instead of replaying. A
+   `INSERT ... ON CONFLICT DO NOTHING RETURNING` upgrade closes this.
+3. **Document hash** — guest dedup by document mask (`***1234`) is good
+   enough for homologation; production should hash the full document.
+4. **Per-tenant allowlist** — currently the HMAC secret is global. A
+   future addition of (`property_id`, `token_hash`) lets us rotate keys
+   per integration.
+5. **Phone-number guest dedup** — currently only email + document mask.
 
 ## Tests
 

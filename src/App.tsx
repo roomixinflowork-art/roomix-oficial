@@ -241,6 +241,7 @@ import {
   type OverbookingIncidentDto,
 } from "./services/overbookingIncidentsApi";
 import { selectNewOverbookingNotifications } from "./utils/overbookingNotificationDiff";
+import { selectNewDirectNotifications } from "./utils/directNotificationDiff";
 import { ChannelManagerInboundMappingsView } from "./components/ChannelManagerInboundMappingsView";
 import {
   SYSTEM_BLOCK_GUEST_NAME,
@@ -49219,21 +49220,53 @@ export default function App() {
   }, [routeRestoreNotice, showToast]);
 
   const directNotificationSeenRef = useRef<Set<string>>(new Set());
+  // First-load flag: when property changes (or on login), the very first
+  // poll seeds the seen set silently — historical notifications do NOT pop
+  // a toast on the user's screen the moment they land on a property. After
+  // the silent seed, only genuinely new ids fire toasts.
+  const directNotificationFirstLoadRef = useRef<boolean>(true);
   const activePropertyIdRef = useRef(property.id);
 
   useEffect(() => {
     activePropertyIdRef.current = property.id;
+    // Reset transient operational state on property switch. This blocks
+    // cross-property toast bleed-through described in the P0 report:
+    //   - clear any active toast (may belong to previous property);
+    //   - reset the Roomix Direct seen-set so the new property starts fresh;
+    //   - re-arm the silent first load so historical notifications of the
+    //     incoming property don't surprise the operator;
+    //   - close any panels/selections tied to the previous property.
     setToast(null);
+    directNotificationSeenRef.current = new Set();
+    directNotificationFirstLoadRef.current = true;
+    setSelectedFullBooking(null);
   }, [property.id]);
+
+  // Logout / unauthenticated transitions: clear ALL operator-visible
+  // transient state. Polling effects also reset because they depend on
+  // `authStatus` — but the toast/refs need explicit reset because they
+  // are NOT part of those effects' cleanup.
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      setToast(null);
+      directNotificationSeenRef.current = new Set();
+      directNotificationFirstLoadRef.current = true;
+      setSelectedFullBooking(null);
+    }
+  }, [authStatus]);
 
   useEffect(() => {
     if (authStatus !== "authenticated" || !property.id) return;
 
     let cancelled = false;
     const loadDirectNotifications = async () => {
+      // Snapshot the property at request time. If the user switches before
+      // the response arrives, we discard the late response rather than
+      // toasting a notification scoped to the previous property.
+      const requestedPropertyId = property.id;
       try {
         const response = await fetch(
-          `/api/properties/${encodeURIComponent(property.id)}/roomix-direct/notifications`,
+          `/api/properties/${encodeURIComponent(requestedPropertyId)}/roomix-direct/notifications`,
           { credentials: "include", headers: { Accept: "application/json" } },
         );
         if (response.status === 401) {
@@ -49245,6 +49278,8 @@ export default function App() {
           notifications?: Array<{
             id: string;
             propertyId: string;
+            tenantId?: string | null;
+            accountId?: string | null;
             title: string;
             summary: string;
             reservationId: string;
@@ -49253,16 +49288,28 @@ export default function App() {
           }>;
         };
         if (cancelled) return;
-        const notifications = (data.notifications || []).filter(
-          (notification) =>
-            notification.propertyId === property.id &&
-            !directNotificationSeenRef.current.has(notification.id),
-        );
-        for (const notification of data.notifications || []) {
-          if (notification.propertyId === property.id) {
-            directNotificationSeenRef.current.add(notification.id);
-          }
+        // Late-response guard: drop if the active property has changed
+        // between dispatch and resolution. activePropertyIdRef updates
+        // synchronously on property switch.
+        if (activePropertyIdRef.current !== requestedPropertyId) return;
+        const diff = selectNewDirectNotifications(data.notifications || [], {
+          seenIds: directNotificationSeenRef.current,
+          activeScope: {
+            propertyId: requestedPropertyId,
+            tenantId: property.tenantId,
+            accountId: property.accountId,
+          },
+          firstLoad: directNotificationFirstLoadRef.current,
+        });
+        // Always seed the seen set (covers both first-load silent pass and
+        // subsequent polls). idsForSeeding is the union of "new + scoped".
+        for (const id of diff.idsForSeeding) directNotificationSeenRef.current.add(id);
+        // First load done — subsequent polls will toast genuinely new ids.
+        if (directNotificationFirstLoadRef.current) {
+          directNotificationFirstLoadRef.current = false;
+          return;
         }
+        const notifications = diff.toToast;
         if (notifications.length === 0) return;
 
         const newest = notifications[0];
@@ -49273,11 +49320,14 @@ export default function App() {
         showToast(`${newest.title}: ${newest.summary}${amount}`, "success");
 
         const [apiGuests, apiReservations, fnrhStatuses] = await Promise.all([
-          guestApiService.listGuests(property.id),
-          reservationApiService.listReservations(property.id),
-          fnrhService.listReservationStatuses(property.id).catch(() => []),
+          guestApiService.listGuests(requestedPropertyId),
+          reservationApiService.listReservations(requestedPropertyId),
+          fnrhService.listReservationStatuses(requestedPropertyId).catch(() => []),
         ]);
         if (cancelled) return;
+        // Re-check after the second async hop — between the first showToast
+        // and now the operator could have switched property.
+        if (activePropertyIdRef.current !== requestedPropertyId) return;
         const mappedReservations = attachFnrhStatusesToBookings(
           apiReservations.map((reservation) => mapReservationApiToBooking(reservation, apiGuests, property)),
           fnrhStatuses,

@@ -150,6 +150,39 @@ The shell `curl` equivalent works too, but be aware the signature ends up in
 the process command line. Prefer the in-process fetch for tests against
 production. Never commit the secret or the signature.
 
+## Operator-runnable E2E script
+
+`scripts/cm-inbound-e2e.ts` runs the 8 validation scenarios against
+production homologation. It requires your **operator credentials** + the
+webhook secret + a real propertyId/roomId from your tenant.
+
+```
+ROOMIX_BASE=https://roomix.com.br \
+ROOMIX_EMAIL=superadmin@roomix.test \
+ROOMIX_PASSWORD='your-password' \
+CHANNEL_MANAGER_WEBHOOK_SECRET='your-secret' \
+ROOMIX_E2E_PROPERTY_ID=<propertyId> \
+ROOMIX_E2E_ROOM_ID=<roomId> \
+npx tsx scripts/cm-inbound-e2e.ts
+```
+
+The script:
+- logs in (no secret echoed),
+- registers a mapping (channel=booking, listing=e2e-booking-room-001),
+- sends 7 signed payloads (no-conflict, replay, mapping-missing,
+  overbooking, replay-incident, dedup, plus two security gates),
+- reads the ledger via the admin API and checks that the persisted
+  outcomes match,
+- prints a markdown table you can paste straight into Notion.
+
+Output never contains the secret, the full HMAC signature, or guest PII.
+
+The script does NOT delete what it creates. Clean up via UI:
+- Mapeamento CM → desativar mapping de teste.
+- Painel de reservas → cancelar a reserva de teste.
+- Painel de overbooking → resolver/ignorar o incidente de teste.
+- Lista de eventos inbound → dispensar o mapping-missing pendente.
+
 ## Checklist before flipping to production mode
 
 1. ✅ Migration `031_channel_manager_inbound.sql` applied (current).

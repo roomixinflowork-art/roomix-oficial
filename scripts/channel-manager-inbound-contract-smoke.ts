@@ -5,7 +5,7 @@ import {
   computeInboundIdempotencyKey,
   normalizeInboundReservationPayload,
   sanitizeInboundForLogging,
-} from "../src/utils/channelManagerInboundContract.ts";
+} from "../server/channelManagerInboundContract.ts";
 
 const c: Array<[string, () => void]> = [];
 const add = (label: string, fn: () => void) => c.push([label, fn]);

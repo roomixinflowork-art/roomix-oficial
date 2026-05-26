@@ -37,7 +37,7 @@ import {
   type ChannelManagerInboundChannel,
   type ChannelManagerInboundMode,
   type InboundOutcome,
-} from "./src/utils/channelManagerInboundContract.ts";
+} from "./server/channelManagerInboundContract.ts";
 import {
   buildChannelManagerInboundContext,
   SYSTEM_INBOUND_USER_ID,

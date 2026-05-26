@@ -125,8 +125,10 @@ fine to log.
 
 ## Tests
 
-- `scripts/channel-manager-inbound-contract-smoke.ts` — 21 assertions.
-- `scripts/channel-manager-inbound-mapping-smoke.ts` — 13 assertions.
+- `scripts/channel-manager-inbound-contract-smoke.ts` — 21 assertions
+  against `server/channelManagerInboundContract.ts`.
+- `scripts/channel-manager-inbound-mapping-smoke.ts` — 13 assertions
+  against `server/channelManagerInboundRoomMapping.ts`.
 - End-to-end (auth + DB) test requires Node 22+ and is part of the
   Railway CI run via `db-security-smoke` and `overbooking-incident-
   repository-smoke`.

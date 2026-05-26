@@ -24,7 +24,7 @@
  *     (JSON array) so homologation can boot with deterministic mappings.
  */
 
-import type { ChannelManagerInboundChannel } from "../src/utils/channelManagerInboundContract.ts";
+import type { ChannelManagerInboundChannel } from "./channelManagerInboundContract.ts";
 
 export interface RoomMappingRecord {
   id: string;

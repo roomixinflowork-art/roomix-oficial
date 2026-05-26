@@ -16,10 +16,14 @@
  * already wired into the legacy component.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import "./ReservationMapV2.css";
 import { aggregateDashboardFinance } from "../utils/bookingFinance";
+import {
+  evaluateMapDragTarget,
+  type DragSource as MapDragSource,
+} from "../utils/reservationMapDrag";
 import {
   DEFAULT_PAST_DAYS_OFFSET,
   computeReservationMapStartDate,
@@ -142,6 +146,27 @@ export interface ReservationMapV2Props {
   overbookingOpenCount?: number;
   /** Fired when the user clicks the topbar overbooking chip. */
   onOpenOverbookingPanel?: () => void;
+  /**
+   * Active property id. Used by drag-to-relocate to refuse cross-property
+   * drops at the UI layer. The backend re-validates regardless.
+   */
+  activePropertyId?: string | null;
+  /**
+   * Fired when the operator confirms a drag-to-relocate. The parent (App.tsx)
+   * MUST call `reservationApiService.updateReservation` with the new roomId
+   * (and unchanged dates). The backend re-runs `ensureNoReservationConflict`
+   * server-side. On failure the parent shows an error toast and DOES NOT
+   * mutate local state.
+   *
+   * Drag never changes the check-in/check-out dates. Date changes are
+   * blocked by the map's drop classifier and must be done inside the
+   * reservation via "Alterar datas".
+   */
+  onRelocateReservation?: (params: {
+    booking: ReservationMapV2Booking;
+    fromRoomId: string;
+    toRoomId: string;
+  }) => void | Promise<unknown>;
   /** Optional override for the "today" timestamp (useful in tests). */
   now?: Date;
 }
@@ -382,24 +407,169 @@ const HeaderRow: React.FC<{ days: PreparedDay[]; stats: { ins: number; outs: num
   </div>
 );
 
+/**
+ * Hover popover with full reservation detail. Portaled to document.body so
+ * it never gets clipped by the grid's overflow / sticky cells. Reads its
+ * data from `resv` and positions itself via the anchor rect captured on
+ * mouse enter. Closing has a small delay so the user can move the cursor
+ * onto the popover (e.g., to click the "Abrir reserva" action) without
+ * flicker.
+ */
+const ResvHoverPopover: React.FC<{
+  resv: PreparedResv;
+  anchorRect: DOMRect;
+  hasOverbooking?: boolean;
+  onClose: () => void;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+  onOpenReservation?: (b: ReservationMapV2Booking) => void;
+}> = ({ resv, anchorRect, hasOverbooking, onClose, onPointerEnter, onPointerLeave, onOpenReservation }) => {
+  const { booking, status, startIdx, endIdx, nightly, total } = resv;
+  const guest = booking.guest || "Sem hóspede";
+  const nights = endIdx - startIdx;
+  // Position: prefer below the anchor; flip above if it would clip the
+  // viewport bottom. Right-align with the anchor's right edge so long
+  // popovers extend to the left rather than off-screen.
+  const popoverWidth = 320;
+  const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
+  const viewportW = typeof window !== "undefined" ? window.innerWidth : 1200;
+  const spaceBelow = viewportH - anchorRect.bottom;
+  const preferBelow = spaceBelow >= 220;
+  const top = preferBelow ? anchorRect.bottom + 8 : Math.max(8, anchorRect.top - 220);
+  const rawLeft = anchorRect.left;
+  const left = Math.min(Math.max(8, rawLeft), Math.max(8, viewportW - popoverWidth - 8));
+  const checkInStr = booking.start.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+  const checkOutDate = new Date(booking.start);
+  checkOutDate.setDate(checkOutDate.getDate() + booking.duration);
+  const checkOutStr = checkOutDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+  const channelLabel = resv.channel === "block" ? "Bloqueio" : resv.channel.charAt(0).toUpperCase() + resv.channel.slice(1);
+  return ReactDOM.createPortal(
+    <div
+      className={`rmv2-resv-popover ${preferBelow ? "rmv2-resv-popover--below" : "rmv2-resv-popover--above"}`}
+      style={{ position: "fixed", top, left, width: popoverWidth, zIndex: RMV2_LAYER_Z.popover }}
+      role="tooltip"
+      onMouseEnter={onPointerEnter}
+      onMouseLeave={onPointerLeave}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="rmv2-resv-popover__head">
+        <div className="rmv2-resv-popover__title">{guest}</div>
+        <div className="rmv2-resv-popover__badges">
+          {hasOverbooking ? <span className="rmv2-resv-popover__badge is-critical">OVERBOOKING</span> : null}
+          <span className="rmv2-resv-popover__badge">{STATUS_LABEL[status]}</span>
+          <span className="rmv2-resv-popover__badge">{channelLabel}</span>
+        </div>
+      </div>
+      <div className="rmv2-resv-popover__body">
+        <div className="rmv2-resv-popover__row">
+          <span className="label">Check-in</span>
+          <span className="value">{checkInStr}</span>
+        </div>
+        <div className="rmv2-resv-popover__row">
+          <span className="label">Check-out</span>
+          <span className="value">{checkOutStr}</span>
+        </div>
+        <div className="rmv2-resv-popover__row">
+          <span className="label">Noites</span>
+          <span className="value">{nights}</span>
+        </div>
+        <div className="rmv2-resv-popover__row">
+          <span className="label">Diária</span>
+          <span className="value">R$ {formatBRLNumber(nightly)}</span>
+        </div>
+        <div className="rmv2-resv-popover__row is-total">
+          <span className="label">Total</span>
+          <span className="value">R$ {formatBRLNumber(total)}</span>
+        </div>
+        {booking.paymentStatus ? (
+          <div className="rmv2-resv-popover__row">
+            <span className="label">Pagamento</span>
+            <span className="value">{booking.paymentStatus}</span>
+          </div>
+        ) : null}
+        {resv.action ? (
+          <div className="rmv2-resv-popover__row">
+            <span className="label">Ação</span>
+            <span className="value">{resv.action}</span>
+          </div>
+        ) : null}
+      </div>
+      {onOpenReservation && status !== "block" ? (
+        <div className="rmv2-resv-popover__actions">
+          <button
+            type="button"
+            className="rmv2-resv-popover__btn"
+            onClick={() => {
+              onOpenReservation(booking);
+              onClose();
+            }}
+          >
+            Abrir reserva
+          </button>
+        </div>
+      ) : null}
+    </div>,
+    document.body,
+  );
+};
+
 const ResvBar: React.FC<{
   resv: PreparedResv;
   hasOverbooking?: boolean;
+  /** True when this bar is currently being dragged for relocation. */
+  isDragSource?: boolean;
+  /** True when a horizontal-only drag (date-change attempt) is in-flight. */
+  dragIsInvalid?: boolean;
   onClick?: (b: ReservationMapV2Booking) => void;
   onContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking) => void;
-}> = ({ resv, hasOverbooking, onClick, onContextMenu }) => {
+  onOpenReservation?: (b: ReservationMapV2Booking) => void;
+  /** Mouse enter on the card (parent uses it to open the popover with a delay). */
+  onCardEnter?: (b: ReservationMapV2Booking, anchor: DOMRect) => void;
+  /** Mouse leave on the card. */
+  onCardLeave?: (b: ReservationMapV2Booking) => void;
+  /** Drag handle started a drag — parent registers the source. */
+  onDragStartHandle?: (b: ReservationMapV2Booking, source: MapDragSource) => void;
+  onDragEndHandle?: () => void;
+  /** Active property id — used to populate the drag source. */
+  activePropertyId?: string | null;
+}> = ({
+  resv,
+  hasOverbooking,
+  isDragSource,
+  dragIsInvalid,
+  onClick,
+  onContextMenu,
+  onCardEnter,
+  onCardLeave,
+  onDragStartHandle,
+  onDragEndHandle,
+  activePropertyId,
+}) => {
   const { booking, status, startIdx, endIdx, nightly, total, action } = resv;
   const guest = booking.guest || "Sem hóspede";
   const nights = endIdx - startIdx;
+  const barRef = useRef<HTMLButtonElement | null>(null);
   const className = [
     "rmv2-resv",
     `rmv2-resv--${status}`,
     hasOverbooking ? "rmv2-resv--overbooking" : null,
+    isDragSource ? "rmv2-resv--dragging" : null,
+    dragIsInvalid ? "rmv2-resv--drag-invalid" : null,
   ]
     .filter(Boolean)
     .join(" ");
+  const handleMouseEnter = () => {
+    if (!onCardEnter) return;
+    const rect = barRef.current?.getBoundingClientRect();
+    if (rect) onCardEnter(booking, rect);
+  };
+  const handleMouseLeave = () => {
+    onCardLeave?.(booking);
+  };
+  const isBlocked = status === "block";
   return (
     <button
+      ref={barRef}
       type="button"
       className={className}
       style={{ gridColumn: `${startIdx + 2} / ${endIdx + 2}` }}
@@ -409,6 +579,8 @@ const ResvBar: React.FC<{
         event.preventDefault();
         onContextMenu(event, booking);
       }}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       aria-label={
         hasOverbooking
           ? `Reserva ${guest} (OVERBOOKING ABERTO)`
@@ -425,7 +597,7 @@ const ResvBar: React.FC<{
         </span>
       ) : null}
       <div className="rmv2-resv__main">
-        <span className="rmv2-resv__guest">{guest}</span>
+        <span className="rmv2-resv__guest" title={guest}>{guest}</span>
         <span className="rmv2-resv__meta">
           <span className="status">{STATUS_LABEL[status]}</span>
           <span className="sep">·</span>
@@ -439,6 +611,47 @@ const ResvBar: React.FC<{
         <span className="per-night">total</span>
       </div>
       {action && <div className="rmv2-resv__action">{action}</div>}
+      {onDragStartHandle && !isBlocked ? (
+        <span
+          className="rmv2-resv__drag-handle"
+          draggable
+          role="button"
+          aria-label="Arrastar reserva para outro quarto"
+          title="Arrastar para outro quarto (mesma data)"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDragStart={(e) => {
+            e.stopPropagation();
+            const source: MapDragSource = {
+              reservationId: booking.id,
+              propertyId: activePropertyId || "",
+              currentRoomId: booking.roomId,
+              startDayIndex: startIdx,
+              endDayIndex: endIdx,
+            };
+            try {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", booking.id);
+            } catch {
+              // Some browsers throw on setData in synthetic tests — ignore.
+            }
+            onDragStartHandle(booking, source);
+          }}
+          onDragEnd={(e) => {
+            e.stopPropagation();
+            onDragEndHandle?.();
+          }}
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <circle cx="6" cy="4" r="0.9" fill="currentColor" />
+            <circle cx="6" cy="8" r="0.9" fill="currentColor" />
+            <circle cx="6" cy="12" r="0.9" fill="currentColor" />
+            <circle cx="10" cy="4" r="0.9" fill="currentColor" />
+            <circle cx="10" cy="8" r="0.9" fill="currentColor" />
+            <circle cx="10" cy="12" r="0.9" fill="currentColor" />
+          </svg>
+        </span>
+      ) : null}
     </button>
   );
 };
@@ -547,7 +760,9 @@ const FreeCell: React.FC<{
   selection: FreeCellSelectionState;
   onClick?: (event: React.MouseEvent) => void;
   onMouseEnter?: () => void;
-}> = ({ dayIndex, day, price, minNights, noRate, basePrice, selection, onClick, onMouseEnter }) => {
+  onDragOver?: (event: React.DragEvent) => void;
+  onDrop?: (event: React.DragEvent) => void;
+}> = ({ dayIndex, day, price, minNights, noRate, basePrice, selection, onClick, onMouseEnter, onDragOver, onDrop }) => {
   const isPremium = day.weekend && price !== null && price >= basePrice * 1.1;
   const minClass = minNights >= 3 ? "min-3" : "";
   const selectionClasses = [
@@ -565,6 +780,8 @@ const FreeCell: React.FC<{
         style={{ gridColumn: dayIndex + 2 }}
         onClick={onClick}
         onMouseEnter={onMouseEnter}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
         title="Sem tarifa configurada para esta data"
       >
         <span className="rmv2-cell__no-rate">
@@ -587,6 +804,8 @@ const FreeCell: React.FC<{
       style={{ gridColumn: dayIndex + 2 }}
       onClick={onClick}
       onMouseEnter={onMouseEnter}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
       title={tooltip}
     >
       {selection.isSelectionStart && (
@@ -621,6 +840,17 @@ const RoomRow: React.FC<{
   onResvContextMenu?: (event: React.MouseEvent, b: ReservationMapV2Booking, resv: PreparedResv) => void;
   onCellClick?: (params: { roomId: string; date: Date; dayIndex: number; event: React.MouseEvent }) => void;
   onCellHover?: (params: { roomId: string; dayIndex: number }) => void;
+  // Drag/hover wiring from the parent.
+  onResvCardEnter?: (b: ReservationMapV2Booking, anchor: DOMRect) => void;
+  onResvCardLeave?: (b: ReservationMapV2Booking) => void;
+  onResvDragStart?: (b: ReservationMapV2Booking, source: MapDragSource) => void;
+  onResvDragEnd?: () => void;
+  onResvDragOverRoom?: (params: { roomId: string; dayIndex: number; event: React.DragEvent }) => void;
+  onResvDropOnRoom?: (params: { roomId: string; dayIndex: number; event: React.DragEvent }) => void;
+  draggingReservationId?: string | null;
+  dragInvalid?: boolean;
+  activePropertyId?: string | null;
+  onResvOpen?: (b: ReservationMapV2Booking) => void;
 }> = ({
   prepared,
   days,
@@ -633,6 +863,16 @@ const RoomRow: React.FC<{
   onResvContextMenu,
   onCellClick,
   onCellHover,
+  onResvCardEnter,
+  onResvCardLeave,
+  onResvDragStart,
+  onResvDragEnd,
+  onResvDragOverRoom,
+  onResvDropOnRoom,
+  draggingReservationId,
+  dragInvalid,
+  activePropertyId,
+  onResvOpen: _onResvOpenUnused,
 }) => {
   const basePrice = defaultPriceByRoom?.[prepared.room.id] ?? 0;
   return (
@@ -690,6 +930,16 @@ const RoomRow: React.FC<{
               onCellClick?.({ roomId: prepared.room.id, date: day.date, dayIndex: i, event })
             }
             onMouseEnter={() => onCellHover?.({ roomId: prepared.room.id, dayIndex: i })}
+            onDragOver={
+              onResvDragOverRoom
+                ? (event) => onResvDragOverRoom({ roomId: prepared.room.id, dayIndex: i, event })
+                : undefined
+            }
+            onDrop={
+              onResvDropOnRoom
+                ? (event) => onResvDropOnRoom({ roomId: prepared.room.id, dayIndex: i, event })
+                : undefined
+            }
           />
         );
       })}
@@ -699,10 +949,17 @@ const RoomRow: React.FC<{
           key={resv.booking.id}
           resv={resv}
           hasOverbooking={overbookingBookingIds?.has(resv.booking.id)}
+          isDragSource={draggingReservationId === resv.booking.id}
+          dragIsInvalid={dragInvalid && draggingReservationId === resv.booking.id}
+          activePropertyId={activePropertyId}
           onClick={onResvClick}
           onContextMenu={
             onResvContextMenu ? (event, b) => onResvContextMenu(event, b, resv) : undefined
           }
+          onCardEnter={onResvCardEnter}
+          onCardLeave={onResvCardLeave}
+          onDragStartHandle={onResvDragStart}
+          onDragEndHandle={onResvDragEnd}
         />
       ))}
     </div>
@@ -1590,6 +1847,8 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   overbookingBookingIds,
   overbookingOpenCount,
   onOpenOverbookingPanel,
+  activePropertyId,
+  onRelocateReservation,
   now,
 }) => {
   const referenceNow = useMemo(() => now ?? new Date(), [now]);
@@ -1664,6 +1923,144 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
     | { roomId: string; startDate: Date; nights: number; x: number; y: number }
     | null
   >(null);
+
+  // Hover popover — shows full reservation details on mouse-over. Portaled
+  // to document.body so it never gets clipped by the grid stacking context.
+  const [hoverPopover, setHoverPopover] = useState<
+    | { resv: PreparedResv; anchor: DOMRect }
+    | null
+  >(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const hoverOpenTimerRef = useRef<number | null>(null);
+  const openHoverPopover = useCallback((resv: PreparedResv, anchor: DOMRect) => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+    }
+    hoverOpenTimerRef.current = window.setTimeout(() => {
+      setHoverPopover({ resv, anchor });
+    }, 350);
+  }, []);
+  const scheduleHoverClose = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoverPopover(null);
+    }, 200);
+  }, []);
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
+      if (hoverOpenTimerRef.current !== null) window.clearTimeout(hoverOpenTimerRef.current);
+    };
+  }, []);
+
+  // Drag-to-relocate state. The source is set when the operator starts
+  // dragging from a reservation's handle. dragInvalid flips to true when the
+  // current drop candidate would change the date (different column outside
+  // the stay span) — drives the red visual feedback. pendingRelocate triggers
+  // the confirmation modal; it commits via onRelocateReservation (parent
+  // calls reservationApiService.updateReservation server-side).
+  const [dragSource, setDragSource] = useState<MapDragSource | null>(null);
+  const [dragInvalidReason, setDragInvalidReason] = useState<string | null>(null);
+  const [pendingRelocate, setPendingRelocate] = useState<
+    | { booking: ReservationMapV2Booking; fromRoomId: string; toRoomId: string; fromRoomLabel: string; toRoomLabel: string }
+    | null
+  >(null);
+  const dragSourceBookingRef = useRef<ReservationMapV2Booking | null>(null);
+
+  // Auto-clear the drag-invalid banner ~2s after the operator releases.
+  useEffect(() => {
+    if (!dragInvalidReason) return;
+    const timeoutId = window.setTimeout(() => setDragInvalidReason(null), 2200);
+    return () => window.clearTimeout(timeoutId);
+  }, [dragInvalidReason]);
+
+  const handleResvDragStart = useCallback(
+    (b: ReservationMapV2Booking, source: MapDragSource) => {
+      dragSourceBookingRef.current = b;
+      setDragSource(source);
+      setDragInvalidReason(null);
+      setHoverPopover(null);
+    },
+    [],
+  );
+  const handleResvDragEnd = useCallback(() => {
+    dragSourceBookingRef.current = null;
+    setDragSource(null);
+    setDragInvalidReason(null);
+  }, []);
+  const handleResvDragOverRoom = useCallback(
+    ({ roomId, dayIndex, event }: { roomId: string; dayIndex: number; event: React.DragEvent }) => {
+      if (!dragSource) return;
+      const evaluation = evaluateMapDragTarget(dragSource, {
+        propertyId: dragSource.propertyId,
+        roomId,
+        dayIndex,
+      });
+      if (evaluation.kind === "relocate") {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDragInvalidReason(null);
+      } else if (evaluation.kind === "invalid-date") {
+        setDragInvalidReason("MAP_DRAG_DATE_CHANGE_BLOCKED");
+        // Do NOT preventDefault → drop is refused, cursor shows not-allowed.
+      } else if (evaluation.kind === "invalid-property") {
+        setDragInvalidReason("MAP_DRAG_PROPERTY_MISMATCH");
+      } else {
+        setDragInvalidReason(null);
+      }
+    },
+    [dragSource],
+  );
+  const handleResvDropOnRoom = useCallback(
+    ({ roomId, dayIndex, event }: { roomId: string; dayIndex: number; event: React.DragEvent }) => {
+      if (!dragSource) return;
+      const evaluation = evaluateMapDragTarget(dragSource, {
+        propertyId: dragSource.propertyId,
+        roomId,
+        dayIndex,
+      });
+      if (evaluation.kind !== "relocate") {
+        // Visible feedback is handled by dragInvalidReason; the date-change
+        // attempt also flashes the bar red. Do not commit anything.
+        event.preventDefault();
+        handleResvDragEnd();
+        return;
+      }
+      event.preventDefault();
+      const sourceBooking = dragSourceBookingRef.current;
+      if (!sourceBooking) {
+        handleResvDragEnd();
+        return;
+      }
+      const fromRoom = rooms.find((r) => r.id === dragSource.currentRoomId);
+      const toRoom = rooms.find((r) => r.id === evaluation.newRoomId);
+      setPendingRelocate({
+        booking: sourceBooking,
+        fromRoomId: dragSource.currentRoomId,
+        toRoomId: evaluation.newRoomId,
+        fromRoomLabel: getRoomDisplayName(fromRoom as never) || dragSource.currentRoomId.slice(0, 8),
+        toRoomLabel: getRoomDisplayName(toRoom as never) || evaluation.newRoomId.slice(0, 8),
+      });
+      handleResvDragEnd();
+    },
+    [dragSource, handleResvDragEnd, rooms],
+  );
 
   const preparedRoomsAll = useMemo(
     () =>
@@ -1948,6 +2345,19 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
                   if (pendingSelection.roomId !== params.roomId) return;
                   setHoverPreview({ roomId: params.roomId, endDayIndex: params.dayIndex });
                 }}
+                onResvCardEnter={(b, anchor) => {
+                  if (dragSource) return; // never open popover during drag
+                  const resv = prepared.reservations.find((r) => r.booking.id === b.id);
+                  if (resv) openHoverPopover(resv, anchor);
+                }}
+                onResvCardLeave={() => scheduleHoverClose()}
+                onResvDragStart={onRelocateReservation ? handleResvDragStart : undefined}
+                onResvDragEnd={handleResvDragEnd}
+                onResvDragOverRoom={onRelocateReservation ? handleResvDragOverRoom : undefined}
+                onResvDropOnRoom={onRelocateReservation ? handleResvDropOnRoom : undefined}
+                draggingReservationId={dragSource?.reservationId || null}
+                dragInvalid={Boolean(dragInvalidReason)}
+                activePropertyId={activePropertyId}
               />
             ))}
             {preparedRooms.length === 0 && (
@@ -1998,6 +2408,80 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
           }
         />
       )}
+      {hoverPopover && !dragSource && !pendingRelocate ? (
+        <ResvHoverPopover
+          resv={hoverPopover.resv}
+          anchorRect={hoverPopover.anchor}
+          hasOverbooking={overbookingBookingIds?.has(hoverPopover.resv.booking.id)}
+          onClose={() => setHoverPopover(null)}
+          onPointerEnter={cancelHoverClose}
+          onPointerLeave={scheduleHoverClose}
+          onOpenReservation={(b) => {
+            if (b.status === "blocked") {
+              const r = hoverPopover.resv;
+              setBlockDetail({ booking: b, resv: r });
+            } else {
+              onOpenReservation?.(b);
+            }
+          }}
+        />
+      ) : null}
+      {dragInvalidReason ? (
+        <div className="rmv2-drag-error">
+          {dragInvalidReason === "MAP_DRAG_DATE_CHANGE_BLOCKED"
+            ? "Não é possível alterar datas arrastando no mapa. Abra a reserva e use Alterar datas."
+            : "Não é possível mover reservas entre propriedades diferentes."}
+        </div>
+      ) : null}
+      {pendingRelocate && onRelocateReservation ? (
+        <div
+          className="rmv2-relocate-backdrop"
+          role="dialog"
+          aria-label="Confirmar realocação"
+          onClick={() => setPendingRelocate(null)}
+        >
+          <div className="rmv2-relocate-modal" onClick={(e) => e.stopPropagation()}>
+            <h3 className="rmv2-relocate-modal__title">Mover reserva para outro quarto?</h3>
+            <p className="rmv2-relocate-modal__body">
+              A reserva de <strong>{pendingRelocate.booking.guest || "hóspede"}</strong> será movida
+              de <strong>{pendingRelocate.fromRoomLabel}</strong> para{" "}
+              <strong>{pendingRelocate.toRoomLabel}</strong>{" "}
+              mantendo exatamente as mesmas datas.
+            </p>
+            <p className="rmv2-relocate-modal__hint">
+              O backend valida disponibilidade do novo quarto antes de salvar.
+            </p>
+            <div className="rmv2-relocate-modal__actions">
+              <button
+                type="button"
+                className="rmv2-relocate-modal__btn"
+                onClick={() => setPendingRelocate(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="rmv2-relocate-modal__btn rmv2-relocate-modal__btn--primary"
+                onClick={async () => {
+                  const params = pendingRelocate;
+                  setPendingRelocate(null);
+                  try {
+                    await onRelocateReservation({
+                      booking: params.booking,
+                      fromRoomId: params.fromRoomId,
+                      toRoomId: params.toRoomId,
+                    });
+                  } catch {
+                    // Parent surfaces error via toast.
+                  }
+                }}
+              >
+                Confirmar realocação
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {pendingSelection && !selectionMenu && (
         <div className="rmv2-selection-hint" role="status" aria-live="polite">
           <span className="rmv2-selection-hint__pulse" />

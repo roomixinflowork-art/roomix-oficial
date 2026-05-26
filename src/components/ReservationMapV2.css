@@ -1835,3 +1835,270 @@ html[data-roomix-theme="light"] .rmv2-cmim-panel__table th { background: #f9fafb
 html[data-roomix-theme="light"] .rmv2-cmim-panel__pending { background: rgba(212, 50, 47, 0.04); }
 html[data-roomix-theme="light"] .rmv2-cmim-panel__pending h3 { color: #b3251f; }
 html[data-roomix-theme="light"] .rmv2-cmim-panel__pending-list li { background: #fff; border-color: rgba(212, 50, 47, 0.32); }
+
+/* ---------------------------------------------------------------------- */
+/* ResvBar — responsive name + drag handle                                 */
+/* ---------------------------------------------------------------------- */
+.roomix-map-v2 .rmv2-resv {
+  position: relative;
+}
+.roomix-map-v2 .rmv2-resv__guest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.roomix-map-v2 .rmv2-resv__main {
+  min-width: 0; /* allow children with ellipsis to shrink */
+  flex: 1 1 auto;
+}
+.roomix-map-v2 .rmv2-resv__price {
+  flex-shrink: 0; /* total never collapses */
+}
+.roomix-map-v2 .rmv2-resv__drag-handle {
+  position: absolute;
+  top: 4px;
+  right: 28px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.32);
+  color: rgba(255, 255, 255, 0.85);
+  border-radius: 4px;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: auto;
+  user-select: none;
+}
+.roomix-map-v2 .rmv2-resv:hover .rmv2-resv__drag-handle {
+  opacity: 1;
+}
+.roomix-map-v2 .rmv2-resv__drag-handle:active {
+  cursor: grabbing;
+}
+.roomix-map-v2 .rmv2-resv--dragging {
+  opacity: 0.5;
+}
+.roomix-map-v2 .rmv2-resv--drag-invalid {
+  box-shadow: 0 0 0 2px #ff4d4f, inset 0 0 0 1px rgba(255, 77, 79, 0.5);
+  cursor: not-allowed;
+}
+html[data-roomix-theme="light"] .roomix-map-v2 .rmv2-resv__drag-handle {
+  background: rgba(255, 255, 255, 0.85);
+  color: #1f2937;
+  border: 1px solid #d1d5db;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Hover popover                                                           */
+/* ---------------------------------------------------------------------- */
+.rmv2-resv-popover {
+  background: var(--rmv2-surface-1, #15171b);
+  color: var(--rmv2-text, #e6e8ec);
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  font: 12px/1.45 var(--rmv2-font-sans, -apple-system, "Segoe UI", sans-serif);
+  padding: 12px 14px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.rmv2-resv-popover__head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-resv-popover__title {
+  font-size: 13px;
+  font-weight: 700;
+  word-break: break-word;
+  white-space: normal;
+}
+.rmv2-resv-popover__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rmv2-resv-popover__badge {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--rmv2-surface-2, #1c1f25);
+  color: var(--rmv2-text-dim, #8c9098);
+  border: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-resv-popover__badge.is-critical {
+  background: rgba(255, 77, 79, 0.18);
+  color: #ff8587;
+  border-color: rgba(255, 77, 79, 0.4);
+}
+.rmv2-resv-popover__body {
+  display: grid;
+  gap: 4px;
+}
+.rmv2-resv-popover__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 2px 0;
+}
+.rmv2-resv-popover__row .label {
+  color: var(--rmv2-text-dim, #8c9098);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.rmv2-resv-popover__row .value {
+  font-weight: 600;
+}
+.rmv2-resv-popover__row.is-total .value {
+  font-size: 14px;
+  font-weight: 800;
+}
+.rmv2-resv-popover__actions {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rmv2-border, #2a2d33);
+}
+.rmv2-resv-popover__btn {
+  background: rgba(91, 162, 255, 0.22);
+  color: #fff;
+  border: 1px solid rgba(91, 162, 255, 0.55);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: 600 11px var(--rmv2-font-sans, sans-serif);
+  cursor: pointer;
+  width: 100%;
+}
+.rmv2-resv-popover__btn:hover {
+  background: rgba(91, 162, 255, 0.32);
+}
+html[data-roomix-theme="light"] .rmv2-resv-popover {
+  background: #fff;
+  color: #1f2937;
+  border-color: #e5e7eb;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+}
+html[data-roomix-theme="light"] .rmv2-resv-popover__head,
+html[data-roomix-theme="light"] .rmv2-resv-popover__actions { border-color: #e5e7eb; }
+html[data-roomix-theme="light"] .rmv2-resv-popover__row .label { color: #6b7280; }
+html[data-roomix-theme="light"] .rmv2-resv-popover__badge {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+  color: #4b5563;
+}
+html[data-roomix-theme="light"] .rmv2-resv-popover__btn {
+  background: #2563eb;
+  border-color: #1d4ed8;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Drag invalid floating message                                           */
+/* ---------------------------------------------------------------------- */
+.rmv2-drag-error {
+  position: fixed;
+  top: 80px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  background: #d4322f;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font: 600 12px var(--rmv2-font-sans, sans-serif);
+  box-shadow: 0 8px 24px rgba(212, 50, 47, 0.4);
+  pointer-events: none;
+  animation: rmv2-drag-error-pulse 0.5s ease;
+}
+@keyframes rmv2-drag-error-pulse {
+  from { transform: translateX(-50%) translateY(-8px); opacity: 0; }
+  to { transform: translateX(-50%) translateY(0); opacity: 1; }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Relocate confirm modal                                                  */
+/* ---------------------------------------------------------------------- */
+.rmv2-relocate-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 1800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rmv2-relocate-modal {
+  width: min(420px, 92vw);
+  background: var(--rmv2-surface-1, #15171b);
+  color: var(--rmv2-text, #e6e8ec);
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  border-radius: 12px;
+  padding: 24px;
+  font: 13px/1.5 var(--rmv2-font-sans, sans-serif);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+.rmv2-relocate-modal__title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+.rmv2-relocate-modal__body {
+  margin: 0 0 8px;
+}
+.rmv2-relocate-modal__hint {
+  margin: 0 0 16px;
+  font-size: 11px;
+  color: var(--rmv2-text-dim, #8c9098);
+}
+.rmv2-relocate-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.rmv2-relocate-modal__btn {
+  background: var(--rmv2-surface-2, #1c1f25);
+  color: inherit;
+  border: 1px solid var(--rmv2-border, #2a2d33);
+  border-radius: 6px;
+  padding: 8px 14px;
+  font: 600 12px var(--rmv2-font-sans, sans-serif);
+  cursor: pointer;
+}
+.rmv2-relocate-modal__btn:hover {
+  border-color: var(--rmv2-border-strong, #353941);
+}
+.rmv2-relocate-modal__btn--primary {
+  background: rgba(91, 162, 255, 0.22);
+  color: #fff;
+  border-color: rgba(91, 162, 255, 0.65);
+}
+.rmv2-relocate-modal__btn--primary:hover {
+  background: rgba(91, 162, 255, 0.34);
+}
+html[data-roomix-theme="light"] .rmv2-relocate-modal {
+  background: #fff;
+  color: #1f2937;
+  border-color: #e5e7eb;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.16);
+}
+html[data-roomix-theme="light"] .rmv2-relocate-modal__hint { color: #6b7280; }
+html[data-roomix-theme="light"] .rmv2-relocate-modal__btn { background: #f3f4f6; border-color: #d1d5db; }
+html[data-roomix-theme="light"] .rmv2-relocate-modal__btn--primary { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+
+/* Responsive — short stays (1 night) collapse meta to keep total visible. */
+@media (max-width: 1100px) {
+  .roomix-map-v2 .rmv2-resv__meta .sep:last-of-type,
+  .roomix-map-v2 .rmv2-resv__meta .sep:last-of-type ~ span {
+    display: none;
+  }
+}

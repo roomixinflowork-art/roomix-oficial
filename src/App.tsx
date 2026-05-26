@@ -50762,6 +50762,49 @@ export default function App() {
                               overbookingBookingIds={v2OverbookingBookingIds}
                               overbookingOpenCount={v2OverbookingOpenCount}
                               onOpenOverbookingPanel={() => setV2OverbookingPanelOpen(true)}
+                              activePropertyId={property.id}
+                              onRelocateReservation={async ({ booking, fromRoomId, toRoomId }) => {
+                                // Drag-to-relocate: keep dates, change roomId.
+                                // Backend re-runs ensureNoReservationConflict via updateReservation.
+                                if (fromRoomId === toRoomId) return;
+                                if (reservationMapReadOnly) {
+                                  showToast(t("platform.readOnlyMode") || t("platform.readOnly"), "warning");
+                                  return;
+                                }
+                                try {
+                                  const updated = await reservationApiService.updateReservation(
+                                    property.id,
+                                    booking.id,
+                                    { roomId: toRoomId, bedId: null } as never,
+                                  );
+                                  setBookings((prev) =>
+                                    (Array.isArray(prev) ? prev : []).map((item) =>
+                                      item.id === booking.id ? ({ ...item, roomId: toRoomId } as never) : item,
+                                    ),
+                                  );
+                                  showToast(
+                                    `Reserva movida com sucesso para o novo quarto.`,
+                                    "success",
+                                  );
+                                  return updated;
+                                } catch (error) {
+                                  if (
+                                    error instanceof ReservationApiError &&
+                                    error.code === "RESERVATION_DATE_CONFLICT"
+                                  ) {
+                                    showToast(
+                                      "Não foi possível mover: o novo quarto tem conflito de datas.",
+                                      "error",
+                                    );
+                                    return;
+                                  }
+                                  showToast(
+                                    "Não foi possível mover a reserva. Tente novamente.",
+                                    "error",
+                                  );
+                                  throw error;
+                                }
+                              }}
                               rateCells={v2RateCellLookup}
                               defaultPriceByRoom={enrichedRooms.reduce((acc, room) => {
                                 const type = roomTypes.find((rt) => rt.id === (room.roomTypeId || room.typeId));

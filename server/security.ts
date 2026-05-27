@@ -588,40 +588,80 @@ export const securityHeaders = (req: Request, res: Response, next: NextFunction)
   next();
 };
 
-export const csrfProtection = (allowedOrigin?: string) => (req: Request, res: Response, next: NextFunction) => {
-  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
-    next();
-    return;
-  }
-  const origin = req.headers.origin;
-  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
-  const requestProto = forwardedProto || req.protocol || "http";
-  const sameOrigin = req.headers.host ? `${requestProto}://${req.headers.host}` : undefined;
-  if (allowedOrigin && origin && origin !== allowedOrigin && origin !== sameOrigin) {
-    sendError(res, 403, "CSRF_ORIGIN_BLOCKED");
-    return;
-  }
-  next();
+/**
+ * Normalize an origin spec into a deduplicated, lowercase set. The
+ * `allowedOrigin` argument can be:
+ *   • undefined          → empty set (no allowlist enforced)
+ *   • a single origin    → set of one
+ *   • a comma-separated string ("https://a, https://b") → multiple
+ *   • a string[]         → kept as-is
+ *
+ * This lets the same env (FRONTEND_ORIGIN) keep working AND lets us
+ * add cross-domain front-ends (Platform Console on its own domain)
+ * via EXTRA_ALLOWED_ORIGINS without touching csrf/cors call sites.
+ */
+const normalizeOriginSpec = (spec?: string | string[]): Set<string> => {
+  if (!spec) return new Set();
+  const list = Array.isArray(spec) ? spec : spec.split(",");
+  return new Set(
+    list
+      .map((s) => String(s || "").trim())
+      .filter(Boolean)
+      .map((s) => s.replace(/\/$/, "")),
+  );
 };
 
-export const applyCors = (frontendOrigin?: string) => (req: Request, res: Response, next: NextFunction) => {
-  if (!frontendOrigin) {
+export const csrfProtection = (allowedOrigin?: string | string[]) => {
+  const allowed = normalizeOriginSpec(allowedOrigin);
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+      next();
+      return;
+    }
+    const origin = req.headers.origin ? String(req.headers.origin).replace(/\/$/, "") : undefined;
+    const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+    const requestProto = forwardedProto || req.protocol || "http";
+    const sameOrigin = req.headers.host ? `${requestProto}://${req.headers.host}` : undefined;
+    if (allowed.size > 0 && origin && !allowed.has(origin) && origin !== sameOrigin) {
+      sendError(res, 403, "CSRF_ORIGIN_BLOCKED");
+      return;
+    }
     next();
-    return;
-  }
-  const origin = req.headers.origin;
-  if (!origin || origin === frontendOrigin) {
-    res.setHeader("Access-Control-Allow-Origin", frontendOrigin);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-  }
-  res.setHeader("Vary", "Origin");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-  if (req.method === "OPTIONS") {
-    res.sendStatus(204);
-    return;
-  }
-  next();
+  };
+};
+
+export const applyCors = (frontendOrigin?: string | string[]) => {
+  const allowed = normalizeOriginSpec(frontendOrigin);
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (allowed.size === 0) {
+      next();
+      return;
+    }
+    const origin = req.headers.origin ? String(req.headers.origin).replace(/\/$/, "") : undefined;
+    // Echo back the request's Origin only when it's in the allowlist;
+    // never wildcard, because we send credentialed cookies.
+    if (origin && allowed.has(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+    } else if (!origin) {
+      // Same-origin / non-browser callers: fall back to the first
+      // allowlisted origin so legacy tooling that doesn't send Origin
+      // still works (e.g. curl probes from the same host).
+      const fallback = allowed.values().next().value;
+      if (fallback) {
+        res.setHeader("Access-Control-Allow-Origin", fallback);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+      }
+    }
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    if (req.method === "OPTIONS") {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  };
 };
 
 export const sendError = (res: Response, status: number, code: string) => {

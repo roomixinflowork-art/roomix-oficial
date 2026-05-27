@@ -119,6 +119,12 @@ import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvid
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
 import { getDatabaseProvider } from "./server/db/database.ts";
 import {
+  getPasswordResetStore,
+  makeScryptHash as makePasswordHash,
+  validatePasswordPolicy,
+} from "./server/db/passwordResetRepository.ts";
+import { sendEmail, isEmailConfigured, getEmailProviderInfo } from "./server/email/emailProvider.ts";
+import {
   AUTH_COOKIE_NAME,
   type AuthContext,
   type Permission,
@@ -1222,6 +1228,20 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || process.env.API_PORT || 3000);
   const frontendOrigin = process.env.FRONTEND_ORIGIN || process.env.APP_URL || "";
+  // Build the full allowlist of origins for CSRF and CORS.
+  // The SaaS now serves multiple front-ends:
+  //   • The SaaS UI itself (FRONTEND_ORIGIN / APP_URL).
+  //   • The Platform Console at its own domain (VITE_PLATFORM_CONSOLE_URL).
+  //   • Any extra origin allowlisted via EXTRA_ALLOWED_ORIGINS
+  //     (comma-separated). Useful for staging URLs and the Railway
+  //     auto-generated *.up.railway.app fallback.
+  const allowedOrigins = [
+    frontendOrigin,
+    process.env.VITE_PLATFORM_CONSOLE_URL || "",
+    ...String(process.env.EXTRA_ALLOWED_ORIGINS || "").split(","),
+  ]
+    .map((s) => String(s || "").trim().replace(/\/$/, ""))
+    .filter(Boolean);
   const loginRateLimiter = createRateLimiter({
     windowMs: Number(process.env.ROOMIX_LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
     max: Number(process.env.ROOMIX_LOGIN_RATE_LIMIT_MAX || 8),
@@ -2024,8 +2044,8 @@ async function startServer() {
 
   app.disable("x-powered-by");
   app.use(securityHeaders);
-  app.use(applyCors(frontendOrigin));
-  app.use(csrfProtection(frontendOrigin));
+  app.use(applyCors(allowedOrigins));
+  app.use(csrfProtection(allowedOrigins));
   app.use(
     express.json({
       limit: process.env.ROOMIX_JSON_BODY_LIMIT || "1mb",
@@ -2354,6 +2374,287 @@ async function startServer() {
       } finally {
         db.close();
       }
+    }),
+  );
+
+  // --- Platform Console — password reset (request + confirm) ---
+  //
+  // Both endpoints are PUBLIC (no session needed) but rate-limited via
+  // loginRateLimiter and never reveal whether an email exists. The
+  // request endpoint always returns 200 with a neutral message; the
+  // confirm endpoint returns specific token errors only after the user
+  // has presented a token (so a missing/expired token is not a leak).
+  //
+  // Tokens live ONLY as SHA-256 hashes in platform_password_reset_tokens.
+  // The plaintext is surfaced once via email (when EMAIL_PROVIDER is
+  // configured) or via the break-glass CLI (scripts/platform-reset-
+  // superadmin-password.ts). It is never logged.
+  app.post(
+    "/api/platform/auth/password-reset/request",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const email = normalizeAuthEmail(String(req.body?.email || ""));
+      const ip = getClientIp(req);
+      const NEUTRAL_RESPONSE = {
+        ok: true,
+        message: "Se este e-mail existir e tiver permissão, enviaremos instruções de recuperação.",
+      };
+
+      // Bail early on obviously bad input but still return the neutral
+      // payload so attackers cannot tell good from bad emails.
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        await getAuthStore()
+          .recordAudit({
+            action: "platform_password_reset_request_invalid",
+            entityType: "auth",
+            entityId: "platform",
+            severity: "info",
+            ip,
+            userAgent: String(req.headers["user-agent"] || ""),
+            metadata: { reason: "invalid_email_format" },
+          })
+          .catch(() => undefined);
+        res.json(NEUTRAL_RESPONSE);
+        return;
+      }
+
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const provider = getDatabaseProvider();
+
+      // Look up the user without leaking whether it exists.
+      let targetUser: { id: string; status: string; security_role: string } | null = null;
+      if (provider === "postgres") {
+        const { openPostgresPool } = await import("./server/db/database.ts");
+        const pool = openPostgresPool();
+        try {
+          const result = await pool.query<{ id: string; status: string; security_role: string }>(
+            `SELECT id, status, security_role
+               FROM users
+              WHERE email = $1
+                AND password_hash != 'pending'
+              LIMIT 1`,
+            [email],
+          );
+          targetUser = result.rows[0] ?? null;
+        } catch {
+          /* swallow — neutral response below */
+        }
+      } else {
+        const db = openRoomixDatabase();
+        try {
+          targetUser =
+            (db
+              .prepare(
+                `SELECT id, status, security_role
+                   FROM users
+                  WHERE email = ?
+                    AND password_hash != 'pending'
+                  LIMIT 1`,
+              )
+              .get(email) as { id: string; status: string; security_role: string } | undefined) ||
+            null;
+        } catch {
+          /* swallow */
+        } finally {
+          try {
+            db.close();
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+
+      // Conditions for issuing a token: user exists, is active, is a
+      // platform operator (we don't issue reset tokens for non-operator
+      // accounts via the platform endpoint — those go through the SaaS
+      // owner-portal flow, not yet implemented).
+      const eligible =
+        targetUser &&
+        targetUser.status === "active" &&
+        targetUser.security_role === "SUPER_ADMIN_ROOMIX";
+
+      if (!eligible) {
+        // Audit log without PII (no email, no userId). Constant-time
+        // delay would be nicer; for now the rate limiter + neutral
+        // response are the primary protections.
+        await getAuthStore()
+          .recordAudit({
+            action: "platform_password_reset_request_ignored",
+            entityType: "auth",
+            entityId: "platform",
+            severity: "info",
+            ip,
+            userAgent: String(req.headers["user-agent"] || ""),
+            metadata: {
+              reason: targetUser
+                ? targetUser.status !== "active"
+                  ? "user_not_active"
+                  : "not_operator"
+                : "user_not_found",
+            },
+          })
+          .catch(() => undefined);
+        res.json(NEUTRAL_RESPONSE);
+        return;
+      }
+
+      // Issue the token. Plaintext stays in memory long enough to send
+      // the email + audit; never logged.
+      let issued: Awaited<ReturnType<ReturnType<typeof getPasswordResetStore>["issueToken"]>>;
+      try {
+        issued = await getPasswordResetStore().issueToken({
+          userId: targetUser!.id,
+          requestedIp: ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+      } catch (err) {
+        // Even on DB failure, return neutral. Log the failure server-side
+        // so ops can react.
+        // eslint-disable-next-line no-console
+        console.error("[password-reset] issueToken failed:", err);
+        res.json(NEUTRAL_RESPONSE);
+        return;
+      }
+
+      const consoleBase = (process.env.VITE_PLATFORM_CONSOLE_URL || process.env.FRONTEND_ORIGIN || "")
+        .trim()
+        .replace(/\/$/, "");
+      const resetLink = consoleBase
+        ? `${consoleBase}/?reset-token=${encodeURIComponent(issued.token)}`
+        : `(set VITE_PLATFORM_CONSOLE_URL to enable the link)`;
+
+      // Try to send via configured provider. Audit captures only the
+      // outcome flag and the provider, never the token or the email.
+      const emailResult = await sendEmail({
+        to: email,
+        subject: "Roomix Platform Console · Redefinir senha",
+        text:
+          "Você (ou alguém) solicitou redefinição da sua senha no Roomix Platform Console.\n\n" +
+          `Use o link abaixo nos próximos 30 minutos para criar uma nova senha:\n\n${resetLink}\n\n` +
+          "Se você não pediu isso, ignore este e-mail. O link expira sozinho.",
+      });
+
+      await getAuthStore()
+        .recordAudit({
+          actorUserId: targetUser!.id,
+          action: "platform_password_reset_request_issued",
+          entityType: "auth",
+          entityId: "platform",
+          severity: "info",
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+          metadata: {
+            tokenId: issued.id,
+            expiresAt: issued.expiresAt.toISOString(),
+            emailDelivered: emailResult.delivered,
+            emailProvider: emailResult.provider,
+            emailReason: emailResult.reason ?? null,
+          },
+        })
+        .catch(() => undefined);
+
+      // Always return the same payload regardless of email outcome.
+      // If email is not configured, the operator can recover the link
+      // via the break-glass CLI or by reading the audit log of the issue
+      // event (which records tokenId, NOT the token).
+      res.json(NEUTRAL_RESPONSE);
+    }),
+  );
+
+  app.post(
+    "/api/platform/auth/password-reset/confirm",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.body?.token || "").trim();
+      const password = String(req.body?.password || "");
+      const ip = getClientIp(req);
+
+      if (!token) {
+        sendError(res, 400, "RESET_TOKEN_REQUIRED");
+        return;
+      }
+      const policyError = validatePasswordPolicy(password);
+      if (policyError) {
+        sendError(res, 400, policyError);
+        return;
+      }
+
+      const store = getPasswordResetStore();
+      const valid = await store.findValidToken(token);
+      if (!valid) {
+        await getAuthStore()
+          .recordAudit({
+            action: "platform_password_reset_confirm_invalid",
+            entityType: "auth",
+            entityId: "platform",
+            severity: "warning",
+            ip,
+            userAgent: String(req.headers["user-agent"] || ""),
+            metadata: { reason: "token_not_found_or_expired" },
+          })
+          .catch(() => undefined);
+        sendError(res, 400, "RESET_TOKEN_INVALID");
+        return;
+      }
+
+      // Update password + bump session_version atomically. Mark token
+      // used immediately after so a parallel submit cannot reuse it.
+      const newHash = makePasswordHash(password);
+      const provider = getDatabaseProvider();
+      try {
+        if (provider === "postgres") {
+          const { openPostgresPool } = await import("./server/db/database.ts");
+          const pool = openPostgresPool();
+          await pool.query(
+            `UPDATE users
+                SET password_hash = $1,
+                    session_version = session_version + 1,
+                    updated_at = $2
+              WHERE id = $3`,
+            [newHash, new Date().toISOString(), valid.userId],
+          );
+        } else {
+          const { openRoomixDatabase } = await import("./server/db/database.ts");
+          const db = openRoomixDatabase();
+          try {
+            db.prepare(
+              `UPDATE users
+                  SET password_hash = ?,
+                      session_version = session_version + 1,
+                      updated_at = ?
+                WHERE id = ?`,
+            ).run(newHash, new Date().toISOString(), valid.userId);
+          } finally {
+            try {
+              db.close();
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[password-reset] confirm update failed:", err);
+        sendError(res, 500, "RESET_UPDATE_FAILED");
+        return;
+      }
+
+      await store.markTokenUsed(valid.id);
+
+      await getAuthStore()
+        .recordAudit({
+          actorUserId: valid.userId,
+          action: "platform_password_reset_confirm_success",
+          entityType: "auth",
+          entityId: "platform",
+          severity: "info",
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+          metadata: { tokenId: valid.id },
+        })
+        .catch(() => undefined);
+
+      res.json({ ok: true, message: "Senha atualizada com sucesso. Faça login com a nova senha." });
     }),
   );
 

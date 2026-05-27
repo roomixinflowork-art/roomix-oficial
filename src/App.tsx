@@ -10087,6 +10087,99 @@ const isRoomixInternalStaff = (user: StaffUser) =>
   isPlatformRole(user.role) ||
   /@roomix(\.|$)|@support\.roomix\.io$/i.test(user.email);
 
+// Placeholder shown when a deep-link or stale bookmark sends the
+// operator to an internal Roomix module that has moved to the
+// independent Roomix Platform Console app. We keep the legacy URLs
+// alive but render this honest notice instead of the old view.
+//
+// The Console origin is taken from VITE_PLATFORM_CONSOLE_URL when
+// the SaaS is built/served; if absent we fall back to localhost:5174
+// (dev default) and the button is still useful in development.
+function ModuleMovedToConsole({ moduleLabel, lang }: { moduleLabel: string; lang: string }) {
+  const consoleOrigin =
+    (typeof import.meta !== "undefined" && (import.meta as { env?: Record<string, string> }).env?.VITE_PLATFORM_CONSOLE_URL) ||
+    (typeof window !== "undefined" && window.location.hostname === "localhost"
+      ? "http://localhost:5174"
+      : "");
+  const isPt = lang?.toLowerCase().startsWith("pt");
+  const title = isPt ? "Este módulo foi movido" : "This module has moved";
+  const body = isPt
+    ? `${moduleLabel} agora vive no Roomix Platform Console — o painel interno da equipe Roomix. Esta tela do SaaS continua intocada por segurança, mas o conteúdo foi migrado.`
+    : `${moduleLabel} now lives inside the Roomix Platform Console — the internal team workspace. This SaaS view is preserved for safety, but the content has been migrated.`;
+  const openLabel = isPt ? "Abrir Roomix Platform Console" : "Open Roomix Platform Console";
+  const noUrl = isPt
+    ? "URL do Console não configurada neste ambiente. Defina VITE_PLATFORM_CONSOLE_URL para habilitar o botão."
+    : "Console URL is not configured for this environment. Set VITE_PLATFORM_CONSOLE_URL to enable the button.";
+  return (
+    <div
+      style={{
+        height: "100%",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 32,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 520,
+          width: "100%",
+          background: "rgba(255,255,255,0.02)",
+          border: "1px solid rgba(255,255,255,0.08)",
+          borderRadius: 12,
+          padding: "28px 32px",
+          textAlign: "center",
+        }}
+      >
+        <div
+          style={{
+            width: 48,
+            height: 48,
+            borderRadius: 12,
+            background: "rgba(24,211,154,0.10)",
+            border: "1px solid rgba(24,211,154,0.22)",
+            margin: "0 auto 18px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#18D39A",
+            fontSize: 22,
+            fontWeight: 600,
+          }}
+        >
+          ↗
+        </div>
+        <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 8, color: "#ECF0F5" }}>{title}</h2>
+        <p style={{ fontSize: 13, lineHeight: 1.55, color: "#8A95A4", marginBottom: 20 }}>{body}</p>
+        {consoleOrigin ? (
+          <a
+            href={consoleOrigin}
+            target="_blank"
+            rel="noreferrer noopener"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "9px 16px",
+              background: "linear-gradient(180deg, #18D39A 0%, #14B886 100%)",
+              color: "#042116",
+              borderRadius: 8,
+              fontSize: 12.5,
+              fontWeight: 600,
+              textDecoration: "none",
+              letterSpacing: 0.02,
+            }}
+          >
+            {openLabel} ↗
+          </a>
+        ) : (
+          <div style={{ fontSize: 11, color: "#5C6675", lineHeight: 1.5 }}>{noUrl}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const getStaffPropertyAccessIds = (user: StaffUser) =>
   user.platformAccess && user.platformAccess.length > 0
     ? user.platformAccess
@@ -10119,10 +10212,12 @@ const getRoleTranslationKey = (role?: AppRole) => {
 const getAllowedViewsForUser = (property: PropertyConfig, user: StaffUser): View[] => {
   const propertyViews = getEnabledModulesForProperty(property);
   if (isPlatformRole(user.role)) {
-    const internalViews = canUseInternalRoomixModules(user)
-      ? (["platform-admin", "agent-center", "roomix-agents"] as View[])
-      : [];
-    return uniqueViews([...propertyViews, ...internalViews]);
+    // Internal Roomix modules (platform-admin, agent-center,
+    // roomix-agents) now live in the standalone Roomix Platform
+    // Console app. Even for SUPER_ADMIN_ROOMIX we no longer
+    // surface them here — direct-URL access hits the "moved"
+    // placeholder rendered by the switch below.
+    return uniqueViews(propertyViews.filter((view) => !INTERNAL_ONLY_MODULES.has(view)));
   }
   const customerSafeViews = propertyViews.filter((view) => view !== "roomix-agents").filter((view) => !INTERNAL_ONLY_MODULES.has(view));
 
@@ -44468,26 +44563,17 @@ const Sidebar = ({
       id: "platform",
       label: t("sidebar.system"),
       items: [
-        ...(canOpenInternalModules
-          ? [
-              {
-                id: "platform-admin",
-                label: t("platform.title"),
-                icon: ShieldCheck,
-              },
-            ]
-          : []),
+        // -----------------------------------------------------------
+        // Roomix internal modules (platform-admin, agent-center,
+        // roomix-agents) used to live here. They moved to the
+        // independent Roomix Platform Console app and were removed
+        // from the customer-facing SaaS sidebar in 2026-05.
+        // The views themselves still exist for direct-URL guards
+        // (see `?view=platform-admin` legacy links from emails / docs)
+        // but are no longer surfaced in the menu for any role —
+        // including superadmins, who should use the Console instead.
+        // -----------------------------------------------------------
         { id: "integrations", label: t("sidebar.integrations"), icon: Globe },
-        ...(canOpenInternalModules
-          ? [
-              {
-                id: "agent-center",
-                label: t("sidebar.agentCenter"),
-                icon: Activity,
-              },
-            ]
-          : []),
-        { id: "roomix-agents", label: t("sidebar.roomixAgents"), icon: Bot },
         { id: "setup", label: t("sidebar.setup"), icon: Settings },
       ],
     },
@@ -51337,19 +51423,17 @@ export default function App() {
                   )}
                   {view === "roomix-agents" && (
                     <div className="roomix-standardized h-full min-h-0">
-                      <RoomixAgentsView
-                        propertyId={property.id}
-                        showToast={showToast}
+                      <ModuleMovedToConsole
+                        moduleLabel={t("sidebar.roomixAgents")}
                         lang={lang}
-                        isReadOnly={isReadOnly}
                       />
                     </div>
                   )}
                   {view === "agent-center" && (
                     <div className="roomix-standardized h-full min-h-0">
-                      <RoomixAgentCenter
+                      <ModuleMovedToConsole
+                        moduleLabel={t("sidebar.agentCenter")}
                         lang={lang}
-                        showToast={showToast}
                       />
                     </div>
                   )}
@@ -51411,21 +51495,12 @@ export default function App() {
                     </SecureModuleLoader>
                   )}
                   {view === "platform-admin" && (
-                    <PlatformAdminView
-                      logs={platformAuditLogs}
-                      lang={lang}
-                      properties={properties}
-                      organizations={organizations}
-                      onCreateProperty={handleCreateProperty}
-                      onUpdateProperty={handleUpdateProperty}
-                      onUpdateOrganization={handleUpdateOrganization}
-                      onOpenWorkspace={handleOpenWorkspace}
-                      onPreviewAsOwner={handlePreviewAsOwner}
-                      onStartOwnerActivation={handleStartOwnerActivation}
-                      staff={staff}
-                      onUpdateStaff={setStaff}
-                      showToast={showToast}
-                    />
+                    <div className="roomix-standardized h-full min-h-0">
+                      <ModuleMovedToConsole
+                        moduleLabel={t("platform.title")}
+                        lang={lang}
+                      />
+                    </div>
                   )}
 
                   {view !== "dashboard" &&

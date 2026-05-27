@@ -115,6 +115,7 @@ import {
 } from "./server/agents/agentCenter.ts";
 import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.ts";
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
+import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
 import { getDatabaseProvider } from "./server/db/database.ts";
 import {
@@ -2221,6 +2222,141 @@ async function startServer() {
     res.json({ user: safeAuthUser(result.user) });
   }));
 
+  // --- Platform Console — first-access claim ---
+  //
+  // Public endpoint registered BEFORE `app.use("/api", authenticatePersistentRequired, ...)`
+  // so an invited operator without a session can still claim it.
+  // Companion endpoints `POST/GET /api/platform/console/invites` live in
+  // the platform-console section further below and require superadmin.
+  //
+  // Threat model:
+  //   * Rate-limited via the same `loginRateLimiter` used by /api/auth/login.
+  //   * Error message is generic — no enumeration of invited emails.
+  //   * Successful claim emits a session cookie identical to /api/auth/login.
+  app.post(
+    "/api/platform/auth/first-access",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const email = normalizeAuthEmail(String(req.body?.email || ""));
+      const password = String(req.body?.password || "");
+      const name = String(req.body?.name || "").trim();
+      const ip = getClientIp(req);
+      const emailHash = hashAuthThrottleKey("email", email || "unknown");
+      const ipHash = hashAuthThrottleKey("ip", ip || "unknown");
+
+      if (!email || password.length < 12) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const throttle = await store.assessLoginThrottle({ email, ip });
+      if (!throttle.allowed) {
+        res.setHeader("Retry-After", String(Math.max(1, throttle.retryAfterSeconds || 1)));
+        sendError(res, 429, "RATE_LIMITED");
+        return;
+      }
+
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const row = db
+          .prepare(
+            `SELECT id, tenant_id, password_hash, status, security_role
+             FROM users
+             WHERE email = ? AND status = 'invited' AND password_hash = 'pending'
+             LIMIT 1`,
+          )
+          .get(email) as
+          | { id: string; tenant_id: string; password_hash: string; status: string; security_role: string }
+          | undefined;
+
+        if (!row) {
+          await store.recordLoginFailure({ email, ip });
+          await store.recordAudit({
+            action: "platform_console.first_access_denied",
+            entityType: "auth",
+            severity: "warning",
+            metadata: { emailHash, ipHash, reason: "no_pending_invite" },
+            ip,
+            userAgent: String(req.headers["user-agent"] || ""),
+          });
+          sendError(res, 403, "INVITE_INVALID");
+          return;
+        }
+
+        const salt = nodeCrypto.randomBytes(16).toString("hex");
+        const derived = (await new Promise<Buffer>((resolve, reject) =>
+          nodeCrypto.scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key as Buffer))),
+        )) as Buffer;
+        const passwordHash = `scrypt:${salt}:${derived.toString("hex")}`;
+        const updateName = name.length > 0 ? name : null;
+
+        db.prepare(
+          `UPDATE users
+           SET password_hash = ?, status = 'active', session_version = session_version + 1,
+               name = COALESCE(?, name), updated_at = ?
+           WHERE id = ?`,
+        ).run(passwordHash, updateName, new Date().toISOString(), row.id);
+
+        const properties = db
+          .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
+          .all(row.tenant_id) as Array<{ id: string; organization_id: string }>;
+        for (const prop of properties) {
+          db.prepare(
+            `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
+          ).run(
+            `access-${row.id}-${prop.id}`,
+            row.tenant_id,
+            prop.organization_id || "org-roomix-qa",
+            prop.id,
+            row.id,
+            row.security_role,
+            "[]",
+            "active",
+            new Date().toISOString(),
+            new Date().toISOString(),
+          );
+        }
+
+        const authUser = await store.buildAuthUser(row.id);
+        if (!authUser) {
+          sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+          return;
+        }
+        await store.resetLoginThrottle({ email, ip });
+        const session = await store.createSession(authUser);
+        res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+        await store.recordAudit({
+          actorUserId: authUser.id,
+          actorRole: authUser.securityRole,
+          tenantId: authUser.tenantId,
+          organizationId: authUser.organizationId,
+          propertyId: authUser.activePropertyId,
+          action: "platform_console.first_access_claimed",
+          entityType: "user",
+          entityId: authUser.id,
+          metadata: { emailHash, ipHash, sessionId: session.sessionId },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        recordAuditEvent(req, "platform_console.first_access_claimed", "user", authUser.id);
+        res.json({ user: safeAuthUser(authUser) });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
   app.get("/api/health", asyncRoute(async (_req, res) => {
     res.json({
       ok: true,
@@ -3396,13 +3532,26 @@ async function startServer() {
           units: [],
         });
 
+        // Capture any extra metadata the client sent under
+        // `req.body.metadata` (selectedModules, selectedChannels,
+        // legal docs, billing estimate, etc). The current
+        // `normalizePropertyInput()` does not persist these fields,
+        // so writing them to audit_logs ensures they are not lost
+        // silently — they're traceable per propertyId. Schema
+        // extension is a follow-up.
+        const propertyMetadata =
+          req.body && typeof req.body === "object" && req.body.metadata && typeof req.body.metadata === "object"
+            ? (req.body.metadata as Record<string, unknown>)
+            : null;
         await recordPersistentAudit(req, "property_created", "property", property.id, {
           propertyId: property.id,
           provisioningStatus: cmResult.status || "provisioned",
+          ...(propertyMetadata ? { clientMetadata: propertyMetadata } : {}),
         });
         recordAuditEvent(req, "property_created", "property", property.id, {
           propertyId: property.id,
           provisioningStatus: cmResult.status || "provisioned",
+          ...(propertyMetadata ? { clientMetadata: propertyMetadata } : {}),
         });
         res.status(201).json({
           property,
@@ -7523,6 +7672,1090 @@ async function startServer() {
         status: request.status,
       });
       res.json({ request });
+    }),
+  );
+
+  // --- Platform Console — invite management (superadmin-only) ---
+  //
+  // The companion `POST /api/platform/auth/first-access` is registered
+  // earlier in this file, BEFORE the global authentication middleware,
+  // so invited operators with no session can still claim their access.
+  //
+  // The endpoints below are gated by `requirePlatformSuperadmin` — only
+  // active superadmins can create/list pending invites.
+  //
+  // List invites awaiting first access. Superadmin-only — used by the
+  // "Equipe" panel inside the Platform Console.
+  app.get(
+    "/api/platform/console/invites",
+    requirePlatformSuperadmin("platform_console_invites_list", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const rows = db
+          .prepare(
+            `SELECT email, name, security_role, status, created_at, updated_at
+             FROM users
+             WHERE status = 'invited' AND password_hash = 'pending'
+             ORDER BY updated_at DESC
+             LIMIT 100`,
+          )
+          .all() as Array<{
+            email: string;
+            name: string;
+            security_role: string;
+            status: string;
+            created_at: string;
+            updated_at: string;
+          }>;
+        await recordPersistentAudit(req, "platform_console.invites_listed", "platform_console", "invites", {
+          count: rows.length,
+        });
+        res.json({
+          invites: rows.map((r) => ({
+            email: r.email,
+            name: r.name,
+            role: r.security_role,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+        });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
+  // Create a new invite (or refresh an existing one). Superadmin-only.
+  // Body: { email, name? }.
+  app.post(
+    "/api/platform/console/invites",
+    requirePlatformSuperadmin("platform_console_invite_create", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const rawEmail = String(req.body?.email || "");
+      const email = normalizeAuthEmail(rawEmail);
+      const name = String(req.body?.name || "").trim();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendError(res, 400, "INVALID_EMAIL");
+        return;
+      }
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const tenantId = "tenant-roomix-qa";
+        const existing = db
+          .prepare(`SELECT id, status, password_hash FROM users WHERE tenant_id = ? AND email = ?`)
+          .get(tenantId, email) as { id: string; status: string; password_hash: string } | undefined;
+
+        if (existing && existing.status === "active" && existing.password_hash !== "pending") {
+          sendError(res, 409, "ALREADY_ACTIVE");
+          return;
+        }
+
+        const userId = existing?.id || `user-roomix-console-invite-${nodeCrypto.randomBytes(6).toString("hex")}`;
+        const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ");
+        db.prepare(
+          `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'pending', 'SUPER_ADMIN_ROOMIX', 'invited', 1, ?, ?)
+           ON CONFLICT(tenant_id, email) DO UPDATE SET
+             password_hash = 'pending',
+             security_role = 'SUPER_ADMIN_ROOMIX',
+             status = 'invited',
+             updated_at = excluded.updated_at`,
+        ).run(userId, tenantId, email, name || fallbackName, new Date().toISOString(), new Date().toISOString());
+
+        await recordPersistentAudit(req, "platform_console.invite_created", "user", userId, {
+          emailDomain: email.split("@")[1],
+        });
+        res.json({
+          invite: {
+            email,
+            name: name || fallbackName,
+            role: "SUPER_ADMIN_ROOMIX",
+            createdAt: new Date().toISOString(),
+          },
+        });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
+  // --- Platform Console — Team Roomix (superadmin-only) ---
+  //
+  // Lists ACTIVE operators of the Roomix Platform Console and lets a
+  // superadmin SUSPEND any of them. Suspending sets status='suspended'
+  // and bumps session_version so existing cookies are immediately
+  // invalidated. We never delete user rows (audit trail), we never
+  // expose password_hash / mfa secrets, and three guards protect the
+  // dangerous path:
+  //   • the operator cannot suspend their own account;
+  //   • the operator cannot suspend the LAST remaining active superadmin;
+  //   • all mutations are audit-logged.
+  app.get(
+    "/api/platform/team/active",
+    requirePlatformSuperadmin("platform_team_list", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const rows = db
+          .prepare(
+            `SELECT id, email, name, security_role, status, created_at, updated_at
+             FROM users
+             WHERE security_role = 'SUPER_ADMIN_ROOMIX'
+               AND status IN ('active', 'suspended')
+               AND password_hash != 'pending'
+             ORDER BY status ASC, name ASC
+             LIMIT 200`,
+          )
+          .all() as Array<{
+            id: string;
+            email: string;
+            name: string;
+            security_role: string;
+            status: string;
+            created_at: string;
+            updated_at: string;
+          }>;
+        const activeCount = rows.filter((r) => r.status === "active").length;
+        await recordPersistentAudit(req, "platform_team_list", "platform_console", "team", {
+          activeCount,
+          suspendedCount: rows.length - activeCount,
+        });
+        res.json({
+          members: rows.map((r) => ({
+            id: r.id,
+            email: r.email,
+            name: r.name,
+            role: r.security_role,
+            status: r.status,
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+            // True when this row is the operator currently making the
+            // request — the UI uses it to hide the "Suspender" button
+            // for their own account.
+            isSelf: r.id === req.security?.actorUserId,
+          })),
+          activeCount,
+          ts: new Date().toISOString(),
+        });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/team/:userId/suspend",
+    requirePlatformSuperadmin("platform_team_suspend", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const targetId = String(req.params.userId || "").trim();
+      if (!targetId) {
+        sendError(res, 400, "USER_ID_REQUIRED");
+        return;
+      }
+      const security = req.security!;
+      if (targetId === security.actorUserId) {
+        await recordPersistentAudit(req, "platform_team_suspend_denied", "user", targetId, {
+          reason: "cannot_suspend_self",
+        });
+        sendError(res, 400, "CANNOT_SUSPEND_SELF");
+        return;
+      }
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const target = db
+          .prepare(
+            `SELECT id, email, name, security_role, status FROM users WHERE id = ? AND password_hash != 'pending'`,
+          )
+          .get(targetId) as
+          | { id: string; email: string; name: string; security_role: string; status: string }
+          | undefined;
+        if (!target) {
+          sendError(res, 404, "USER_NOT_FOUND");
+          return;
+        }
+        if (target.security_role !== "SUPER_ADMIN_ROOMIX") {
+          sendError(res, 400, "NOT_AN_OPERATOR");
+          return;
+        }
+        if (target.status === "suspended") {
+          // Idempotent — already suspended.
+          res.json({
+            user: { id: target.id, email: target.email, status: "suspended" },
+            previous: "suspended",
+            activeRemaining: -1,
+            ts: new Date().toISOString(),
+          });
+          return;
+        }
+
+        // Last-active guard — count OTHER active superadmins before
+        // applying the mutation.
+        const activeOthers = db
+          .prepare(
+            `SELECT COUNT(*) as n FROM users
+             WHERE security_role = 'SUPER_ADMIN_ROOMIX'
+               AND status = 'active'
+               AND password_hash != 'pending'
+               AND id != ?`,
+          )
+          .get(targetId) as { n: number };
+        if (activeOthers.n === 0) {
+          await recordPersistentAudit(req, "platform_team_suspend_denied", "user", targetId, {
+            reason: "last_active_superadmin",
+          });
+          sendError(res, 400, "LAST_ACTIVE_SUPERADMIN");
+          return;
+        }
+
+        // Apply: status=suspended + bump session_version (revokes cookies).
+        db.prepare(
+          `UPDATE users
+           SET status = 'suspended', session_version = session_version + 1, updated_at = ?
+           WHERE id = ?`,
+        ).run(new Date().toISOString(), targetId);
+
+        await recordPersistentAudit(req, "platform_team_suspend", "user", targetId, {
+          targetEmailDomain: target.email.split("@")[1],
+          previousStatus: target.status,
+        });
+        recordAuditEvent(req, "platform_team_suspend", "user", targetId, {
+          previousStatus: target.status,
+        });
+
+        res.json({
+          user: { id: targetId, email: target.email, status: "suspended" },
+          previous: target.status,
+          activeRemaining: activeOthers.n,
+          ts: new Date().toISOString(),
+        });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/team/:userId/reactivate",
+    requirePlatformSuperadmin("platform_team_reactivate", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const targetId = String(req.params.userId || "").trim();
+      if (!targetId) {
+        sendError(res, 400, "USER_ID_REQUIRED");
+        return;
+      }
+      const { openRoomixDatabase } = await import("./server/db/database.ts");
+      const db = openRoomixDatabase();
+      try {
+        const target = db
+          .prepare(
+            `SELECT id, email, status FROM users WHERE id = ? AND password_hash != 'pending'`,
+          )
+          .get(targetId) as { id: string; email: string; status: string } | undefined;
+        if (!target) {
+          sendError(res, 404, "USER_NOT_FOUND");
+          return;
+        }
+        db.prepare(`UPDATE users SET status = 'active', updated_at = ? WHERE id = ?`).run(
+          new Date().toISOString(),
+          targetId,
+        );
+        await recordPersistentAudit(req, "platform_team_reactivate", "user", targetId, {
+          previousStatus: target.status,
+        });
+        res.json({ user: { id: targetId, email: target.email, status: "active" }, ts: new Date().toISOString() });
+      } finally {
+        db.close();
+      }
+    }),
+  );
+
+  // --- Platform Console — Channel Manager global actions (superadmin) ---
+  //
+  // Operator-initiated actions like "Testar webhook", "Replay outbox"
+  // e "Reprocessar tudo" landed on this endpoint. The CM bridge is
+  // not wired yet, so the endpoint honestly returns 501 NOT_IMPLEMENTED
+  // for mutations — but it ALWAYS records an audit log entry capturing
+  // the operator's intent. "Testar webhook" runs the same readiness
+  // check the SaaS dev-server already exposes via /api/health and
+  // returns the channel mode honestly (mock / homologation / ... ).
+  //
+  // This pattern keeps the UI buttons real (every click hits the
+  // backend, every action is auditable) without faking a success
+  // while the bridge is still in homologation.
+  app.post(
+    "/api/platform/channel-manager/action",
+    requirePlatformSuperadmin("platform_channel_manager_action", "channel_manager"),
+    asyncRoute(async (req, res) => {
+      const rawAction = String(req.body?.action || "").trim().toLowerCase();
+      const note = String(req.body?.note || "").trim().slice(0, 500);
+      const validActions = ["test-webhook", "replay-outbox", "reprocess-all"];
+      if (!validActions.includes(rawAction)) {
+        sendError(res, 400, "CHANNEL_MANAGER_ACTION_INVALID");
+        return;
+      }
+
+      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const outboxEnabled = String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
+
+      await recordPersistentAudit(req, "platform_channel_manager_action", "channel_manager", rawAction, {
+        action: rawAction,
+        noteProvided: note.length > 0,
+        channelMode,
+        outboxEnabled,
+      });
+      recordAuditEvent(req, "platform_channel_manager_action", "channel_manager", rawAction, {
+        action: rawAction,
+        channelMode,
+      });
+
+      // "Testar webhook" reports the current homologation state — it
+      // does NOT touch an external OTA. Safe.
+      if (rawAction === "test-webhook") {
+        res.json({
+          ok: true,
+          action: rawAction,
+          channelMode,
+          outboxEnabled,
+          message: `Channel Manager está em modo "${channelMode}" — OTA real OFF. Nenhuma chamada externa foi feita.`,
+          ts: new Date().toISOString(),
+        });
+        return;
+      }
+
+      // Mutations (replay-outbox, reprocess-all) require the CM bridge
+      // which is not connected yet. Honest 501 with explanation —
+      // never a fake success.
+      sendError(res, 501, "CHANNEL_MANAGER_BRIDGE_NOT_CONNECTED");
+    }),
+  );
+
+  // --- Platform Console — global overbookings (aggregator, superadmin) ---
+  //
+  // Joins per-property incidents into a single list so the Console can
+  // render a global "Overbookings" view. Per-incident mutations
+  // (resolve, ignore, relocate) keep using the existing per-property
+  // endpoints under /api/properties/:propertyId/overbooking/* — this
+  // aggregator is read-only.
+  app.get(
+    "/api/platform/overbookings",
+    requirePlatformSuperadmin("platform_overbookings_list", "overbooking_incident"),
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const statusFilter =
+        req.query.status === "open" ||
+        req.query.status === "resolved" ||
+        req.query.status === "ignored"
+          ? (req.query.status as "open" | "resolved" | "ignored")
+          : undefined;
+
+      let properties: Awaited<ReturnType<ReturnType<typeof getInventoryStore>["listProperties"]>> = [];
+      try {
+        properties = await getInventoryStore().listProperties(security);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[platform_overbookings] listProperties failed:", err);
+      }
+
+      const store = getOverbookingIncidentStore();
+      // Cap the iteration so a tenant with hundreds of properties does
+      // not freeze the aggregator. UI can refine later via filters.
+      const sample = properties.slice(0, 100);
+
+      const enriched: Array<{
+        id: string;
+        propertyId: string;
+        propertyName: string;
+        propertyCity: string | null;
+        status: string;
+        severity: string;
+        unit: string | null;
+        channel: string | null;
+        period: string | null;
+        incoming: string | null;
+        existing: string | null;
+        createdAt: string;
+        resolvedAt: string | null;
+        resolvedBy: string | null;
+      }> = [];
+
+      await Promise.all(
+        sample.map(async (p) => {
+          try {
+            const incidents = await store.listOverbookingIncidents(security, p.id, {
+              status: statusFilter,
+              limit: 100,
+            });
+            for (const incident of incidents) {
+              enriched.push({
+                id: incident.id,
+                propertyId: p.id,
+                propertyName: p.name,
+                propertyCity: p.city ?? null,
+                status: incident.status,
+                severity: (incident as { severity?: string }).severity || "warn",
+                unit: (incident as { roomLabel?: string | null }).roomLabel ?? null,
+                channel: (incident as { sourceChannel?: string | null }).sourceChannel ?? null,
+                period: (incident as { period?: string | null }).period ?? null,
+                incoming: (incident as { incomingReservationId?: string | null }).incomingReservationId ?? null,
+                existing: (incident as { existingReservationId?: string | null }).existingReservationId ?? null,
+                createdAt: (incident as { createdAt?: string }).createdAt || new Date().toISOString(),
+                resolvedAt: (incident as { resolvedAt?: string | null }).resolvedAt ?? null,
+                resolvedBy: (incident as { resolvedByUserId?: string | null }).resolvedByUserId ?? null,
+              });
+            }
+          } catch {
+            // ignore per-property error to keep the aggregate robust
+          }
+        }),
+      );
+
+      // Stable ordering: most-recent first.
+      enriched.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const openCount = enriched.filter((e) => e.status === "open").length;
+      const resolvedCount = enriched.filter((e) => e.status === "resolved").length;
+      const ignoredCount = enriched.filter((e) => e.status === "ignored").length;
+
+      await recordPersistentAudit(req, "platform_overbookings_list", "overbooking_incident", "platform", {
+        propertyCount: sample.length,
+        incidentCount: enriched.length,
+        openCount,
+      });
+
+      res.json({
+        incidents: enriched,
+        totals: {
+          open: openCount,
+          resolved: resolvedCount,
+          ignored: ignoredCount,
+          all: enriched.length,
+        },
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  // --- Platform Console — global audit logs (read-only, superadmin) ---
+  //
+  // The Console "Logs & Auditoria" view needs a single feed of every
+  // sensitive action across the platform. Per-property audit endpoints
+  // already exist (/api/properties/:propertyId/audit-logs and
+  // /api/security/audit), but this one is purpose-built for the
+  // operator dashboard:
+  //   • store-level filters: eventType, severity, propertyId, limit
+  //   • post-query filters (computed in this handler because the
+  //     persistent store does not support them yet): from/to ISO range,
+  //     actor user id, "module" prefix (channel_manager_*, agent_*,
+  //     platform_*, lgpd_*, fnrh_*…) and a `q` free-text needle that
+  //     matches action / entityType / entityId / eventType
+  //   • the read itself is audited so we keep a trail of who looked
+  //     at what — including the filter set
+  //
+  // Tenant scope:
+  //   • The route is gated by `requirePlatformSuperadmin` — only
+  //     SUPER_ADMIN_ROOMIX passes (anyone else gets 403). Customer
+  //     tenants NEVER reach this code path.
+  //   • For the Roomix operator the default view is cross-tenant
+  //     (global). An optional `?tenantId=` filter narrows the view to
+  //     a single tenant when needed.
+  //
+  // No mutations — never. The Console never deletes nor edits audit
+  // entries; it only reads.
+  app.get(
+    "/api/platform/audit-logs",
+    requirePlatformSuperadmin("platform_audit_logs_read", "audit"),
+    asyncRoute(async (req, res) => {
+      const rawLimit = Number(req.query.limit);
+      const limit =
+        Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.max(Math.floor(rawLimit), 1), 500) : 200;
+      const eventTypeRaw = typeof req.query.eventType === "string" ? req.query.eventType.trim() : "";
+      const severityRaw = typeof req.query.severity === "string" ? req.query.severity.trim() : "";
+      const propertyIdRaw = typeof req.query.propertyId === "string" ? req.query.propertyId.trim() : "";
+      // tenantId is OPTIONAL — superadmin sees everything by default,
+      // can narrow to a single tenant on demand. We never inherit the
+      // operator's own tenant_id silently (that would hide cross-tenant
+      // events from a Roomix superadmin sitting in their own tenant).
+      const tenantIdRaw = typeof req.query.tenantId === "string" ? req.query.tenantId.trim() : "";
+      const actorRaw = typeof req.query.actor === "string" ? req.query.actor.trim() : "";
+      const moduleRaw = typeof req.query.module === "string" ? req.query.module.trim().toLowerCase() : "";
+      const qRaw = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+      const fromRaw = typeof req.query.from === "string" ? req.query.from.trim() : "";
+      const toRaw = typeof req.query.to === "string" ? req.query.to.trim() : "";
+      const allowedSeverity = new Set(["info", "warning", "error"]);
+      // The "module" prefix maps to common eventType / action prefixes
+      // we already use across the SaaS. Adding a new module here is
+      // safe — anything we don't recognise becomes a literal prefix
+      // match on eventType / action.
+      const MODULE_PREFIX: Record<string, string[]> = {
+        console: ["platform_"],
+        saas: [], // matches anything that didn't fit other modules
+        cm: ["channel_manager_", "channel_health_"],
+        agent: ["agent_", "agents_"],
+        lgpd: ["lgpd_"],
+        fnrh: ["fnrh_"],
+        billing: ["billing_", "commercial_", "payment_"],
+        security: ["security_", "audit_", "auth_"],
+      };
+      const fromTs = fromRaw && !Number.isNaN(Date.parse(fromRaw)) ? Date.parse(fromRaw) : null;
+      const toTs = toRaw && !Number.isNaN(Date.parse(toRaw)) ? Date.parse(toRaw) : null;
+
+      let events: Awaited<ReturnType<ReturnType<typeof getAuthStore>["listAuditLogs"]>> = [];
+      try {
+        // Pull a wider window from the store so post-filters still
+        // have material to work with. Capped at 500 anyway, but it
+        // means a heavily-filtered query may return fewer than `limit`
+        // rows — that's fine; the operator can broaden filters.
+        //
+        // NOTE: tenantId is only passed to the store when the operator
+        // explicitly asked for it via ?tenantId=. The default (omitted)
+        // gives the superadmin a global cross-tenant view.
+        events = await getAuthStore().listAuditLogs({
+          tenantId: tenantIdRaw || undefined,
+          propertyId: propertyIdRaw || undefined,
+          eventType: eventTypeRaw || undefined,
+          severity: allowedSeverity.has(severityRaw)
+            ? (severityRaw as "info" | "warning" | "error")
+            : undefined,
+          limit: 500,
+        });
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[platform_audit_logs] listAuditLogs failed:", err);
+        events = [];
+      }
+
+      // Apply post-query filters (the store doesn't support them).
+      const modulePrefixes = MODULE_PREFIX[moduleRaw];
+      const filtered = events.filter((e) => {
+        if (fromTs !== null && Date.parse(e.createdAt) < fromTs) return false;
+        if (toTs !== null && Date.parse(e.createdAt) > toTs) return false;
+        if (actorRaw && (e.actorUserId || "") !== actorRaw) return false;
+        if (moduleRaw && modulePrefixes) {
+          // explicit "saas" bucket = anything we couldn't classify
+          if (moduleRaw === "saas") {
+            const other = Object.entries(MODULE_PREFIX)
+              .filter(([k]) => k !== "saas")
+              .flatMap(([, prefixes]) => prefixes);
+            const matchesAnyKnown = other.some(
+              (p) => (e.eventType || "").startsWith(p) || (e.action || "").startsWith(p),
+            );
+            if (matchesAnyKnown) return false;
+          } else if (modulePrefixes.length > 0) {
+            const matches = modulePrefixes.some(
+              (p) => (e.eventType || "").startsWith(p) || (e.action || "").startsWith(p),
+            );
+            if (!matches) return false;
+          }
+        }
+        if (qRaw) {
+          const hay = [
+            e.action,
+            e.eventType,
+            e.entityType,
+            e.entityId || "",
+            e.actorUserId || "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(qRaw)) return false;
+        }
+        return true;
+      });
+
+      // Truncate back down to the operator-requested limit.
+      const out = filtered.slice(0, limit);
+
+      await recordPersistentAudit(req, "platform_audit_logs_read", "audit", "global", {
+        count: out.length,
+        filters: {
+          tenantId: tenantIdRaw || null,
+          eventType: eventTypeRaw || null,
+          severity: allowedSeverity.has(severityRaw) ? severityRaw : null,
+          propertyId: propertyIdRaw || null,
+          actor: actorRaw || null,
+          module: moduleRaw || null,
+          from: fromTs !== null ? new Date(fromTs).toISOString() : null,
+          to: toTs !== null ? new Date(toTs).toISOString() : null,
+          qLen: qRaw.length,
+          limit,
+        },
+      });
+      recordAuditEvent(req, "platform_audit_logs_read", "audit", "global", {
+        count: out.length,
+      });
+
+      res.json({
+        events: out,
+        count: out.length,
+        limit,
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  // --- Platform Console — current session info (read-only, superadmin) ---
+  //
+  // Backs the "Minha sessão" modal in the Console profile menu. Returns
+  // a sanitized snapshot of the operator's session: name, email, role,
+  // creation/last-access timestamps, environment label, and a public
+  // session expiry. No token, no cookie, no IP from headers, no PII
+  // beyond what the operator already sees in their own profile chip.
+  app.get(
+    "/api/platform/session/me",
+    requirePlatformSuperadmin("platform_session_me_read", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      // We never expose: raw cookies, session token, hashed token,
+      // password hash, totp secrets, recovery codes — anything that
+      // could be replayed.
+      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const isProduction = String(process.env.NODE_ENV || "development") === "production";
+      await recordPersistentAudit(req, "platform_session_me_read", "platform_console", "session", {
+        actorId: security.actorUserId,
+      });
+      res.json({
+        user: {
+          id: security.actorUserId,
+          name: security.user?.name ?? null,
+          email: security.user?.email ?? null,
+          role: security.securityRole,
+          tenantId: security.tenantId ?? null,
+          mfaEnabled: Boolean(security.user?.mfaEnabled),
+          mfaMethod: security.user?.mfaMethod ?? null,
+        },
+        session: {
+          // We don't expose creation timestamp because the session
+          // store doesn't surface it cheaply yet. The "first seen at"
+          // for this request is enough for the modal and stays honest.
+          firstSeenAt: new Date().toISOString(),
+          environment: isProduction ? "production" : "homologation",
+          channelManagerMode: channelMode,
+        },
+        guarantees: {
+          otaReal: false,
+          channelManagerProduction:
+            String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true",
+          gatewayReal: false,
+          fnrhProduction: false,
+        },
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  // --- Platform Console — integration status (read-only, superadmin) ---
+  //
+  // Returns a single payload describing what the Console can currently
+  // see/control across the Roomix ecosystem. Each section reports its
+  // own status so the UI can render honest "conectado / não conectado"
+  // badges instead of guessing.
+  app.get(
+    "/api/platform/integration-status",
+    requirePlatformSuperadmin("platform_console_integration_status", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const inventoryStore = getInventoryStore();
+      const security = req.security!;
+      let propertyCount = 0;
+      try {
+        const props = await inventoryStore.listProperties(security);
+        propertyCount = props.length;
+      } catch {
+        propertyCount = -1;
+      }
+      const inboundMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const outboxEnabled = String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
+      const hmacConfigured = Boolean(process.env.CHANNEL_MANAGER_WEBHOOK_SECRET);
+
+      await recordPersistentAudit(req, "platform_console.integration_status_read", "platform_console", "integration", {
+        propertyCount,
+        inboundMode,
+      });
+
+      res.json({
+        saas: {
+          api: { status: "online", base: "/api" },
+          auth: { status: "online", endpoints: ["/api/auth/login", "/api/auth/me", "/api/auth/logout"] },
+          properties: {
+            status: propertyCount >= 0 ? "connected" : "error",
+            count: Math.max(propertyCount, 0),
+            endpoint: "/api/properties",
+          },
+          overbookings: { status: "connected-per-property", endpoint: "/api/properties/:propertyId/overbookings" },
+          billing: { status: "not-connected", endpoint: "/api/properties/:propertyId/billing/summary" },
+          fnrh: { status: "not-connected" },
+          auditLogs: { status: "connected", table: "audit_logs" },
+        },
+        channelManager: {
+          bridge: { status: "not-connected", reason: "Bridge SaaS ↔ Channel Manager prototype ainda não wireada." },
+          inboundMode,
+          outboxWorker: outboxEnabled ? "enabled" : "off",
+          otaReal: "off",
+          hmacGate: hmacConfigured ? "configured" : "missing",
+          mappings: { status: "not-connected" },
+          inboundEvents: { status: "not-connected" },
+        },
+        agents: {
+          registry: { count: 13, source: "frontend-registry" },
+          runtime: { status: "not-connected", endpoint: "/api/platform/agents/status" },
+        },
+        unavailable: ["billing", "fnrh", "channel-manager-bridge", "agents-runtime"],
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  // --- Platform Console — agents runtime (read-only, superadmin) ---
+  //
+  // The Console keeps a static agent registry on the frontend
+  // (`src/platform-console/agents/agentRegistry.ts`) listing skills,
+  // data sources, permissions and blocked-sensitive actions for every
+  // Roomix agent. This endpoint contributes optional runtime overrides
+  // (status, current task, action count) per agent.
+  //
+  // Runtime state is volatile (in-memory, resets on process restart) —
+  // moves to a persistent `agent_runtime` table when the operator
+  // commits to that schema. Until then the volatile store is honest
+  // about its limits and the audit log is the durable trail.
+  const agentStatusStore = new Map<string, "active" | "paused">();
+  const agentRunCount = new Map<string, number>();
+  const agentLastRun = new Map<string, string>();
+
+  app.get(
+    "/api/platform/agents/status",
+    requirePlatformSuperadmin("platform_console_agents_status", "platform_console"),
+    asyncRoute(async (req, res) => {
+      // In-memory pause/resume state — survives until the process
+      // restarts. Persisting it long-term will live in a future
+      // `agent_runtime` table; for this initial runtime the volatile
+      // store is enough and is honest about its limits.
+      const agents = Array.from(agentStatusStore.entries()).map(([id, status]) => ({
+        id,
+        status: status === "paused" ? ("not-connected" as const) : ("read-only" as const),
+        currentTask:
+          status === "paused"
+            ? "Pausado pelo operador · aguarda Retomar"
+            : "Lendo APIs do SaaS · sem ações sensíveis",
+        lastRun: agentLastRun.get(id) ?? null,
+        actions24h: agentRunCount.get(id) ?? 0,
+        scope: "platform-console",
+      }));
+      await recordPersistentAudit(req, "platform_console.agents_status_read", "platform_console", "agents", {
+        runtimeAvailable: true,
+        agentCount: agents.length,
+      });
+      res.json({
+        source: agents.length > 0 ? ("backend" as const) : ("registry" as const),
+        unavailable: agents.length === 0 ? ["runtime"] : [],
+        agents,
+      });
+    }),
+  );
+
+  // -----------------------------------------------------------------
+  // Agent runtime endpoints — initial, safe, read-only.
+  //
+  // Contract:
+  //   GET   /api/platform/agents/:agentId/config
+  //   PATCH /api/platform/agents/:agentId/status       body: { status: "active" | "paused" }
+  //   POST  /api/platform/agents/:agentId/run-check    body: optional { scope?: string }
+  //
+  // All three are superadmin-only and audit-logged. None of them mutate
+  // anything outside the Roomix Platform Console: no OTA call, no CM
+  // production toggle, no gateway charge, no FNRH submission. They
+  // exist so the operator can:
+  //   • inspect what a given agent is allowed to do;
+  //   • flip its operational mode (read-only / paused) between sessions;
+  //   • trigger a defensive "context-only" reasoning pass that the LLM
+  //     adapter consumes when ROOMIX_AGENT_LLM_ENABLED=true (and never
+  //     before — see llmProvider.ts).
+  // -----------------------------------------------------------------
+  app.get(
+    "/api/platform/agents/:agentId/config",
+    requirePlatformSuperadmin("platform_agents_config_read", "agent"),
+    asyncRoute(async (req, res) => {
+      const agentId = String(req.params.agentId || "").trim();
+      if (!/^[a-z0-9_-]{1,80}$/i.test(agentId)) {
+        sendError(res, 400, "AGENT_ID_INVALID");
+        return;
+      }
+      const llm = getPublicLlmConfig();
+      const runtimeStatus = agentStatusStore.get(agentId) ?? "active";
+      await recordPersistentAudit(req, "platform_agents_config_read", "agent", agentId, {
+        runtimeStatus,
+        llmConfigured: llm.configured,
+        llmEnabled: llm.enabled,
+      });
+      res.json({
+        agentId,
+        runtime: {
+          status: runtimeStatus,
+          lastRun: agentLastRun.get(agentId) ?? null,
+          actions24h: agentRunCount.get(agentId) ?? 0,
+        },
+        llm,
+        guarantees: {
+          otaReal: false,
+          channelManagerProduction: false,
+          gatewayReal: false,
+          fnrhProduction: false,
+          guestMessaging: false,
+          autoCancel: false,
+          autoRateChange: false,
+        },
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/agents/:agentId/status",
+    requirePlatformSuperadmin("platform_agents_status_update", "agent"),
+    asyncRoute(async (req, res) => {
+      const agentId = String(req.params.agentId || "").trim();
+      if (!/^[a-z0-9_-]{1,80}$/i.test(agentId)) {
+        sendError(res, 400, "AGENT_ID_INVALID");
+        return;
+      }
+      const desired = String(req.body?.status || "").trim().toLowerCase();
+      if (desired !== "active" && desired !== "paused") {
+        sendError(res, 400, "AGENT_STATUS_INVALID");
+        return;
+      }
+      const previous = agentStatusStore.get(agentId) ?? "active";
+      agentStatusStore.set(agentId, desired as "active" | "paused");
+      await recordPersistentAudit(req, "platform_agents_status_update", "agent", agentId, {
+        previous,
+        next: desired,
+      });
+      recordAuditEvent(req, "platform_agents_status_update", "agent", agentId, {
+        previous,
+        next: desired,
+      });
+      res.json({
+        agentId,
+        previous,
+        status: desired,
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/:agentId/run-check",
+    requirePlatformSuperadmin("platform_agents_run_check", "agent"),
+    asyncRoute(async (req, res) => {
+      const agentId = String(req.params.agentId || "").trim();
+      if (!/^[a-z0-9_-]{1,80}$/i.test(agentId)) {
+        sendError(res, 400, "AGENT_ID_INVALID");
+        return;
+      }
+      const runtimeStatus = agentStatusStore.get(agentId) ?? "active";
+      if (runtimeStatus === "paused") {
+        await recordPersistentAudit(req, "platform_agents_run_check_skipped", "agent", agentId, {
+          reason: "agent_paused",
+        });
+        sendError(res, 409, "AGENT_PAUSED");
+        return;
+      }
+
+      const scope = String(req.body?.scope || "platform-console").trim().slice(0, 80);
+      // Build a sanitized context the agent can reason over. We
+      // deliberately strip anything that could carry PII or secrets.
+      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const outboxEnabled =
+        String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
+      const context: Record<string, unknown> = {
+        agentId,
+        scope,
+        channelManagerMode: channelMode,
+        channelManagerOutboxWorker: outboxEnabled ? "on" : "off",
+        otaProduction: false,
+        gatewayProduction: false,
+        fnrhProduction: false,
+        ts: new Date().toISOString(),
+      };
+
+      const result = await runAgentReasoning({
+        agentId,
+        agentName: agentId,
+        context,
+      });
+
+      const next = (agentRunCount.get(agentId) ?? 0) + 1;
+      agentRunCount.set(agentId, next);
+      agentLastRun.set(agentId, new Date().toISOString());
+
+      await recordPersistentAudit(req, "platform_agents_run_check", "agent", agentId, {
+        mode: result.mode,
+        risk: result.risk,
+        requiresApproval: result.requiresApproval,
+        evidenceCount: result.evidenceRefs.length,
+        scope,
+      });
+      recordAuditEvent(req, "platform_agents_run_check", "agent", agentId, {
+        mode: result.mode,
+        risk: result.risk,
+      });
+
+      res.json({
+        agentId,
+        scope,
+        runtimeStatus,
+        result,
+        ts: new Date().toISOString(),
+      });
+    }),
+  );
+
+  // --- Platform Console (read-only, superadmin-only) ---
+  // Aggregates global metrics for the internal Roomix Platform Console.
+  // Every section that is not yet wired returns an empty array AND lists
+  // itself in `unavailable[]` so the UI can show a "não conectado" hint
+  // instead of inventing numbers. Real data wins; demo data is never sent
+  // from the backend — when /overview cannot run at all, the client side
+  // (`useConsoleData`) falls back to its local demo dataset and tags the
+  // payload `source: "demo"`.
+  app.get(
+    "/api/platform/console/overview",
+    requirePlatformSuperadmin("platform_console_overview", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const inventoryStore = getInventoryStore();
+      const overbookingStore = getOverbookingIncidentStore();
+
+      // Properties — always real when superadmin.
+      let propertiesRaw: Awaited<ReturnType<typeof inventoryStore.listProperties>> = [];
+      try {
+        propertiesRaw = await inventoryStore.listProperties(security);
+      } catch (err) {
+        // If even the property listing fails we still want to return a
+        // valid shape rather than 500, because the Console UI degrades
+        // gracefully on empty sections.
+        // eslint-disable-next-line no-console
+        console.error("[platform_console] listProperties failed:", err);
+      }
+
+      const properties = propertiesRaw.map((p) => {
+        const safeName = String(p.name || p.id);
+        const safeCity = String(p.city ?? "");
+        const safeCountry = String(p.country ?? "BR");
+        const tags: string[] = [];
+        const lowerName = safeName.toLowerCase();
+        if (lowerName.includes("demo") || lowerName.includes("roomix")) {
+          tags.push("safe-env");
+        }
+        const planRaw = String(p.planTier ?? "Starter");
+        return {
+          id: String(p.id),
+          name: safeName,
+          city: safeCity,
+          country: safeCountry,
+          client: safeName,
+          plan: planRaw,
+          planTier: 1,
+          status: String(p.status || "active"),
+          units: 0,
+          occupancy14: 0,
+          occupancyToday: 0,
+          revenueForecast: 0,
+          mrr: 0,
+          cm: "off" as const,
+          cmStatus: "off" as const,
+          fnrh: "n/a" as const,
+          gateway: "off" as const,
+          overbookings: 0,
+          lastLogin: "",
+          lastSync: "",
+          alerts: 0,
+          health: 80,
+          tags,
+        };
+      });
+
+      // Aggregate open overbookings across all properties. Cap at the
+      // first 50 properties to stay within the request budget; the
+      // dedicated overbookings endpoint can paginate properly later.
+      let openOverbookings = 0;
+      const sample = properties.slice(0, 50);
+      await Promise.all(
+        sample.map(async (p) => {
+          try {
+            const incidents = await overbookingStore.listOverbookingIncidents(security, p.id, { status: "open" });
+            p.overbookings = incidents.length;
+            openOverbookings += incidents.length;
+          } catch {
+            // ignore per-property failure to keep the aggregate read robust
+          }
+        }),
+      );
+
+      const units = properties.reduce((sum, p) => sum + (p.units || 0), 0);
+      const unavailable = [
+        "alerts",
+        "timeline",
+        "cmTable",
+        "cmFeed",
+        "overbookings_detail",
+        "agents",
+        "approvals",
+        "clients",
+        "billing",
+        "logs",
+        "fnrh",
+        "plansData",
+      ];
+
+      const payload = {
+        today: new Date().toISOString().slice(0, 10),
+        source: "backend" as const,
+        unavailable,
+        metrics: {
+          totalProperties: properties.length,
+          activeProperties: properties.length,
+          units,
+          mrr: 0,
+          revenueForecast30d: 0,
+          openOverbookings,
+          cmIncidents: 0,
+          checkinsToday: 0,
+          fnrhPending: 0,
+          overdueInvoices: 0,
+          overdueAmount: 0,
+          activeAgents: 0,
+          totalAgents: 0,
+        },
+        properties,
+        alerts: [],
+        timeline: [],
+        cmTable: [],
+        cmFeed: [],
+        overbookings: [],
+        agents: [],
+        approvals: [],
+        clients: [],
+        logs: [],
+        fnrh: [],
+        plansData: [],
+        mrrSeries: [],
+        reservationsSeries: [],
+        occupancySeries: [],
+      };
+
+      await recordPersistentAudit(req, "platform_console.overview_read", "platform_console", "overview", {
+        propertyCount: properties.length,
+        openOverbookings,
+        unavailableSections: unavailable.length,
+      });
+      recordAuditEvent(req, "platform_console.overview_read", "platform_console", "overview", {
+        propertyCount: properties.length,
+        openOverbookings,
+      });
+      res.json(payload);
     }),
   );
 

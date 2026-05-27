@@ -34,6 +34,98 @@ export type InventoryProperty = {
   country?: string | null;
   logo?: string | null;
   propertyColor?: string | null;
+  /**
+   * Explicit module entitlements set by the Platform Console flow.
+   * NULL means the SaaS should fall back to `getDefaultModulesForPlan(planTier)`
+   * (legacy behaviour for properties created before migration 033).
+   */
+  enabledModules?: string[] | null;
+};
+
+// Module IDs the Platform Console is allowed to persist on a property.
+// Mirror of CORE_REQUIRED_MODULES + MODULE_ENTITLEMENTS values from the
+// SaaS (src/App.tsx). Anything outside this set is dropped by
+// `normalizeEnabledModules` — including internal-only modules like
+// `platform-admin`, `agent-center`, `roomix-agents` (which would leak
+// the Console UI into the customer app) and `tax-fiscal` (coming soon).
+const PROPERTY_CORE_REQUIRED_MODULE_IDS = [
+  "map",
+  "list",
+  "rates",
+  "reports",
+  "setup",
+  "full-reservation",
+  "checkin-queue",
+  "booking-engine",
+] as const;
+
+const PROPERTY_ALLOWED_MODULE_IDS = new Set<string>([
+  ...PROPERTY_CORE_REQUIRED_MODULE_IDS,
+  "dashboard",
+  "housekeeping",
+  "messages",
+  "crm",
+  "inventory",
+  "analytics",
+  "automations",
+  "finance",
+  "integrations",
+  "integrated-payments",
+]);
+
+const PROPERTY_FORBIDDEN_MODULE_IDS = new Set<string>([
+  // Platform Console internals — never visible to a customer property.
+  "platform-admin",
+  "agent-center",
+  "roomix-agents",
+  // Coming soon — backend refuses to mark as active.
+  "tax-fiscal",
+]);
+
+/**
+ * Validate + normalize the list of enabled modules sent by the
+ * Platform Console. Unknown/internal/coming-soon ids are dropped; the
+ * 8 core required modules are always appended. Returns a JSON string
+ * ready to land in the `enabled_modules` column, or `null` to mean
+ * "no explicit override, use the plan default".
+ */
+const normalizeEnabledModules = (raw: unknown, existing?: string | null): string | null => {
+  if (raw === undefined) {
+    // No new value supplied → preserve existing.
+    return existing ?? null;
+  }
+  if (raw === null) return null;
+  if (!Array.isArray(raw)) return existing ?? null;
+
+  const selected = new Set<string>();
+  for (const id of raw) {
+    if (typeof id !== "string") continue;
+    const trimmed = id.trim();
+    if (!trimmed) continue;
+    if (PROPERTY_FORBIDDEN_MODULE_IDS.has(trimmed)) continue;
+    if (!PROPERTY_ALLOWED_MODULE_IDS.has(trimmed)) continue;
+    selected.add(trimmed);
+  }
+  // Core required modules are always part of an active property.
+  for (const id of PROPERTY_CORE_REQUIRED_MODULE_IDS) selected.add(id);
+  return JSON.stringify(Array.from(selected));
+};
+
+/** Parse `enabled_modules` regardless of whether the driver returned
+ *  a JSON-as-text (SQLite) or a parsed object (Postgres JSONB). */
+const parseEnabledModules = (raw: unknown): string[] | null => {
+  if (raw === undefined || raw === null) return null;
+  if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === "string");
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return null;
+      return parsed.filter((v): v is string => typeof v === "string");
+    } catch {
+      return null;
+    }
+  }
+  return null;
 };
 
 export type RoomTypeRecord = {
@@ -140,6 +232,11 @@ export type PropertyInput = {
   brandLogoUrl?: unknown;
   propertyColor?: unknown;
   brandColor?: unknown;
+  /** Module entitlements selected by the Platform Console. Either
+   *  `selectedModules` (current spelling) or `enabledModules` (legacy)
+   *  is accepted; both are sanitized by `normalizeEnabledModules`. */
+  selectedModules?: unknown;
+  enabledModules?: unknown;
 };
 
 export type RoomInput = {
@@ -178,6 +275,7 @@ type PropertyRow = {
   country?: string | null;
   brand_logo_url?: string | null;
   brand_color?: string | null;
+  enabled_modules?: string | null;
 };
 
 type RoomTypeRow = {
@@ -282,6 +380,7 @@ const propertyFromRow = (row: PropertyRow): InventoryProperty => ({
   country: row.country || null,
   logo: row.brand_logo_url || null,
   propertyColor: row.brand_color || null,
+  enabledModules: parseEnabledModules(row.enabled_modules),
 });
 
 const roomTypeFromRow = (row: RoomTypeRow): RoomTypeRecord => ({
@@ -531,6 +630,10 @@ const normalizePropertyInput = (input: PropertyInput, existing?: PropertyRow) =>
       firstDefined(input.propertyColor, input.brandColor),
       existing?.brand_color || null,
     ),
+    enabledModules: normalizeEnabledModules(
+      firstDefined(input.enabledModules, input.selectedModules),
+      existing?.enabled_modules ?? null,
+    ),
   };
 };
 
@@ -717,7 +820,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
           p.postal_code, p.street, p.address_number, p.address_complement,
           p.neighborhood, p.city, p.state, p.country,
-          p.brand_logo_url, p.brand_color,
+          p.brand_logo_url, p.brand_color, p.enabled_modules, p.enabled_modules,
           COALESCE(
             (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
              WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
@@ -1109,7 +1212,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
               p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
               p.postal_code, p.street, p.address_number, p.address_complement,
               p.neighborhood, p.city, p.state, p.country,
-              p.brand_logo_url, p.brand_color,
+              p.brand_logo_url, p.brand_color, p.enabled_modules, p.enabled_modules,
               COALESCE(
                 (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
                  WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
@@ -1141,8 +1244,9 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
             id, tenant_id, organization_id, workspace_id, name, code, status,
             timezone, currency, locale, check_in_time, check_out_time,
             postal_code, street, address_number, address_complement, neighborhood,
-            city, state, country, brand_logo_url, brand_color, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            city, state, country, brand_logo_url, brand_color, enabled_modules,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id,
           context.tenantId,
@@ -1165,6 +1269,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           data.country,
           data.logo,
           data.brandColor,
+          data.enabledModules,
           timestamp,
           timestamp,
         );
@@ -1208,7 +1313,7 @@ export const createSqliteInventoryStore = (db = openRoomixDatabase()): Inventory
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
           p.postal_code, p.street, p.address_number, p.address_complement,
           p.neighborhood, p.city, p.state, p.country,
-          p.brand_logo_url, p.brand_color,
+          p.brand_logo_url, p.brand_color, p.enabled_modules, p.enabled_modules,
               COALESCE(
                 (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
                  WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
@@ -1505,7 +1610,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
         p.postal_code, p.street, p.address_number, p.address_complement,
         p.neighborhood, p.city, p.state, p.country,
-        p.brand_logo_url, p.brand_color,
+        p.brand_logo_url, p.brand_color, p.enabled_modules,
         COALESCE(
           (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
            WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
@@ -1885,7 +1990,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
           p.postal_code, p.street, p.address_number, p.address_complement,
           p.neighborhood, p.city, p.state, p.country,
-          p.brand_logo_url, p.brand_color,
+          p.brand_logo_url, p.brand_color, p.enabled_modules, p.enabled_modules,
           COALESCE(
             (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
              WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id
@@ -1917,8 +2022,8 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
             id, tenant_id, organization_id, workspace_id, name, code, status,
             timezone, currency, locale, check_in_time, check_out_time,
             postal_code, street, address_number, address_complement, neighborhood,
-            city, state, country, brand_logo_url, brand_color
-          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+            city, state, country, brand_logo_url, brand_color, enabled_modules
+          ) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
           [
             id,
             context.tenantId,
@@ -1941,6 +2046,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
             data.country,
             data.logo,
             data.brandColor,
+            data.enabledModules,
           ],
         );
         await client.query(
@@ -1982,7 +2088,7 @@ export const createPostgresInventoryStore = (pool = openPostgresPool()): Invento
           p.timezone, p.currency, p.locale, p.check_in_time, p.check_out_time,
           p.postal_code, p.street, p.address_number, p.address_complement,
           p.neighborhood, p.city, p.state, p.country,
-          p.brand_logo_url, p.brand_color,
+          p.brand_logo_url, p.brand_color, p.enabled_modules, p.enabled_modules,
           COALESCE(
             (SELECT pl.code FROM subscriptions s JOIN plans pl ON pl.id = s.plan_id
              WHERE s.tenant_id = p.tenant_id AND s.property_id = p.id

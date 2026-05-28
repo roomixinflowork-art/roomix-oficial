@@ -3943,16 +3943,28 @@ async function startServer() {
           channelManagerPropertyId: cmResult.externalPropertyId,
           provisioningStatus: cmResult.status || "provisioned",
         });
-      } catch {
+      } catch (error) {
+        // Capture the redacted error CODE from the client (e.g.
+        // CHANNEL_MANAGER_502, CHANNEL_MANAGER_401, CHANNEL_MANAGER_UNAVAILABLE).
+        // channelManagerClient throws "CHANNEL_MANAGER_<status>" already
+        // redacted — never the full message. Surface it on the response so
+        // the operator can self-diagnose in the UI instead of digging
+        // through audit logs.
+        const cmError = error instanceof Error ? error.message : "CHANNEL_MANAGER_UNAVAILABLE";
         await recordPersistentAudit(req, "property_created_with_delayed_provisioning", "property", property.id, {
           propertyId: property.id,
+          cmError,
         });
-        recordAuditEvent(req, "property_created_with_delayed_provisioning", "property", property.id);
+        recordAuditEvent(req, "property_created_with_delayed_provisioning", "property", property.id, {
+          propertyId: property.id,
+          cmError,
+        });
         res.status(201).json({
           property,
           id: property.id,
           name: property.name,
           provisioningStatus: "provisioning_failed",
+          channelManagerError: cmError,
           error: "Channel Manager provisioning delayed.",
         });
       }
@@ -4007,6 +4019,66 @@ async function startServer() {
           error: code,
         });
       }
+    }),
+  );
+
+  // Diagnostic: latest Channel Manager sync state for a property.
+  // Reads from audit logs only — no live CM call. Lets the Console
+  // show status (synced / failed / never-synced) plus the redacted
+  // error CODE from the most recent attempt without exposing secrets
+  // or hitting the CM. Response never includes tokens, base URLs, or
+  // arbitrary metadata — only the public CM env-state booleans and
+  // the whitelisted fields cmResyncStatus / cmError / trigger.
+  app.get(
+    "/api/properties/:propertyId/channel-manager/sync-status",
+    requireDbPropertyAccess,
+    requireDbPermission("settings:read"),
+    asyncRoute(async (req, res) => {
+      const propertyContext = await getProvisionedChannelPropertyContext(req);
+      const property = propertyContext.property as typeof propertyContext.property & Record<string, unknown>;
+      const events = await getAuthStore().listAuditLogs({
+        propertyId: property.id,
+        limit: 50,
+      });
+      const CM_EVENT_TYPES = new Set([
+        "property_created",
+        "property_created_with_delayed_provisioning",
+        "property_channel_manager_resync",
+        "channel_manager_resync",
+        "channel_manager_resync_failed",
+      ]);
+      const latest = events.find((event) => event.eventType && CM_EVENT_TYPES.has(event.eventType));
+      const metadata = (latest?.metadata || {}) as Record<string, unknown>;
+      const eventType = latest?.eventType || null;
+      const cmResyncStatus = typeof metadata.cmResyncStatus === "string" ? metadata.cmResyncStatus : null;
+      const cmError = typeof metadata.cmError === "string" ? metadata.cmError : null;
+      const trigger = typeof metadata.trigger === "string" ? metadata.trigger : null;
+      const inferredStatus = cmResyncStatus
+        ?? (eventType === "property_created" ? "synced"
+        : eventType === "property_created_with_delayed_provisioning" ? "failed"
+        : eventType === "channel_manager_resync" ? "synced"
+        : eventType === "channel_manager_resync_failed" ? "failed"
+        : null);
+      res.json({
+        propertyId: property.id,
+        externalPropertyId: propertyContext.externalPropertyId,
+        tenantId: propertyContext.tenantId,
+        externalWorkspaceId: propertyContext.workspaceId,
+        channelManager: {
+          mode: (process.env.CHANNEL_MANAGER_MODE || "mock").toLowerCase(),
+          baseUrlConfigured: Boolean(process.env.CHANNEL_MANAGER_BASE_URL),
+          serviceTokenConfigured: Boolean(process.env.CHANNEL_MANAGER_SERVICE_TOKEN),
+        },
+        latestSync: latest
+          ? {
+              eventType,
+              at: latest.createdAt,
+              status: inferredStatus,
+              error: cmError,
+              trigger,
+            }
+          : null,
+      });
     }),
   );
 

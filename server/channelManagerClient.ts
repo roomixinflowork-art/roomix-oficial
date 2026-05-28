@@ -93,6 +93,16 @@ const BASE_URL = process.env.CHANNEL_MANAGER_BASE_URL || "http://127.0.0.1:3333"
 const SERVICE_TOKEN = process.env.CHANNEL_MANAGER_SERVICE_TOKEN || "";
 const MODE = (process.env.CHANNEL_MANAGER_MODE || "mock").toLowerCase();
 const TIMEOUT = Number.parseInt(process.env.CHANNEL_MANAGER_TIMEOUT_MS || "10000", 10);
+
+// One-shot startup warning if the SaaS will operate in mock mode in
+// production. Real provision/resync calls return synthetic success
+// without contacting the Channel Manager — silent and easy to miss
+// when investigating "property created but not visible in CM".
+if (MODE === "mock" && process.env.NODE_ENV === "production") {
+  console.warn(
+    "[channelManagerClient] WARNING: CHANNEL_MANAGER_MODE=mock in production. Provisioning calls will return synthetic success and never reach the Channel Manager. Set CHANNEL_MANAGER_MODE=api to enable real sync.",
+  );
+}
 const CHANNEL_MANAGER_PERMISSIONS =
   "view,request_channel,direct_reservation,sync_event,pricing_rules,preflight,test_connection,agent_run";
 const MOCK_CONFIGURED_PROPERTY_IDS = (process.env.ROOMIX_CHANNEL_MANAGER_CONFIGURED_PROPERTY_IDS || "prop-01")

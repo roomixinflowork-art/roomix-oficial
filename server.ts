@@ -2284,96 +2284,178 @@ async function startServer() {
         return;
       }
 
-      const { openRoomixDatabase } = await import("./server/db/database.ts");
-      const db = openRoomixDatabase();
-      try {
-        const row = db
-          .prepare(
-            `SELECT id, tenant_id, password_hash, status, security_role
-             FROM users
-             WHERE email = ? AND status = 'invited' AND password_hash = 'pending'
-             LIMIT 1`,
-          )
-          .get(email) as
-          | { id: string; tenant_id: string; password_hash: string; status: string; security_role: string }
-          | undefined;
+      // Dual-provider: production runs on Postgres (DATABASE_URL with
+      // postgresql:// scheme); dev / smoke run on SQLite. The helpers
+      // below isolate provider-specific SQL so the rest of the flow
+      // (scrypt, audit, session) stays single-codepath.
+      const { getDatabaseProvider, openRoomixDatabase, openPostgresPool } = await import(
+        "./server/db/database.ts"
+      );
+      const provider = getDatabaseProvider();
 
-        if (!row) {
-          await store.recordLoginFailure({ email, ip });
-          await store.recordAudit({
-            action: "platform_console.first_access_denied",
-            entityType: "auth",
-            severity: "warning",
-            metadata: { emailHash, ipHash, reason: "no_pending_invite" },
-            ip,
-            userAgent: String(req.headers["user-agent"] || ""),
-          });
-          sendError(res, 403, "INVITE_INVALID");
+      type InvitedRow = {
+        id: string;
+        tenant_id: string;
+        password_hash: string;
+        status: string;
+        security_role: string;
+      };
+
+      const findInvited = async (): Promise<InvitedRow | null> => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            const r = await pool.query<InvitedRow>(
+              `SELECT id, tenant_id, password_hash, status, security_role
+               FROM users
+               WHERE email = $1 AND status = 'invited' AND password_hash = 'pending'
+               LIMIT 1`,
+              [email],
+            );
+            return r.rows[0] ?? null;
+          } finally {
+            await pool.end().catch(() => undefined);
+          }
+        }
+        const db = openRoomixDatabase();
+        try {
+          return (db
+            .prepare(
+              `SELECT id, tenant_id, password_hash, status, security_role
+               FROM users
+               WHERE email = ? AND status = 'invited' AND password_hash = 'pending'
+               LIMIT 1`,
+            )
+            .get(email) as InvitedRow | undefined) || null;
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      const applyClaim = async (row: InvitedRow, passwordHash: string, updateName: string | null) => {
+        const nowIso = new Date().toISOString();
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            await pool.query(
+              `UPDATE users
+                 SET password_hash = $1, status = 'active', session_version = session_version + 1,
+                     name = COALESCE($2, name), updated_at = $3
+               WHERE id = $4`,
+              [passwordHash, updateName, nowIso, row.id],
+            );
+            const props = await pool.query<{ id: string; organization_id: string }>(
+              `SELECT id, organization_id FROM properties WHERE tenant_id = $1 AND status != 'deleted'`,
+              [row.tenant_id],
+            );
+            for (const prop of props.rows) {
+              await pool.query(
+                `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (user_id, property_id) DO UPDATE
+                   SET role = EXCLUDED.role,
+                       status = EXCLUDED.status,
+                       updated_at = EXCLUDED.updated_at`,
+                [
+                  `access-${row.id}-${prop.id}`,
+                  row.tenant_id,
+                  prop.organization_id || "org-roomix-qa",
+                  prop.id,
+                  row.id,
+                  row.security_role,
+                  "[]",
+                  "active",
+                  nowIso,
+                  nowIso,
+                ],
+              );
+            }
+          } finally {
+            await pool.end().catch(() => undefined);
+          }
           return;
         }
-
-        const salt = nodeCrypto.randomBytes(16).toString("hex");
-        const derived = (await new Promise<Buffer>((resolve, reject) =>
-          nodeCrypto.scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key as Buffer))),
-        )) as Buffer;
-        const passwordHash = `scrypt:${salt}:${derived.toString("hex")}`;
-        const updateName = name.length > 0 ? name : null;
-
-        db.prepare(
-          `UPDATE users
-           SET password_hash = ?, status = 'active', session_version = session_version + 1,
-               name = COALESCE(?, name), updated_at = ?
-           WHERE id = ?`,
-        ).run(passwordHash, updateName, new Date().toISOString(), row.id);
-
-        const properties = db
-          .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
-          .all(row.tenant_id) as Array<{ id: string; organization_id: string }>;
-        for (const prop of properties) {
+        const db = openRoomixDatabase();
+        try {
           db.prepare(
-            `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
-          ).run(
-            `access-${row.id}-${prop.id}`,
-            row.tenant_id,
-            prop.organization_id || "org-roomix-qa",
-            prop.id,
-            row.id,
-            row.security_role,
-            "[]",
-            "active",
-            new Date().toISOString(),
-            new Date().toISOString(),
-          );
+            `UPDATE users
+               SET password_hash = ?, status = 'active', session_version = session_version + 1,
+                   name = COALESCE(?, name), updated_at = ?
+             WHERE id = ?`,
+          ).run(passwordHash, updateName, nowIso, row.id);
+          const properties = db
+            .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
+            .all(row.tenant_id) as Array<{ id: string; organization_id: string }>;
+          for (const prop of properties) {
+            db.prepare(
+              `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
+            ).run(
+              `access-${row.id}-${prop.id}`,
+              row.tenant_id,
+              prop.organization_id || "org-roomix-qa",
+              prop.id,
+              row.id,
+              row.security_role,
+              "[]",
+              "active",
+              nowIso,
+              nowIso,
+            );
+          }
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
         }
+      };
 
-        const authUser = await store.buildAuthUser(row.id);
-        if (!authUser) {
-          sendError(res, 500, "INVITE_PROVISIONING_FAILED");
-          return;
-        }
-        await store.resetLoginThrottle({ email, ip });
-        const session = await store.createSession(authUser);
-        res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      const row = await findInvited();
+      if (!row) {
+        await store.recordLoginFailure({ email, ip });
         await store.recordAudit({
-          actorUserId: authUser.id,
-          actorRole: authUser.securityRole,
-          tenantId: authUser.tenantId,
-          organizationId: authUser.organizationId,
-          propertyId: authUser.activePropertyId,
-          action: "platform_console.first_access_claimed",
-          entityType: "user",
-          entityId: authUser.id,
-          metadata: { emailHash, ipHash, sessionId: session.sessionId },
+          action: "platform_console.first_access_denied",
+          entityType: "auth",
+          severity: "warning",
+          metadata: { emailHash, ipHash, reason: "no_pending_invite" },
           ip,
           userAgent: String(req.headers["user-agent"] || ""),
         });
-        recordAuditEvent(req, "platform_console.first_access_claimed", "user", authUser.id);
-        res.json({ user: safeAuthUser(authUser) });
-      } finally {
-        db.close();
+        sendError(res, 403, "INVITE_INVALID");
+        return;
       }
+
+      const salt = nodeCrypto.randomBytes(16).toString("hex");
+      const derived = (await new Promise<Buffer>((resolve, reject) =>
+        nodeCrypto.scrypt(password, salt, 64, (err, key) => (err ? reject(err) : resolve(key as Buffer))),
+      )) as Buffer;
+      const passwordHash = `scrypt:${salt}:${derived.toString("hex")}`;
+      const updateName = name.length > 0 ? name : null;
+
+      await applyClaim(row, passwordHash, updateName);
+
+      const authUser = await store.buildAuthUser(row.id);
+      if (!authUser) {
+        sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+        return;
+      }
+      await store.resetLoginThrottle({ email, ip });
+      const session = await store.createSession(authUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      await store.recordAudit({
+        actorUserId: authUser.id,
+        actorRole: authUser.securityRole,
+        tenantId: authUser.tenantId,
+        organizationId: authUser.organizationId,
+        propertyId: authUser.activePropertyId,
+        action: "platform_console.first_access_claimed",
+        entityType: "user",
+        entityId: authUser.id,
+        metadata: { emailHash, ipHash, sessionId: session.sessionId },
+        ip,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+      recordAuditEvent(req, "platform_console.first_access_claimed", "user", authUser.id);
+      res.json({ user: safeAuthUser(authUser) });
     }),
   );
 

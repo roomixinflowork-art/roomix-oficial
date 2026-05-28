@@ -4164,6 +4164,43 @@ async function startServer() {
           }
         : null;
 
+      // Whitelisted slice of the live property record (NOT the audit
+      // clientMetadata). This is the source of truth for fields that
+      // live on the properties table itself — address, plan, modules,
+      // brand. Always present, regardless of whether audit captured
+      // the onboarding metadata. The Console renders the modal from
+      // 3 layers (PropertySummary → propertyRecord → propertyMetadata),
+      // so the operator always sees something useful even for
+      // properties that predate audit clientMetadata.
+      const propertyRecord = {
+        id: property.id,
+        code: property.code,
+        name: property.name,
+        status: property.status,
+        planTier: property.planTier ?? null,
+        currency: property.currency,
+        timezone: property.timezone,
+        locale: property.locale,
+        checkInTime: property.checkInTime,
+        checkOutTime: property.checkOutTime,
+        address: {
+          postalCode: property.postalCode ?? null,
+          street: property.street ?? null,
+          addressNumber: property.addressNumber ?? null,
+          addressComplement: property.addressComplement ?? null,
+          neighborhood: property.neighborhood ?? null,
+          city: property.city ?? null,
+          state: property.state ?? null,
+          country: property.country ?? null,
+        },
+        brand: {
+          color: property.propertyColor ?? null,
+          // Never expose the raw logo blob/url — only the presence.
+          hasLogo: Boolean(property.logo),
+        },
+        enabledModules: property.enabledModules ?? null,
+      };
+
       res.json({
         propertyId: property.id,
         externalPropertyId: propertyContext.externalPropertyId,
@@ -4176,6 +4213,7 @@ async function startServer() {
         },
         contractedChannels,
         contractedChannelsRaw,
+        propertyRecord,
         propertyMetadata,
         latestSync: latest
           ? {

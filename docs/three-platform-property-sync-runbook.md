@@ -1,7 +1,64 @@
 # Three-Platform Property Sync — Runbook
 
 End-to-end runbook for ROOMIX property creation flowing across the three
-services that live in the Railway project `triumphant-quietude`:
+services that live in the Railway project `triumphant-quietude`.
+
+## Contracted channels — canonical contract (2026-05-28 update)
+
+When a property is created in the Console, the operator picks a set of
+sales channels. Those channels must flow as the **contracted set** down
+the chain — the Channel Manager only provisions ChannelConnections for
+what was actually contracted (no more fabricating 4 PREPARED stubs per
+property).
+
+**Console** sends in the POST `/api/properties` body:
+
+```json
+{
+  "name": "...",
+  "enabledChannels": ["BOOKING", "AIRBNB"],   // top-level, CM enum
+  "metadata": {
+    "selectedChannels": ["booking", "airbnb", "romix-direct", "google-hotel"],
+    "contractedChannelCount": 4
+  }
+}
+```
+
+The Console-internal ids include `romix-direct`, `google-hotel`, and
+`wubook`. The first is auto-provisioned by the CM as the native channel;
+the last two are Console-only intent (no CM enum yet) and stay in
+metadata for audit only.
+
+**SaaS** normalizes either source and forwards the canonical OTA list to
+the Channel Manager via `channelManagerClient.provisionProperty`:
+
+```ts
+const CM_OTA = ["BOOKING", "AIRBNB", "EXPEDIA", "HOSTELWORLD"];
+// req.body.enabledChannels OR mapped req.body.metadata.selectedChannels
+```
+
+`channelManagerClient` no longer defaults to `["BOOKING","AIRBNB"]` — an
+empty list now means "no OTA channels contracted" instead of silently
+provisioning two.
+
+**Channel Manager** receives the contracted list and creates a
+`ChannelConnection` only for each member (plus ROOMIX_DIRECT, the
+native channel). Status starts as `PREPARED` ("contratado, aguardando
+setup"); transitions to `ACTIVE` only when a real connection is made.
+The frontend now separates contracted-with-status from active-only and
+shows "Nenhum canal contratado ainda" when the property has no
+contracts.
+
+The diagnostic endpoint `GET /api/properties/:id/channel-manager/sync-status`
+exposes both `contractedChannels` (CM enum) and `contractedChannelsRaw`
+(Console ids) plus a whitelisted slice of the original creation payload
+(`propertyMetadata`) for the Console's "Ver informações completas"
+drawer. The whitelist is hard-coded server-side — no arbitrary metadata
+ever escapes.
+
+---
+
+## Services
 
 | Service (Railway) | URL | Role |
 |-------------------|-----|------|

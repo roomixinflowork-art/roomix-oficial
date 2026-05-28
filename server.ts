@@ -1262,12 +1262,22 @@ async function startServer() {
   ) => {
     try {
       const context = req.security;
+      // When the audited entity IS a property (e.g. "property_created"),
+      // its `entityId` is the authoritative propertyId for this audit
+      // row — overrides the caller's active/resolved property. Without
+      // this, creating Property B while active on Property A landed the
+      // audit on A's property_id and downstream lookups for B never
+      // found it (broke the Console's "Ver informações completas"
+      // diagnostic for newly-created properties).
+      const auditPropertyId = entityType === "property" && entityId
+        ? entityId
+        : (context?.resolvedPropertyId || context?.activePropertyId);
       await getAuthStore().recordAudit({
         actorUserId: context?.actorUserId,
         actorRole: context?.securityRole,
         tenantId: context?.tenantId,
         organizationId: context?.organizationId,
-        propertyId: context?.resolvedPropertyId || context?.activePropertyId,
+        propertyId: auditPropertyId,
         eventType: action,
         action,
         entityType,
@@ -3987,13 +3997,23 @@ async function startServer() {
         // the operator can self-diagnose in the UI instead of digging
         // through audit logs.
         const cmError = error instanceof Error ? error.message : "CHANNEL_MANAGER_UNAVAILABLE";
+        // Always include clientMetadata in the delayed-provisioning audit
+        // too — otherwise a property whose CM provision failed could never
+        // surface its onboarding details (legal name, contact, billing)
+        // in the Console's "Ver informações completas" modal.
+        const propertyMetadataOnError =
+          req.body && typeof req.body === "object" && req.body.metadata && typeof req.body.metadata === "object"
+            ? (req.body.metadata as Record<string, unknown>)
+            : null;
         await recordPersistentAudit(req, "property_created_with_delayed_provisioning", "property", property.id, {
           propertyId: property.id,
           cmError,
+          ...(propertyMetadataOnError ? { clientMetadata: propertyMetadataOnError } : {}),
         });
         recordAuditEvent(req, "property_created_with_delayed_provisioning", "property", property.id, {
           propertyId: property.id,
           cmError,
+          ...(propertyMetadataOnError ? { clientMetadata: propertyMetadataOnError } : {}),
         });
         res.status(201).json({
           property,

@@ -46163,7 +46163,10 @@ const TopNav = ({
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
                   role="dialog"
                   aria-label={t("topNav.notifications")}
-                  className="absolute top-full right-0 mt-2 w-80 bg-white rounded-[20px] shadow-2xl border border-border-subtle z-50 overflow-hidden"
+                  // High z-index so the dropdown overlays sticky page
+                  // headers ("Filtrar por status", "Nova Reserva", map
+                  // top action bars) that previously rendered above it.
+                  className="absolute top-full right-0 mt-2 w-80 bg-white rounded-[20px] shadow-2xl border border-border-subtle z-[200] overflow-hidden"
                 >
                   <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between">
                     <div>
@@ -46238,7 +46241,10 @@ const TopNav = ({
                   initial={{ opacity: 0, y: 10, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                  className="absolute top-full right-0 mt-2 w-64 bg-white rounded-[24px] shadow-2xl border border-border-subtle p-3 z-50"
+                  // High z-index so the menu overlays page-level sticky
+                  // headers ("Filtrar por status", "Nova Reserva") that
+                  // were rendering on top of it.
+                  className="absolute top-full right-0 mt-2 w-64 bg-white rounded-[24px] shadow-2xl border border-border-subtle p-3 z-[200]"
                 >
                   <div className="px-4 py-3 border-b border-border-subtle mb-2">
                     <p className="text-xs font-black text-text-main truncate">
@@ -49877,6 +49883,42 @@ export default function App() {
     setView("platform-admin");
     showToast(t("platform.returnedToPlatformOwner"), "success");
   }, [platformPreviewUser, property, t]);
+
+  // Console → SaaS impersonation entry point. When the operator clicks
+  // "Entrar como superadmin" in the Platform Console, the Console opens
+  // the SaaS in a new tab with `?previewAs=owner&propertyId=<id>`. The
+  // SaaS lands the operator with their superadmin cookie, so until this
+  // effect runs they would see the support-mode profile menu (Habilitar
+  // suporte leitura/elevado) instead of the owner view. This effect
+  // detects the marker, finds the target property, and triggers
+  // handlePreviewAsOwner once — which flips currentUser.role to
+  // ACCOUNT_OWNER and naturally hides every superadmin-gated UI element.
+  // After triggering, we strip `previewAs` from the URL so reloads
+  // don't re-fire unintentionally.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (authStatus !== "authenticated") return;
+    if (!isPlatformRole(currentUser.role)) return;
+    if (platformPreviewUser) return;
+    const search = new URLSearchParams(window.location.search);
+    if (search.get("previewAs") !== "owner") return;
+    const targetPropertyId = search.get(APP_PROPERTY_QUERY_PARAM);
+    if (!targetPropertyId) return;
+    const targetProperty = properties.find((item) => item.id === targetPropertyId);
+    if (!targetProperty) return;
+    handlePreviewAsOwner(targetPropertyId);
+    // Strip the marker so a reload doesn't trap the operator in
+    // a forever-loop of auto-impersonations.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("previewAs");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [
+    authStatus,
+    currentUser.role,
+    handlePreviewAsOwner,
+    platformPreviewUser,
+    properties,
+  ]);
 
   const handleStartOwnerActivation = useCallback(
     (propertyId: string) => {

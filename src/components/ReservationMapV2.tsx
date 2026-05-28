@@ -1002,6 +1002,9 @@ const Topbar: React.FC<{
   onViewModeChange: (mode: "timeline" | "list") => void;
   overbookingOpenCount?: number;
   onOpenOverbookingPanel?: () => void;
+  /** Property theme accent (forwarded to the calendar popover so the
+   *  themed `--rmv2-mint` carries through into the portaled element). */
+  themeAccent?: string | null;
 }> = ({
   rangeLabel,
   daysCount,
@@ -1018,6 +1021,7 @@ const Topbar: React.FC<{
   onViewModeChange,
   overbookingOpenCount,
   onOpenOverbookingPanel,
+  themeAccent,
 }) => {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const calendarWrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -1141,6 +1145,7 @@ const Topbar: React.FC<{
               }}
               onClose={() => setCalendarOpen(false)}
               locale={locale}
+              themeAccent={themeAccent}
             />
           )}
         </div>
@@ -1519,7 +1524,13 @@ const RmvCalendarPopover: React.FC<{
    *  is what fixes the "popover hidden behind the grid" bug: the popover no
    *  longer lives inside any container that creates a stacking context. */
   anchorRect?: DOMRect | null;
-}> = ({ selectedDate, onSelect, onClose, locale, anchorRect }) => {
+  /** Property theme accent. Since the popover is portaled to document.body,
+   *  the inline style on `.roomix-map-v2` root does NOT cascade into it.
+   *  We re-apply the `--rmv2-mint` override on the popover's own root so
+   *  today-dot / selected-date / "Hoje" button all follow the property's
+   *  brand color. */
+  themeAccent?: string | null;
+}> = ({ selectedDate, onSelect, onClose, locale, anchorRect, themeAccent }) => {
   const [viewDate, setViewDate] = useState<Date>(() => startOfDay(selectedDate));
   const [calendarMode, setCalendarMode] = useState<ReservationMapCalendarMode>("day");
   const ref = React.useRef<HTMLDivElement | null>(null);
@@ -1546,14 +1557,23 @@ const RmvCalendarPopover: React.FC<{
   }, [onClose]);
 
   // Resolve absolute position from the anchor rect. Caps to viewport bounds so
-  // the calendar never renders off-screen (right-edge case on mobile).
+  // the calendar never renders off-screen (right-edge case on mobile). Merges
+  // the property theme accent so the portaled popover follows the brand color
+  // even though it's outside the `.roomix-map-v2` root.
   const positionStyle: React.CSSProperties = useMemo(() => {
-    if (!anchorRect) return { position: "fixed", top: 8, left: 8, zIndex: RMV2_LAYER_Z.popover, width: 296 };
-    const calendarWidth = 296;
-    const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - calendarWidth - 8));
-    const top = anchorRect.bottom + 6;
-    return { position: "fixed", top, left, zIndex: RMV2_LAYER_Z.popover, width: calendarWidth };
-  }, [anchorRect]);
+    const baseStyle: React.CSSProperties = anchorRect
+      ? (() => {
+          const calendarWidth = 296;
+          const left = Math.max(8, Math.min(anchorRect.left, window.innerWidth - calendarWidth - 8));
+          const top = anchorRect.bottom + 6;
+          return { position: "fixed", top, left, zIndex: RMV2_LAYER_Z.popover, width: calendarWidth };
+        })()
+      : { position: "fixed", top: 8, left: 8, zIndex: RMV2_LAYER_Z.popover, width: 296 };
+    if (themeAccent) {
+      return { ...baseStyle, ["--rmv2-mint" as never]: themeAccent };
+    }
+    return baseStyle;
+  }, [anchorRect, themeAccent]);
 
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
@@ -2302,6 +2322,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
         onViewModeChange={setViewMode}
         overbookingOpenCount={overbookingOpenCount}
         onOpenOverbookingPanel={onOpenOverbookingPanel}
+        themeAccent={themeAccent}
       />
 
       <KpiBar

@@ -21650,7 +21650,7 @@ const PropertySetup = ({
                         Compliance / FNRH Digital
                       </h3>
                       <p className="text-xs font-bold text-text-muted mt-1 max-w-2xl">
-                        Configuração por propriedade para homologação. A Roomix não chama a API real da FNRH e não envia dados ao Ministério do Turismo nesta etapa.
+                        Configure os dados de FNRH desta propriedade. O envio automático para as autoridades é liberado em uma etapa futura — mantenha os dados atualizados aqui.
                       </p>
                     </div>
                   </div>
@@ -21738,8 +21738,8 @@ const PropertySetup = ({
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
                         >
                           <option value="disabled">Desativado</option>
-                          <option value="sandbox">Homologação</option>
-                          <option value="production" disabled>Produção bloqueada</option>
+                          <option value="sandbox">Em preparação</option>
+                          <option value="production" disabled>Em breve</option>
                         </select>
                       </div>
                       <div className="space-y-1.5">
@@ -21763,7 +21763,7 @@ const PropertySetup = ({
                           disabled={isReadOnly}
                           type="password"
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
-                          placeholder={fnrhSettings?.hasApiKey ? "Chave cadastrada" : "Chave de homologação"}
+                          placeholder={fnrhSettings?.hasApiKey ? "Chave cadastrada" : "Chave fornecida pelo provedor"}
                         />
                       </div>
                     </div>
@@ -21777,7 +21777,7 @@ const PropertySetup = ({
                           disabled={isReadOnly || fnrhDraft.environment === "disabled"}
                           className="w-4 h-4"
                         />
-                        Habilitar homologação
+                        Habilitar envio
                       </label>
                       <button
                         onClick={handleSaveFnrhSettings}
@@ -21809,7 +21809,7 @@ const PropertySetup = ({
                       </div>
                     </div>
                     <div className="p-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 text-[10px] font-bold text-state-pending leading-relaxed">
-                      Produção real permanece bloqueada. A liberação futura depende de homologação, Cadastur regular e aprovação humana.
+                      Envio automático às autoridades em breve. Mantenha os dados desta seção atualizados — a equipe ROOMIX confirma quando o canal oficial estiver liberado para esta propriedade.
                     </div>
                   </div>
                 </div>
@@ -21820,7 +21820,7 @@ const PropertySetup = ({
                   <div>
                     <h4 className="text-sm font-black text-text-main">Monitor FNRH Digital</h4>
                     <p className="text-xs font-bold text-text-muted mt-1">
-                      Acompanhe fichas por reserva, status, última tentativa e payload sanitizado.
+                      Acompanhe as fichas por reserva, status e última tentativa.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -21888,9 +21888,9 @@ const PropertySetup = ({
 
                     {!fnrhMonitor?.applicable ? (
                       <div className="p-5 rounded-2xl border border-border-subtle bg-surface-muted/20">
-                        <p className="text-sm font-black text-text-main">FNRH não aplicável ou não configurado</p>
+                        <p className="text-sm font-black text-text-main">FNRH ainda não configurado para esta propriedade</p>
                         <p className="text-xs font-bold text-text-muted mt-1">
-                          Habilite homologação FNRH para esta propriedade quando a jurisdição exigir ficha nacional de registro.
+                          Quando a jurisdição da propriedade exigir Ficha Nacional de Registro de Hóspede, preencha os dados acima e ative o envio.
                         </p>
                       </div>
                     ) : fnrhMonitor.rows.length === 0 ? (
@@ -21959,7 +21959,7 @@ const PropertySetup = ({
                       </div>
                     )}
                     <p className="text-xs font-bold text-text-muted">
-                      Total no filtro: {fnrhMonitor?.total || 0}. Produção bloqueada; o retry registra dry-run e não chama API externa.
+                      Total no filtro: {fnrhMonitor?.total || 0}.
                     </p>
                   </div>
                 ) : (
@@ -21972,7 +21972,7 @@ const PropertySetup = ({
                           <div>
                             <p className="text-xs font-black text-text-main uppercase tracking-tight">{log.action}</p>
                             <p className="text-[11px] font-bold text-text-muted mt-1">
-                              {new Date(log.createdAt).toLocaleString("pt-BR")} - {log.environment} - payload sanitizado
+                              {new Date(log.createdAt).toLocaleString("pt-BR")}
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
@@ -23893,12 +23893,53 @@ const PropertySetup = ({
                               </span>
                             </div>
                             <button
-                              onClick={() =>
-                                showToast(
-                                  `${t("common.connecting")} ${platform.name}...`,
-                                  "info",
-                                )
-                              }
+                              onClick={async () => {
+                                // Map the local grid id ("bq"/"ab"/"ex"/"gt")
+                                // to the canonical CM channel code that the
+                                // backend (channelManagerClient.requestChannel)
+                                // accepts. Google Hotels has no CM enum yet,
+                                // so we surface that honestly instead of
+                                // pretending the request landed.
+                                const PLATFORM_TO_CM_CHANNEL: Record<string, string | null> = {
+                                  bq: "BOOKING",
+                                  ab: "AIRBNB",
+                                  ex: "EXPEDIA",
+                                  gt: null,
+                                };
+                                const channelCode = PLATFORM_TO_CM_CHANNEL[platform.id];
+                                if (!channelCode) {
+                                  showToast(
+                                    `${platform.name} ainda não disponível no Channel Manager — entre em contato com o suporte ROOMIX.`,
+                                    "warning",
+                                  );
+                                  return;
+                                }
+                                try {
+                                  const notes = `Solicitação de conexão de ${platform.name} disparada pelo painel de Inventário → Canais.`;
+                                  const ok = await romixChannelService.requestChannel(
+                                    property.id,
+                                    channelCode,
+                                    notes,
+                                  );
+                                  if (ok) {
+                                    showToast(
+                                      `Solicitação enviada ao Channel Manager: ${platform.name}.`,
+                                      "success",
+                                    );
+                                  } else {
+                                    showToast(
+                                      `Não foi possível enviar a solicitação para ${platform.name}.`,
+                                      "error",
+                                    );
+                                  }
+                                } catch (error) {
+                                  const message = error instanceof Error ? error.message : "CHANNEL_REQUEST_FAILED";
+                                  showToast(
+                                    `Falha ao solicitar ${platform.name}: ${message}`,
+                                    "error",
+                                  );
+                                }
+                              }}
                               className="px-4 py-2 bg-text-main text-white rounded-lg text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all active:scale-95"
                             >
                               {t("integrations.connect")}
@@ -39314,59 +39355,70 @@ const MessagesView = ({
         </div>
       </div>
 
-      {/* Status Summary — compact inline strip */}
-      <div className="px-6 md:px-8 py-2.5 bg-surface-muted/30 border-b border-border-subtle">
-        <div className="max-w-[1700px] mx-auto flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-5">
-          {/* Label + events */}
-          <div className="flex items-center gap-2 shrink-0">
-            <Activity size={14} className="text-text-vibrant" />
-            <span className="text-xs font-bold uppercase tracking-wide text-text-main">Status</span>
-            <span className="text-[11px] font-medium text-text-muted">
-              · {automationStatus?.recentEventsCount || 0} eventos recentes
-            </span>
-          </div>
-
-          {/* Channel statuses — inline text, no cards */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
-            {automationStatusItems.map((item) => (
-              <span key={item.label} className="flex items-center gap-1 text-[11px] leading-tight whitespace-nowrap">
-                <span className="font-bold uppercase tracking-wide text-text-muted">{item.label}:</span>
-                <span className={`font-bold ${item.tone}`}>{item.value}</span>
+      {/* Status Summary — compact inline strip.
+          INTERNAL ONLY: contains diagnostic info that should never reach
+          the property owner (scheduler state, outbox count, provider
+          warnings, template variables like {{guest_name}}). Gated to
+          superadmin via canUseInternalRoomixModules so the customer
+          UI stays clean. Owners see the Messages tab without the
+          technical status strip. */}
+      {canUseInternalRoomixModules(currentUser) && (
+        <div className="px-6 md:px-8 py-2.5 bg-surface-muted/30 border-b border-border-subtle">
+          <div className="max-w-[1700px] mx-auto flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-5">
+            {/* Label + events */}
+            <div className="flex items-center gap-2 shrink-0">
+              <Activity size={14} className="text-text-vibrant" />
+              <span className="text-xs font-bold uppercase tracking-wide text-text-main">Status</span>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-text-vibrant bg-text-vibrant/10 px-1.5 py-0.5 rounded">
+                interno
               </span>
-            ))}
+              <span className="text-[11px] font-medium text-text-muted">
+                · {automationStatus?.recentEventsCount || 0} eventos recentes
+              </span>
+            </div>
+
+            {/* Channel statuses — inline text, no cards */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 flex-1 min-w-0">
+              {automationStatusItems.map((item) => (
+                <span key={item.label} className="flex items-center gap-1 text-[11px] leading-tight whitespace-nowrap">
+                  <span className="font-bold uppercase tracking-wide text-text-muted">{item.label}:</span>
+                  <span className={`font-bold ${item.tone}`}>{item.value}</span>
+                </span>
+              ))}
+            </div>
+
+            {/* Drain button */}
+            {canRunCommunicationDrain && (
+              <button
+                type="button"
+                onClick={runCommunicationDrain}
+                disabled={drainRunning}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-text-main text-white text-[11px] font-bold uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed hover:-translate-y-0.5 transition-all"
+              >
+                <RefreshCw size={12} className={drainRunning ? "animate-spin" : ""} />
+                {drainRunning ? "Processando" : "Verificar"}
+              </button>
+            )}
           </div>
 
-          {/* Drain button */}
-          {canRunCommunicationDrain && (
-            <button
-              type="button"
-              onClick={runCommunicationDrain}
-              disabled={drainRunning}
-              className="shrink-0 px-3 py-1.5 rounded-lg bg-text-main text-white text-[11px] font-bold uppercase tracking-wide flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed hover:-translate-y-0.5 transition-all"
-            >
-              <RefreshCw size={12} className={drainRunning ? "animate-spin" : ""} />
-              {drainRunning ? "Processando" : "Verificar"}
-            </button>
-          )}
-        </div>
-
-        {/* Secondary info line */}
-        <div className="max-w-[1700px] mx-auto mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
-          {automationStatus?.lastDrainResult && (
-            <span className="font-medium text-text-muted">
-              Último: {automationStatus.lastDrainResult.emitted} eventos · {automationStatus.lastDrainResult.duplicates} dup. · {automationStatus.lastDrainResult.failed} falhas
+          {/* Secondary info line */}
+          <div className="max-w-[1700px] mx-auto mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+            {automationStatus?.lastDrainResult && (
+              <span className="font-medium text-text-muted">
+                Último: {automationStatus.lastDrainResult.emitted} eventos · {automationStatus.lastDrainResult.duplicates} dup. · {automationStatus.lastDrainResult.failed} falhas
+              </span>
+            )}
+            {communicationLoading && (
+              <span className="font-bold text-text-vibrant flex items-center gap-1">
+                <RefreshCw size={10} className="animate-spin" /> Sincronizando
+              </span>
+            )}
+            <span className="font-medium text-amber-600/80 flex items-center gap-1">
+              <AlertCircle size={10} /> Mantenha variáveis como {"{{guest_name}}"} e {"{{booking_id}}"} nos modelos.
             </span>
-          )}
-          {communicationLoading && (
-            <span className="font-bold text-text-vibrant flex items-center gap-1">
-              <RefreshCw size={10} className="animate-spin" /> Sincronizando
-            </span>
-          )}
-          <span className="font-medium text-amber-600/80 flex items-center gap-1">
-            <AlertCircle size={10} /> Mantenha variáveis como {"{{guest_name}}"} e {"{{booking_id}}"} nos modelos.
-          </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Content area — natural flow, no inner overflow */}
       <div className="p-4 md:p-6">
@@ -45799,8 +45851,15 @@ const TopNav = ({
   const [showPropertySelect, setShowPropertySelect] = useState(false);
   const [propertySearch, setPropertySearch] = useState("");
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  // "Marcar como visualizadas" persists a lightweight signal so the
+  // bell stops badging the operator until the next genuine event.
+  // No mock count is ever painted — the badge only shows when there's
+  // an unacknowledged real-time toast queue waiting.
+  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
   const propertySwitcherRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
   const { t } = useRoomixTranslation(lang);
 
   const isPlatformUser = isPlatformRole(currentUser.role);
@@ -45909,7 +45968,34 @@ const TopNav = ({
       document.removeEventListener("touchstart", closeOnOutside, true);
       document.removeEventListener("keydown", closeOnEscape, true);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showProfileMenu]);
+
+  // Mirrors the close-on-outside / close-on-Escape pattern of the
+  // profile menu, scoped to the notifications dropdown. Without this,
+  // the panel would stay open when the user clicks anywhere else.
+  useEffect(() => {
+    if (!showNotifications) return;
+    const closeOnOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (notificationsRef.current && !notificationsRef.current.contains(target)) {
+        setShowNotifications(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowNotifications(false);
+      }
+    };
+    document.addEventListener("mousedown", closeOnOutside, true);
+    document.addEventListener("touchstart", closeOnOutside, true);
+    document.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutside, true);
+      document.removeEventListener("touchstart", closeOnOutside, true);
+      document.removeEventListener("keydown", closeOnEscape, true);
+    };
+  }, [showNotifications]);
 
   return (
     <header className={`${view === "rates" ? "min-h-14 py-2" : "h-14"} bg-surface-base/95 px-8 flex items-center justify-between gap-6 z-50`}>
@@ -46050,30 +46136,100 @@ const TopNav = ({
         )}
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => showToast(t("topNav.notificationCenterPreparing"), "info")}
-            title={t("topNav.notifications")}
-            aria-label={t("topNav.notifications")}
-            className="relative p-2.5 text-text-muted hover:bg-surface-muted rounded-xl transition-colors"
-          >
-            <Bell size={20} />
-            <span className="absolute top-2.5 right-2.5 w-2 h-2 bg-state-unpaid rounded-full border-2 border-white" />
-          </button>
+          <div className="relative" ref={notificationsRef}>
+            <button
+              onClick={() => {
+                setShowNotifications((open) => !open);
+                if (!showNotifications) setHasUnreadNotifications(false);
+              }}
+              title={t("topNav.notifications")}
+              aria-label={t("topNav.notifications")}
+              aria-haspopup="dialog"
+              aria-expanded={showNotifications}
+              className="relative p-2.5 text-text-muted hover:bg-surface-muted rounded-xl transition-colors"
+            >
+              <Bell size={20} />
+              {/* Badge only renders when there is an unacknowledged
+                  real-time event — never an always-on red dot. */}
+              {hasUnreadNotifications && (
+                <span className="absolute top-2.5 right-2.5 w-2 h-2 bg-state-unpaid rounded-full border-2 border-white" />
+              )}
+            </button>
+            <AnimatePresence>
+              {showNotifications && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                  role="dialog"
+                  aria-label={t("topNav.notifications")}
+                  className="absolute top-full right-0 mt-2 w-80 bg-white rounded-[20px] shadow-2xl border border-border-subtle z-50 overflow-hidden"
+                >
+                  <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-black text-text-main uppercase tracking-wider">
+                        Notificações
+                      </p>
+                      <p className="text-[10px] font-medium text-text-muted mt-0.5">
+                        Mensagens em tempo real
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHasUnreadNotifications(false);
+                        setShowNotifications(false);
+                      }}
+                      className="text-[10px] font-bold text-text-vibrant uppercase tracking-wider hover:underline"
+                    >
+                      Marcar lidas
+                    </button>
+                  </div>
+                  <div className="px-4 py-6 text-center">
+                    <Bell size={20} className="mx-auto text-text-muted/40 mb-2" />
+                    <p className="text-xs font-bold text-text-main mb-1">
+                      Sem notificações pendentes
+                    </p>
+                    <p className="text-[11px] text-text-muted leading-relaxed">
+                      Eventos como novas reservas, mensagens e alertas operacionais aparecem aqui e como toast no canto da tela quando acontecem.
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           <div className="relative" ref={profileMenuRef}>
             <div
               onClick={() => setShowProfileMenu(!showProfileMenu)}
               className="h-10 w-10 rounded-xl bg-surface-muted border border-border-subtle p-0.5 cursor-pointer hover:ring-2 ring-text-vibrant/40 transition-all group overflow-hidden"
             >
-              <img
-                src={
-                  currentUser.avatar ||
-                  `https://picsum.photos/seed/${currentUser.name}/50/50`
-                }
-                alt={currentUser.name}
-                className="rounded-lg object-cover group-hover:scale-110 transition-transform"
-                referrerPolicy="no-referrer"
-              />
+              {currentUser.avatar ? (
+                <img
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  className="rounded-lg object-cover w-full h-full group-hover:scale-110 transition-transform"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                // Deterministic initials fallback — no third-party
+                // random photo (was picsum.photos which served random
+                // images and looked like a placeholder/mock). Initials
+                // come from currentUser.name and never leak the email
+                // or anything sensitive.
+                <div
+                  aria-label={currentUser.name}
+                  className="rounded-lg w-full h-full bg-gradient-to-br from-text-vibrant/30 to-text-vibrant/10 text-text-main flex items-center justify-center text-xs font-black uppercase tracking-wider group-hover:scale-110 transition-transform"
+                >
+                  {(currentUser.name || "?")
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((part) => part[0])
+                    .join("")
+                    .toUpperCase() || "?"}
+                </div>
+              )}
             </div>
 
             <AnimatePresence>

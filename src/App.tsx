@@ -50841,6 +50841,7 @@ export default function App() {
                               rooms={enrichedRooms as never}
                               roomTypes={roomTypes as never}
                               bookings={bookings as never}
+                              themeAccent={property.propertyColor || property.preferences?.lineColor || null}
                               daysCount={14}
                               pastDaysOffset={property.preferences?.mapPastDaysOffset}
                               locale={lang}

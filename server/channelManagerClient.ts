@@ -317,7 +317,12 @@ export const channelManagerClient = {
         propertyType: data.propertyType || "ROOMIX SaaS Property",
         source: "roomix",
         directBookingEnabled: true,
-        enabledChannels: data.enabledChannels || ["BOOKING", "AIRBNB"],
+        // Default to empty — sending ["BOOKING","AIRBNB"] when the caller
+        // didn't ask for them made every property look like it had 2 OTA
+        // channels contracted by default. The caller (SaaS server) must
+        // pass the real contracted list from the property's
+        // channelEntitlements / metadata.selectedChannels.
+        enabledChannels: Array.isArray(data.enabledChannels) ? data.enabledChannels : [],
         metadata: data.metadata || {},
       },
     });

@@ -563,7 +563,7 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
   text-transform: uppercase;
   line-height: 1;
 }
-.roomix-map-v2 .rmv2-list__status--pago { color: #22d18f; background: var(--rmv2-rsv-pago-bg); border: 1px solid var(--rmv2-rsv-pago-line); }
+.roomix-map-v2 .rmv2-list__status--pago { color: var(--rmv2-mint); background: var(--rmv2-rsv-pago-bg); border: 1px solid var(--rmv2-rsv-pago-line); }
 .roomix-map-v2 .rmv2-list__status--parcial { color: #ffb13d; background: var(--rmv2-rsv-parcial-bg); border: 1px solid var(--rmv2-rsv-parcial-line); }
 .roomix-map-v2 .rmv2-list__status--pendente { color: #f4c947; background: var(--rmv2-rsv-pendente-bg); border: 1px solid var(--rmv2-rsv-pendente-line); }
 .roomix-map-v2 .rmv2-list__status--vencido { color: #ef4f5e; background: var(--rmv2-rsv-vencido-bg); border: 1px solid var(--rmv2-rsv-vencido-line); }
@@ -1138,7 +1138,7 @@ html[data-roomix-theme="light"] .roomix-map-v2 {
 }
 
 /* Status palette — drives --rsv-color / --rsv-bg / --rsv-line per booking. */
-.roomix-map-v2 .rmv2-resv--pago { --rsv-color: #22d18f; --rsv-bg: var(--rmv2-rsv-pago-bg); --rsv-line: var(--rmv2-rsv-pago-line); }
+.roomix-map-v2 .rmv2-resv--pago { --rsv-color: var(--rmv2-mint); --rsv-bg: var(--rmv2-rsv-pago-bg); --rsv-line: var(--rmv2-rsv-pago-line); }
 .roomix-map-v2 .rmv2-resv--parcial { --rsv-color: #ffb13d; --rsv-bg: var(--rmv2-rsv-parcial-bg); --rsv-line: var(--rmv2-rsv-parcial-line); }
 .roomix-map-v2 .rmv2-resv--pendente { --rsv-color: #f4c947; --rsv-bg: var(--rmv2-rsv-pendente-bg); --rsv-line: var(--rmv2-rsv-pendente-line); }
 .roomix-map-v2 .rmv2-resv--vencido { --rsv-color: #ef4f5e; --rsv-bg: var(--rmv2-rsv-vencido-bg); --rsv-line: var(--rmv2-rsv-vencido-line); }

@@ -3900,6 +3900,41 @@ async function startServer() {
       }
       const property = await getInventoryStore().createProperty(context, req.body || {});
 
+      // Normalize the contracted channel list before forwarding to the CM.
+      // Accept either:
+      //   (a) `req.body.enabledChannels` already in canonical form
+      //       (e.g. ["BOOKING","AIRBNB"]) — preferred path from the Console
+      //   (b) `req.body.metadata.selectedChannels` in Console form
+      //       (e.g. ["booking","airbnb","romix-direct"]) — legacy path
+      // ROOMIX_DIRECT is never sent — the CM provisions it automatically.
+      // google-hotel and wubook are Console-only and have no CM enum yet,
+      // so they're dropped here.
+      const CM_OTA_CHANNELS = new Set(["BOOKING", "AIRBNB", "EXPEDIA", "HOSTELWORLD"]);
+      const CONSOLE_TO_CM: Record<string, string> = {
+        booking: "BOOKING",
+        airbnb: "AIRBNB",
+        expedia: "EXPEDIA",
+        hostelworld: "HOSTELWORLD",
+      };
+      const rawEnabled = Array.isArray(req.body?.enabledChannels)
+        ? (req.body.enabledChannels as unknown[])
+        : Array.isArray((req.body?.metadata as Record<string, unknown> | undefined)?.selectedChannels)
+          ? ((req.body.metadata as Record<string, unknown>).selectedChannels as unknown[])
+          : [];
+      const enabledChannels = Array.from(
+        new Set(
+          rawEnabled
+            .map((value) => String(value || "").trim())
+            .map((value) => {
+              const upper = value.toUpperCase();
+              if (CM_OTA_CHANNELS.has(upper)) return upper;
+              const mapped = CONSOLE_TO_CM[value.toLowerCase()];
+              return mapped || null;
+            })
+            .filter((value): value is string => Boolean(value)),
+        ),
+      );
+
       try {
         const cmResult = await channelManagerClient.provisionProperty({
           tenantId: property.tenantId,
@@ -3913,6 +3948,7 @@ async function startServer() {
           state: String(req.body?.state || ""),
           country: String(req.body?.country || ""),
           units: [],
+          enabledChannels,
         });
 
         // Capture any extra metadata the client sent under
@@ -4059,6 +4095,75 @@ async function startServer() {
         : eventType === "channel_manager_resync" ? "synced"
         : eventType === "channel_manager_resync_failed" ? "failed"
         : null);
+
+      // Pull the original `property_created` event to surface the
+      // contracted channels and a WHITELISTED slice of the client
+      // metadata for the Console's "Ver informações completas" drawer.
+      // We never spread the full metadata blob — it could contain
+      // arbitrary fields, and only the fields below are known safe.
+      const creationEvent = events.find((event) =>
+        event.eventType === "property_created"
+        || event.eventType === "property_created_with_delayed_provisioning",
+      );
+      const creationMeta = (creationEvent?.metadata || {}) as Record<string, unknown>;
+      const clientMeta = (creationMeta.clientMetadata && typeof creationMeta.clientMetadata === "object"
+        ? (creationMeta.clientMetadata as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+
+      const CM_OTA = new Set(["BOOKING", "AIRBNB", "EXPEDIA", "HOSTELWORLD"]);
+      const CONSOLE_TO_CM: Record<string, string> = {
+        booking: "BOOKING", airbnb: "AIRBNB", expedia: "EXPEDIA", hostelworld: "HOSTELWORLD",
+      };
+      const rawSelected = Array.isArray(clientMeta.selectedChannels)
+        ? (clientMeta.selectedChannels as unknown[])
+        : [];
+      const contractedChannels = Array.from(
+        new Set(
+          rawSelected
+            .map((value) => String(value || "").trim())
+            .map((value) => {
+              const upper = value.toUpperCase();
+              if (CM_OTA.has(upper)) return upper;
+              return CONSOLE_TO_CM[value.toLowerCase()] || null;
+            })
+            .filter((value): value is string => Boolean(value)),
+        ),
+      );
+      // Track the Console-internal ids too — including romix-direct,
+      // google-hotel, wubook — so the UI can show non-OTA intent.
+      const contractedChannelsRaw = rawSelected
+        .map((value) => String(value || "").trim())
+        .filter((value) => value.length > 0);
+
+      const pickString = (value: unknown): string | null =>
+        typeof value === "string" && value.length > 0 ? value : null;
+      const pickNumber = (value: unknown): number | null =>
+        typeof value === "number" && Number.isFinite(value) ? value : null;
+      const pickArray = (value: unknown): string[] =>
+        Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+
+      const propertyMetadata = creationEvent
+        ? {
+            legalCompanyName: pickString(clientMeta.legalCompanyName),
+            legalDocumentType: pickString(clientMeta.legalDocumentType),
+            legalDocumentNumber: pickString(clientMeta.legalDocumentNumber),
+            billingLegalName: pickString(clientMeta.billingLegalName),
+            billingEmail: pickString(clientMeta.billingEmail),
+            responsibleName: pickString(clientMeta.responsibleName),
+            responsibleEmail: pickString(clientMeta.responsibleEmail),
+            propertyEmail: pickString(clientMeta.propertyEmail),
+            propertyPhone: pickString(clientMeta.propertyPhone),
+            propertyType: pickString(clientMeta.propertyType),
+            sharedBedCount: pickNumber(clientMeta.sharedBedCount),
+            unitBillingMode: pickString(clientMeta.unitBillingMode),
+            selectedModules: pickArray(clientMeta.selectedModules),
+            contractedChannelCount: pickNumber(clientMeta.contractedChannelCount),
+            internalNotes: pickString(clientMeta.internalNotes),
+            createdVia: pickString(clientMeta.createdVia),
+            createdAt: creationEvent.createdAt,
+          }
+        : null;
+
       res.json({
         propertyId: property.id,
         externalPropertyId: propertyContext.externalPropertyId,
@@ -4069,6 +4174,9 @@ async function startServer() {
           baseUrlConfigured: Boolean(process.env.CHANNEL_MANAGER_BASE_URL),
           serviceTokenConfigured: Boolean(process.env.CHANNEL_MANAGER_SERVICE_TOKEN),
         },
+        contractedChannels,
+        contractedChannelsRaw,
+        propertyMetadata,
         latestSync: latest
           ? {
               eventType,

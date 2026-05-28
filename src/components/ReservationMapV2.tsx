@@ -91,6 +91,14 @@ export interface ReservationMapV2Props {
   rooms: ReservationMapV2Room[];
   roomTypes?: ReservationMapV2RoomType[];
   bookings: ReservationMapV2Booking[];
+  /**
+   * Property theme accent (hex / hsl / rgb). When provided, the map's
+   * primary accent (`--rmv2-mint`) is overridden so dots, badges, and
+   * "pago" highlights follow the property's brand color set in
+   * Configurações → Marca → Tema do sistema. Defaults to the original
+   * mint when omitted.
+   */
+  themeAccent?: string | null;
   startDate?: Date;
   daysCount?: number;
   /**
@@ -970,7 +978,7 @@ const RANGE_OPTIONS = [7, 14, 30, 60] as const;
 
 const STATUS_FILTER_OPTIONS: Array<{ value: ResvStatusToken | "all"; label: string; dotColor: string }> = [
   { value: "all", label: "Todos os status", dotColor: "#eceef1" },
-  { value: "pago", label: "Totalmente pago", dotColor: "#22d18f" },
+  { value: "pago", label: "Totalmente pago", dotColor: "var(--rmv2-mint)" },
   { value: "parcial", label: "Parcialmente pago", dotColor: "#ffb13d" },
   { value: "pendente", label: "Pagamento pendente", dotColor: "#f4c947" },
   { value: "vencido", label: "Vencido", dotColor: "#ef4f5e" },
@@ -1801,7 +1809,7 @@ const Legend: React.FC = () => (
   <div className="rmv2-legend">
     <div className="rmv2-legend__group">
       <span className="rmv2-legend__title">Status</span>
-      <span className="rmv2-chip"><span className="dot" style={{ background: "#22D18F" }} />Totalmente pago</span>
+      <span className="rmv2-chip"><span className="dot" style={{ background: "var(--rmv2-mint)" }} />Totalmente pago</span>
       <span className="rmv2-chip"><span className="dot" style={{ background: "#FFB13D" }} />Parcial</span>
       <span className="rmv2-chip"><span className="dot" style={{ background: "#F4C947" }} />Pendente</span>
       <span className="rmv2-chip"><span className="dot" style={{ background: "#EF4F5E" }} />Vencido</span>
@@ -1816,7 +1824,7 @@ const Legend: React.FC = () => (
     <span className="rmv2-legend-sep" />
     <div className="rmv2-legend__group">
       <span className="rmv2-legend__title">Canais</span>
-      <span className="rmv2-chip"><span className="swatch" style={{ background: "#1B221C", color: "#22D18F", border: "1px solid rgba(34,209,143,0.35)" }}>D</span>Direto</span>
+      <span className="rmv2-chip"><span className="swatch" style={{ background: "#1B221C", color: "var(--rmv2-mint)", border: "1px solid rgba(34,209,143,0.35)" }}>D</span>Direto</span>
       <span className="rmv2-chip"><span className="swatch" style={{ background: "#003580" }}>B</span>Booking</span>
       <span className="rmv2-chip"><span className="swatch" style={{ background: "#FF385C" }}>A</span>Airbnb</span>
       <span className="rmv2-chip"><span className="swatch" style={{ background: "#FFC72C", color: "#102E5C" }}>E</span>Expedia</span>
@@ -1828,6 +1836,7 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
   rooms,
   roomTypes = [],
   bookings,
+  themeAccent,
   startDate,
   daysCount: daysCountProp = 14,
   pastDaysOffset = DEFAULT_PAST_DAYS_OFFSET,
@@ -2263,8 +2272,16 @@ export const ReservationMapV2: React.FC<ReservationMapV2Props> = ({
     return () => window.removeEventListener("keydown", handler);
   }, [handlePrev, handleNext, onCreateReservation, firstDay, preparedRoomsAll]);
 
+  // Apply the property's theme accent by overriding the `--rmv2-mint`
+  // CSS variable on the map root. All accent-colored elements that
+  // reference `var(--rmv2-mint)` (chips, dots, paid-status badges,
+  // "Direto" swatch) follow this color. When no themeAccent is passed
+  // we leave the original CSS default in place.
+  const rootStyle = themeAccent
+    ? ({ "--rmv2-mint": themeAccent } as React.CSSProperties)
+    : undefined;
   return (
-    <div className="roomix-map-v2">
+    <div className="roomix-map-v2" style={rootStyle}>
       <Topbar
         rangeLabel={rangeLabel}
         daysCount={daysCount}

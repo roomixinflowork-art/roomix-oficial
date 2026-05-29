@@ -82,6 +82,11 @@ import {
   type CommercialRequestStore,
 } from "./server/db/commercialRequestsRepository.ts";
 import {
+  createConfiguredApprovalRequestStore,
+  type ApprovalRequestStore,
+  type ApprovalStatus,
+} from "./server/db/approvalRequestsRepository.ts";
+import {
   createConfiguredBillingStore,
   type BillingStore,
 } from "./server/db/billingRepository.ts";
@@ -152,12 +157,21 @@ import {
   setAuditPersistenceSink,
   validateWebhookSignature,
   verifyPasswordHash,
+  isAgentActor,
 } from "./server/security.ts";
 import {
   canUsePaymentGatewaysForPlan,
   canUseRoomixDirectAdvancedIntegrationsForPlan,
   getBlockedRoomixDirectAdvancedIntegrationFields,
 } from "./server/planGates.ts";
+import {
+  extractServiceToken,
+  resolveAgentServicePrincipal,
+} from "./server/agentServicePrincipal.ts";
+import {
+  dispatchApprovedAction,
+  listApprovalActionCatalog,
+} from "./server/approvalDispatcher.ts";
 
 dotenv.config();
 
@@ -176,6 +190,7 @@ let overbookingIncidentStore: OverbookingIncidentStore | null = null;
 let channelManagerInboundStore: ChannelManagerInboundStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
+let approvalRequestStore: ApprovalRequestStore | null = null;
 let billingStore: BillingStore | null = null;
 let lgpdRequestStore: LgpdRequestStore | null = null;
 let usersPermissionsStore: UsersPermissionsStore | null = null;
@@ -241,6 +256,11 @@ const getCommunicationAutomationStore = () => {
 const getCommercialRequestStore = () => {
   commercialRequestStore ||= createConfiguredCommercialRequestStore();
   return commercialRequestStore;
+};
+
+const getApprovalRequestStore = () => {
+  approvalRequestStore ||= createConfiguredApprovalRequestStore();
+  return approvalRequestStore;
 };
 
 const getBillingStore = () => {
@@ -1272,9 +1292,15 @@ async function startServer() {
       const auditPropertyId = entityType === "property" && entityId
         ? entityId
         : (context?.resolvedPropertyId || context?.activePropertyId);
+      // An agent service principal is NOT a row in `users`, so it cannot be the
+      // actor_user_id FK target. We still attribute the action to the agent by
+      // recording actor_role = 'AGENT' and stamping its identity into metadata;
+      // the immutable approval_requests.proposed_by_actor remains the
+      // authoritative "which agent" anchor.
+      const agentActor = isAgentActor(context);
       await getAuthStore().recordAudit({
-        actorUserId: context?.actorUserId,
-        actorRole: context?.securityRole,
+        actorUserId: agentActor ? undefined : context?.actorUserId,
+        actorRole: agentActor ? "AGENT" : context?.securityRole,
         tenantId: context?.tenantId,
         organizationId: context?.organizationId,
         propertyId: auditPropertyId,
@@ -1282,7 +1308,9 @@ async function startServer() {
         action,
         entityType,
         entityId,
-        metadata,
+        metadata: agentActor
+          ? { ...(metadata || {}), agentActor: context?.actorUserId, agentId: context?.agentId }
+          : metadata,
         ip: getClientIp(req),
         userAgent: String(req.headers["user-agent"] || ""),
       });
@@ -3421,6 +3449,175 @@ async function startServer() {
       res.redirect(redirectUrl);
     }
   }));
+
+  // ── Jarvis approval queue ───────────────────────────────────────────
+  // Registered BEFORE the global /api session gate so these routes accept
+  // EITHER a human superadmin session OR the agent service token — and so
+  // agent-token auth is scoped to exactly these routes, nowhere else.
+  // Approve/reject stay superadmin-only (the agent context is VIEWER →
+  // rejected by requirePlatformSuperadmin) and the store blocks self-approval.
+  const authenticateApprovalsRequest = asyncRoute(async (req, res, next) => {
+    const serviceToken = extractServiceToken(req);
+    const sessionCookie = getCookieValue(req.headers.cookie, AUTH_COOKIE_NAME);
+    // A human session ALWAYS takes precedence over the agent service token, so a
+    // superadmin acting while a token header happens to be present is never
+    // mis-attributed to the agent in the audit trail. The agent service never
+    // sends a session cookie, so its requests still resolve to agent:jarvis here.
+    if (serviceToken && !sessionCookie) {
+      const agentContext = resolveAgentServicePrincipal(serviceToken);
+      if (!agentContext) {
+        sendError(res, 401, "AGENT_TOKEN_INVALID");
+        return;
+      }
+      req.security = agentContext;
+      next();
+      return;
+    }
+    let store: PersistentAuthStore;
+    try {
+      store = getAuthStore();
+    } catch {
+      sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+      return;
+    }
+    const result = await store.resolveSessionToken(sessionCookie);
+    if (result.status !== "ok") {
+      if (result.status === "expired" || result.status === "revoked") {
+        res.setHeader("Set-Cookie", clearSessionCookie());
+      }
+      sendError(res, 401, "UNAUTHENTICATED");
+      return;
+    }
+    req.security = buildAuthContext(result.user);
+    next();
+  });
+
+  app.get(
+    "/api/platform/approvals/actions",
+    authenticateApprovalsRequest,
+    asyncRoute(async (_req, res) => {
+      res.json({ actions: listApprovalActionCatalog() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/approvals",
+    authenticateApprovalsRequest,
+    asyncRoute(async (req, res) => {
+      const request = await getApprovalRequestStore().create(req.security!, {
+        agentId: req.body?.agentId ?? req.body?.agent_id,
+        actionType: req.body?.actionType ?? req.body?.action_type,
+        propertyId: req.body?.propertyId ?? req.body?.property_id ?? null,
+        targetEntityType: req.body?.targetEntityType ?? req.body?.target_entity_type ?? null,
+        targetEntityId: req.body?.targetEntityId ?? req.body?.target_entity_id ?? null,
+        payload: req.body?.payload,
+        reason: req.body?.reason ?? null,
+        riskLevel: req.body?.riskLevel ?? req.body?.risk_level,
+        expiresInMinutes: req.body?.expiresInMinutes ?? req.body?.expires_in_minutes,
+      });
+      await recordPersistentAudit(req, "approval_request_created", "approval_request", request.id, {
+        actionType: request.actionType,
+        agentId: request.agentId,
+        riskLevel: request.riskLevel,
+        status: request.status,
+        propertyId: request.propertyId,
+        payloadHash: request.payloadHash,
+      });
+      res.status(201).json({ request });
+    }),
+  );
+
+  app.get(
+    "/api/platform/approvals",
+    authenticateApprovalsRequest,
+    asyncRoute(async (req, res) => {
+      const statusParam = typeof req.query.status === "string" ? req.query.status : undefined;
+      const requests = await getApprovalRequestStore().list(req.security!, {
+        status: statusParam as ApprovalStatus | "all" | undefined,
+        limit: Number(req.query.limit || 100),
+      });
+      res.json({ requests });
+    }),
+  );
+
+  app.get(
+    "/api/platform/approvals/:id",
+    authenticateApprovalsRequest,
+    asyncRoute(async (req, res) => {
+      const request = await getApprovalRequestStore().getById(req.security!, req.params.id);
+      res.json({ request });
+    }),
+  );
+
+  app.post(
+    "/api/platform/approvals/:id/approve",
+    authenticateApprovalsRequest,
+    requirePlatformSuperadmin("approval_approve", "approval_request"),
+    asyncRoute(async (req, res) => {
+      const store = getApprovalRequestStore();
+      const approved = await store.approve(req.security!, req.params.id, { note: req.body?.note });
+      await recordPersistentAudit(req, "approval_request_approved", "approval_request", approved.id, {
+        actionType: approved.actionType,
+        agentId: approved.agentId,
+        proposedByActor: approved.proposedByActor,
+      });
+      // Execute the now-approved action; attribute the execution audit to the
+      // proposing agent (SPEC §3.6: every execution has actor = agent).
+      await store.markExecutionStarted(req.security!, approved.id);
+      const outcome = await dispatchApprovedAction(approved, {
+        // Execution is attributed to the proposing agent (SPEC §3.6). The agent
+        // is not a `users` row, so actor_user_id stays NULL and the identity is
+        // carried by actor_role = 'AGENT' + metadata.agentActor; the linked
+        // approval_request (proposed_by_actor) is the authoritative anchor.
+        recordAgentAudit: async (action, metadata) => {
+          await getAuthStore().recordAudit({
+            actorUserId: undefined,
+            actorRole: "AGENT",
+            tenantId: approved.tenantId,
+            organizationId: approved.organizationId,
+            propertyId: approved.propertyId || undefined,
+            eventType: action,
+            action,
+            entityType: "approval_request",
+            entityId: approved.id,
+            metadata: {
+              ...metadata,
+              agentActor: approved.proposedByActor,
+              agentId: approved.agentId,
+              proposedByRole: approved.proposedByRole,
+            },
+            ip: getClientIp(req),
+            userAgent: String(req.headers["user-agent"] || ""),
+          });
+        },
+      });
+      const finalRecord = await store.markExecutionResult(req.security!, approved.id, {
+        status: outcome.status === "executed" ? "executed" : "failed",
+        result: outcome.status === "executed" ? outcome.result : outcome.result ?? null,
+        error: outcome.status === "failed" ? outcome.error : null,
+      });
+      await recordPersistentAudit(req, `approval_execution_${outcome.status}`, "approval_request", approved.id, {
+        actionType: approved.actionType,
+        executionStatus: finalRecord.executionStatus,
+        error: outcome.status === "failed" ? outcome.error : undefined,
+      });
+      res.json({ request: finalRecord, execution: outcome });
+    }),
+  );
+
+  app.post(
+    "/api/platform/approvals/:id/reject",
+    authenticateApprovalsRequest,
+    requirePlatformSuperadmin("approval_reject", "approval_request"),
+    asyncRoute(async (req, res) => {
+      const rejected = await getApprovalRequestStore().reject(req.security!, req.params.id, { note: req.body?.note });
+      await recordPersistentAudit(req, "approval_request_rejected", "approval_request", rejected.id, {
+        actionType: rejected.actionType,
+        agentId: rejected.agentId,
+      });
+      res.json({ request: rejected });
+    }),
+  );
 
   app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
 

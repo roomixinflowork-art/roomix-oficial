@@ -89,6 +89,13 @@ export interface AuthContext {
   activePropertyId?: string;
   canAccessAllProperties: boolean;
   resolvedPropertyId?: string;
+  // Set when the request is authenticated as an agent service principal
+  // (header x-roomix-service-token) rather than a human session. Such a
+  // context carries permissions: [] so every requireDbPermission guard and
+  // requirePlatformSuperadmin guard rejects it — defense in depth behind the
+  // approval queue. agentId names which agent (e.g. "jarvis").
+  isServicePrincipal?: boolean;
+  agentId?: string;
 }
 
 export interface AuditEvent {
@@ -394,6 +401,9 @@ export const permissionsForRole = (role: SecurityRole) => ROLE_PERMISSIONS[role]
 
 export const hasPermission = (context: AuthContext, permission: Permission) =>
   context.permissions.includes(permission);
+
+export const isAgentActor = (context: AuthContext | undefined | null): boolean =>
+  Boolean(context && context.isServicePrincipal);
 
 export const buildAuthUsersFromEnv = (env: NodeJS.ProcessEnv = process.env): QaAuthUser[] => {
   const defaultHash = env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "";

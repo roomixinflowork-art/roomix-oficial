@@ -9430,6 +9430,76 @@ async function startServer() {
     }),
   );
 
+  // --- "Orientar Jarvis": superadmin sends an operator instruction to the
+  // jarvis-runtime service, which CLASSIFIES it against the Context Map
+  // (read_only / safe_execute=insight.publish / gated / blocked) and answers in
+  // PT-BR. The runtime is READ-ONLY/ADVISORY — it never mutates. The operator
+  // token lives ONLY in the backend env (JARVIS_OPERATOR_TOKEN); it is NEVER sent
+  // to the browser. Superadmin-only; every call is audited. No domain mutation.
+  app.post(
+    "/api/platform/agents/jarvis/instruct",
+    requirePlatformSuperadmin("jarvis_instruct", "agent"),
+    asyncRoute(async (req, res) => {
+      const instruction = String(req.body?.instruction || "").trim();
+      if (!instruction) {
+        sendError(res, 400, "INSTRUCTION_REQUIRED");
+        return;
+      }
+      if (instruction.length > 2000) {
+        sendError(res, 400, "INSTRUCTION_TOO_LONG");
+        return;
+      }
+      const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
+      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
+      if (!baseUrl || !operatorToken) {
+        sendError(res, 503, "JARVIS_INSTRUCT_NOT_CONFIGURED");
+        return;
+      }
+
+      let runtimeStatusCode = 0;
+      let runtimeBody: any = null;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        const upstream = await fetch(`${baseUrl}/instruct`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${operatorToken}`,
+          },
+          body: JSON.stringify({ instruction }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        runtimeStatusCode = upstream.status;
+        const text = await upstream.text();
+        try {
+          runtimeBody = text ? JSON.parse(text) : null;
+        } catch {
+          runtimeBody = null;
+        }
+      } catch {
+        sendError(res, 502, "JARVIS_RUNTIME_UNREACHABLE");
+        return;
+      }
+
+      // The runtime never mutates; we only relay its classification + answer.
+      await recordPersistentAudit(req, "jarvis_instruct", "agent", "jarvis", {
+        classification: runtimeBody?.classification ?? null,
+        intent: runtimeBody?.intent ?? null,
+        instructionChars: instruction.length,
+        runtimeStatus: runtimeStatusCode,
+      });
+
+      if (runtimeStatusCode >= 400 || !runtimeBody) {
+        sendError(res, 502, "JARVIS_RUNTIME_ERROR");
+        return;
+      }
+      // Relay the runtime's response verbatim (no token is ever present in it).
+      res.json(runtimeBody);
+    }),
+  );
+
   // --- Platform Console (read-only, superadmin-only) ---
   // Aggregates global metrics for the internal Roomix Platform Console.
   // Every section that is not yet wired returns an empty array AND lists

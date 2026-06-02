@@ -9500,6 +9500,88 @@ async function startServer() {
     }),
   );
 
+  // --- Jarvis Runtime live status (read-only, superadmin-only) ---
+  // Proxies the jarvis-runtime GET /status so the Console shows the REAL runtime
+  // state (online/offline, LLM active + provider + model, loop on/off, last
+  // autonomous run) instead of inferring it from the SaaS env or a briefing.
+  // No mutation, no DB, no domain change. A runtime that is down returns HTTP
+  // 200 with `online:false` + a real error code (the UI shows the true state,
+  // not an HTTP failure). The operator token (when set) stays in the backend
+  // env and is NEVER sent to the browser; /status itself exposes no secret.
+  app.get(
+    "/api/platform/agents/jarvis/status",
+    requirePlatformSuperadmin("jarvis_status", "agent"),
+    asyncRoute(async (_req, res) => {
+      const ts = new Date().toISOString();
+      const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
+      if (!baseUrl) {
+        res.json({ configured: false, online: false, error: "JARVIS_RUNTIME_NOT_CONFIGURED", llm: null, loop: null, lastRun: null, ts });
+        return;
+      }
+      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
+      let body: any = null;
+      let upstreamOk = false;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const upstream = await fetch(`${baseUrl}/status`, {
+          headers: operatorToken ? { Authorization: `Bearer ${operatorToken}` } : {},
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        upstreamOk = upstream.ok;
+        const text = await upstream.text();
+        try {
+          body = text ? JSON.parse(text) : null;
+        } catch {
+          body = null;
+        }
+      } catch {
+        res.json({ configured: true, online: false, error: "JARVIS_RUNTIME_UNREACHABLE", llm: null, loop: null, lastRun: null, ts });
+        return;
+      }
+      if (!upstreamOk || !body) {
+        res.json({ configured: true, online: false, error: "JARVIS_RUNTIME_ERROR", llm: null, loop: null, lastRun: null, ts });
+        return;
+      }
+      const health = (body && typeof body.health === "object" && body.health) || {};
+      const autopilot = (body && typeof body.autopilot === "object" && body.autopilot) || {};
+      const last = autopilot.last && typeof autopilot.last === "object" ? autopilot.last : null;
+      const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+      // Whitelisted fields only — never relays `hasServiceToken` or anything secret.
+      res.json({
+        configured: true,
+        online: true,
+        error: null,
+        agentId: str(health.agentId),
+        env: str(health.env),
+        llm: {
+          enabled: health.llmEnabled === true,
+          active: health.llmActive === true,
+          provider: str(health.llmProvider),
+          model: str(health.llmModel),
+          status: str(health.llmStatus),
+        },
+        loop: {
+          enabled: health.autonomousLoopEnabled === true,
+          running: autopilot.running === true,
+          iterations: typeof autopilot.iterations === "number" ? autopilot.iterations : 0,
+          intervalSeconds: typeof health.loopIntervalSeconds === "number" ? health.loopIntervalSeconds : null,
+        },
+        lastRun: last
+          ? {
+              overallHealth: str(last.overallHealth),
+              severity: str(last.severity),
+              priority: str(last.priority),
+              recommendedFocus: str(last.recommendedFocus),
+              when: str(last.when) || str(last.ts) || str(last.generatedAt) || null,
+            }
+          : null,
+        ts,
+      });
+    }),
+  );
+
   // --- Platform Console (read-only, superadmin-only) ---
   // Aggregates global metrics for the internal Roomix Platform Console.
   // Every section that is not yet wired returns an empty array AND lists

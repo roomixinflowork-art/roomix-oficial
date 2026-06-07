@@ -70,7 +70,7 @@ import {
   type HousekeepingStore,
 } from "./server/db/housekeepingRepository.ts";
 import { createConfiguredRatesStore, type RatesStore } from "./server/db/ratesRepository.ts";
-import { createBookingEngineStore, type BookingEngineStore } from "./server/db/bookingEngineRepository.ts";
+import { createBookingEngineStore, toPublicPreviewSettings, type BookingEngineStore } from "./server/db/bookingEngineRepository.ts";
 import {
   createConfiguredCommunicationAutomationStore,
   type CommunicationAutomationDrainSummary,
@@ -561,7 +561,7 @@ const buildRoomixDirectPreviewConfig = async (
     checkoutEnabled: false,
     reservationEnabled: false,
     propertyName: settings.content?.commercialName || property?.name || "Propriedade",
-    settings,
+    settings: toPublicPreviewSettings(settings),
     roomTypes,
     rateCalendar,
     availabilityEndpoint: `/api/properties/${encodeURIComponent(propertyId)}/roomix-direct/availability`,
@@ -7446,7 +7446,7 @@ async function startServer() {
     requireDbPropertyAccess,
     requireDbPermission("settings:write"),
     asyncRoute(async (req, res) => {
-      const validSections = ["appearance", "linkIntegration", "content", "roomsDisplay", "amenities", "gallery", "salesRules", "taxes", "paymentConfig", "policies", "languages"];
+      const validSections = ["appearance", "linkIntegration", "content", "roomsDisplay", "amenities", "gallery", "salesRules", "taxes", "paymentConfig", "policies", "languages", "badges", "paymentMethods", "houseRulesV2", "trustPanel"];
       const section = req.params.section;
       if (!validSections.includes(section)) {
         return sendError(res, 400, `Invalid section: ${section}`);

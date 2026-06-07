@@ -99,6 +99,9 @@ export interface BookingEngineAmenity {
   enabled: boolean;
   custom?: boolean;
   scope: "property" | "room";
+  /** Show in the public "highlighted amenities" strip (max ~12 rendered). */
+  highlighted?: boolean;
+  sortOrder?: number;
 }
 
 export type GallerySection =
@@ -219,6 +222,100 @@ export interface BookingEngineLanguageConfig {
   contentComplete: boolean;
 }
 
+// ── Trust & commercial metadata (display-only, additive JSONB sub-sections) ─────
+
+export type BookingEngineBadgeType =
+  | "sustainable"
+  | "lgbtq_friendly"
+  | "accessible"
+  | "family_friendly"
+  | "pet_friendly"
+  | "breakfast_included"
+  | "parking_available"
+  | "quality_badge"
+  | "direct_best_price"
+  | "custom";
+
+export interface BookingEngineBadge {
+  id: string;
+  type: BookingEngineBadgeType;
+  label: string;
+  iconKey?: string;
+  color?: string;
+  description?: string;
+  enabled: boolean;
+  sortOrder?: number;
+}
+
+export interface BookingEngineBadges {
+  /** Property classification 0–5 (0.5 steps). NOT a guest-review score. */
+  starRating?: number;
+  showStarRating?: boolean;
+  seals: BookingEngineBadge[];
+}
+
+export type BookingEnginePaymentMethodKey =
+  | "visa"
+  | "mastercard"
+  | "amex"
+  | "maestro"
+  | "elo"
+  | "pix"
+  | "cash"
+  | "bank_transfer"
+  | "debit_card"
+  | "credit_card"
+  | "onsite_payment"
+  | "custom";
+
+/** Display-only accepted payment methods. Does NOT touch the payment gateway. */
+export interface BookingEnginePaymentMethod {
+  id: string;
+  method: BookingEnginePaymentMethodKey;
+  enabled: boolean;
+  label?: string;
+  iconKey?: string;
+  requiresPreAuthorization?: boolean;
+  notes?: string;
+  sortOrder?: number;
+}
+
+export type BookingEngineHouseRuleKey =
+  | "check_in_time"
+  | "check_out_time"
+  | "cancellation_policy"
+  | "prepayment_policy"
+  | "children_policy"
+  | "extra_beds_policy"
+  | "age_restriction"
+  | "pets_policy"
+  | "groups_policy"
+  | "payment_policy"
+  | "smoking_policy"
+  | "quiet_hours"
+  | "parties_policy"
+  | "custom";
+
+export interface BookingEngineHouseRule {
+  id: string;
+  ruleKey: BookingEngineHouseRuleKey;
+  title: string;
+  description?: string;
+  iconKey?: string;
+  enabled: boolean;
+  sortOrder?: number;
+}
+
+export interface BookingEngineTrustPanel {
+  showLocation?: boolean;
+  /** "address_search" builds an external maps-search link from the address. */
+  mapLinkMode?: "address_search" | "off";
+  showPaymentMethods?: boolean;
+  showPolicySummary?: boolean;
+  /** Reviews stay hidden until real review data exists (never invented). */
+  reviewsMode?: "hidden" | "coming_soon";
+}
+
 export type BESection =
   | "appearance"
   | "linkIntegration"
@@ -230,7 +327,11 @@ export type BESection =
   | "taxes"
   | "paymentConfig"
   | "policies"
-  | "languages";
+  | "languages"
+  | "badges"
+  | "paymentMethods"
+  | "houseRulesV2"
+  | "trustPanel";
 
 export interface BookingEngineSettings {
   propertyId: string;
@@ -245,6 +346,10 @@ export interface BookingEngineSettings {
   paymentConfig: BookingEnginePaymentConfig;
   policies: BookingEnginePolicies;
   languages: BookingEngineLanguageConfig[];
+  badges: BookingEngineBadges;
+  paymentMethods: BookingEnginePaymentMethod[];
+  houseRulesV2: BookingEngineHouseRule[];
+  trustPanel: BookingEngineTrustPanel;
   publicationStatus: PublicationStatus;
   publicationBlockedReason?: string;
   previewEnabled: boolean;

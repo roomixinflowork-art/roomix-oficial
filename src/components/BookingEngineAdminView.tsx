@@ -76,8 +76,11 @@ import {
   bookingEngineService,
   type BESection as BookingEngineSectionKey,
   type BookingEngineAmenity,
+  type BookingEngineBadge,
   type BookingEngineGalleryImage,
+  type BookingEngineHouseRule,
   type BookingEngineLanguageConfig,
+  type BookingEnginePaymentMethod,
   type BookingEngineRoomDisplay,
   type BookingEngineSettings,
   type BookingEngineTax,
@@ -141,6 +144,7 @@ type DirectTab =
   | "taxes"
   | "payments"
   | "policies"
+  | "trust"
   | "languages"
   | "preview"
   | "publication";
@@ -151,7 +155,9 @@ type ObjectSectionKey =
   | "content"
   | "salesRules"
   | "paymentConfig"
-  | "policies";
+  | "policies"
+  | "badges"
+  | "trustPanel";
 
 type IconComponent = React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
 
@@ -365,6 +371,7 @@ const tabs: Array<{ id: DirectTab; label: string; icon: IconComponent }> = [
   { id: "taxes", label: "Taxas", icon: Receipt },
   { id: "payments", label: "Pagamentos", icon: Wallet },
   { id: "policies", label: "Politicas e Termos", icon: Shield },
+  { id: "trust", label: "Selos e Confianca", icon: Star },
   { id: "languages", label: "Idiomas", icon: Languages },
   { id: "preview", label: "Preview Interno", icon: Eye },
   { id: "publication", label: "Publicacao", icon: Lock },
@@ -776,6 +783,289 @@ const StringListEditor = ({
           </div>
         ))}
       </div>
+    </div>
+  );
+};
+
+// ── Trust & commercial metadata editors ────────────────────────────────────────
+
+const makeMetaId = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
+
+const BADGE_TYPE_OPTIONS: Array<{ value: BookingEngineBadge["type"]; label: string }> = [
+  { value: "direct_best_price", label: "Melhor preco direto" },
+  { value: "sustainable", label: "Sustentavel" },
+  { value: "accessible", label: "Acessivel" },
+  { value: "family_friendly", label: "Familias" },
+  { value: "pet_friendly", label: "Pet friendly" },
+  { value: "breakfast_included", label: "Cafe incluso" },
+  { value: "parking_available", label: "Estacionamento" },
+  { value: "lgbtq_friendly", label: "LGBTQ+ friendly" },
+  { value: "quality_badge", label: "Qualidade" },
+  { value: "custom", label: "Personalizado" },
+];
+
+const PAYMENT_METHOD_OPTIONS: Array<{ value: BookingEnginePaymentMethod["method"]; label: string }> = [
+  { value: "pix", label: "Pix" },
+  { value: "visa", label: "Visa" },
+  { value: "mastercard", label: "Mastercard" },
+  { value: "amex", label: "American Express" },
+  { value: "elo", label: "Elo" },
+  { value: "maestro", label: "Maestro" },
+  { value: "credit_card", label: "Cartao de credito" },
+  { value: "debit_card", label: "Cartao de debito" },
+  { value: "cash", label: "Dinheiro" },
+  { value: "bank_transfer", label: "Transferencia bancaria" },
+  { value: "onsite_payment", label: "Pagamento na propriedade" },
+  { value: "custom", label: "Outro" },
+];
+
+const HOUSE_RULE_OPTIONS: Array<{ value: BookingEngineHouseRule["ruleKey"]; label: string }> = [
+  { value: "check_in_time", label: "Check-in" },
+  { value: "check_out_time", label: "Check-out" },
+  { value: "cancellation_policy", label: "Cancelamento" },
+  { value: "prepayment_policy", label: "Pre-pagamento" },
+  { value: "children_policy", label: "Criancas" },
+  { value: "extra_beds_policy", label: "Camas extras" },
+  { value: "age_restriction", label: "Idade minima" },
+  { value: "pets_policy", label: "Pets" },
+  { value: "groups_policy", label: "Grupos" },
+  { value: "payment_policy", label: "Pagamento" },
+  { value: "smoking_policy", label: "Fumantes" },
+  { value: "quiet_hours", label: "Horario de silencio" },
+  { value: "parties_policy", label: "Festas e eventos" },
+  { value: "custom", label: "Personalizada" },
+];
+
+const SectionSaveButton = ({
+  label,
+  dirty,
+  saving,
+  disabled,
+  onSave,
+}: {
+  label: string;
+  dirty: boolean;
+  saving: boolean;
+  disabled?: boolean;
+  onSave: () => void;
+}) => (
+  <div className="mt-4 flex flex-col gap-2 border-t border-border-subtle pt-4 sm:flex-row sm:items-center sm:justify-between">
+    <p className="text-sm font-medium text-text-muted">{dirty ? "Ha alteracoes nesta secao." : "Tudo salvo para esta propriedade."}</p>
+    <button
+      type="button"
+      disabled={disabled || saving || !dirty}
+      onClick={onSave}
+      className="inline-flex items-center justify-center gap-2 rounded-lg bg-text-main px-4 py-2.5 text-sm font-bold text-white transition hover:bg-text-vibrant disabled:cursor-not-allowed disabled:bg-surface-hover disabled:text-text-muted"
+    >
+      <Save size={16} />
+      {saving ? "Salvando..." : `Salvar ${label}`}
+    </button>
+  </div>
+);
+
+const BadgeSealsEditor = ({
+  seals,
+  disabled,
+  onChange,
+}: {
+  seals: BookingEngineBadge[];
+  disabled?: boolean;
+  onChange: (next: BookingEngineBadge[]) => void;
+}) => {
+  const list = seals || [];
+  const update = (index: number, patch: Partial<BookingEngineBadge>) =>
+    onChange(list.map((seal, i) => (i === index ? { ...seal, ...patch } : seal)));
+  return (
+    <div className="space-y-3">
+      {list.length === 0 && (
+        <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Nenhum selo configurado. Os selos so aparecem quando ativos.</p>
+      )}
+      {list.map((seal, index) => (
+        <div key={seal.id || index} className="grid gap-3 rounded-lg border border-border-subtle bg-white p-3 lg:grid-cols-[190px_1fr_130px_44px] lg:items-center">
+          <select
+            value={seal.type}
+            disabled={disabled}
+            onChange={(event) => update(index, { type: event.target.value as BookingEngineBadge["type"] })}
+            className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-bold"
+          >
+            {BADGE_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
+          </select>
+          <input
+            value={seal.label || ""}
+            disabled={disabled}
+            placeholder="Texto exibido (ex: Melhor preco direto)"
+            onChange={(event) => update(index, { label: event.target.value })}
+            className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium"
+          />
+          <ToggleField label="Ativo" checked={seal.enabled} disabled={disabled} onChange={(value) => update(index, { enabled: value })} />
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(list.filter((_, i) => i !== index))}
+            className="rounded-lg p-2 text-text-muted hover:bg-red-50 hover:text-state-unpaid disabled:opacity-50"
+            aria-label="Remover selo"
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onChange([...list, { id: makeMetaId("badge"), type: "custom", label: "", enabled: true, sortOrder: list.length }])}
+        className="inline-flex items-center gap-2 rounded-lg bg-text-main px-3 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted"
+      >
+        <Plus size={16} /> Adicionar selo
+      </button>
+    </div>
+  );
+};
+
+const PaymentMethodsEditor = ({
+  methods,
+  disabled,
+  onChange,
+}: {
+  methods: BookingEnginePaymentMethod[];
+  disabled?: boolean;
+  onChange: (next: BookingEnginePaymentMethod[]) => void;
+}) => {
+  const list = methods || [];
+  const update = (index: number, patch: Partial<BookingEnginePaymentMethod>) =>
+    onChange(list.map((method, i) => (i === index ? { ...method, ...patch } : method)));
+  return (
+    <div className="space-y-3">
+      {list.length === 0 && (
+        <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Nenhuma forma de pagamento exibida. Sem configuracao, nada e exibido (nao inventamos bandeiras).</p>
+      )}
+      {list.map((method, index) => (
+        <div key={method.id || index} className="space-y-3 rounded-lg border border-border-subtle bg-white p-3">
+          <div className="grid gap-3 lg:grid-cols-[220px_1fr_44px] lg:items-center">
+            <select
+              value={method.method}
+              disabled={disabled}
+              onChange={(event) => update(index, { method: event.target.value as BookingEnginePaymentMethod["method"] })}
+              className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-bold"
+            >
+              {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <input
+              value={method.label || ""}
+              disabled={disabled}
+              placeholder="Rotulo exibido (opcional)"
+              onChange={(event) => update(index, { label: event.target.value })}
+              className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium"
+            />
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onChange(list.filter((_, i) => i !== index))}
+              className="rounded-lg p-2 text-text-muted hover:bg-red-50 hover:text-state-unpaid disabled:opacity-50"
+              aria-label="Remover forma de pagamento"
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <ToggleField label="Ativo" checked={method.enabled} disabled={disabled} onChange={(value) => update(index, { enabled: value })} />
+            <ToggleField label="Exige pre-autorizacao" checked={method.requiresPreAuthorization} disabled={disabled} onChange={(value) => update(index, { requiresPreAuthorization: value })} hint="Mostra aviso de pre-autorizacao no motor." />
+          </div>
+          <input
+            value={method.notes || ""}
+            disabled={disabled}
+            placeholder="Observacao curta (opcional)"
+            onChange={(event) => update(index, { notes: event.target.value })}
+            className="w-full rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium"
+          />
+        </div>
+      ))}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onChange([...list, { id: makeMetaId("pay"), method: "pix", enabled: true, sortOrder: list.length }])}
+        className="inline-flex items-center gap-2 rounded-lg bg-text-main px-3 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted"
+      >
+        <Plus size={16} /> Adicionar forma de pagamento
+      </button>
+    </div>
+  );
+};
+
+const HouseRulesEditor = ({
+  rules,
+  disabled,
+  onChange,
+}: {
+  rules: BookingEngineHouseRule[];
+  disabled?: boolean;
+  onChange: (next: BookingEngineHouseRule[]) => void;
+}) => {
+  const list = rules || [];
+  const update = (index: number, patch: Partial<BookingEngineHouseRule>) =>
+    onChange(list.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+  const labelFor = (key: BookingEngineHouseRule["ruleKey"]) =>
+    HOUSE_RULE_OPTIONS.find((opt) => opt.value === key)?.label || "Regra da casa";
+  return (
+    <div className="space-y-3">
+      {list.length === 0 && (
+        <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Nenhuma regra estruturada. Apenas regras ativas aparecem no motor.</p>
+      )}
+      {list.map((rule, index) => (
+        <div key={rule.id || index} className="space-y-3 rounded-lg border border-border-subtle bg-white p-3">
+          <div className="grid gap-3 lg:grid-cols-[200px_1fr_130px_44px] lg:items-center">
+            <select
+              value={rule.ruleKey}
+              disabled={disabled}
+              onChange={(event) => {
+                const nextKey = event.target.value as BookingEngineHouseRule["ruleKey"];
+                update(index, { ruleKey: nextKey, title: rule.title?.trim() ? rule.title : labelFor(nextKey) });
+              }}
+              className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-bold"
+            >
+              {HOUSE_RULE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <input
+              value={rule.title || ""}
+              disabled={disabled}
+              placeholder="Titulo (ex: Check-in a partir das 15h)"
+              onChange={(event) => update(index, { title: event.target.value })}
+              className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium"
+            />
+            <ToggleField label="Ativo" checked={rule.enabled} disabled={disabled} onChange={(value) => update(index, { enabled: value })} />
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onChange(list.filter((_, i) => i !== index))}
+              className="rounded-lg p-2 text-text-muted hover:bg-red-50 hover:text-state-unpaid disabled:opacity-50"
+              aria-label="Remover regra"
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+          <textarea
+            value={rule.description || ""}
+            disabled={disabled}
+            rows={2}
+            placeholder="Descricao curta exibida ao hospede (opcional)"
+            onChange={(event) => update(index, { description: event.target.value })}
+            className="w-full rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium"
+          />
+        </div>
+      ))}
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onChange([...list, { id: makeMetaId("rule"), ruleKey: "custom", title: "", enabled: true, sortOrder: list.length }])}
+        className="inline-flex items-center gap-2 rounded-lg bg-text-main px-3 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted"
+      >
+        <Plus size={16} /> Adicionar regra
+      </button>
     </div>
   );
 };
@@ -1640,6 +1930,54 @@ export const BookingEngineAdminView = ({
                     </button>
                   </div>
                 </div>
+                {(() => {
+                  const propertyAmenities = settings.amenities.filter((a) => a.enabled !== false && a.scope !== "room");
+                  const highlightedCount = propertyAmenities.filter((a) => a.highlighted).length;
+                  return (
+                    <div className="rounded-lg border border-border-subtle bg-surface-muted/40 p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <h4 className="text-base font-black text-text-main">Comodidades em destaque</h4>
+                        <span className="text-sm font-bold text-text-muted">{highlightedCount}/12 em destaque</span>
+                      </div>
+                      <p className="mt-1 text-sm font-medium text-text-muted">
+                        Selecione ate 12 comodidades da propriedade para a faixa de destaque no topo do motor.
+                      </p>
+                      <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                        {propertyAmenities.length === 0 && (
+                          <p className="text-sm text-text-muted">Ative comodidades de propriedade acima para destaca-las.</p>
+                        )}
+                        {propertyAmenities.map((amenity) => {
+                          const Icon = getIcon(amenity.icon);
+                          const isHighlighted = Boolean(amenity.highlighted);
+                          const limitReached = highlightedCount >= 12 && !isHighlighted;
+                          return (
+                            <button
+                              key={amenity.id}
+                              type="button"
+                              disabled={!canEdit || limitReached}
+                              onClick={() =>
+                                replaceSection(
+                                  "amenities",
+                                  settings.amenities.map((item) =>
+                                    item.id === amenity.id ? { ...item, highlighted: !item.highlighted } : item,
+                                  ),
+                                )
+                              }
+                              className={cx(
+                                "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm font-bold transition disabled:opacity-50",
+                                isHighlighted ? "border-text-main bg-text-main text-white" : "border-border-subtle bg-white text-text-main hover:bg-surface-muted",
+                              )}
+                            >
+                              <Icon size={16} />
+                              <span className="min-w-0 flex-1 truncate">{amenity.name}</span>
+                              {isHighlighted && <Star size={14} />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <SaveBar section="Comodidades" dirty={isDirty("amenities")} saving={savingSection === "amenities"} disabled={!canEdit} onSave={() => void saveSection("amenities", settings.amenities)} />
               </div>
             </SectionShell>
@@ -1943,6 +2281,26 @@ export const BookingEngineAdminView = ({
                   <TextAreaField label="Dados bancarios" value={settings.paymentConfig.bankDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "bankDetails", value)} />
                   <TextAreaField label="Instrucoes para pagamento" value={settings.paymentConfig.paymentInstructions || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "paymentInstructions", value)} />
                 </div>
+                <div className="rounded-lg border border-border-subtle bg-white p-4">
+                  <h4 className="text-base font-black text-text-main">Formas de pagamento exibidas</h4>
+                  <p className="mt-1 text-sm font-medium text-text-muted">
+                    Bandeiras e metodos aceitos mostrados no motor — somente exibicao. Nao processa pagamento nem integra gateway. Sem configuracao, nada e exibido.
+                  </p>
+                  <div className="mt-3">
+                    <PaymentMethodsEditor
+                      methods={settings.paymentMethods}
+                      disabled={!canEdit}
+                      onChange={(value) => replaceSection("paymentMethods", value)}
+                    />
+                  </div>
+                  <SectionSaveButton
+                    label="Formas de pagamento"
+                    dirty={isDirty("paymentMethods")}
+                    saving={savingSection === "paymentMethods"}
+                    disabled={!canEdit}
+                    onSave={() => void saveSection("paymentMethods", settings.paymentMethods)}
+                  />
+                </div>
                 <SaveBar section="Pagamentos" dirty={isDirty("paymentConfig")} saving={savingSection === "paymentConfig"} disabled={!canEdit} onSave={() => void saveSection("paymentConfig", settings.paymentConfig)} />
               </div>
             </SectionShell>
@@ -1988,7 +2346,124 @@ export const BookingEngineAdminView = ({
                     </div>
                   </div>
                 </div>
+                <div className="rounded-lg border border-border-subtle bg-white p-4">
+                  <h4 className="text-base font-black text-text-main">Regras da casa com icones</h4>
+                  <p className="mt-1 text-sm font-medium text-text-muted">
+                    Regras estruturadas exibidas com icones no motor. Check-in e check-out ganham destaque. Apenas regras ativas aparecem.
+                  </p>
+                  <div className="mt-3">
+                    <HouseRulesEditor
+                      rules={settings.houseRulesV2}
+                      disabled={!canEdit}
+                      onChange={(value) => replaceSection("houseRulesV2", value)}
+                    />
+                  </div>
+                  <SectionSaveButton
+                    label="Regras da casa"
+                    dirty={isDirty("houseRulesV2")}
+                    saving={savingSection === "houseRulesV2"}
+                    disabled={!canEdit}
+                    onSave={() => void saveSection("houseRulesV2", settings.houseRulesV2)}
+                  />
+                </div>
                 <SaveBar section="Politicas" dirty={isDirty("policies")} saving={savingSection === "policies"} disabled={!canEdit} onSave={() => void saveSection("policies", settings.policies)} />
+              </div>
+            </SectionShell>
+          )}
+
+          {activeTab === "trust" && (
+            <SectionShell
+              title="Selos e Confianca"
+              description="Classificacao por estrelas, selos da propriedade e painel de confianca do motor. Apenas dados reais — nenhuma avaliacao inventada."
+              icon={Star}
+            >
+              <div className="space-y-6">
+                <div className="rounded-lg border border-border-subtle bg-white p-4">
+                  <h4 className="text-base font-black text-text-main">Classificacao e selos</h4>
+                  <p className="mt-1 text-sm font-medium text-text-muted">
+                    A classificacao por estrelas e uma categoria da propriedade, nao uma nota de avaliacao de hospedes.
+                  </p>
+                  <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                    <SelectField
+                      label="Classificacao por estrelas"
+                      value={String(settings.badges.starRating ?? 0)}
+                      disabled={!canEdit}
+                      onChange={(value) => updateObjectSection("badges", "starRating", Number(value))}
+                      options={[
+                        { value: "0", label: "Sem classificacao" },
+                        { value: "1", label: "1 estrela" },
+                        { value: "2", label: "2 estrelas" },
+                        { value: "3", label: "3 estrelas" },
+                        { value: "3.5", label: "3.5 estrelas" },
+                        { value: "4", label: "4 estrelas" },
+                        { value: "4.5", label: "4.5 estrelas" },
+                        { value: "5", label: "5 estrelas" },
+                      ]}
+                    />
+                    <ToggleField
+                      label="Exibir estrelas no motor"
+                      checked={settings.badges.showStarRating}
+                      disabled={!canEdit}
+                      onChange={(value) => updateObjectSection("badges", "showStarRating", value)}
+                    />
+                  </div>
+                  <div className="mt-4">
+                    <FieldLabel label="Selos da propriedade" hint="Ex.: melhor preco direto, sustentavel, acessivel. Sem marcas de terceiros." />
+                    <div className="mt-2">
+                      <BadgeSealsEditor
+                        seals={settings.badges.seals}
+                        disabled={!canEdit}
+                        onChange={(seals) => updateObjectSection("badges", "seals", seals)}
+                      />
+                    </div>
+                  </div>
+                  <SectionSaveButton
+                    label="Selos"
+                    dirty={isDirty("badges")}
+                    saving={savingSection === "badges"}
+                    disabled={!canEdit}
+                    onSave={() => void saveSection("badges", settings.badges)}
+                  />
+                </div>
+
+                <div className="rounded-lg border border-border-subtle bg-white p-4">
+                  <h4 className="text-base font-black text-text-main">Painel de confianca</h4>
+                  <p className="mt-1 text-sm font-medium text-text-muted">
+                    Controla o painel lateral do motor: localizacao, pagamento e politicas. Avaliacoes ficam ocultas ate existir dado real.
+                  </p>
+                  <div className="mt-4 grid gap-4 lg:grid-cols-2">
+                    <ToggleField label="Mostrar localizacao e mapa" checked={settings.trustPanel.showLocation} disabled={!canEdit} onChange={(value) => updateObjectSection("trustPanel", "showLocation", value)} />
+                    <SelectField
+                      label="Link do mapa"
+                      value={settings.trustPanel.mapLinkMode || "address_search"}
+                      disabled={!canEdit}
+                      onChange={(value) => updateObjectSection("trustPanel", "mapLinkMode", value)}
+                      options={[
+                        { value: "address_search", label: "Abrir mapa pelo endereco" },
+                        { value: "off", label: "Sem link de mapa" },
+                      ]}
+                    />
+                    <ToggleField label="Mostrar formas de pagamento" checked={settings.trustPanel.showPaymentMethods} disabled={!canEdit} onChange={(value) => updateObjectSection("trustPanel", "showPaymentMethods", value)} />
+                    <ToggleField label="Mostrar resumo de politica" checked={settings.trustPanel.showPolicySummary} disabled={!canEdit} onChange={(value) => updateObjectSection("trustPanel", "showPolicySummary", value)} />
+                    <SelectField
+                      label="Avaliacoes"
+                      value={settings.trustPanel.reviewsMode || "hidden"}
+                      disabled={!canEdit}
+                      onChange={(value) => updateObjectSection("trustPanel", "reviewsMode", value)}
+                      options={[
+                        { value: "hidden", label: "Ocultar (sem dado real)" },
+                        { value: "coming_soon", label: "Mostrar 'Avaliacoes em breve'" },
+                      ]}
+                    />
+                  </div>
+                  <SectionSaveButton
+                    label="Painel de confianca"
+                    dirty={isDirty("trustPanel")}
+                    saving={savingSection === "trustPanel"}
+                    disabled={!canEdit}
+                    onSave={() => void saveSection("trustPanel", settings.trustPanel)}
+                  />
+                </div>
               </div>
             </SectionShell>
           )}

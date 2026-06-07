@@ -28,6 +28,27 @@ import {
   Accessibility,
   Waves,
   Flame,
+  Leaf,
+  Heart,
+  Award,
+  BadgeCheck,
+  BadgePercent,
+  Baby,
+  CigaretteOff,
+  Moon,
+  Volume2,
+  CalendarX,
+  FileText,
+  CreditCard,
+  Banknote,
+  QrCode,
+  Landmark,
+  Wallet,
+  Images,
+  Share2,
+  Copy,
+  Check,
+  MapPin,
 } from "lucide-react";
 
 type PreviewAppearance = {
@@ -93,6 +114,55 @@ type PreviewAmenity = {
   icon?: string;
   enabled?: boolean;
   scope?: "property" | "room";
+  category?: string;
+  highlighted?: boolean;
+  sortOrder?: number;
+};
+
+type PreviewBadge = {
+  id?: string;
+  type?: string;
+  label?: string;
+  iconKey?: string;
+  color?: string;
+  description?: string;
+  enabled?: boolean;
+  sortOrder?: number;
+};
+
+type PreviewBadges = {
+  starRating?: number;
+  showStarRating?: boolean;
+  seals?: PreviewBadge[];
+};
+
+type PreviewPaymentMethod = {
+  id?: string;
+  method?: string;
+  enabled?: boolean;
+  label?: string;
+  iconKey?: string;
+  requiresPreAuthorization?: boolean;
+  notes?: string;
+  sortOrder?: number;
+};
+
+type PreviewHouseRule = {
+  id?: string;
+  ruleKey?: string;
+  title?: string;
+  description?: string;
+  iconKey?: string;
+  enabled?: boolean;
+  sortOrder?: number;
+};
+
+type PreviewTrustPanel = {
+  showLocation?: boolean;
+  mapLinkMode?: "address_search" | "off";
+  showPaymentMethods?: boolean;
+  showPolicySummary?: boolean;
+  reviewsMode?: "hidden" | "coming_soon";
 };
 
 type PreviewGalleryImage = {
@@ -173,6 +243,10 @@ type PreviewSettings = {
     isDefault?: boolean;
     contentComplete?: boolean;
   }>;
+  badges?: PreviewBadges;
+  paymentMethods?: PreviewPaymentMethod[];
+  houseRulesV2?: PreviewHouseRule[];
+  trustPanel?: PreviewTrustPanel;
 };
 
 type RoomixDirectPreviewConfig = {
@@ -309,7 +383,7 @@ const getGalleryUrls = (settings: PreviewSettings | undefined, rooms: DisplayRoo
     .filter(Boolean) as string[];
   const roomPhotos = rooms.flatMap((room) => room.photos).filter(Boolean);
   const images = [...configured, ...roomPhotos];
-  return images.length > 0 ? Array.from(new Set(images)).slice(0, 6) : [FALLBACK_GALLERY, FALLBACK_HERO, FALLBACK_LOCATION];
+  return images.length > 0 ? Array.from(new Set(images)) : [FALLBACK_GALLERY, FALLBACK_HERO, FALLBACK_LOCATION];
 };
 
 const getThemeStyle = (appearance: PreviewAppearance | undefined): ThemeStyle => ({
@@ -336,6 +410,345 @@ const getAmenityIcon = (icon?: string) => {
   if (normalized.includes("pool") || normalized.includes("piscina")) return Waves;
   if (normalized.includes("fire") || normalized.includes("aquecedor")) return Flame;
   return Bell;
+};
+
+// ── Trust & commercial metadata helpers ─────────────────────────────────────────
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  visa: "Visa",
+  mastercard: "Mastercard",
+  amex: "American Express",
+  maestro: "Maestro",
+  elo: "Elo",
+  pix: "Pix",
+  cash: "Dinheiro",
+  bank_transfer: "Transferencia bancaria",
+  debit_card: "Cartao de debito",
+  credit_card: "Cartao de credito",
+  onsite_payment: "Pagamento na propriedade",
+  custom: "Outro",
+};
+
+const BADGE_LABELS: Record<string, string> = {
+  sustainable: "Sustentavel",
+  lgbtq_friendly: "LGBTQ+ friendly",
+  accessible: "Acessivel",
+  family_friendly: "Familias",
+  pet_friendly: "Pet friendly",
+  breakfast_included: "Cafe incluso",
+  parking_available: "Estacionamento",
+  quality_badge: "Qualidade",
+  direct_best_price: "Melhor preco direto",
+  custom: "Selo",
+};
+
+const HOUSE_RULE_TITLES: Record<string, string> = {
+  check_in_time: "Check-in",
+  check_out_time: "Check-out",
+  cancellation_policy: "Cancelamento",
+  prepayment_policy: "Pre-pagamento",
+  children_policy: "Criancas",
+  extra_beds_policy: "Camas extras",
+  age_restriction: "Idade minima",
+  pets_policy: "Pets",
+  groups_policy: "Grupos",
+  payment_policy: "Pagamento",
+  smoking_policy: "Fumantes",
+  quiet_hours: "Horario de silencio",
+  parties_policy: "Festas e eventos",
+  custom: "Regra da casa",
+};
+
+const getPaymentIcon = (method?: string) => {
+  switch (method) {
+    case "pix":
+      return QrCode;
+    case "cash":
+      return Banknote;
+    case "bank_transfer":
+      return Landmark;
+    case "onsite_payment":
+      return Wallet;
+    default:
+      return CreditCard;
+  }
+};
+
+const getBadgeIcon = (type?: string, iconKey?: string) => {
+  const key = (iconKey || type || "").toLowerCase();
+  if (key.includes("sustain") || key.includes("eco") || key.includes("leaf")) return Leaf;
+  if (key.includes("access")) return Accessibility;
+  if (key.includes("family") || key.includes("baby") || key.includes("child")) return Baby;
+  if (key.includes("lgbt") || key.includes("heart")) return Heart;
+  if (key.includes("pet") || key.includes("paw")) return PawPrint;
+  if (key.includes("breakfast") || key.includes("coffee")) return Coffee;
+  if (key.includes("parking") || key.includes("car")) return Car;
+  if (key.includes("best") || key.includes("price") || key.includes("percent")) return BadgePercent;
+  if (key.includes("quality") || key.includes("check")) return BadgeCheck;
+  return Award;
+};
+
+const getRuleIcon = (ruleKey?: string, iconKey?: string) => {
+  const key = (iconKey || ruleKey || "").toLowerCase();
+  if (key.includes("checkin") || key.includes("check_in")) return Clock;
+  if (key.includes("checkout") || key.includes("check_out")) return Clock;
+  if (key.includes("cancel")) return CalendarX;
+  if (key.includes("prepay") || key.includes("payment")) return CreditCard;
+  if (key.includes("child")) return Baby;
+  if (key.includes("bed")) return Bed;
+  if (key.includes("age") || key.includes("group")) return Users;
+  if (key.includes("pet") || key.includes("paw")) return PawPrint;
+  if (key.includes("smok")) return CigaretteOff;
+  if (key.includes("quiet")) return Moon;
+  if (key.includes("part")) return Volume2;
+  return FileText;
+};
+
+const buildMapsUrl = (address?: string) => {
+  const query = (address || "").trim();
+  if (!query) return "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+};
+
+const StarRating = ({ value, size = 16 }: { value: number; size?: number }) => {
+  const safe = Math.max(0, Math.min(5, value));
+  return (
+    <div className="flex" aria-label={`${safe} de 5 estrelas`}>
+      {[1, 2, 3, 4, 5].map((i) => {
+        const fill = safe >= i ? size : safe >= i - 0.5 ? size / 2 : 0;
+        return (
+          <span key={i} className="relative inline-block" style={{ width: size, height: size }}>
+            <Star size={size} className="absolute inset-0 text-villa-gold/30" />
+            {fill > 0 && (
+              <span className="absolute inset-0 overflow-hidden" style={{ width: fill }}>
+                <Star size={size} fill="currentColor" className="text-villa-gold" />
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+const BadgeRow = ({ badges }: { badges?: PreviewBadges }) => {
+  const seals = (badges?.seals || [])
+    .filter((seal) => seal.enabled && (seal.label || seal.type))
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  if (seals.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-2" id="property-badges">
+      {seals.map((seal, i) => {
+        const Icon = getBadgeIcon(seal.type, seal.iconKey);
+        const isBest = seal.type === "direct_best_price";
+        const label = seal.label || BADGE_LABELS[seal.type || "custom"] || "Selo";
+        return (
+          <span
+            key={seal.id || i}
+            title={seal.description || label}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-wide backdrop-blur-sm ${
+              isBest ? "bg-villa-gold text-villa-green" : "bg-white/15 text-white ring-1 ring-white/25"
+            }`}
+          >
+            <Icon size={13} />
+            {label}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+const ShareActions = ({ propertyName }: { propertyName: string }) => {
+  const [copied, setCopied] = useState(false);
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard unavailable — no-op */
+    }
+  };
+  const share = async () => {
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({ title: propertyName, url: window.location.href });
+      } catch {
+        /* user cancelled — no-op */
+      }
+    } else {
+      void copyLink();
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={share}
+        className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25"
+      >
+        <Share2 size={14} /> Compartilhar
+      </button>
+      <button
+        type="button"
+        onClick={copyLink}
+        className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25"
+      >
+        {copied ? <Check size={14} /> : <Copy size={14} />}
+        {copied ? "Copiado" : "Copiar link"}
+      </button>
+    </div>
+  );
+};
+
+const PaymentMethods = ({
+  methods,
+  legacyTags,
+  variant = "dark",
+}: {
+  methods?: PreviewPaymentMethod[];
+  legacyTags?: string[];
+  variant?: "dark" | "light";
+}) => {
+  const enabled = (methods || [])
+    .filter((m) => m.enabled)
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  const requiresPreAuth = enabled.some((m) => m.requiresPreAuthorization);
+  const chip =
+    variant === "dark"
+      ? "bg-white/10 text-white"
+      : "bg-gray-50 text-gray-700 ring-1 ring-gray-100";
+  const note = variant === "dark" ? "text-white/60" : "text-gray-500";
+
+  if (enabled.length === 0) {
+    if (legacyTags && legacyTags.length > 0) {
+      return (
+        <div className="flex flex-wrap gap-2">
+          {legacyTags.map((p) => (
+            <span key={p} className={`${chip} rounded px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest`}>
+              {p}
+            </span>
+          ))}
+        </div>
+      );
+    }
+    return <p className={`text-xs ${note}`}>Formas de pagamento a configurar.</p>;
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        {enabled.map((m, i) => {
+          const Icon = getPaymentIcon(m.method);
+          const label = m.label || PAYMENT_METHOD_LABELS[m.method || "custom"] || "Pagamento";
+          return (
+            <span
+              key={m.id || i}
+              title={m.notes || label}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${chip}`}
+            >
+              <Icon size={15} className={variant === "dark" ? "text-villa-gold" : "text-villa-green"} />
+              {label}
+              {m.requiresPreAuthorization && <ShieldCheck size={12} className="opacity-70" />}
+            </span>
+          );
+        })}
+      </div>
+      {requiresPreAuth && (
+        <p className={`text-[11px] leading-snug ${note}`}>
+          Algumas reservas podem exigir pre-autorizacao, conforme politica da propriedade.
+        </p>
+      )}
+    </div>
+  );
+};
+
+const HighlightedAmenityStrip = ({ amenities }: { amenities: PreviewAmenity[] }) => {
+  const highlighted = amenities
+    .filter((a) => a.enabled !== false && a.scope !== "room" && a.highlighted)
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+    .slice(0, 12);
+  if (highlighted.length === 0) return null;
+  return (
+    <div className="lg:col-span-3 mb-2" id="highlighted-amenities">
+      <div className="flex gap-3 overflow-x-auto pb-2 md:flex-wrap md:overflow-visible">
+        {highlighted.map((a) => {
+          const Icon = getAmenityIcon(a.icon);
+          return (
+            <div
+              key={a.id}
+              className="flex shrink-0 items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-villa-green shadow-sm"
+            >
+              <Icon size={16} className="text-villa-gold" />
+              <span className="whitespace-nowrap">{a.name}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const GalleryLightbox = ({
+  images,
+  open,
+  onClose,
+}: {
+  images: string[];
+  open: boolean;
+  onClose: () => void;
+}) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [open, onClose]);
+
+  return (
+  <AnimatePresence>
+    {open && (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        className="fixed inset-0 z-[100] overflow-y-auto bg-black/90 backdrop-blur-sm"
+        onClick={onClose}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="sticky top-0 z-10 flex items-center justify-between bg-black/40 px-6 py-4 text-white">
+          <span className="text-sm font-bold uppercase tracking-widest">{images.length} fotos</span>
+          <button type="button" onClick={onClose} className="rounded-full bg-white/10 p-2 transition hover:bg-white/20" aria-label="Fechar galeria">
+            <X size={22} />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-3 p-6 sm:grid-cols-2 lg:grid-cols-3" onClick={(event) => event.stopPropagation()}>
+          {images.map((img, i) => (
+            <img
+              key={`${img}-${i}`}
+              src={img}
+              loading="lazy"
+              alt={`Foto ${i + 1}`}
+              className="h-64 w-full rounded-xl object-cover"
+              onError={(event) => {
+                (event.currentTarget as HTMLImageElement).src = FALLBACK_GALLERY;
+              }}
+            />
+          ))}
+        </div>
+      </motion.div>
+    )}
+  </AnimatePresence>
+  );
 };
 
 const isDateInSearch = (date: string | undefined, search?: SearchState) => {
@@ -634,6 +1047,9 @@ const Hero = ({
   onSearch: () => void;
 }) => {
   const content = config.settings?.content;
+  const badges = config.settings?.badges;
+  const starRating = badges?.starRating || 0;
+  const showStars = Boolean(badges?.showStarRating && starRating > 0);
   return (
     <section className="relative h-[85vh] min-h-[600px] flex items-center" id="hero">
       <div className="absolute inset-0 z-0 overflow-hidden">
@@ -664,6 +1080,18 @@ const Hero = ({
           <p className="text-white/80 text-xl md:text-2xl font-light max-w-xl leading-relaxed">
             {safeText(content?.shortDescription, content?.welcomeMessage, "Configure os textos comerciais no Roomix Direct para alimentar este template.")}
           </p>
+          <div className="mt-6 flex flex-col gap-3">
+            {showStars && (
+              <div className="flex items-center gap-2">
+                <StarRating value={starRating} size={18} />
+                <span className="text-sm font-semibold text-white/90">
+                  {Number.isInteger(starRating) ? starRating : starRating.toFixed(1)}
+                </span>
+              </div>
+            )}
+            <BadgeRow badges={badges} />
+            <ShareActions propertyName={propertyName} />
+          </div>
         </motion.div>
       </div>
 
@@ -674,28 +1102,66 @@ const Hero = ({
 
 const Gallery = ({ images }: { images: string[] }) => {
   const [activeImg, setActiveImg] = useState(images[0]);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     setActiveImg(images[0]);
   }, [images]);
 
+  const thumbs = images.slice(0, 6);
+  const hasMore = images.length > 6;
+
   return (
     <section className="mb-12" id="gallery">
-      <div className="rounded-2xl overflow-hidden mb-4 shadow-xl aspect-video md:aspect-[21/9]">
-        <img src={activeImg} alt="Galeria Roomix Direct" className="w-full h-full object-cover transition-opacity duration-500" />
-      </div>
-      <div className="grid grid-cols-3 gap-4">
-        {images.slice(0, 6).map((img, i) => (
+      <div className="relative rounded-2xl overflow-hidden mb-4 shadow-xl aspect-video md:aspect-[21/9]">
+        <img
+          src={activeImg}
+          alt="Galeria Roomix Direct"
+          loading="lazy"
+          onError={(event) => {
+            (event.currentTarget as HTMLImageElement).src = FALLBACK_GALLERY;
+          }}
+          className="w-full h-full object-cover transition-opacity duration-500"
+        />
+        {images.length > 0 && (
           <button
             type="button"
-            key={`${img}-${i}`}
-            onClick={() => setActiveImg(img)}
-            className={`rounded-xl overflow-hidden focus:outline-none transition-all duration-300 ${activeImg === img ? "ring-2 ring-villa-gold scale-[0.98]" : "opacity-70 hover:opacity-100"}`}
+            onClick={() => setLightboxOpen(true)}
+            className="absolute bottom-4 right-4 inline-flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-xs font-bold uppercase tracking-widest text-white backdrop-blur transition hover:bg-black/80"
           >
-            <img className="object-cover w-full h-24 md:h-32" src={img} alt={`Galeria ${i + 1}`} />
+            <Images size={15} /> Ver todas as fotos ({images.length})
           </button>
-        ))}
+        )}
       </div>
+      <div className="grid grid-cols-3 gap-4">
+        {thumbs.map((img, i) => {
+          const isOverflowTile = i === thumbs.length - 1 && hasMore;
+          return (
+            <button
+              type="button"
+              key={`${img}-${i}`}
+              onClick={() => (isOverflowTile ? setLightboxOpen(true) : setActiveImg(img))}
+              className={`relative rounded-xl overflow-hidden focus:outline-none transition-all duration-300 ${activeImg === img && !isOverflowTile ? "ring-2 ring-villa-gold scale-[0.98]" : "opacity-70 hover:opacity-100"}`}
+            >
+              <img
+                className="object-cover w-full h-24 md:h-32"
+                src={img}
+                loading="lazy"
+                onError={(event) => {
+                  (event.currentTarget as HTMLImageElement).src = FALLBACK_GALLERY;
+                }}
+                alt={`Galeria ${i + 1}`}
+              />
+              {isOverflowTile && (
+                <span className="absolute inset-0 flex items-center justify-center bg-black/60 text-base font-bold text-white">
+                  +{images.length - 6}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <GalleryLightbox images={images} open={lightboxOpen} onClose={() => setLightboxOpen(false)} />
     </section>
   );
 };
@@ -821,6 +1287,8 @@ const ReservationForm = ({
 const Footer = ({ config, propertyName }: { config: RoomixDirectPreviewConfig; propertyName: string }) => {
   const content = config.settings?.content;
   const payment = config.settings?.paymentConfig;
+  const paymentMethods = config.settings?.paymentMethods;
+  const mapsUrl = buildMapsUrl(safeText(content?.displayAddress, content?.displayLocation));
   const paymentTags = [
     payment?.pixManual ? "Pix manual" : null,
     payment?.bankTransfer ? "Transferencia" : null,
@@ -873,21 +1341,22 @@ const Footer = ({ config, propertyName }: { config: RoomixDirectPreviewConfig; p
           <p className="text-sm text-white/70 leading-relaxed">
             {safeText(content?.displayAddress, content?.displayLocation, "Endereco exibido a configurar")}
           </p>
-          <a href="#" className="inline-block mt-4 text-xs text-villa-gold font-bold uppercase tracking-widest border-b border-villa-gold/30 hover:border-villa-gold transition">
-            Ver no Mapa
-          </a>
+          {mapsUrl && (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-4 inline-flex items-center gap-2 text-xs text-villa-gold font-bold uppercase tracking-widest border-b border-villa-gold/30 hover:border-villa-gold transition"
+            >
+              <MapPin size={14} /> Ver no Mapa
+            </a>
+          )}
         </div>
 
         <div className="space-y-8">
           <div>
             <h4 className="text-lg font-serif mb-6 text-villa-gold">Pagamento</h4>
-            <div className="flex flex-wrap gap-3 grayscale opacity-60 hover:grayscale-0 hover:opacity-100 transition-all duration-500">
-              {(paymentTags.length > 0 ? paymentTags : ["Pagamento a configurar"]).map((p) => (
-                <div key={p} className="bg-white/10 px-3 py-1.5 rounded text-[10px] font-bold tracking-widest uppercase">
-                  {p}
-                </div>
-              ))}
-            </div>
+            <PaymentMethods methods={paymentMethods} legacyTags={paymentTags} variant="dark" />
             {payment?.gatewayStatus && payment.gatewayStatus !== "none" && (
               <p className="mt-3 text-xs text-white/50">Gateway integrado em preparacao. Sem pagamento real neste preview.</p>
             )}
@@ -1032,6 +1501,39 @@ export default function App() {
     },
   ];
 
+  const badges = settings?.badges;
+  const starRating = badges?.starRating || 0;
+  const showStarRating = Boolean(badges?.showStarRating && starRating > 0);
+  const trustPanel = settings?.trustPanel;
+  const legacyPaymentTags = [
+    settings?.paymentConfig?.pixManual ? "Pix manual" : null,
+    settings?.paymentConfig?.bankTransfer ? "Transferencia" : null,
+    settings?.paymentConfig?.payAtProperty ? "Na propriedade" : null,
+    settings?.paymentConfig?.cardAtProperty ? "Cartao presencial" : null,
+    settings?.paymentConfig?.externalPaymentLink ? "Link externo" : null,
+  ].filter(Boolean) as string[];
+  const mapsUrl = buildMapsUrl(safeText(settings?.content?.displayAddress, settings?.content?.displayLocation));
+  const policySummary = safeText(policies?.cancellationPolicy, policies?.paymentPolicy, policies?.noShowPolicy);
+  const structuredRules = (settings?.houseRulesV2 || [])
+    .filter((rule) => rule.enabled && (rule.title || rule.description))
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  const displayRules =
+    structuredRules.length > 0
+      ? structuredRules.map((rule) => ({
+          Icon: getRuleIcon(rule.ruleKey, rule.iconKey),
+          title: rule.title || HOUSE_RULE_TITLES[rule.ruleKey || "custom"] || "Regra da casa",
+          text: rule.description || "",
+          highlight: rule.ruleKey === "check_in_time" || rule.ruleKey === "check_out_time",
+          color: rule.ruleKey === "cancellation_policy" ? "text-red-500" : "text-villa-green",
+        }))
+      : rules.map((rule) => ({
+          Icon: rule.icon,
+          title: "",
+          text: rule.text,
+          highlight: false,
+          color: rule.color,
+        }));
+
   const breakfastText =
     settings?.salesRules?.breakfastOption === "included"
       ? "Cafe da manha incluso nas reservas diretas conforme configuracao."
@@ -1045,7 +1547,8 @@ export default function App() {
 
       <Hero config={config} propertyName={propertyName} search={search} setSearch={setSearch} onSearch={handleSearch} />
 
-      <main className="max-w-7xl mx-auto px-6 md:px-12 pt-48 pb-20 grid grid-cols-1 lg:grid-cols-3 gap-16">
+      <main className="max-w-7xl mx-auto px-6 md:px-12 pt-48 pb-20 grid grid-cols-1 lg:grid-cols-3 gap-x-16 gap-y-10">
+        <HighlightedAmenityStrip amenities={settings?.amenities || []} />
         <div className="lg:col-span-2">
           <Gallery images={galleryImages} />
 
@@ -1056,9 +1559,7 @@ export default function App() {
                   {featuredRoom?.name || "Quartos no motor a configurar"}
                 </h2>
                 <div className="flex items-center gap-3">
-                  <div className="flex text-villa-gold">
-                    {[1, 2, 3, 4, 5].map((i) => <Star key={i} size={16} fill="currentColor" />)}
-                  </div>
+                  {showStarRating && <StarRating value={starRating} size={16} />}
                   <span className="font-bold text-sm">Preview</span>
                   <span className="text-gray-400 text-xs tracking-wide">({isSearchingAvailability ? "Consultando disponibilidade real..." : searchNotice})</span>
                 </div>
@@ -1127,33 +1628,84 @@ export default function App() {
             onBlockedReserve={handleBlockedReserve}
           />
 
-          <div className="space-y-8 px-4" id="house-rules">
+          <div className="space-y-6 px-4" id="house-rules">
             <h3 className="text-xl font-serif text-villa-green border-b border-gray-100 pb-3">Regras & Politicas</h3>
-            <ul className="space-y-6">
-              {rules.map(({ icon: Icon, text, color }, i) => (
-                <li key={i} className="flex items-center gap-4 group">
-                  <div className={`w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center group-hover:scale-110 transition-transform ${color}`}>
+            <ul className="space-y-4">
+              {displayRules.map(({ Icon, title, text, highlight, color }, i) => (
+                <li
+                  key={i}
+                  className={`flex items-start gap-4 rounded-xl p-3 ${highlight ? "bg-villa-gold/10 ring-1 ring-villa-gold/30" : ""}`}
+                >
+                  <div className={`w-10 h-10 shrink-0 rounded-full bg-gray-50 flex items-center justify-center ${color}`}>
                     <Icon size={18} />
                   </div>
-                  <span className="text-sm font-medium text-gray-700">{text}</span>
+                  <div className="min-w-0">
+                    {title && <p className="text-sm font-bold text-villa-green">{title}</p>}
+                    {text ? (
+                      <p className="text-sm font-medium text-gray-600 leading-snug">{text}</p>
+                    ) : (
+                      !title && <p className="text-sm font-medium text-gray-600">Regra a configurar</p>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div className="pt-8 border-t border-gray-100" id="location">
-            <h3 className="text-xl font-serif text-villa-green mb-6">Nossa Localizacao</h3>
-            <div className="rounded-2xl overflow-hidden shadow-lg border border-gray-100 mb-4 group cursor-pointer">
-              <img alt="Localizacao" className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-700" src={getSectionImages(settings, ["seo", "highlight"])[0]?.url || FALLBACK_LOCATION} />
+          {trustPanel?.showPaymentMethods !== false && (
+            <div className="px-4 pt-8 border-t border-gray-100" id="trust-payments">
+              <h3 className="text-xl font-serif text-villa-green mb-4">Formas de pagamento</h3>
+              <PaymentMethods methods={settings?.paymentMethods} legacyTags={legacyPaymentTags} variant="light" />
             </div>
-            <div className="space-y-1">
-              <p className="font-bold text-villa-green">{propertyName}</p>
-              <p className="text-xs text-gray-400 flex items-center gap-2">
-                <span className="w-1 h-1 rounded-full bg-villa-gold" />
-                {safeText(settings?.content?.displayAddress, settings?.content?.displayLocation, "Localizacao a configurar")}
-              </p>
+          )}
+
+          {trustPanel?.showPolicySummary !== false && policySummary && (
+            <div className="px-4 pt-8 border-t border-gray-100" id="trust-policy">
+              <h3 className="text-xl font-serif text-villa-green mb-3">Reserva & cancelamento</h3>
+              <p className="text-sm font-medium text-gray-600 leading-relaxed">{policySummary}</p>
             </div>
-          </div>
+          )}
+
+          {trustPanel?.reviewsMode === "coming_soon" && (
+            <div className="px-4 pt-8 border-t border-gray-100" id="trust-reviews">
+              <h3 className="text-xl font-serif text-villa-green mb-2">Avaliacoes</h3>
+              <p className="text-sm text-gray-400">Avaliacoes em breve.</p>
+            </div>
+          )}
+
+          {trustPanel?.showLocation !== false && (
+            <div className="px-4 pt-8 border-t border-gray-100" id="location">
+              <h3 className="text-xl font-serif text-villa-green mb-6">Nossa Localizacao</h3>
+              <div className="rounded-2xl overflow-hidden shadow-lg border border-gray-100 mb-4 group">
+                <img
+                  alt="Localizacao"
+                  loading="lazy"
+                  onError={(event) => {
+                    (event.currentTarget as HTMLImageElement).src = FALLBACK_LOCATION;
+                  }}
+                  className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-700"
+                  src={getSectionImages(settings, ["seo", "highlight"])[0]?.url || FALLBACK_LOCATION}
+                />
+              </div>
+              <div className="space-y-1">
+                <p className="font-bold text-villa-green">{propertyName}</p>
+                <p className="text-xs text-gray-400 flex items-center gap-2">
+                  <span className="w-1 h-1 rounded-full bg-villa-gold" />
+                  {safeText(settings?.content?.displayAddress, settings?.content?.displayLocation, "Localizacao a configurar")}
+                </p>
+              </div>
+              {mapsUrl && trustPanel?.mapLinkMode !== "off" && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-4 inline-flex items-center gap-2 text-xs text-villa-green font-bold uppercase tracking-widest border-b border-villa-green/30 hover:border-villa-green transition"
+                >
+                  <MapPin size={14} /> Ver no mapa
+                </a>
+              )}
+            </div>
+          )}
         </aside>
       </main>
 

@@ -111,6 +111,9 @@ export interface BookingEngineAmenity {
   enabled: boolean;
   custom?: boolean;
   scope: "property" | "room";
+  /** Show in the public "highlighted amenities" strip (max ~12 rendered). */
+  highlighted?: boolean;
+  sortOrder?: number;
 }
 
 export interface BookingEngineGalleryImage {
@@ -220,6 +223,100 @@ export interface BookingEngineLanguageConfig {
   contentComplete: boolean;
 }
 
+// ── Trust & commercial metadata (display-only, additive JSONB sub-sections) ─────
+
+export type BookingEngineBadgeType =
+  | "sustainable"
+  | "lgbtq_friendly"
+  | "accessible"
+  | "family_friendly"
+  | "pet_friendly"
+  | "breakfast_included"
+  | "parking_available"
+  | "quality_badge"
+  | "direct_best_price"
+  | "custom";
+
+export interface BookingEngineBadge {
+  id: string;
+  type: BookingEngineBadgeType;
+  label: string;
+  iconKey?: string;
+  color?: string;
+  description?: string;
+  enabled: boolean;
+  sortOrder?: number;
+}
+
+export interface BookingEngineBadges {
+  /** Property classification 0–5 (0.5 steps). NOT a guest-review score. */
+  starRating?: number;
+  showStarRating?: boolean;
+  seals: BookingEngineBadge[];
+}
+
+export type BookingEnginePaymentMethodKey =
+  | "visa"
+  | "mastercard"
+  | "amex"
+  | "maestro"
+  | "elo"
+  | "pix"
+  | "cash"
+  | "bank_transfer"
+  | "debit_card"
+  | "credit_card"
+  | "onsite_payment"
+  | "custom";
+
+/** Display-only accepted payment methods. Does NOT touch the payment gateway. */
+export interface BookingEnginePaymentMethod {
+  id: string;
+  method: BookingEnginePaymentMethodKey;
+  enabled: boolean;
+  label?: string;
+  iconKey?: string;
+  requiresPreAuthorization?: boolean;
+  notes?: string;
+  sortOrder?: number;
+}
+
+export type BookingEngineHouseRuleKey =
+  | "check_in_time"
+  | "check_out_time"
+  | "cancellation_policy"
+  | "prepayment_policy"
+  | "children_policy"
+  | "extra_beds_policy"
+  | "age_restriction"
+  | "pets_policy"
+  | "groups_policy"
+  | "payment_policy"
+  | "smoking_policy"
+  | "quiet_hours"
+  | "parties_policy"
+  | "custom";
+
+export interface BookingEngineHouseRule {
+  id: string;
+  ruleKey: BookingEngineHouseRuleKey;
+  title: string;
+  description?: string;
+  iconKey?: string;
+  enabled: boolean;
+  sortOrder?: number;
+}
+
+export interface BookingEngineTrustPanel {
+  showLocation?: boolean;
+  /** "address_search" builds an external maps-search link from the address. */
+  mapLinkMode?: "address_search" | "off";
+  showPaymentMethods?: boolean;
+  showPolicySummary?: boolean;
+  /** Reviews stay hidden until real review data exists (never invented). */
+  reviewsMode?: "hidden" | "coming_soon";
+}
+
 export interface BookingEngineSettings {
   propertyId: string;
   appearance: BookingEngineAppearance;
@@ -233,6 +330,10 @@ export interface BookingEngineSettings {
   paymentConfig: BookingEnginePaymentConfig;
   policies: BookingEnginePolicies;
   languages: BookingEngineLanguageConfig[];
+  badges: BookingEngineBadges;
+  paymentMethods: BookingEnginePaymentMethod[];
+  houseRulesV2: BookingEngineHouseRule[];
+  trustPanel: BookingEngineTrustPanel;
   publicationStatus: PublicationStatus;
   publicationBlockedReason?: string;
   previewEnabled: boolean;
@@ -276,6 +377,16 @@ const defaultSettings = (propertyId: string): BookingEngineSettings => ({
   paymentConfig: { gatewayConfigured: false, gatewayStatus: "none" },
   policies: {},
   languages: defaultLanguages,
+  badges: { seals: [] },
+  paymentMethods: [],
+  houseRulesV2: [],
+  trustPanel: {
+    showLocation: true,
+    mapLinkMode: "address_search",
+    showPaymentMethods: true,
+    showPolicySummary: true,
+    reviewsMode: "hidden",
+  },
   publicationStatus: "not_published",
   publicationBlockedReason: "O motor de reservas público ainda não está disponível.",
   previewEnabled: false,
@@ -303,6 +414,11 @@ function migrateFromLegacy(parsed: any): any {
   if (!Array.isArray(parsed.gallery)) parsed.gallery = [];
   if (!Array.isArray(parsed.taxes)) parsed.taxes = [];
   if (!Array.isArray(parsed.languages)) parsed.languages = defaultLanguages;
+  if (!parsed.badges || typeof parsed.badges !== "object") parsed.badges = { seals: [] };
+  if (!Array.isArray(parsed.badges.seals)) parsed.badges.seals = [];
+  if (!Array.isArray(parsed.paymentMethods)) parsed.paymentMethods = [];
+  if (!Array.isArray(parsed.houseRulesV2)) parsed.houseRulesV2 = [];
+  if (!parsed.trustPanel || typeof parsed.trustPanel !== "object") parsed.trustPanel = {};
   return parsed;
 }
 
@@ -333,6 +449,234 @@ function sanitizeClientPayload<T>(payload: T): T {
     sanitized[key] = sanitizeClientPayload(value);
   }
   return sanitized as T;
+}
+
+// ── Trust metadata normalization (backend = source of truth) ────────────────────
+
+const PAYMENT_METHOD_KEYS = new Set<BookingEnginePaymentMethodKey>([
+  "visa", "mastercard", "amex", "maestro", "elo", "pix", "cash",
+  "bank_transfer", "debit_card", "credit_card", "onsite_payment", "custom",
+]);
+
+const HOUSE_RULE_KEYS = new Set<BookingEngineHouseRuleKey>([
+  "check_in_time", "check_out_time", "cancellation_policy", "prepayment_policy",
+  "children_policy", "extra_beds_policy", "age_restriction", "pets_policy",
+  "groups_policy", "payment_policy", "smoking_policy", "quiet_hours",
+  "parties_policy", "custom",
+]);
+
+const BADGE_TYPES = new Set<BookingEngineBadgeType>([
+  "sustainable", "lgbtq_friendly", "accessible", "family_friendly", "pet_friendly",
+  "breakfast_included", "parking_available", "quality_badge", "direct_best_price", "custom",
+]);
+
+const MAX_BADGES = 24;
+const MAX_PAYMENT_METHODS = 24;
+const MAX_HOUSE_RULES = 40;
+const MAX_AMENITIES = 80;
+const MAX_META_TEXT = 280;
+
+const meAsBool = (v: unknown): boolean => v === true || v === "true" || v === 1 || v === "1";
+const meAsOptBool = (v: unknown): boolean | undefined =>
+  v === undefined || v === null ? undefined : meAsBool(v);
+const meTrim = (v: unknown, max = MAX_META_TEXT): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  if (!t) return undefined;
+  return t.length > max ? t.slice(0, max) : t;
+};
+const meSortOrder = (v: unknown): number | undefined => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
+};
+const meStarRating = (v: unknown): number | undefined => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.round(Math.max(0, Math.min(5, n)) * 2) / 2; // clamp 0–5, 0.5 steps
+};
+const meIconKey = (v: unknown): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  return /^[A-Za-z0-9_-]{1,48}$/.test(t) ? t : undefined;
+};
+const meColor = (v: unknown): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const t = v.trim();
+  return /^#[0-9A-Fa-f]{3,8}$/.test(t) ? t : undefined;
+};
+
+function normalizeBadges(input: unknown): BookingEngineBadges {
+  const obj = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const rawSeals = Array.isArray(obj.seals) ? obj.seals : [];
+  const seals: BookingEngineBadge[] = rawSeals
+    .slice(0, MAX_BADGES)
+    .map((raw, idx): BookingEngineBadge => {
+      const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      const type = BADGE_TYPES.has(s.type as BookingEngineBadgeType)
+        ? (s.type as BookingEngineBadgeType)
+        : "custom";
+      return {
+        id: meTrim(s.id, 64) || `badge-${idx}`,
+        type,
+        label: meTrim(s.label, 80) || "",
+        iconKey: meIconKey(s.iconKey),
+        color: meColor(s.color),
+        description: meTrim(s.description),
+        enabled: meAsBool(s.enabled),
+        sortOrder: meSortOrder(s.sortOrder),
+      };
+    })
+    .filter((s) => s.label.length > 0 || s.type !== "custom");
+  return {
+    starRating: meStarRating(obj.starRating),
+    showStarRating: meAsOptBool(obj.showStarRating),
+    seals,
+  };
+}
+
+function normalizePaymentMethods(input: unknown): BookingEnginePaymentMethod[] {
+  const raw = Array.isArray(input) ? input : [];
+  return raw.slice(0, MAX_PAYMENT_METHODS).map((r, idx): BookingEnginePaymentMethod => {
+    const m = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    const method = PAYMENT_METHOD_KEYS.has(m.method as BookingEnginePaymentMethodKey)
+      ? (m.method as BookingEnginePaymentMethodKey)
+      : "custom";
+    return {
+      id: meTrim(m.id, 64) || `pay-${idx}`,
+      method,
+      enabled: meAsBool(m.enabled),
+      label: meTrim(m.label, 60),
+      iconKey: meIconKey(m.iconKey),
+      requiresPreAuthorization: meAsOptBool(m.requiresPreAuthorization),
+      notes: meTrim(m.notes),
+      sortOrder: meSortOrder(m.sortOrder),
+    };
+  });
+}
+
+function normalizeHouseRulesV2(input: unknown): BookingEngineHouseRule[] {
+  const raw = Array.isArray(input) ? input : [];
+  return raw
+    .slice(0, MAX_HOUSE_RULES)
+    .map((r, idx): BookingEngineHouseRule => {
+      const h = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+      const ruleKey = HOUSE_RULE_KEYS.has(h.ruleKey as BookingEngineHouseRuleKey)
+        ? (h.ruleKey as BookingEngineHouseRuleKey)
+        : "custom";
+      return {
+        id: meTrim(h.id, 64) || `rule-${idx}`,
+        ruleKey,
+        title: meTrim(h.title, 120) || "",
+        description: meTrim(h.description),
+        iconKey: meIconKey(h.iconKey),
+        enabled: meAsBool(h.enabled),
+        sortOrder: meSortOrder(h.sortOrder),
+      };
+    })
+    .filter((h) => h.title.length > 0);
+}
+
+function normalizeTrustPanel(input: unknown): BookingEngineTrustPanel {
+  const t = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  return {
+    showLocation: meAsOptBool(t.showLocation),
+    mapLinkMode: t.mapLinkMode === "off" ? "off" : "address_search",
+    showPaymentMethods: meAsOptBool(t.showPaymentMethods),
+    showPolicySummary: meAsOptBool(t.showPolicySummary),
+    reviewsMode: t.reviewsMode === "coming_soon" ? "coming_soon" : "hidden",
+  };
+}
+
+function normalizeAmenitiesHighlight(input: unknown): BookingEngineAmenity[] {
+  if (!Array.isArray(input)) return [];
+  // Rebuild each amenity from its known fields (allowlist) so arbitrary client
+  // keys never persist, mirroring the badge/payment/rule normalizers.
+  return input.slice(0, MAX_AMENITIES).map((raw): BookingEngineAmenity => {
+    const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const amenity: BookingEngineAmenity = {
+      id: meTrim(a.id, 64) || "",
+      name: meTrim(a.name, 120) || "",
+      icon: meTrim(a.icon, 48) || "",
+      category: meTrim(a.category, 48) || "other",
+      enabled: a.enabled === undefined ? true : meAsBool(a.enabled),
+      scope: a.scope === "room" ? "room" : "property",
+    };
+    if (a.custom !== undefined) amenity.custom = meAsBool(a.custom);
+    if (a.highlighted !== undefined) amenity.highlighted = meAsBool(a.highlighted);
+    if (a.sortOrder !== undefined) amenity.sortOrder = meSortOrder(a.sortOrder);
+    return amenity;
+  });
+}
+
+/**
+ * Normalize the trust/commercial metadata sub-sections. Idempotent and additive:
+ * preserves all other settings, only sanitizes the new sections + amenity highlight
+ * flags. Applied on every write so the backend remains the source of truth.
+ */
+export function normalizeBookingEngineSettings(settings: BookingEngineSettings): BookingEngineSettings {
+  return {
+    ...settings,
+    amenities: normalizeAmenitiesHighlight(settings.amenities),
+    badges: normalizeBadges(settings.badges),
+    paymentMethods: normalizePaymentMethods(settings.paymentMethods),
+    houseRulesV2: normalizeHouseRulesV2(settings.houseRulesV2),
+    trustPanel: normalizeTrustPanel(settings.trustPanel),
+  };
+}
+
+// ── Public preview projection (no secrets / internal-only fields) ───────────────
+
+/** Display-only paymentConfig fields safe to render publicly. Excludes secrets
+ *  (pixKey, bankDetails, proof contacts) and internal deadlines. */
+const PUBLIC_PREVIEW_PAYMENT_FIELDS: Array<keyof BookingEnginePaymentConfig> = [
+  "payAtProperty",
+  "pixManual",
+  "bankTransfer",
+  "deposit",
+  "cardAtProperty",
+  "externalPaymentLink",
+  "paymentInstructions",
+  "depositPercent",
+  "gatewayRequested",
+  "gatewayStatus",
+];
+
+export type PublicPreviewSettings = Omit<
+  BookingEngineSettings,
+  "propertyId" | "linkIntegration" | "paymentConfig" | "publicationBlockedReason" | "createdAt" | "updatedAt"
+> & { paymentConfig: Partial<BookingEnginePaymentConfig> };
+
+/**
+ * Project a property's settings down to only the fields the public template
+ * renders. Strips `linkIntegration` (GTM/analytics/custom scripts), paymentConfig
+ * secrets (pixKey, bankDetails, proof contacts, internal deadlines), and internal
+ * identity/timestamps — so the injected preview payload carries no secrets.
+ */
+export function toPublicPreviewSettings(settings: BookingEngineSettings): PublicPreviewSettings {
+  const pc = (settings.paymentConfig || {}) as Record<string, unknown>;
+  const paymentConfig: Record<string, unknown> = {};
+  for (const key of PUBLIC_PREVIEW_PAYMENT_FIELDS) {
+    if (pc[key] !== undefined) paymentConfig[key] = pc[key];
+  }
+  return {
+    appearance: settings.appearance,
+    content: settings.content,
+    roomsDisplay: settings.roomsDisplay,
+    amenities: settings.amenities,
+    gallery: settings.gallery,
+    salesRules: settings.salesRules,
+    taxes: settings.taxes,
+    paymentConfig: paymentConfig as Partial<BookingEnginePaymentConfig>,
+    policies: settings.policies,
+    languages: settings.languages,
+    badges: settings.badges,
+    paymentMethods: settings.paymentMethods,
+    houseRulesV2: settings.houseRulesV2,
+    trustPanel: settings.trustPanel,
+    publicationStatus: settings.publicationStatus,
+    previewEnabled: settings.previewEnabled,
+  };
 }
 
 // ── Readiness Check ───────────────────────────────────────────────────────────
@@ -452,6 +796,10 @@ const VALID_SECTIONS = [
   "paymentConfig",
   "policies",
   "languages",
+  "badges",
+  "paymentMethods",
+  "houseRulesV2",
+  "trustPanel",
 ] as const;
 
 export function isValidSection(s: string): boolean {
@@ -535,12 +883,12 @@ export function createSqliteBookingEngineStore(): BookingEngineStore {
     async saveSettings(propertyId: string, partial: Partial<BookingEngineSettings>): Promise<BookingEngineSettings> {
       const current = await this.getSettings(propertyId);
       const safePartial = sanitizeClientPayload(partial);
-      const merged: BookingEngineSettings = {
+      const merged: BookingEngineSettings = normalizeBookingEngineSettings({
         ...current,
         ...safePartial,
         propertyId,
         updatedAt: new Date().toISOString(),
-      };
+      });
       if (merged.publicationStatus === "published") {
         merged.publicationStatus = "ready_to_publish";
         merged.publicationBlockedReason = "Publicação real será liberada quando o motor público estiver pronto.";
@@ -615,12 +963,12 @@ export function createPostgresBookingEngineStore(
     async saveSettings(propertyId: string, partial: Partial<BookingEngineSettings>): Promise<BookingEngineSettings> {
       const current = await this.getSettings(propertyId);
       const safePartial = sanitizeClientPayload(partial);
-      const merged: BookingEngineSettings = {
+      const merged: BookingEngineSettings = normalizeBookingEngineSettings({
         ...current,
         ...safePartial,
         propertyId,
         updatedAt: new Date().toISOString(),
-      };
+      });
       if (merged.publicationStatus === "published") {
         merged.publicationStatus = "ready_to_publish";
         merged.publicationBlockedReason = "Publicacao real sera liberada quando o motor publico estiver pronto.";

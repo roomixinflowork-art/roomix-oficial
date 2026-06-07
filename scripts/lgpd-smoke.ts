@@ -273,12 +273,12 @@ type LgpdConsentPayload = {
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 
 try {
-  const { closePostgresPool, openPostgresPool, openRoomixDatabase } = await import("../server/db/database.ts");
+  const { closePostgresPool, openOwnedPostgresPool, openRoomixDatabase } = await import("../server/db/database.ts");
   const { runMigrations, runPostgresMigrations } = await import("../server/db/migrate.ts");
   const { seedPostgresQaFoundation, seedQaFoundation } = await import("./db-seed.ts");
 
   if (usePostgres) {
-    const pool = openPostgresPool();
+    const pool = openOwnedPostgresPool();
     try {
       await runPostgresMigrations(pool);
       await seedPostgresQaFoundation(pool);
@@ -356,7 +356,7 @@ try {
     notes: string | null;
   }> => {
     if (usePostgres) {
-      const pool = openPostgresPool();
+      const pool = openOwnedPostgresPool();
       try {
         const result = await pool.query<{
           document_number: string;
@@ -395,7 +395,7 @@ try {
 
   const getLgpdAuditRows = async () => {
     if (usePostgres) {
-      const pool = openPostgresPool();
+      const pool = openOwnedPostgresPool();
       try {
         const result = await pool.query<{ action: string; metadata_json: string | Record<string, unknown> | null }>(
           `SELECT action, metadata_json

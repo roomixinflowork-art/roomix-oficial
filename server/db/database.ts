@@ -140,21 +140,123 @@ export const openRoomixDatabase = (databaseUrl = getDatabaseUrl()): RoomixDataba
   return db;
 };
 
-export const openPostgresPool = (databaseUrl = getDatabaseUrl()): RoomixPostgresPool => {
-  const provider = getDatabaseProvider(process.env, databaseUrl);
-  assertDatabaseRuntimeSafety(databaseUrl);
-  if (provider !== "postgres") {
-    throw new Error("openPostgresPool requires ROOMIX_DATABASE_PROVIDER=postgres or a postgresql:// DATABASE_URL.");
+type PostgresSslConfig = false | { rejectUnauthorized: boolean; ca?: string };
+
+// Resolve TLS for the Postgres connection.
+// - ROOMIX_DATABASE_SSL=disable|off|false → no TLS (e.g. local Docker Postgres).
+// - ROOMIX_DATABASE_SSL=require|on|true     → always TLS.
+// - ROOMIX_DATABASE_SSL=auto (default)      → TLS for remote hosts, off for localhost.
+// Managed Postgres (Supabase) requires TLS; its pooler cert is not in the system
+// trust store, so we default to rejectUnauthorized:false unless a CA is supplied
+// (ROOMIX_DATABASE_SSL_CA = PEM text or a file path) or strict mode is requested.
+export const resolvePostgresSsl = (
+  databaseUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): PostgresSslConfig => {
+  const mode = (env.ROOMIX_DATABASE_SSL || "auto").trim().toLowerCase();
+  if (mode === "disable" || mode === "off" || mode === "false" || mode === "0") {
+    return false;
   }
 
-  return new Pool({
+  let hostname = "";
+  try {
+    hostname = new URL(databaseUrl).hostname.toLowerCase();
+  } catch {
+    hostname = "";
+  }
+  const isLocalHost =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "";
+
+  const forceTls = mode === "require" || mode === "on" || mode === "true" || mode === "1";
+  if (!forceTls && isLocalHost) {
+    return false;
+  }
+
+  const caInput = env.ROOMIX_DATABASE_SSL_CA?.trim();
+  if (caInput) {
+    const ca = caInput.includes("BEGIN CERTIFICATE") ? caInput : fs.readFileSync(caInput, "utf8");
+    return { ca, rejectUnauthorized: true };
+  }
+
+  const rejectUnauthorized =
+    (env.ROOMIX_DATABASE_SSL_REJECT_UNAUTHORIZED || "false").trim().toLowerCase() === "true";
+  return { rejectUnauthorized };
+};
+
+const buildPostgresPool = (databaseUrl: string): RoomixPostgresPool => {
+  const pool = new Pool({
     connectionString: databaseUrl,
     max: Number(process.env.ROOMIX_DATABASE_POOL_MAX || 10),
     idleTimeoutMillis: Number(process.env.ROOMIX_DATABASE_IDLE_TIMEOUT_MS || 30_000),
     connectionTimeoutMillis: Number(process.env.ROOMIX_DATABASE_CONNECTION_TIMEOUT_MS || 10_000),
+    ssl: resolvePostgresSsl(databaseUrl),
   });
+  // Without an 'error' listener, an idle-client error (e.g. a managed pooler
+  // dropping an idle connection) is thrown as an uncaught exception and crashes
+  // the process. Log and let pg evict the bad client.
+  pool.on("error", (error) => {
+    console.error(`[db] postgres idle client error: ${error?.message ?? String(error)}`);
+  });
+  return pool;
+};
+
+const assertOpenablePostgres = (databaseUrl: string) => {
+  const provider = getDatabaseProvider(process.env, databaseUrl);
+  assertDatabaseRuntimeSafety(databaseUrl);
+  if (provider !== "postgres") {
+    throw new Error(
+      "openPostgresPool requires ROOMIX_DATABASE_PROVIDER=postgres or a postgresql:// DATABASE_URL.",
+    );
+  }
+};
+
+// Process-lifetime pools keyed by connection string. Reusing a single shared
+// pool per URL prevents the per-request / per-store connection storm that would
+// otherwise exhaust a managed Postgres (e.g. Supabase) connection pooler.
+const sharedPostgresPools = new Map<string, RoomixPostgresPool>();
+
+export const openPostgresPool = (databaseUrl = getDatabaseUrl()): RoomixPostgresPool => {
+  assertOpenablePostgres(databaseUrl);
+  const cached = sharedPostgresPools.get(databaseUrl);
+  if (cached) return cached;
+  const pool = buildPostgresPool(databaseUrl);
+  sharedPostgresPools.set(databaseUrl, pool);
+  return pool;
+};
+
+// A fresh, NON-shared pool for one-shot owners (CLI scripts, migrations) that
+// must fully close it so the process can exit. Never cached — closePostgresPool
+// will actually end() it.
+export const openOwnedPostgresPool = (databaseUrl = getDatabaseUrl()): RoomixPostgresPool => {
+  assertOpenablePostgres(databaseUrl);
+  return buildPostgresPool(databaseUrl);
 };
 
 export const closePostgresPool = async (pool: RoomixPostgresPool) => {
+  // Shared pools live for the process lifetime; ending one on a request/store
+  // path would tear down connections other callers are still using. Only end
+  // pools that are not shared (those returned by openOwnedPostgresPool).
+  for (const shared of sharedPostgresPools.values()) {
+    if (shared === pool) return;
+  }
   await pool.end();
+};
+
+// Gracefully end every shared pool (call on process shutdown).
+export const closeAllPostgresPools = async () => {
+  const pools = Array.from(sharedPostgresPools.values());
+  sharedPostgresPools.clear();
+  await Promise.allSettled(pools.map((pool) => pool.end()));
+};
+
+// Migrations should run against a SESSION/direct connection (e.g. Supabase port
+// 5432) where pg_advisory_lock is held for the whole run; the serverless runtime
+// uses the transaction pooler (6543). DATABASE_URL_MIGRATION lets them differ and
+// falls back to DATABASE_URL when unset.
+export const getMigrationDatabaseUrl = (env: NodeJS.ProcessEnv = process.env) => {
+  const migrationUrl = env.DATABASE_URL_MIGRATION?.trim();
+  return migrationUrl && migrationUrl.length > 0 ? migrationUrl : getDatabaseUrl(env);
 };

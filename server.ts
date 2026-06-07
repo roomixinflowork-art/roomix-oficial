@@ -122,7 +122,7 @@ import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.t
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
-import { getDatabaseProvider } from "./server/db/database.ts";
+import { closeAllPostgresPools, getDatabaseProvider } from "./server/db/database.ts";
 import {
   getPasswordResetStore,
   makeScryptHash as makePasswordHash,
@@ -1227,6 +1227,8 @@ const closeStores = async () => {
   await closeUsersPermissionsStore();
   await closeAgentAuditStore();
   await closeAgentRecommendationsStore();
+  // End the shared Postgres pool(s) last, after every store released its clients.
+  await closeAllPostgresPools();
 };
 
 const getSafeDatabaseProvider = () => {
@@ -2326,7 +2328,7 @@ async function startServer() {
       // postgresql:// scheme); dev / smoke run on SQLite. The helpers
       // below isolate provider-specific SQL so the rest of the flow
       // (scrypt, audit, session) stays single-codepath.
-      const { getDatabaseProvider, openRoomixDatabase, openPostgresPool } = await import(
+      const { getDatabaseProvider, openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
         "./server/db/database.ts"
       );
       const provider = getDatabaseProvider();
@@ -2352,7 +2354,7 @@ async function startServer() {
             );
             return r.rows[0] ?? null;
           } finally {
-            await pool.end().catch(() => undefined);
+            await closePostgresPool(pool).catch(() => undefined);
           }
         }
         const db = openRoomixDatabase();
@@ -2409,7 +2411,7 @@ async function startServer() {
               );
             }
           } finally {
-            await pool.end().catch(() => undefined);
+            await closePostgresPool(pool).catch(() => undefined);
           }
           return;
         }

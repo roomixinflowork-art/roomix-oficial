@@ -1246,7 +1246,7 @@ process.once("SIGTERM", () => {
   closeStores().finally(() => process.exit(0));
 });
 
-async function startServer() {
+export async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || process.env.API_PORT || 3000);
   const frontendOrigin = process.env.FRONTEND_ORIGIN || process.env.APP_URL || "";
@@ -10375,6 +10375,13 @@ async function startServer() {
     });
   }
 
+  // Serverless (e.g. Vercel Node function): return the built Express app to the
+  // handler; do NOT bind a port or start the in-process setInterval workers
+  // (those run via scheduled/cron invocations of the drain entrypoints instead).
+  if (process.env.ROOMIX_SERVERLESS === "1") {
+    return app;
+  }
+
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Roomix app running on http://localhost:${PORT}`);
     console.log(`Roomix API health: http://localhost:${PORT}/api/health`);
@@ -10398,6 +10405,12 @@ async function startServer() {
 
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+
+  return app;
 }
 
-startServer();
+// Auto-start only when run directly as a long-lived process. Under a serverless
+// handler (api/index.ts sets ROOMIX_SERVERLESS=1) the handler calls startServer().
+if (process.env.ROOMIX_SERVERLESS !== "1") {
+  startServer();
+}

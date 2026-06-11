@@ -116,7 +116,7 @@
 | `package.json:16` | `start: vite preview --host 0.0.0.0 --port ${PORT:-5174}` — estilo Railway/Nixpacks; Vercel ignora | manter-legado-temporario |
 | `teste` (arquivo raiz, 2 bytes, trackeado) | lixo commitado | remover-agora |
 
-Estado crítico (não-Railway): commits `72dede7` (rewrites de host de produção no vercel.json) e `364ef84` existem **só no branch local `fix/review-findings`, não-pushed**; `origin/main` tem vercel.json sem regras de host. Combinado com o DNS (§2): o host vivo `plataformroomixconsole.com` não está em NENHUMA regra condicionada — cai no fallback → **API de staging**. Ver RISKS §Urgências. Sem CI no repo. `VITE_ROOMIX_API_BASE` é obrigatória no build de produção (vite.config.ts:20-25). Branch `origin/homolog` diverge com features + modelo de serving standalone.
+Estado crítico (não-Railway, atualizado 2026-06-11): `origin/main` (d2c12e7) roteia `/api` de TODOS os hosts (inclusive previews) para a API de **produção** — produção correta hoje, previews batendo em produção. Os commits `72dede7`/`364ef84` (só no branch local `fix/review-findings`, não-pushed) introduziam fallback→staging condicionando produção apenas aos hosts `.com.br`/`console.roomix.com.br`, que são **NXDOMAIN** (§2) — deployado como estava, o host vivo `plataformroomixconsole.com` cairia no fallback de staging. Corrigido pelo commit `18ff633` no mesmo branch (adiciona `plataformroomixconsole.com`+`www`); push/PR pendentes de autorização. Ver RISKS §Urgências. Sem CI no repo. `VITE_ROOMIX_API_BASE` é obrigatória no build de produção (vite.config.ts:20-25). Branch `origin/homolog` diverge com features + modelo de serving standalone.
 
 ## 6. Roomix Channel Manager (`inflowcompany/roomixchannelmanager`)
 

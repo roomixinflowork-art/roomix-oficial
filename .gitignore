@@ -72,3 +72,5 @@ auth-smoke.log
 security-start-smoke.*
 metadata.json
 .vercel
+.env*
+serverless-build.mjs

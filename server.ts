@@ -1,5 +1,8 @@
 import express from "express";
-import { createServer as createViteServer } from "vite";
+// NOTE: `vite` is imported lazily (dynamic import) inside the dev-only branch
+// below — a top-level import would load Vite (and rollup's native binaries) at
+// module init even in serverless production, where Vite is never used, crashing
+// the function with a missing @rollup/rollup-linux-* binary.
 import * as nodeCrypto from "node:crypto";
 import fs from "fs";
 import path from "path";
@@ -10503,6 +10506,7 @@ export async function startServer() {
   });
 
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

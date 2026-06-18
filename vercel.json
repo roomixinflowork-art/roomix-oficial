@@ -4,7 +4,7 @@
   "buildCommand": "npm run build && npm run build:server",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "maxDuration": 60,
       "memory": 1024,
       "includeFiles": "dist/booking-engine/**"

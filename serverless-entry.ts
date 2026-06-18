@@ -21,28 +21,6 @@ type ExpressLikeApp = (req: IncomingMessage, res: ServerResponse) => void;
 let appPromise: Promise<ExpressLikeApp> | null = null;
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  // TEMP DIAGNOSTIC probe (remove after the first preview is green): directly
-  // test the Supabase connection with `pg`, bypassing Express, returning the raw
-  // error so we can see exactly what fails.
-  if ((req.url ?? "").includes("__dbtest")) {
-    const mask = (s: string) => s.replace(/:[^:@/]+@/, ":***@");
-    const url = process.env.DATABASE_URL ?? "";
-    try {
-      const { Client } = await import("pg");
-      const client = new Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
-      await client.connect();
-      const r = await client.query("select current_user, current_database()");
-      await client.end();
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json; charset=utf-8");
-      res.end(JSON.stringify({ db: "ok", rows: r.rows, urlShape: mask(url).slice(0, 90) }));
-    } catch (e) {
-      res.statusCode = 500;
-      res.setHeader("content-type", "application/json; charset=utf-8");
-      res.end(JSON.stringify({ db: "error", detail: e instanceof Error ? e.message : String(e), urlShape: url ? mask(url).slice(0, 90) : "(DATABASE_URL vazio)" }));
-    }
-    return;
-  }
   try {
     if (!appPromise) {
       appPromise = startServer() as Promise<ExpressLikeApp>;

@@ -10,10 +10,57 @@ export type DatabaseProvider = "sqlite" | "postgres";
 
 export const DEFAULT_DATABASE_URL = "file:./data/roomix.sqlite";
 
-export const getDatabaseUrl = (env: NodeJS.ProcessEnv = process.env) =>
-  env.DATABASE_URL && env.DATABASE_URL.trim()
-    ? env.DATABASE_URL.trim()
-    : DEFAULT_DATABASE_URL;
+// Supabase exposes two kinds of Postgres endpoints (see
+// https://supabase.com/docs/guides/database/connecting-to-postgres):
+//   - Direct:  db.<ref>.supabase.co:5432  — IPv6-only unless the paid IPv4
+//              add-on is enabled. Vercel's serverless runtime is IPv4-only, so a
+//              direct host resolves to an AAAA record with no A record and every
+//              connection fails with `getaddrinfo ENOTFOUND`.
+//   - Pooler:  aws-<n>-<region>.pooler.supabase.com:6543 (Supavisor, transaction
+//              mode) — always IPv4, the supported path for serverless/edge.
+// In serverless we therefore rewrite a direct DATABASE_URL to the IPv4 pooler
+// form, preserving the password (never logged) and switching the username to the
+// pooler-required `postgres.<ref>` form. Opt out with ROOMIX_DB_FORCE_POOLER=0;
+// override the shard/region with ROOMIX_SUPABASE_POOLER_SHARD / ROOMIX_SUPABASE_REGION.
+export const normalizeSupabaseDatabaseUrl = (
+  rawUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string => {
+  const forcePooler = (env.ROOMIX_DB_FORCE_POOLER ?? "auto").trim().toLowerCase();
+  if (forcePooler === "0" || forcePooler === "off" || forcePooler === "false") return rawUrl;
+  // Default: only rewrite in the serverless entrypoint (Vercel), where the
+  // IPv4-only constraint applies. Set ROOMIX_DB_FORCE_POOLER=1 to always rewrite.
+  const serverless = env.ROOMIX_SERVERLESS === "1";
+  const always = forcePooler === "1" || forcePooler === "on" || forcePooler === "true";
+  if (!serverless && !always) return rawUrl;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  const directMatch = parsed.hostname.match(/^db\.([a-z0-9]+)\.supabase\.co$/i);
+  if (!directMatch) return rawUrl; // already a pooler host (or not Supabase) — leave untouched
+  const ref = directMatch[1];
+  const region = (env.ROOMIX_SUPABASE_REGION || "sa-east-1").trim();
+  const shard = (env.ROOMIX_SUPABASE_POOLER_SHARD || "aws-1").trim();
+
+  parsed.hostname = `${shard}-${region}.pooler.supabase.com`;
+  parsed.port = (env.ROOMIX_SUPABASE_POOLER_PORT || "6543").trim();
+  // Supavisor multiplexes tenants, so the login role must carry the project ref.
+  if (!parsed.username.includes(".")) {
+    parsed.username = `postgres.${ref}`;
+  }
+  return parsed.toString();
+};
+
+export const getDatabaseUrl = (env: NodeJS.ProcessEnv = process.env) => {
+  const raw =
+    env.DATABASE_URL && env.DATABASE_URL.trim() ? env.DATABASE_URL.trim() : DEFAULT_DATABASE_URL;
+  if (!isPostgresDatabaseUrl(raw)) return raw;
+  return normalizeSupabaseDatabaseUrl(raw, env);
+};
 
 export const isSqliteDatabaseUrl = (databaseUrl: string) =>
   databaseUrl === ":memory:" ||

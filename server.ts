@@ -2089,6 +2089,14 @@ export async function startServer() {
   app.use(
     express.json({
       limit: process.env.ROOMIX_JSON_BODY_LIMIT || "1mb",
+      // `verify` captures the exact raw bytes for HMAC webhook signature checks
+      // (channel-manager + payment webhooks below). Under the Vercel serverless
+      // wrapper (api/index.ts) the unconsumed req stream is handed straight to this
+      // Express app, so body-parser still reads the raw bytes here and rawBody is
+      // populated correctly. PREVIEW VALIDATION: send a signed POST to
+      // /api/webhooks/channel-manager and a payment webhook on the Vercel preview
+      // and confirm the signature passes (rawBody must equal the bytes the provider
+      // signed — Vercel must not pre-parse or re-encode the body before Express).
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
       },
@@ -2791,6 +2799,139 @@ export async function startServer() {
       outbox: await directChannelOutbox.getStats(),
     });
   }));
+
+  // --- Internal cron endpoints (Vercel Cron) ----------------------------------
+  // In serverless mode the in-process setInterval workers do NOT run (see the
+  // ROOMIX_SERVERLESS guard near app.listen). Instead, Vercel Cron POSTs to these
+  // endpoints on a schedule and we invoke the SAME drain logic the CLI scripts use
+  // (scripts/channel-manager-outbox-drain.ts, scripts/communication-automations-drain.ts,
+  // scripts/expire-manual-payments.ts). No child processes are spawned.
+  //
+  // Auth: Vercel automatically attaches `Authorization: Bearer <CRON_SECRET>` to
+  // cron invocations when the CRON_SECRET env var is configured on the project.
+  // We fail CLOSED: if CRON_SECRET is unset we return 503; an absent/invalid token
+  // returns 401. These routes are registered BEFORE the authenticated `/api`
+  // middleware and before any SPA fallback so they are reachable without a session.
+  const authorizeCronRequest = (req: express.Request, res: express.Response): boolean => {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) {
+      // Fail-closed: never run unauthenticated drains in production.
+      sendError(res, 503, "CRON_SECRET_NOT_CONFIGURED");
+      return false;
+    }
+    const header = String(req.headers.authorization || "");
+    const expected = `Bearer ${secret}`;
+    const provided = Buffer.from(header);
+    const reference = Buffer.from(expected);
+    const ok = provided.length === reference.length && nodeCrypto.timingSafeEqual(provided, reference);
+    if (!ok) {
+      sendError(res, 401, "CRON_UNAUTHORIZED");
+      return false;
+    }
+    return true;
+  };
+
+  // System context for the manual-payment expiry sweep. Mirrors the internal,
+  // all-property SUPER_ADMIN context used by scripts/expire-manual-payments.ts.
+  const buildManualPaymentExpirySystemContext = (): AuthContext => {
+    const tenantId = process.env.ROOMIX_TENANT_ID || process.env.ROOMIX_DEFAULT_TENANT_ID || "tenant-roomix-qa";
+    const organizationId =
+      process.env.ROOMIX_ORGANIZATION_ID || process.env.ROOMIX_DEFAULT_ORGANIZATION_ID || "org-roomix-qa";
+    const workspaceId =
+      process.env.ROOMIX_WORKSPACE_ID || process.env.ROOMIX_DEFAULT_WORKSPACE_ID || "workspace-roomix-qa";
+    return {
+      user: {
+        id: "system-roomix-manual-payment-expirer",
+        name: "Roomix System",
+        email: "system@roomix.local",
+        role: "SUPER_ADMIN_ROOMIX",
+        securityRole: "SUPER_ADMIN_ROOMIX",
+        passwordHash: "",
+        tenantId,
+        organizationId,
+        workspaceId,
+        propertyIds: [],
+        sessionVersion: 1,
+      },
+      actorUserId: "system-roomix-manual-payment-expirer",
+      tenantId,
+      organizationId,
+      workspaceId,
+      role: "SUPER_ADMIN_ROOMIX",
+      securityRole: "SUPER_ADMIN_ROOMIX",
+      permissions: ["reservations:read", "reservations:write", "inventory:read"],
+      allowedPropertyIds: [],
+      canAccessAllProperties: true,
+    };
+  };
+
+  // Channel Manager outbox drain. Reuses channelManagerOutboxWorker.runOnce(),
+  // which delivers a single batch bounded by CHANNEL_MANAGER_OUTBOX_WORKER_BATCH_SIZE
+  // and uses the DB per-job lock (workerId) for idempotency across overlapping runs.
+  app.post(
+    "/api/internal/cron/channel-manager-outbox-drain",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const result = await channelManagerOutboxWorker.runOnce();
+      res.json({ ok: true, job: "channel-manager-outbox-drain", result });
+    }),
+  );
+
+  // Communication automations drain. Reuses communicationAutomationWorker.runOnce(),
+  // which calls drainCommunicationAutomationsOnce() bounded by
+  // COMMUNICATION_AUTOMATION_WORKER_BATCH_SIZE.
+  app.post(
+    "/api/internal/cron/communication-automations-drain",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const result = await communicationAutomationWorker.runOnce();
+      res.json({ ok: true, job: "communication-automations-drain", result });
+    }),
+  );
+
+  // Expire stale manual-payment reservations across all properties. Mirrors the
+  // sweep in scripts/expire-manual-payments.ts but reuses the shared store
+  // singletons (no per-call store.close() — they are process-lived in serverless).
+  app.post(
+    "/api/internal/cron/expire-manual-payments",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const systemContext = buildManualPaymentExpirySystemContext();
+      const now = new Date();
+      const properties = await getInventoryStore().listProperties(systemContext);
+      let expired = 0;
+      const expiredReservationIds: string[] = [];
+      for (const property of properties) {
+        const expiredReservations = await getGuestReservationStore().findExpiredManualPaymentReservations(
+          systemContext,
+          property.id,
+          now,
+        );
+        for (const reservation of expiredReservations) {
+          await getGuestReservationStore().expireManualPaymentReservation(
+            systemContext,
+            property.id,
+            reservation.id,
+            systemContext.actorUserId,
+            now,
+          );
+          expired += 1;
+          expiredReservationIds.push(reservation.id);
+        }
+      }
+      res.json({
+        ok: true,
+        job: "expire-manual-payments",
+        result: {
+          expired,
+          checkedProperties: properties.length,
+          expiredReservationIds,
+          now: now.toISOString(),
+        },
+      });
+    }),
+  );
+  // --- End internal cron endpoints --------------------------------------------
 
   app.post("/api/webhooks/channel-manager", (req, res) => {
     const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";

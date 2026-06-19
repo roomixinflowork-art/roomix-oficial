@@ -37,6 +37,25 @@ const LLM_CHAT_COMPLETIONS_URL = `${LLM_BASE_URL}/chat/completions`;
 const LLM_ENABLED =
   String(process.env.ROOMIX_AGENT_LLM_ENABLED || "").trim().toLowerCase() === "true";
 
+// Upstream timeout: a slow/hanging vendor call must abort and fall back to the
+// deterministic blocks instead of holding the serverless function until its
+// platform maxDuration (which surfaces to the client as a 504). Default 30s.
+const LLM_TIMEOUT_MS = Number(process.env.ROOMIX_AGENT_LLM_TIMEOUT_MS || 30000);
+
+const fetchWithTimeout = async (
+  url: string,
+  options: RequestInit,
+  timeoutMs: number,
+) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 // API key resolution shared by the OpenAI/NVIDIA-compatible path.
 const resolveLlmApiKey = () =>
   process.env.ROOMIX_AGENT_LLM_API_KEY ||
@@ -239,7 +258,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
     async generate(input) {
       // --- Chat Completions style (OpenAI-compatible, e.g. NVIDIA NIM) ------
       if (LLM_API_STYLE === "chat") {
-        const response = await fetch(LLM_CHAT_COMPLETIONS_URL, {
+        const response = await fetchWithTimeout(LLM_CHAT_COMPLETIONS_URL, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -254,7 +273,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
             max_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
             response_format: { type: "json_object" },
           }),
-        });
+        }, LLM_TIMEOUT_MS);
 
         if (!response.ok) {
           throw new Error(`LLM_PROVIDER_${response.status}`);
@@ -266,7 +285,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
       }
 
       // --- Responses style (default; preserves exact pre-existing behavior) -
-      const response = await fetch(OPENAI_RESPONSES_URL, {
+      const response = await fetchWithTimeout(OPENAI_RESPONSES_URL, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -279,7 +298,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
           max_output_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
           store: false,
         }),
-      });
+      }, LLM_TIMEOUT_MS);
 
       if (!response.ok) {
         throw new Error(`OPENAI_PROVIDER_${response.status}`);

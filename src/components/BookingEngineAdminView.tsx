@@ -198,40 +198,40 @@ const splitLines = (value: string) =>
     .filter(Boolean);
 
 const statusLabels: Record<string, string> = {
-  not_published: "Nao publicado",
-  in_preparation: "Em configuracao",
-  ready_to_publish: "Pronto para revisao",
+  not_published: "Não publicado",
+  in_preparation: "Em configuração",
+  ready_to_publish: "Pronto para revisão",
   published: "Publicado futuramente",
 };
 
 const templateFindings = [
-  "Logo no cabecalho e rodape",
+  "Logo no cabeçalho e rodapé",
   "Banner principal com busca por datas",
   "Galeria com capa e miniaturas",
-  "Quartos com nome publico, descricao, capacidade e fotos",
-  "Comodidades com icones",
+  "Quartos com nome público, descrição, capacidade e fotos",
+  "Comodidades com ícones",
   "Reserva lateral, taxas e pagamento",
-  "Politicas, localizacao, idiomas e rodape",
+  "Políticas, localização, idiomas e rodapé",
 ];
 
 const directTemplateRegistry = [
   {
     id: "motor-1-classico",
-    name: "Motor 1 classico",
+    name: "Motor 1 clássico",
     status: "available",
-    description: "Template real existente em /motor 1 classico.",
+    description: "Template real existente em /motor 1 clássico.",
   },
   {
     id: "motor-experience",
     name: "Motor Experience",
     status: "soon",
-    description: "Template futuro. Ainda nao existe no projeto.",
+    description: "Template futuro. Ainda não existe no projeto.",
   },
   {
     id: "motor-nature",
     name: "Motor Nature",
     status: "soon",
-    description: "Template futuro. Ainda nao existe no projeto.",
+    description: "Template futuro. Ainda não existe no projeto.",
   },
 ] as const;
 
@@ -249,9 +249,9 @@ const resolveTemplateId = (value?: string): DirectTemplateId =>
 const gallerySections = [
   { id: "banner", label: "Banner principal" },
   { id: "property", label: "Propriedade" },
-  { id: "common-areas", label: "Areas comuns" },
+  { id: "common-areas", label: "Áreas comuns" },
   { id: "rooms", label: "Quartos" },
-  { id: "footer", label: "Rodape" },
+  { id: "footer", label: "Rodapé" },
   { id: "highlight", label: "Destaque" },
   { id: "seo", label: "Redes sociais / SEO" },
 ] as const;
@@ -259,14 +259,14 @@ const gallerySections = [
 const categoryLabels: Record<string, string> = {
   connectivity: "Conectividade",
   climate: "Clima",
-  food: "Alimentacao",
+  food: "Alimentação",
   bathroom: "Banheiro",
   entertainment: "Entretenimento",
-  outdoor: "Areas externas",
-  services: "Servicos",
+  outdoor: "Áreas externas",
+  services: "Serviços",
   kitchen: "Cozinha",
   bedroom: "Quarto",
-  safety: "Seguranca",
+  safety: "Segurança",
   accessibility: "Acessibilidade",
   other: "Outros",
 };
@@ -318,20 +318,20 @@ const amenityPresets = [
   { key: "smart-tv", name: "Smart TV", icon: "Tv", category: "entertainment" },
   { key: "ar-condicionado", name: "Ar-condicionado", icon: "Wind", category: "climate" },
   { key: "aquecedor", name: "Aquecedor", icon: "Flame", category: "climate" },
-  { key: "cafe-da-manha", name: "Cafe da manha", icon: "Coffee", category: "food" },
-  { key: "almoco", name: "Almoco", icon: "Utensils", category: "food" },
+  { key: "cafe-da-manha", name: "Café da manhã", icon: "Coffee", category: "food" },
+  { key: "almoco", name: "Almoço", icon: "Utensils", category: "food" },
   { key: "restaurante", name: "Restaurante", icon: "Utensils", category: "food" },
   { key: "bar", name: "Bar", icon: "Wine", category: "food" },
   { key: "piscina", name: "Piscina", icon: "Waves", category: "outdoor" },
   { key: "garagem", name: "Garagem", icon: "ParkingCircle", category: "services" },
   { key: "lavanderia", name: "Lavanderia", icon: "Activity", category: "services" },
-  { key: "seguranca-24h", name: "Seguranca 24h", icon: "ShieldCheck", category: "safety" },
+  { key: "seguranca-24h", name: "Segurança 24h", icon: "ShieldCheck", category: "safety" },
   { key: "cozinha-equipada", name: "Cozinha equipada", icon: "Utensils", category: "kitchen" },
-  { key: "utensilios-cozinha", name: "Utensilios de cozinha", icon: "Utensils", category: "kitchen" },
-  { key: "chaleira-eletrica", name: "Chaleira eletrica", icon: "Coffee", category: "kitchen" },
+  { key: "utensilios-cozinha", name: "Utensílios de cozinha", icon: "Utensils", category: "kitchen" },
+  { key: "chaleira-eletrica", name: "Chaleira elétrica", icon: "Coffee", category: "kitchen" },
   { key: "geladeira", name: "Geladeira", icon: "Refrigerator", category: "kitchen" },
   { key: "micro-ondas", name: "Micro-ondas", icon: "Microwave", category: "kitchen" },
-  { key: "espresso", name: "Maquina de espresso", icon: "Coffee", category: "kitchen" },
+  { key: "espresso", name: "Máquina de espresso", icon: "Coffee", category: "kitchen" },
   { key: "banheiro-privativo", name: "Banheiro privativo", icon: "Bath", category: "bathroom" },
   { key: "chuveiro", name: "Chuveiro", icon: "ShowerHead", category: "bathroom" },
   { key: "secador", name: "Secador de cabelo", icon: "Wind", category: "bathroom" },
@@ -341,33 +341,33 @@ const amenityPresets = [
   { key: "guarda-roupas", name: "Guarda-roupas", icon: "DoorClosed", category: "bedroom" },
   { key: "cofre", name: "Cofre", icon: "Key", category: "safety" },
   { key: "varanda", name: "Varanda", icon: "Home", category: "outdoor" },
-  { key: "terraco", name: "Terraco", icon: "Home", category: "outdoor" },
+  { key: "terraco", name: "Terraço", icon: "Home", category: "outdoor" },
   { key: "churrasqueira", name: "Churrasqueira", icon: "Flame", category: "outdoor" },
   { key: "academia", name: "Academia", icon: "Dumbbell", category: "services" },
   { key: "biblioteca", name: "Biblioteca", icon: "BookOpen", category: "services" },
   { key: "bicicletas", name: "Aluguel de bicicletas", icon: "Bike", category: "services" },
   { key: "carros", name: "Aluguel de carros", icon: "ParkingCircle", category: "services" },
-  { key: "fumantes", name: "Espaco para fumantes", icon: "Flame", category: "other" },
-  { key: "limpeza", name: "Servico de limpeza", icon: "Sparkles", category: "services" },
+  { key: "fumantes", name: "Espaço para fumantes", icon: "Flame", category: "other" },
+  { key: "limpeza", name: "Serviço de limpeza", icon: "Sparkles", category: "services" },
   { key: "escadas", name: "Escadas", icon: "Activity", category: "accessibility" },
   { key: "acessibilidade", name: "Acessibilidade", icon: "Accessibility", category: "accessibility" },
 ] as const;
 
 const tabs: Array<{ id: DirectTab; label: string; icon: IconComponent }> = [
-  { id: "overview", label: "Visao Geral", icon: Rocket },
-  { id: "link", label: "Link e Integracao", icon: LinkIcon },
-  { id: "appearance", label: "Aparencia", icon: Palette },
-  { id: "content", label: "Conteudo", icon: FileText },
+  { id: "overview", label: "Visão Geral", icon: Rocket },
+  { id: "link", label: "Link e Integração", icon: LinkIcon },
+  { id: "appearance", label: "Aparência", icon: Palette },
+  { id: "content", label: "Conteúdo", icon: FileText },
   { id: "rooms", label: "Quartos no Motor", icon: Bed },
-  { id: "amenities", label: "Servicos e Comodidades", icon: Sparkles },
+  { id: "amenities", label: "Serviços e Comodidades", icon: Sparkles },
   { id: "gallery", label: "Galeria", icon: ImageIcon },
   { id: "sales", label: "Vendas e Regras", icon: Package },
   { id: "taxes", label: "Taxas", icon: Receipt },
   { id: "payments", label: "Pagamentos", icon: Wallet },
-  { id: "policies", label: "Politicas e Termos", icon: Shield },
+  { id: "policies", label: "Políticas e Termos", icon: Shield },
   { id: "languages", label: "Idiomas", icon: Languages },
   { id: "preview", label: "Preview Interno", icon: Eye },
-  { id: "publication", label: "Publicacao", icon: Lock },
+  { id: "publication", label: "Publicação", icon: Lock },
 ];
 
 const FieldLabel = ({ label, hint }: { label: string; hint?: string }) => (
@@ -592,7 +592,7 @@ const SaveBar = ({
   <div className="sticky bottom-0 z-20 -mx-5 mt-6 border-t border-border-subtle bg-white/95 px-5 py-3 shadow-[0_-10px_24px_rgba(15,23,42,0.06)] backdrop-blur">
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <p className="text-sm font-medium text-text-muted">
-        {dirty ? "Ha alteracoes locais nesta aba." : "Tudo salvo para esta propriedade."}
+        {dirty ? "Há alterações locais nesta aba." : "Tudo salvo para esta propriedade."}
       </p>
       <button
         type="button"
@@ -622,8 +622,8 @@ const PlanGate = ({
         <div className="flex items-start gap-3">
         <Lock size={18} className="mt-0.5" />
         <div>
-          <p className="text-sm font-bold">Seu plano nao inclui esta integracao.</p>
-          <p className="text-sm">Disponivel a partir do plano {minimum}. Solicite upgrade ou fale com suporte.</p>
+          <p className="text-sm font-bold">Seu plano não inclui esta integração.</p>
+          <p className="text-sm">Disponível a partir do plano {minimum}. Solicite upgrade ou fale com suporte.</p>
         </div>
         </div>
         <button
@@ -683,13 +683,13 @@ const TemplateRegistryPanel = ({
                     : "bg-surface-muted text-text-muted",
               )}
             >
-              {available ? (selected ? "Selecionado" : "Disponivel") : "Em breve"}
+              {available ? (selected ? "Selecionado" : "Disponível") : "Em breve"}
             </span>
           </div>
           {!available && (
             <p className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-text-muted">
               <Lock size={14} />
-              Nao selecionavel nesta etapa.
+              Não selecionável nesta etapa.
             </p>
           )}
         </button>
@@ -850,9 +850,9 @@ export const BookingEngineAdminView = ({
       setSettings(loadedSettings);
       setReadiness(loadedReadiness);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Falha ao carregar configuracao.";
+      const message = error instanceof Error ? error.message : "Falha ao carregar configuração.";
       setLoadError(message);
-      showToast("Nao foi possivel carregar o Roomix Direct desta propriedade.", "error");
+      showToast("Não foi possível carregar o Roomix Direct desta propriedade.", "error");
     } finally {
       setLoading(false);
     }
@@ -917,10 +917,10 @@ export const BookingEngineAdminView = ({
       setSettings(saved);
       clearDirty(section);
       await refreshReadiness();
-      showToast("Configuracao do Roomix Direct salva.", "success");
+      showToast("Configuração do Roomix Direct salva.", "success");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Falha ao salvar.";
-      showToast(message.includes("403") ? "Acesso negado para salvar esta propriedade." : "Falha ao salvar configuracao.", "error");
+      showToast(message.includes("403") ? "Acesso negado para salvar esta propriedade." : "Falha ao salvar configuração.", "error");
     } finally {
       setSavingSection(null);
     }
@@ -966,7 +966,7 @@ export const BookingEngineAdminView = ({
       <div className="flex min-h-[420px] items-center justify-center rounded-lg border border-border-subtle bg-white">
         <div className="flex items-center gap-3 text-sm font-bold text-text-muted">
           <RefreshSpinner />
-          Carregando configuracao property-scoped do Roomix Direct...
+          Carregando configuração property-scoped do Roomix Direct...
         </div>
       </div>
     );
@@ -978,9 +978,9 @@ export const BookingEngineAdminView = ({
         <div className="flex items-start gap-3 text-red-900">
           <ShieldAlert size={22} />
           <div>
-            <h2 className="text-lg font-black">Roomix Direct indisponivel para esta propriedade</h2>
+            <h2 className="text-lg font-black">Roomix Direct indisponível para esta propriedade</h2>
             <p className="mt-2 text-sm font-medium">
-              A resposta 401/403 nao recebe fallback local. Corrija o acesso e recarregue para evitar vazamento entre propriedades.
+              A resposta 401/403 não recebe fallback local. Corrija o acesso e recarregue para evitar vazamento entre propriedades.
             </p>
             <p className="mt-2 text-sm font-mono">{loadError}</p>
             <button
@@ -1008,7 +1008,7 @@ export const BookingEngineAdminView = ({
       enabled: existing?.enabled ?? false,
       photos: existing?.photos || [],
       amenityIds: existing?.amenityIds || [],
-      displayCapacity: existing?.displayCapacity || (capacity ? `${capacity} hospede(s)` : ""),
+      displayCapacity: existing?.displayCapacity || (capacity ? `${capacity} hóspede(s)` : ""),
       specificRules: existing?.specificRules || "",
       featured: existing?.featured || false,
     };
@@ -1133,7 +1133,7 @@ export const BookingEngineAdminView = ({
     <div
       data-testid="roomix-direct-scroll"
       tabIndex={0}
-      aria-label="Conteudo rolavel do Roomix Direct"
+      aria-label="Conteúdo rolável do Roomix Direct"
       className="h-full min-h-0 overflow-y-auto bg-surface-muted/5 p-4 pb-24 outline-none custom-scrollbar lg:p-5"
     >
       <div className="mx-auto max-w-[1500px] space-y-5">
@@ -1149,7 +1149,7 @@ export const BookingEngineAdminView = ({
                 <span className="rounded-full bg-emerald-50 px-3 py-1 text-sm font-bold text-emerald-700">Canal direto nativo</span>
               </div>
               <p className="mt-1 text-sm font-medium text-text-muted">
-                Configuracao administrativa do motor proprio da Roomix para <strong>{propertyName}</strong>.
+                Configuração administrativa do motor próprio da Roomix para <strong>{propertyName}</strong>.
               </p>
             </div>
           </div>
@@ -1163,8 +1163,8 @@ export const BookingEngineAdminView = ({
           <div className="flex items-start gap-2">
             <Info size={18} className="mt-0.5" />
             <p>
-              Publicacao publica, checkout real, disponibilidade real e gateway integrado continuam bloqueados nesta etapa.
-              Esta area salva apenas configuracoes por propriedade.
+              Publicação pública, checkout real, disponibilidade real e gateway integrado continuam bloqueados nesta etapa.
+              Esta área salva apenas configurações por propriedade.
             </p>
           </div>
         </div>
@@ -1196,8 +1196,8 @@ export const BookingEngineAdminView = ({
         <div className="space-y-5">
           {activeTab === "overview" && (
             <SectionShell
-              title="Visao Geral"
-              description="Status, prontidao, link reservado e proximos passos sem abrir publicacao real."
+              title="Visão Geral"
+              description="Status, prontidão, link reservado e próximos passos sem abrir publicação real."
               icon={Rocket}
             >
               <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
@@ -1228,7 +1228,7 @@ export const BookingEngineAdminView = ({
                           )}
                           <span className="min-w-0 flex-1 text-sm font-bold text-text-main">{item.label}</span>
                           <span className={cx("rounded-full px-2 py-1 text-sm font-bold", item.required ? "bg-amber-50 text-amber-800" : "bg-surface-muted text-text-muted")}>
-                            {item.required ? "Obrigatorio" : "Opcional"}
+                            {item.required ? "Obrigatório" : "Opcional"}
                           </span>
                         </div>
                       ))}
@@ -1237,9 +1237,9 @@ export const BookingEngineAdminView = ({
                 </div>
                 <div className="space-y-4">
                   <div className="rounded-lg border border-border-subtle bg-white p-4">
-                    <h4 className="text-base font-black text-text-main">Template real Motor 1 classico</h4>
+                    <h4 className="text-base font-black text-text-main">Template real Motor 1 clássico</h4>
                     <p className="mt-1 text-sm font-medium text-text-muted">
-                      Campos que alimentarao o template oficial existente na pasta do projeto.
+                      Campos que alimentarão o template oficial existente na pasta do projeto.
                     </p>
                     <div className="mt-3 space-y-2">
                       {templateFindings.map((item) => (
@@ -1251,12 +1251,12 @@ export const BookingEngineAdminView = ({
                     </div>
                   </div>
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-                    <h4 className="text-base font-black text-amber-900">Proximos passos</h4>
+                    <h4 className="text-base font-black text-amber-900">Próximos passos</h4>
                     <ol className="mt-3 space-y-2 text-sm font-medium text-amber-900">
-                      <li>1. Completar conteudo, politicas e pagamento manual.</li>
+                      <li>1. Completar conteúdo, políticas e pagamento manual.</li>
                       <li>2. Vincular tipos de quarto reais ao motor.</li>
                       <li>3. Revisar preview interno.</li>
-                      <li>4. Aguardar liberacao do motor publico.</li>
+                      <li>4. Aguardar liberação do motor público.</li>
                     </ol>
                   </div>
                 </div>
@@ -1266,7 +1266,7 @@ export const BookingEngineAdminView = ({
 
           {activeTab === "link" && (
             <SectionShell
-              title="Link e Integracao"
+              title="Link e Integração"
               description="Contrato administrativo para link, widget, GTM e pixels futuros, sem script real ativo."
               icon={LinkIcon}
             >
@@ -1278,7 +1278,7 @@ export const BookingEngineAdminView = ({
                     placeholder={suggestedSlug}
                     disabled={!canEdit}
                     onChange={(value) => updateObjectSection("linkIntegration", "slug", slugify(value))}
-                    hint="Padrao conceitual: roomixdirect.com.br/nome-da-propriedade."
+                    hint="Padrão conceitual: roomixdirect.com.br/nome-da-propriedade."
                   />
                   <div className="rounded-lg border border-border-subtle bg-surface-muted/40 p-4">
                     <p className="text-sm font-bold text-text-muted">Preview futuro reservado</p>
@@ -1290,7 +1290,7 @@ export const BookingEngineAdminView = ({
                       className="mt-3 inline-flex items-center gap-2 rounded-lg border border-border-subtle bg-white px-3 py-2 text-sm font-bold text-text-main hover:bg-surface-muted disabled:opacity-50"
                     >
                       <Copy size={16} />
-                      Usar sugestao
+                      Usar sugestão
                     </button>
                   </div>
                 </div>
@@ -1298,14 +1298,14 @@ export const BookingEngineAdminView = ({
                 <PlanGate allowed={planAllows(plan, "Starter")} minimum="Starter">
                   <div className="grid gap-4 lg:grid-cols-2">
                     <ToggleField
-                      label="Buscador incorporavel futuro"
+                      label="Buscador incorporável futuro"
                       checked={settings.linkIntegration.widgetEnabled}
                       disabled={!canEdit}
                       onChange={(value) => updateObjectSection("linkIntegration", "widgetEnabled", value)}
-                      hint="Disponivel em todos os planos como preparacao de contrato; script final ainda bloqueado."
+                      hint="Disponível em todos os planos como preparação de contrato; script final ainda bloqueado."
                     />
                     <TextField
-                      label="Texto do botao do widget"
+                      label="Texto do botão do widget"
                       value={settings.linkIntegration.widgetButtonText || ""}
                       placeholder="Reservar agora"
                       disabled={!canEdit}
@@ -1313,7 +1313,7 @@ export const BookingEngineAdminView = ({
                     />
                   </div>
                   <pre className="mt-4 overflow-auto rounded-lg bg-text-main p-4 text-sm font-medium text-white">
-{`<!-- Contrato futuro, ainda nao publico -->
+{`<!-- Contrato futuro, ainda não público -->
 <script src="https://roomixdirect.com.br/embed.js" data-roomix-property="${propertyId}"></script>`}
                   </pre>
                 </PlanGate>
@@ -1325,7 +1325,7 @@ export const BookingEngineAdminView = ({
                       checked={settings.linkIntegration.gtmEnabled}
                       disabled={!canEdit || !planAllows(plan, "Growth")}
                       onChange={(value) => updateObjectSection("linkIntegration", "gtmEnabled", value)}
-                      hint="Ativacao conforme plano. Nenhuma tag e injetada nesta etapa."
+                      hint="Ativação conforme plano. Nenhuma tag é injetada nesta etapa."
                     />
                     <div className="mt-3">
                       <TextField
@@ -1360,20 +1360,20 @@ export const BookingEngineAdminView = ({
                     </div>
                   </PlanGate>
                 </div>
-                <SaveBar section="Link e Integracao" dirty={isDirty("linkIntegration")} saving={savingSection === "linkIntegration"} disabled={!canEdit} onSave={() => void saveSection("linkIntegration", settings.linkIntegration)} />
+                <SaveBar section="Link e Integração" dirty={isDirty("linkIntegration")} saving={savingSection === "linkIntegration"} disabled={!canEdit} onSave={() => void saveSection("linkIntegration", settings.linkIntegration)} />
               </div>
             </SectionShell>
           )}
 
           {activeTab === "appearance" && (
             <SectionShell
-              title="Aparencia"
-              description="Paleta flexivel, logos e selecao do template real usado pelo preview interno."
+              title="Aparência"
+              description="Paleta flexível, logos e seleção do template real usado pelo preview interno."
               icon={Palette}
             >
               <div className="space-y-5">
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <TextField label="Logo da propriedade" value={settings.appearance.logoUrl || ""} placeholder="URL temporaria ou asset futuro" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "logoUrl", value)} />
+                  <TextField label="Logo da propriedade" value={settings.appearance.logoUrl || ""} placeholder="URL temporária ou asset futuro" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "logoUrl", value)} />
                   <TextField label="Favicon futuro" value={settings.appearance.faviconUrl || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "faviconUrl", value)} />
                   <SelectField
                     label="Template visual"
@@ -1389,7 +1389,7 @@ export const BookingEngineAdminView = ({
                     disabled={!canEdit}
                     onChange={(value) => updateObjectSection("appearance", "fontFamily", value)}
                     options={[
-                      { value: "roomix-default", label: "Padrao Roomix" },
+                      { value: "roomix-default", label: "Padrão Roomix" },
                       { value: "montserrat-playfair", label: "Montserrat + Playfair" },
                       { value: "serif-boutique", label: "Boutique serifada" },
                     ]}
@@ -1406,19 +1406,19 @@ export const BookingEngineAdminView = ({
                     Upload de imagens
                   </div>
                   <p className="text-sm font-medium text-text-muted">
-                    A UI ja reserva logo e favicon, mas storage/upload definitivo deve ser conectado no backend antes de aceitar arquivos reais.
+                    A UI já reserva logo e favicon, mas storage/upload definitivo deve ser conectado no backend antes de aceitar arquivos reais.
                   </p>
                 </div>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                   <ColorField label="Cor principal" value={settings.appearance.primaryColor} fallback="#1B3022" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "primaryColor", value)} />
-                  <ColorField label="Cor secundaria" value={settings.appearance.secondaryColor} fallback="#D9B382" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "secondaryColor", value)} />
+                  <ColorField label="Cor secundária" value={settings.appearance.secondaryColor} fallback="#D9B382" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "secondaryColor", value)} />
                   <ColorField label="Cor de destaque" value={settings.appearance.accentColor} fallback="#B7791F" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "accentColor", value)} />
                   <ColorField label="Fundo" value={settings.appearance.backgroundColor} fallback="#F8FAF7" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "backgroundColor", value)} />
-                  <ColorField label="Botoes" value={settings.appearance.buttonColor} fallback="#1B3022" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "buttonColor", value)} />
+                  <ColorField label="Botões" value={settings.appearance.buttonColor} fallback="#1B3022" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "buttonColor", value)} />
                   <ColorField label="Textos" value={settings.appearance.textColor} fallback="#1F2937" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "textColor", value)} />
-                  <ColorField label="Calendario" value={settings.appearance.calendarColor} fallback="#D9B382" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "calendarColor", value)} />
-                  <ColorField label="Cards / areas" value={settings.appearance.cardColor} fallback="#FFFFFF" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "cardColor", value)} />
-                  <ColorField label="Rodape" value={settings.appearance.footerColor} fallback="#1B3022" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "footerColor", value)} />
+                  <ColorField label="Calendário" value={settings.appearance.calendarColor} fallback="#D9B382" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "calendarColor", value)} />
+                  <ColorField label="Cards / áreas" value={settings.appearance.cardColor} fallback="#FFFFFF" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "cardColor", value)} />
+                  <ColorField label="Rodapé" value={settings.appearance.footerColor} fallback="#1B3022" disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "footerColor", value)} />
                 </div>
                 <div className="grid gap-4 lg:grid-cols-3">
                   <ToggleField label="Modo escuro futuro" checked={settings.appearance.darkMode} disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "darkMode", value)} />
@@ -1430,53 +1430,53 @@ export const BookingEngineAdminView = ({
                     options={[
                       { value: "rounded", label: "Levemente arredondado" },
                       { value: "sharp", label: "Reto" },
-                      { value: "pill", label: "Pill em botoes" },
+                      { value: "pill", label: "Pill em botões" },
                     ]}
                   />
                   <NumberField label="Raio de borda" value={settings.appearance.borderRadius} min={0} max={32} disabled={!canEdit} onChange={(value) => updateObjectSection("appearance", "borderRadius", value)} />
                 </div>
                 <AppearancePreview settings={settings} propertyName={contentName} />
-                <SaveBar section="Aparencia" dirty={isDirty("appearance")} saving={savingSection === "appearance"} disabled={!canEdit} onSave={() => void saveSection("appearance", settings.appearance)} />
+                <SaveBar section="Aparência" dirty={isDirty("appearance")} saving={savingSection === "appearance"} disabled={!canEdit} onSave={() => void saveSection("appearance", settings.appearance)} />
               </div>
             </SectionShell>
           )}
 
           {activeTab === "content" && (
             <SectionShell
-              title="Conteudo"
-              description="Textos comerciais e contatos exibidos ao hospede no motor."
+              title="Conteúdo"
+              description="Textos comerciais e contatos exibidos ao hóspede no motor."
               icon={FileText}
             >
               <div className="space-y-5">
                 <div className="grid gap-4 lg:grid-cols-2">
                   <TextField label="Nome comercial" value={settings.content.commercialName || ""} placeholder={propertyName} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "commercialName", value)} />
                   <TextField label="Slogan" value={settings.content.slogan || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "slogan", value)} />
-                  <TextAreaField label="Descricao curta" value={settings.content.shortDescription || ""} rows={3} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "shortDescription", value)} />
+                  <TextAreaField label="Descrição curta" value={settings.content.shortDescription || ""} rows={3} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "shortDescription", value)} />
                   <TextAreaField label="Mensagem de boas-vindas" value={settings.content.welcomeMessage || ""} rows={3} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "welcomeMessage", value)} />
-                  <TextAreaField label="Descricao completa" value={settings.content.fullDescription || ""} rows={6} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "fullDescription", value)} />
-                  <TextAreaField label="Instrucoes gerais para hospedes" value={settings.content.guestInstructions || ""} rows={6} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "guestInstructions", value)} />
-                  <TextField label="Localizacao exibida" value={settings.content.displayLocation || ""} placeholder={property.city || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "displayLocation", value)} />
-                  <TextField label="Endereco exibido" value={settings.content.displayAddress || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "displayAddress", value)} />
+                  <TextAreaField label="Descrição completa" value={settings.content.fullDescription || ""} rows={6} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "fullDescription", value)} />
+                  <TextAreaField label="Instruções gerais para hóspedes" value={settings.content.guestInstructions || ""} rows={6} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "guestInstructions", value)} />
+                  <TextField label="Localização exibida" value={settings.content.displayLocation || ""} placeholder={property.city || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "displayLocation", value)} />
+                  <TextField label="Endereço exibido" value={settings.content.displayAddress || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "displayAddress", value)} />
                   <TextField label="WhatsApp" value={settings.content.contactWhatsapp || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "contactWhatsapp", value)} />
                   <TextField label="Telefone" value={settings.content.contactPhone || ""} placeholder={property.phone || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "contactPhone", value)} />
                   <TextField label="E-mail de contato" value={settings.content.contactEmail || ""} placeholder={property.email || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "contactEmail", value)} />
-                  <TextField label="Texto de rodape" value={settings.content.footerText || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "footerText", value)} />
+                  <TextField label="Texto de rodapé" value={settings.content.footerText || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "footerText", value)} />
                   <TextField label="Instagram" value={settings.content.socialInstagram || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "socialInstagram", value)} />
                   <TextField label="Facebook" value={settings.content.socialFacebook || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "socialFacebook", value)} />
                   <TextField label="Site" value={settings.content.socialWebsite || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("content", "socialWebsite", value)} />
                 </div>
                 <div>
-                  <FieldLabel label="Diferenciais" hint="Itens curtos que alimentam secoes comerciais do template." />
+                  <FieldLabel label="Diferenciais" hint="Itens curtos que alimentam seções comerciais do template." />
                   <div className="mt-2">
                     <StringListEditor
                       values={settings.content.differentials}
                       disabled={!canEdit}
-                      placeholder="Ex: Cafe colonial incluso"
+                      placeholder="Ex: Café colonial incluso"
                       onChange={(values) => updateObjectSection("content", "differentials", values)}
                     />
                   </div>
                 </div>
-                <SaveBar section="Conteudo" dirty={isDirty("content")} saving={savingSection === "content"} disabled={!canEdit} onSave={() => void saveSection("content", settings.content)} />
+                <SaveBar section="Conteúdo" dirty={isDirty("content")} saving={savingSection === "content"} disabled={!canEdit} onSave={() => void saveSection("content", settings.content)} />
               </div>
             </SectionShell>
           )}
@@ -1484,11 +1484,11 @@ export const BookingEngineAdminView = ({
           {activeTab === "rooms" && (
             <SectionShell
               title="Quartos no Motor"
-              description="Le roomTypes e unidades reais; configura somente a exibicao publica por tipo de quarto."
+              description="Lê roomTypes e unidades reais; configura somente a exibição pública por tipo de quarto."
               icon={Bed}
             >
               {roomTypes.length === 0 ? (
-                <EmptyState icon={Bed} title="Cadastre tipos de quarto antes de configurar o motor." body="Nenhum quarto fake foi criado. O Roomix Direct precisa vincular a exibicao a roomTypes reais da propriedade." />
+                <EmptyState icon={Bed} title="Cadastre tipos de quarto antes de configurar o motor." body="Nenhum quarto fake foi criado. O Roomix Direct precisa vincular a exibição a roomTypes reais da propriedade." />
               ) : (
                 <div className="space-y-4">
                   {roomTypes.map((roomType, index) => {
@@ -1508,11 +1508,11 @@ export const BookingEngineAdminView = ({
                           </div>
                         </div>
                         <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                          <TextField label="Nome publico" value={display.publicName} disabled={!canEdit} placeholder={roomType.name} onChange={(value) => upsertRoomDisplay(roomType, { publicName: value })} />
-                          <NumberField label="Ordem de exibicao" value={display.displayOrder} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { displayOrder: value })} />
+                          <TextField label="Nome público" value={display.publicName} disabled={!canEdit} placeholder={roomType.name} onChange={(value) => upsertRoomDisplay(roomType, { publicName: value })} />
+                          <NumberField label="Ordem de exibição" value={display.displayOrder} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { displayOrder: value })} />
                           <TextField label="Capacidade exibida" value={display.displayCapacity} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { displayCapacity: value })} />
-                          <TextAreaField label="Descricao publica" value={display.publicDescription} rows={4} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { publicDescription: value })} />
-                          <TextAreaField label="Regras especificas" value={display.specificRules} rows={4} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { specificRules: value })} />
+                          <TextAreaField label="Descrição pública" value={display.publicDescription} rows={4} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { publicDescription: value })} />
+                          <TextAreaField label="Regras específicas" value={display.specificRules} rows={4} disabled={!canEdit} onChange={(value) => upsertRoomDisplay(roomType, { specificRules: value })} />
                           <RoomPhotosField
                             photos={display.photos || []}
                             disabled={!canEdit}
@@ -1522,7 +1522,7 @@ export const BookingEngineAdminView = ({
                         <div className="mt-4">
                           <FieldLabel label="Comodidades especificas do quarto" />
                           <div className="mt-2 flex flex-wrap gap-2">
-                            {activeRoomAmenities.length === 0 && <span className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Ative amenidades de escopo quarto na aba Servicos.</span>}
+                            {activeRoomAmenities.length === 0 && <span className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Ative amenidades de escopo quarto na aba Serviços.</span>}
                             {activeRoomAmenities.map((amenity) => {
                               const Icon = getIcon(amenity.icon);
                               const selected = display.amenityIds?.includes(amenity.id);
@@ -1559,8 +1559,8 @@ export const BookingEngineAdminView = ({
 
           {activeTab === "amenities" && (
             <SectionShell
-              title="Servicos e Comodidades"
-              description="Amenidades padrao e personalizadas separadas por propriedade e tipo de quarto."
+              title="Serviços e Comodidades"
+              description="Amenidades padrão e personalizadas separadas por propriedade e tipo de quarto."
               icon={Sparkles}
             >
               <div className="space-y-5">
@@ -1648,7 +1648,7 @@ export const BookingEngineAdminView = ({
           {activeTab === "gallery" && (
             <SectionShell
               title="Galeria"
-              description="Imagens por secao, com capa, legenda, alt text, ordem e remocao."
+              description="Imagens por seção, com capa, legenda, alt text, ordem e remoção."
               icon={ImageIcon}
             >
               <div className="space-y-5">
@@ -1658,7 +1658,7 @@ export const BookingEngineAdminView = ({
                     <div>
                       <h4 className="text-base font-black text-text-main">Upload real pendente</h4>
                       <p className="mt-1 text-sm font-medium text-text-muted">
-                        Use URLs temporarias ou assets existentes para preview. O envio para storage definitivo ainda deve ser conectado no backend.
+                        Use URLs temporárias ou assets existentes para preview. O envio para storage definitivo ainda deve ser conectado no backend.
                       </p>
                     </div>
                   </div>
@@ -1670,17 +1670,17 @@ export const BookingEngineAdminView = ({
                         </option>
                       ))}
                     </select>
-                    <textarea value={galleryDraft.urls} disabled={!canEdit} onChange={(event) => setGalleryDraft({ ...galleryDraft, urls: event.target.value })} rows={3} placeholder="Cole uma ou varias URLs, uma por linha." className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium" />
+                    <textarea value={galleryDraft.urls} disabled={!canEdit} onChange={(event) => setGalleryDraft({ ...galleryDraft, urls: event.target.value })} rows={3} placeholder="Cole uma ou várias URLs, uma por linha." className="rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium" />
                     <button type="button" disabled={!canEdit || !splitLines(galleryDraft.urls).length} onClick={addGalleryImages} className="inline-flex items-center justify-center gap-2 rounded-lg bg-text-main px-4 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted">
                       <Plus size={16} />
                       Inserir
                     </button>
                   </div>
                   <div className="mt-3 flex flex-col gap-2 rounded-lg border border-dashed border-border-subtle bg-white px-3 py-3 text-sm font-medium text-text-muted md:flex-row md:items-center md:justify-between">
-                    <span>Selecao multipla de arquivos ficara disponivel quando o storage real for conectado.</span>
+                    <span>Seleção múltipla de arquivos ficará disponível quando o storage real for conectado.</span>
                     <label className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-surface-hover px-3 py-2 text-sm font-bold text-text-muted">
                       <UploadCloud size={16} />
-                      Selecionar varias fotos
+                      Selecionar várias fotos
                       <input type="file" multiple disabled className="hidden" />
                     </label>
                   </div>
@@ -1714,7 +1714,7 @@ export const BookingEngineAdminView = ({
                         <span className="text-sm font-bold text-text-muted">{images.length} imagem(ns)</span>
                       </div>
                       {images.length === 0 ? (
-                        <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Nenhuma imagem nesta secao.</p>
+                        <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-text-muted">Nenhuma imagem nesta seção.</p>
                       ) : (
                         <div className="space-y-3">
                           {images.map((image) => (
@@ -1757,46 +1757,46 @@ export const BookingEngineAdminView = ({
           {activeTab === "sales" && (
             <SectionShell
               title="Vendas, Pacotes e Regras"
-              description="Regras comerciais do motor com referencia a Tarifas e Disponibilidade, sem duplicar tarifario."
+              description="Regras comerciais do motor com referência a Tarifas e Disponibilidade, sem duplicar tarifário."
               icon={Package}
             >
               <div className="space-y-5">
                 <div className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm font-medium text-blue-900">
-                  O Roomix Direct deve ler tarifas, disponibilidade, minimos e restricoes ja definidos em Tarifas e Disponibilidade sempre que esses dados existirem. Esta aba configura somente comportamento comercial do motor.
+                  O Roomix Direct deve ler tarifas, disponibilidade, mínimos e restrições já definidos em Tarifas e Disponibilidade sempre que esses dados existirem. Esta aba configura somente comportamento comercial do motor.
                 </div>
                 <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                  <NumberField label="Antecedencia minima (dias)" value={settings.salesRules.advanceBookingDays} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "advanceBookingDays", value)} />
-                  <NumberField label="Maximo de noites" value={settings.salesRules.maxNights} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxNights", value)} />
-                  <NumberField label="Maximo de unidades" value={settings.salesRules.maxUnitsPerBooking} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxUnitsPerBooking", value)} />
+                  <NumberField label="Antecedência mínima (dias)" value={settings.salesRules.advanceBookingDays} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "advanceBookingDays", value)} />
+                  <NumberField label="Máximo de noites" value={settings.salesRules.maxNights} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxNights", value)} />
+                  <NumberField label="Máximo de unidades" value={settings.salesRules.maxUnitsPerBooking} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxUnitsPerBooking", value)} />
                   <NumberField label="Disponibilidade em meses" value={settings.salesRules.availabilityMonths} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "availabilityMonths", value)} />
-                  <NumberField label="Minimo de noites padrao" value={settings.salesRules.minNights} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "minNights", value)} />
-                  <NumberField label="Idade minima crianca" value={settings.salesRules.childMinAge} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "childMinAge", value)} />
-                  <NumberField label="Maximo de criancas" value={settings.salesRules.maxChildren} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxChildren", value)} />
-                  <NumberField label="Acrescimo pessoa extra" value={settings.salesRules.extraGuestFee} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "extraGuestFee", value)} />
+                  <NumberField label="Mínimo de noites padrão" value={settings.salesRules.minNights} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "minNights", value)} />
+                  <NumberField label="Idade mínima criança" value={settings.salesRules.childMinAge} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "childMinAge", value)} />
+                  <NumberField label="Máximo de crianças" value={settings.salesRules.maxChildren} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "maxChildren", value)} />
+                  <NumberField label="Acréscimo pessoa extra" value={settings.salesRules.extraGuestFee} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "extraGuestFee", value)} />
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <ToggleField label="Mostrar proxima data disponivel" checked={settings.salesRules.showNextAvailable} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "showNextAvailable", value)} />
-                  <ToggleField label="Coletar dados dos hospedes" checked={settings.salesRules.collectGuestData} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "collectGuestData", value)} />
-                  <ToggleField label="Permitir criancas" checked={settings.salesRules.allowChildren} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "allowChildren", value)} />
+                  <ToggleField label="Mostrar próxima data disponível" checked={settings.salesRules.showNextAvailable} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "showNextAvailable", value)} />
+                  <ToggleField label="Coletar dados dos hóspedes" checked={settings.salesRules.collectGuestData} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "collectGuestData", value)} />
+                  <ToggleField label="Permitir crianças" checked={settings.salesRules.allowChildren} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "allowChildren", value)} />
                   <ToggleField label="Aceitar pets" checked={settings.salesRules.allowPets} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "allowPets", value)} />
                   <SelectField
-                    label="Cafe da manha"
+                    label="Café da manhã"
                     value={settings.salesRules.breakfastOption || "not_available"}
                     disabled={!canEdit}
                     onChange={(value) => updateObjectSection("salesRules", "breakfastOption", value)}
                     options={[
                       { value: "included", label: "Incluso" },
                       { value: "optional", label: "Opcional" },
-                      { value: "not_available", label: "Nao disponivel" },
+                      { value: "not_available", label: "Não disponível" },
                     ]}
                   />
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <TextAreaField label="Alta/baixa temporada e regras por periodo" value={settings.salesRules.seasonRules || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "seasonRules", value)} />
-                  <TextAreaField label="Regras de ocupacao e regras especiais" value={settings.salesRules.occupancyRules || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "occupancyRules", value)} />
-                  <TextAreaField label="Politicas comerciais exibidas" value={settings.salesRules.commercialPolicies || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "commercialPolicies", value)} />
+                  <TextAreaField label="Alta/baixa temporada e regras por período" value={settings.salesRules.seasonRules || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "seasonRules", value)} />
+                  <TextAreaField label="Regras de ocupação e regras especiais" value={settings.salesRules.occupancyRules || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "occupancyRules", value)} />
+                  <TextAreaField label="Políticas comerciais exibidas" value={settings.salesRules.commercialPolicies || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("salesRules", "commercialPolicies", value)} />
                   <div>
-                    <FieldLabel label="Servicos adicionais" />
+                    <FieldLabel label="Serviços adicionais" />
                     <div className="mt-2 flex gap-2">
                       <input value={serviceDraft} disabled={!canEdit} onChange={(event) => setServiceDraft(event.target.value)} placeholder="Ex: Traslado aeroporto" className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-white px-3 py-2.5 text-sm font-medium" />
                       <button type="button" disabled={!canEdit || !serviceDraft.trim()} onClick={() => {
@@ -1823,7 +1823,7 @@ export const BookingEngineAdminView = ({
                   <h4 className="text-base font-black text-text-main">Pacotes</h4>
                   <div className="mt-3 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
                     <input value={packageDraft.name} disabled={!canEdit} onChange={(event) => setPackageDraft({ ...packageDraft, name: event.target.value })} placeholder="Nome do pacote" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
-                    <input value={packageDraft.description} disabled={!canEdit} onChange={(event) => setPackageDraft({ ...packageDraft, description: event.target.value })} placeholder="Descricao curta" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
+                    <input value={packageDraft.description} disabled={!canEdit} onChange={(event) => setPackageDraft({ ...packageDraft, description: event.target.value })} placeholder="Descrição curta" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
                     <button type="button" disabled={!canEdit || !packageDraft.name.trim()} onClick={addPackage} className="inline-flex items-center gap-2 rounded-lg bg-text-main px-4 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted">
                       <Plus size={16} />
                       Adicionar
@@ -1851,7 +1851,7 @@ export const BookingEngineAdminView = ({
           )}
 
           {activeTab === "taxes" && (
-            <SectionShell title="Taxas" description="Taxas que aparecerao futuramente no resumo/checkout do hospede." icon={Receipt}>
+            <SectionShell title="Taxas" description="Taxas que aparecerão futuramente no resumo/checkout do hóspede." icon={Receipt}>
               <div className="space-y-5">
                 <div className="grid gap-3 lg:grid-cols-[1fr_170px_160px_190px_auto]">
                   <input value={taxDraft.name} disabled={!canEdit} onChange={(event) => setTaxDraft({ ...taxDraft, name: event.target.value })} placeholder="Taxa de limpeza" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
@@ -1862,8 +1862,8 @@ export const BookingEngineAdminView = ({
                   <input type="number" value={taxDraft.value} disabled={!canEdit} onChange={(event) => setTaxDraft({ ...taxDraft, value: Number(event.target.value) })} className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
                   <select value={taxDraft.frequency} disabled={!canEdit} onChange={(event) => setTaxDraft({ ...taxDraft, frequency: event.target.value as any })} className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-bold">
                     <option value="per_reservation">Por reserva</option>
-                    <option value="per_night">Por diaria</option>
-                    <option value="per_guest">Por hospede</option>
+                    <option value="per_night">Por diária</option>
+                    <option value="per_guest">Por hóspede</option>
                   </select>
                   <button type="button" disabled={!canEdit || !taxDraft.name.trim()} onClick={addTax} className="inline-flex items-center justify-center gap-2 rounded-lg bg-text-main px-4 py-2.5 text-sm font-bold text-white disabled:bg-surface-hover disabled:text-text-muted">
                     <Plus size={16} />
@@ -1871,7 +1871,7 @@ export const BookingEngineAdminView = ({
                   </button>
                 </div>
                 <div className="space-y-3">
-                  {settings.taxes.length === 0 && <EmptyState icon={Receipt} title="Nenhuma taxa configurada." body="Adicione taxa de servico, limpeza, garagem, pet, turismo ou taxa personalizada." />}
+                  {settings.taxes.length === 0 && <EmptyState icon={Receipt} title="Nenhuma taxa configurada." body="Adicione taxa de serviço, limpeza, garagem, pet, turismo ou taxa personalizada." />}
                   {settings.taxes.map((tax) => (
                     <TaxRow key={tax.id} tax={tax} disabled={!canEdit} onChange={(patch) => replaceSection("taxes", settings.taxes.map((item) => (item.id === tax.id ? { ...item, ...patch } : item)))} onRemove={() => replaceSection("taxes", settings.taxes.filter((item) => item.id !== tax.id))} />
                   ))}
@@ -1882,7 +1882,7 @@ export const BookingEngineAdminView = ({
           )}
 
           {activeTab === "payments" && (
-            <SectionShell title="Pagamentos" description="Gateways futuros e pagamentos manuais sem armazenamento inseguro de cartao." icon={Wallet}>
+            <SectionShell title="Pagamentos" description="Gateways futuros e pagamentos manuais sem armazenamento inseguro de cartão." icon={Wallet}>
               <div className="space-y-5">
                 <div className="grid gap-4 lg:grid-cols-2">
                   <PlanGate allowed={planAllows(plan, "Evolution")} minimum="Evolution">
@@ -1900,7 +1900,7 @@ export const BookingEngineAdminView = ({
                           className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-white px-4 py-3 text-left text-sm font-bold hover:bg-surface-muted disabled:opacity-60"
                         >
                           <span className="flex items-center gap-2"><CreditCard size={18} />{gateway}</span>
-                          <span className="text-text-muted">Solicitar integracao</span>
+                          <span className="text-text-muted">Solicitar integração</span>
                         </button>
                       ))}
                     </div>
@@ -1909,9 +1909,9 @@ export const BookingEngineAdminView = ({
                     <div className="flex items-start gap-3">
                       <ShieldAlert size={22} className="mt-0.5" />
                       <div>
-                        <h4 className="text-base font-black">Alerta de seguranca PCI</h4>
+                        <h4 className="text-base font-black">Alerta de segurança PCI</h4>
                         <p className="mt-1 text-sm font-medium">
-                          Esta etapa nao coleta, armazena ou exibe PAN/CVV. Cartao manual significa pagamento presencial ou futuro recurso seguro.
+                          Esta etapa não coleta, armazena ou exibe PAN/CVV. Cartão manual significa pagamento presencial ou futuro recurso seguro.
                         </p>
                       </div>
                     </div>
@@ -1919,29 +1919,29 @@ export const BookingEngineAdminView = ({
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   <ToggleField label="Pix manual" checked={settings.paymentConfig.pixManual} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "pixManual", value)} />
-                  <ToggleField label="Transferencia bancaria" checked={settings.paymentConfig.bankTransfer} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "bankTransfer", value)} />
-                  <ToggleField label="Deposito antecipado" checked={settings.paymentConfig.deposit} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "deposit", value)} />
+                  <ToggleField label="Transferência bancária" checked={settings.paymentConfig.bankTransfer} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "bankTransfer", value)} />
+                  <ToggleField label="Depósito antecipado" checked={settings.paymentConfig.deposit} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "deposit", value)} />
                   <ToggleField label="Pagamento na propriedade" checked={settings.paymentConfig.payAtProperty} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "payAtProperty", value)} />
-                  <ToggleField label="Cartao presencial" checked={settings.paymentConfig.cardAtProperty} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "cardAtProperty", value)} hint="Nao habilita coleta de cartao no checkout." />
+                  <ToggleField label="Cartão presencial" checked={settings.paymentConfig.cardAtProperty} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "cardAtProperty", value)} hint="Não habilita coleta de cartão no checkout." />
                   <TextField label="Link externo de pagamento" value={settings.paymentConfig.externalPaymentLink || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "externalPaymentLink", value)} />
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   <SelectField
-                    label="Percentual de deposito"
+                    label="Percentual de depósito"
                     value={String(settings.paymentConfig.depositPercent ?? 0)}
                     disabled={!canEdit}
                     onChange={(value) => updateObjectSection("paymentConfig", "depositPercent", Number(value))}
                     options={[0, 25, 30, 50, 100].map((value) => ({ value: String(value), label: `${value}%` }))}
                   />
-                  <NumberField label="Valor customizado de deposito" value={settings.paymentConfig.depositCustomValue} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "depositCustomValue", value)} />
+                  <NumberField label="Valor customizado de depósito" value={settings.paymentConfig.depositCustomValue} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "depositCustomValue", value)} />
                   <TextField label="Chave Pix" value={settings.paymentConfig.pixKey || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "pixKey", value)} />
                   <TextField label="Imagem/QR Code Pix" value={settings.paymentConfig.pixQrCodeUrl || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "pixQrCodeUrl", value)} />
                   <NumberField label="Prazo para pagamento (horas)" value={settings.paymentConfig.paymentDeadlineHours} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "paymentDeadlineHours", value)} />
-                  <NumberField label="Cancelar se nao pagar (horas)" value={settings.paymentConfig.autoCancelHours} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "autoCancelHours", value)} />
+                  <NumberField label="Cancelar se não pagar (horas)" value={settings.paymentConfig.autoCancelHours} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "autoCancelHours", value)} />
                   <TextField label="WhatsApp para comprovante" value={settings.paymentConfig.proofWhatsapp || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "proofWhatsapp", value)} />
                   <TextField label="E-mail para comprovante" value={settings.paymentConfig.proofEmail || ""} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "proofEmail", value)} />
-                  <TextAreaField label="Dados bancarios" value={settings.paymentConfig.bankDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "bankDetails", value)} />
-                  <TextAreaField label="Instrucoes para pagamento" value={settings.paymentConfig.paymentInstructions || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "paymentInstructions", value)} />
+                  <TextAreaField label="Dados bancários" value={settings.paymentConfig.bankDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "bankDetails", value)} />
+                  <TextAreaField label="Instruções para pagamento" value={settings.paymentConfig.paymentInstructions || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("paymentConfig", "paymentInstructions", value)} />
                 </div>
                 <SaveBar section="Pagamentos" dirty={isDirty("paymentConfig")} saving={savingSection === "paymentConfig"} disabled={!canEdit} onSave={() => void saveSection("paymentConfig", settings.paymentConfig)} />
               </div>
@@ -1949,58 +1949,58 @@ export const BookingEngineAdminView = ({
           )}
 
           {activeTab === "policies" && (
-            <SectionShell title="Politicas e Termos" description="Textos legais e operacionais que serao exibidos no motor publico." icon={Shield}>
+            <SectionShell title="Políticas e Termos" description="Textos legais e operacionais que serão exibidos no motor público." icon={Shield}>
               <div className="space-y-5">
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <TextAreaField label="Politica de cancelamento" value={settings.policies.cancellationPolicy || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "cancellationPolicy", value)} />
-                  <TextAreaField label="Termos e condicoes" value={settings.policies.termsAndConditions || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "termsAndConditions", value)} />
+                  <TextAreaField label="Política de cancelamento" value={settings.policies.cancellationPolicy || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "cancellationPolicy", value)} />
+                  <TextAreaField label="Termos e condições" value={settings.policies.termsAndConditions || ""} rows={5} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "termsAndConditions", value)} />
                 </div>
                 <div className="rounded-lg border border-border-subtle bg-white p-4">
                   <h4 className="text-base font-black text-text-main">Check-in e Check-out</h4>
                   <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                    <TextField label="Horario de check-in" value={settings.policies.checkInTime || ""} placeholder={property.checkInTime || "15:00"} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkInTime", value)} />
-                    <TextField label="Horario de check-out" value={settings.policies.checkOutTime || ""} placeholder={property.checkOutTime || "12:00"} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkOutTime", value)} />
-                    <TextAreaField label="Instrucoes de check-in" value={settings.policies.checkInDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkInDetails", value)} />
-                    <TextAreaField label="Instrucoes de check-out" value={settings.policies.checkOutDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkOutDetails", value)} />
+                    <TextField label="Horário de check-in" value={settings.policies.checkInTime || ""} placeholder={property.checkInTime || "15:00"} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkInTime", value)} />
+                    <TextField label="Horário de check-out" value={settings.policies.checkOutTime || ""} placeholder={property.checkOutTime || "12:00"} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkOutTime", value)} />
+                    <TextAreaField label="Instruções de check-in" value={settings.policies.checkInDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkInDetails", value)} />
+                    <TextAreaField label="Instruções de check-out" value={settings.policies.checkOutDetails || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "checkOutDetails", value)} />
                     <div className="lg:col-span-2">
-                      <TextAreaField label="Observacoes adicionais" value={settings.policies.generalInstructions || ""} rows={3} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "generalInstructions", value)} />
+                      <TextAreaField label="Observações adicionais" value={settings.policies.generalInstructions || ""} rows={3} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "generalInstructions", value)} />
                     </div>
                   </div>
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <TextAreaField label="Politica para criancas" value={settings.policies.childrenPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "childrenPolicy", value)} />
-                  <TextAreaField label="Politica para pets" value={settings.policies.petPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "petPolicy", value)} />
+                  <TextAreaField label="Política para crianças" value={settings.policies.childrenPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "childrenPolicy", value)} />
+                  <TextAreaField label="Política para pets" value={settings.policies.petPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "petPolicy", value)} />
                   <TextAreaField label="LGPD / consentimento" value={settings.policies.lgpdConsent || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "lgpdConsent", value)} />
-                  <TextAreaField label="Politica de pagamento" value={settings.policies.paymentPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "paymentPolicy", value)} />
-                  <TextAreaField label="Politica de no-show" value={settings.policies.noShowPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "noShowPolicy", value)} />
+                  <TextAreaField label="Política de pagamento" value={settings.policies.paymentPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "paymentPolicy", value)} />
+                  <TextAreaField label="Política de no-show" value={settings.policies.noShowPolicy || ""} rows={4} disabled={!canEdit} onChange={(value) => updateObjectSection("policies", "noShowPolicy", value)} />
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div>
                     <FieldLabel label="Regras da casa" />
                     <div className="mt-2">
-                      <StringListEditor values={settings.policies.houseRules} disabled={!canEdit} placeholder="Ex: Ambiente nao fumante" onChange={(values) => updateObjectSection("policies", "houseRules", values)} />
+                      <StringListEditor values={settings.policies.houseRules} disabled={!canEdit} placeholder="Ex: Ambiente não fumante" onChange={(values) => updateObjectSection("policies", "houseRules", values)} />
                     </div>
                   </div>
                   <div>
-                    <FieldLabel label="Documentos obrigatorios" />
+                    <FieldLabel label="Documentos obrigatórios" />
                     <div className="mt-2">
                       <StringListEditor values={settings.policies.requiredDocuments} disabled={!canEdit} placeholder="Ex: Documento com foto" onChange={(values) => updateObjectSection("policies", "requiredDocuments", values)} />
                     </div>
                   </div>
                 </div>
-                <SaveBar section="Politicas" dirty={isDirty("policies")} saving={savingSection === "policies"} disabled={!canEdit} onSave={() => void saveSection("policies", settings.policies)} />
+                <SaveBar section="Políticas" dirty={isDirty("policies")} saving={savingSection === "policies"} disabled={!canEdit} onSave={() => void saveSection("policies", settings.policies)} />
               </div>
             </SectionShell>
           )}
 
           {activeTab === "languages" && (
-            <SectionShell title="Idiomas" description="Ativacao de PT-BR, EN e ES para seletor futuro de idiomas." icon={Languages}>
+            <SectionShell title="Idiomas" description="Ativação de PT-BR, EN e ES para seletor futuro de idiomas." icon={Languages}>
               <div className="space-y-4">
                 {settings.languages.map((language) => (
                   <div key={language.code} className="grid gap-3 rounded-lg border border-border-subtle bg-white p-4 md:grid-cols-[1fr_auto_auto] md:items-center">
                     <div>
                       <h4 className="text-base font-black text-text-main">{language.label}</h4>
-                      <p className="text-sm font-medium text-text-muted">{language.code === "pt-BR" ? "Ativo por padrao" : "Pode ser ativado quando o conteudo estiver pronto."}</p>
+                      <p className="text-sm font-medium text-text-muted">{language.code === "pt-BR" ? "Ativo por padrão" : "Pode ser ativado quando o conteúdo estiver pronto."}</p>
                     </div>
                     <ToggleField
                       label="Ativo"
@@ -2032,7 +2032,7 @@ export const BookingEngineAdminView = ({
                           language.isDefault ? "border-text-main bg-text-main text-white" : "border-border-subtle text-text-main",
                         )}
                       >
-                        Idioma padrao
+                        Idioma padrão
                       </button>
                       <button
                         type="button"
@@ -2050,7 +2050,7 @@ export const BookingEngineAdminView = ({
                           language.contentComplete ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-border-subtle text-text-muted",
                         )}
                       >
-                        Conteudo completo
+                        Conteúdo completo
                       </button>
                     </div>
                   </div>
@@ -2061,13 +2061,13 @@ export const BookingEngineAdminView = ({
           )}
 
           {activeTab === "preview" && (
-            <SectionShell title="Preview Interno" description="Abre o template real Motor 1 classico em rota local, sem publicacao e sem checkout real." icon={Eye}>
+            <SectionShell title="Preview Interno" description="Abre o template real Motor 1 clássico em rota local, sem publicação e sem checkout real." icon={Eye}>
               <div className="space-y-4">
                 <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900 lg:flex-row lg:items-center lg:justify-between">
                   <div>
-                    <h4 className="text-base font-black">Preview interno - nao publicado</h4>
+                    <h4 className="text-base font-black">Preview interno - não publicado</h4>
                     <p className="mt-1 text-sm font-medium">
-                      Abre o template real da pasta Motor 1 classico em tela inteira. Publicacao, disponibilidade real, checkout e pagamento continuam bloqueados.
+                      Abre o template real da pasta Motor 1 clássico em tela inteira. Publicação, disponibilidade real, checkout e pagamento continuam bloqueados.
                     </p>
                     <p className="mt-2 break-all text-sm font-mono">{internalPreviewPath}</p>
                   </div>
@@ -2083,9 +2083,9 @@ export const BookingEngineAdminView = ({
                 </div>
                 <TemplateRegistryPanel selectedTemplate={selectedTemplateId} disabled />
                 <div className="rounded-lg border border-border-subtle bg-white p-4">
-                  <h4 className="text-base font-black text-text-main">Motor 1 classico e a fonte visual oficial</h4>
+                  <h4 className="text-base font-black text-text-main">Motor 1 clássico é a fonte visual oficial</h4>
                   <p className="mt-1 text-sm font-medium text-text-muted">
-                    Este painel administrativo apenas envia configuracoes property-scoped para o template real. O preview completo abre na rota local acima, sem moldura administrativa.
+                    Este painel administrativo apenas envia configurações property-scoped para o template real. O preview completo abre na rota local acima, sem moldura administrativa.
                   </p>
                 </div>
               </div>
@@ -2093,32 +2093,32 @@ export const BookingEngineAdminView = ({
           )}
 
           {activeTab === "publication" && (
-            <SectionShell title="Publicacao" description="Publicacao bloqueada ate o motor publico estar pronto." icon={Lock}>
+            <SectionShell title="Publicação" description="Publicação bloqueada até o motor público estar pronto." icon={Lock}>
               <div className="space-y-5">
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-amber-900">
                   <div className="flex items-start gap-3">
                     <Lock size={24} />
                     <div>
-                      <h4 className="text-lg font-black">A publicacao esta bloqueada</h4>
+                      <h4 className="text-lg font-black">A publicação está bloqueada</h4>
                       <p className="mt-1 text-sm font-medium">
-                        A publicacao sera liberada quando o motor publico estiver pronto. O botao de publicar permanece indisponivel nesta etapa.
+                        A publicação será liberada quando o motor público estiver pronto. O botão de publicar permanece indisponível nesta etapa.
                       </p>
                     </div>
                   </div>
                   <button type="button" disabled className="mt-4 inline-flex items-center gap-2 rounded-lg bg-surface-hover px-4 py-2.5 text-sm font-bold text-text-muted">
                     <Lock size={16} />
-                    Publicar indisponivel
+                    Publicar indisponível
                   </button>
                 </div>
                 <div className="grid gap-4 lg:grid-cols-4">
                   <StatusBox label="Status" value={statusLabels[settings.publicationStatus]} />
                   <StatusBox label="Readiness" value={`${readinessScore}%`} />
                   <StatusBox label="Link futuro" value={settings.linkIntegration.slug ? "Reservado" : "Sugerido"} />
-                  <StatusBox label="Checkout" value="Nao implementado" />
+                  <StatusBox label="Checkout" value="Não implementado" />
                 </div>
                 {isSuperadmin ? (
                   <div className="rounded-lg border border-border-subtle bg-text-main p-4 text-white">
-                    <h4 className="text-base font-black">Diagnostico tecnico superadmin</h4>
+                    <h4 className="text-base font-black">Diagnóstico técnico superadmin</h4>
                     <div className="mt-3 grid gap-2 text-sm font-mono md:grid-cols-2">
                       <p>propertyId: {settings.propertyId}</p>
                       <p>settings.updatedAt: {settings.updatedAt}</p>
@@ -2130,7 +2130,7 @@ export const BookingEngineAdminView = ({
                   </div>
                 ) : (
                   <p className="rounded-lg border border-border-subtle bg-white p-4 text-sm font-medium text-text-muted">
-                    Detalhes tecnicos ficam ocultos para clientes. Voce pode continuar preenchendo as abas e revisar o preview interno.
+                    Detalhes técnicos ficam ocultos para clientes. Você pode continuar preenchendo as abas e revisar o preview interno.
                   </p>
                 )}
               </div>
@@ -2184,7 +2184,7 @@ export const BookingEngineInternalPreviewPage = ({
       })
       .catch((loadError) => {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "Preview indisponivel.");
+          setError(loadError instanceof Error ? loadError.message : "Preview indisponível.");
         }
       })
       .finally(() => {
@@ -2210,7 +2210,7 @@ export const BookingEngineInternalPreviewPage = ({
       .catch((loadError) => {
         if (cancelled) return;
         setRatesStatus("error");
-        setRatesError(loadError instanceof Error ? loadError.message : "Tarifas indisponiveis.");
+        setRatesError(loadError instanceof Error ? loadError.message : "Tarifas indisponíveis.");
       });
     return () => {
       cancelled = true;
@@ -2228,12 +2228,12 @@ export const BookingEngineInternalPreviewPage = ({
       <div className="flex h-10 items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-3 text-amber-900 md:px-5">
         <div className="flex min-w-0 items-center gap-2 text-xs font-black uppercase tracking-widest">
           <Eye size={15} className="shrink-0" />
-          <span className="shrink-0">Preview interno - nao publicado</span>
+          <span className="shrink-0">Preview interno - não publicado</span>
           <span className="hidden truncate font-mono normal-case tracking-normal text-amber-800 md:block">{localPath}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="hidden rounded-full bg-white px-2.5 py-1 text-xs font-black text-amber-900 sm:inline-flex">
-            {directTemplateRegistry.find((template) => template.id === resolvedTemplateId)?.name || "Motor 1 classico"}
+            {directTemplateRegistry.find((template) => template.id === resolvedTemplateId)?.name || "Motor 1 clássico"}
           </span>
           <button
             type="button"
@@ -2261,9 +2261,9 @@ export const BookingEngineInternalPreviewPage = ({
             <div className="flex items-start gap-3">
               <ShieldAlert size={22} />
               <div>
-                <h2 className="text-lg font-black">Preview interno indisponivel</h2>
+                <h2 className="text-lg font-black">Preview interno indisponível</h2>
                 <p className="mt-2 text-sm font-medium">
-                  A rota nao usa fallback local em erro 401/403, para evitar vazamento entre propriedades.
+                  A rota não usa fallback local em erro 401/403, para evitar vazamento entre propriedades.
                 </p>
                 <p className="mt-2 text-sm font-mono">{error}</p>
               </div>
@@ -2428,7 +2428,7 @@ const AppearancePreview = ({ settings, propertyName }: { settings: BookingEngine
         </div>
       </div>
       <div className="mt-3 grid gap-3 md:grid-cols-3">
-        {["Busca", "Quarto", "Politicas"].map((item) => (
+        {["Busca", "Quarto", "Políticas"].map((item) => (
           <div key={item} className="rounded-lg border border-black/5 p-3" style={{ background: card, color: text }}>
             <p className="text-sm font-black">{item}</p>
             <p className="mt-1 text-sm opacity-70">Resumo das cores configuradas para o template selecionado.</p>
@@ -2467,7 +2467,7 @@ const RoomPhotosField = ({
       <div>
         <FieldLabel
           label="Fotos do quarto"
-          hint="Cole uma ou varias URLs, uma por linha. Upload real para storage segue pendente."
+          hint="Cole uma ou várias URLs, uma por linha. Upload real para storage segue pendente."
         />
         <div className="mt-2 grid gap-2 md:grid-cols-[1fr_auto]">
           <textarea
@@ -2578,14 +2578,14 @@ const TaxRow = ({
     <input type="number" value={tax.value} disabled={disabled} onChange={(event) => onChange({ value: Number(event.target.value) })} className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium" />
     <select value={tax.frequency} disabled={disabled} onChange={(event) => onChange({ frequency: event.target.value as any })} className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-bold">
       <option value="per_reservation">Por reserva</option>
-      <option value="per_night">Por diaria</option>
-      <option value="per_guest">Por hospede</option>
+      <option value="per_night">Por diária</option>
+      <option value="per_guest">Por hóspede</option>
     </select>
     <div className="flex gap-2">
       <button type="button" disabled={disabled} onClick={() => onChange({ enabled: !tax.enabled })} className={cx("rounded-lg px-3 py-2 text-sm font-bold", tax.enabled ? "bg-emerald-50 text-emerald-700" : "bg-surface-muted text-text-muted")}>{tax.enabled ? "Ativa" : "Inativa"}</button>
-      <button type="button" disabled={disabled} onClick={() => onChange({ visibleToGuest: !tax.visibleToGuest })} className={cx("rounded-lg px-3 py-2 text-sm font-bold", tax.visibleToGuest ? "bg-blue-50 text-blue-700" : "bg-surface-muted text-text-muted")}>Visivel</button>
+      <button type="button" disabled={disabled} onClick={() => onChange({ visibleToGuest: !tax.visibleToGuest })} className={cx("rounded-lg px-3 py-2 text-sm font-bold", tax.visibleToGuest ? "bg-blue-50 text-blue-700" : "bg-surface-muted text-text-muted")}>Visível</button>
     </div>
     <button type="button" disabled={disabled} onClick={onRemove} className="rounded-lg border border-red-100 p-2 text-state-unpaid hover:bg-red-50"><Trash2 size={16} /></button>
-    <input value={tax.publicDescription || ""} disabled={disabled} onChange={(event) => onChange({ publicDescription: event.target.value })} placeholder="Descricao publica" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium lg:col-span-6" />
+    <input value={tax.publicDescription || ""} disabled={disabled} onChange={(event) => onChange({ publicDescription: event.target.value })} placeholder="Descrição pública" className="rounded-lg border border-border-subtle px-3 py-2.5 text-sm font-medium lg:col-span-6" />
   </div>
 );

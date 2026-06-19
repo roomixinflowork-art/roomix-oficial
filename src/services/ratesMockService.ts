@@ -91,7 +91,7 @@ export const buildMockRateTemplates = (
       {
         id: "beta-standard",
         propertyId,
-        name: "Tarifa Padrao Beta",
+        name: "Tarifa Padrão Beta",
         description: "Base recorrente usada pela propriedade Beta.",
         baseAmount: 179,
         currency,
@@ -104,7 +104,7 @@ export const buildMockRateTemplates = (
         id: "beta-event",
         propertyId,
         name: "Evento Beta",
-        description: "Periodo local de maior demanda da Beta.",
+        description: "Período local de maior demanda da Beta.",
         baseAmount: 280,
         currency,
         status: "active",
@@ -116,7 +116,7 @@ export const buildMockRateTemplates = (
         id: "beta-weekend",
         propertyId,
         name: "Fim de semana Beta",
-        description: "Ajuste leve para sexta e sabado.",
+        description: "Ajuste leve para sexta e sábado.",
         baseAmount: 219,
         currency,
         status: "active",
@@ -131,7 +131,7 @@ export const buildMockRateTemplates = (
     {
       id: "standard",
       propertyId,
-      name: "Tarifa Padrao",
+      name: "Tarifa Padrão",
       description: "Base recorrente usada fora de eventos.",
       baseAmount: 219,
       currency,
@@ -144,7 +144,7 @@ export const buildMockRateTemplates = (
       id: "high",
       propertyId,
       name: "Alta Temporada",
-      description: "Periodo de maior demanda e ferias.",
+      description: "Período de maior demanda e férias.",
       baseAmount: 320,
       currency,
       status: "active",
@@ -167,7 +167,7 @@ export const buildMockRateTemplates = (
     {
       id: "newyear",
       propertyId,
-      name: "Reveillon",
+      name: "Réveillon",
       description: "Noites especiais de fim de ano.",
       baseAmount: 650,
       currency,
@@ -180,7 +180,7 @@ export const buildMockRateTemplates = (
       id: "low",
       propertyId,
       name: "Baixa Temporada",
-      description: "Periodo de baixa demanda.",
+      description: "Período de baixa demanda.",
       baseAmount: 189,
       currency,
       status: "active",
@@ -279,7 +279,7 @@ export const buildMockSeasons = (propertyId: string): Season[] => {
     {
       id: "newyear",
       propertyId,
-      name: "Reveillon",
+      name: "Réveillon",
       startDate: "2026-12-31",
       endDate: "2027-01-02",
       rateTemplateId: "newyear",
@@ -337,7 +337,7 @@ export const buildMockRestrictions = (propertyId: string): RateRestriction[] => 
       closedToDeparture: true,
       stopSell: false,
       packageName: "Feriado nacional",
-      holidayName: "Independencia",
+      holidayName: "Independência",
       scopeType: "property",
       roomTypeIds: [],
       roomIds: [],
@@ -390,8 +390,8 @@ export const buildMockRateHistory = (
         createdAt: "2026-04-30T10:15:00.000Z",
         period: { startDate: "2026-06-01", endDate: "2026-12-31" },
         scope: { scopeType: "property", roomTypeIds: [], roomIds: [] },
-        summary: "Lancamento usando Tarifa Padrao Beta.",
-        metadata: { origin: "Tarifa Padrao Beta" },
+        summary: "Lançamento usando Tarifa Padrão Beta.",
+        metadata: { origin: "Tarifa Padrão Beta" },
       },
       {
         id: "hist-beta-2",
@@ -418,8 +418,8 @@ export const buildMockRateHistory = (
       createdAt: "2026-04-30T09:42:00.000Z",
       period: { startDate: "2026-04-30", endDate: "2026-06-30" },
       scope: { scopeType: "property", roomTypeIds: [], roomIds: [] },
-      summary: "Lancamento rapido usando Tarifa Padrao.",
-      metadata: { origin: "Tarifa Padrao" },
+      summary: "Lançamento rápido usando Tarifa Padrão.",
+      metadata: { origin: "Tarifa Padrão" },
     },
     {
       id: "hist-2",
@@ -430,7 +430,7 @@ export const buildMockRateHistory = (
       createdAt: "2026-04-29T17:10:00.000Z",
       period: { startDate: "2026-07-01", endDate: "2026-08-31" },
       scope: { scopeType: "room_type", roomTypeIds: ["suite", "duplo"], roomIds: [] },
-      summary: "Temporada Alta Temporada aplicada em suites e privados.",
+      summary: "Temporada Alta Temporada aplicada em suítes e privados.",
       metadata: { origin: "Alta Temporada" },
     },
     {
@@ -442,7 +442,7 @@ export const buildMockRateHistory = (
       createdAt: "2026-04-22T14:20:00.000Z",
       period: { startDate: "2026-05-01", endDate: "2026-05-01" },
       scope: { scopeType: "property", roomTypeIds: [], roomIds: [] },
-      summary: "Excecao manual de feriado.",
+      summary: "Exceção manual de feriado.",
       metadata: { origin: "Feriado" },
     },
   ];
@@ -464,14 +464,14 @@ export const calendarDatesMock: CalendarDateMock[] = [
 export const launchWeekdaysMock: LaunchWeekdayMock[] = [
   { id: "sun", index: 0, short: "Dom", label: "Domingo", defaultValue: "250" },
   { id: "mon", index: 1, short: "Seg", label: "Segunda", defaultValue: "219" },
-  { id: "tue", index: 2, short: "Ter", label: "Terca", defaultValue: "219" },
+  { id: "tue", index: 2, short: "Ter", label: "Terça", defaultValue: "219" },
   { id: "wed", index: 3, short: "Qua", label: "Quarta", defaultValue: "219" },
   { id: "thu", index: 4, short: "Qui", label: "Quinta", defaultValue: "239" },
   { id: "fri", index: 5, short: "Sex", label: "Sexta", defaultValue: "320" },
-  { id: "sat", index: 6, short: "Sab", label: "Sabado", defaultValue: "320" },
+  { id: "sat", index: 6, short: "Sáb", label: "Sábado", defaultValue: "320" },
 ];
 
-const FALLBACK_RATE_LABEL = "Tarifa nao configurada";
+const FALLBACK_RATE_LABEL = "Tarifa não configurada";
 
 const safeDateKey = (value: string | null | undefined, fallback = "2026-01-01") => {
   if (typeof value !== "string") return fallback;
@@ -512,7 +512,7 @@ export const toRateTemplateMock = (template: RateTemplate): RateTemplateMock => 
           : template.id.includes("newyear")
             ? "31/12 a 02/01"
             : template.id.includes("low")
-              ? "Marco"
+              ? "Março"
               : template.id.includes("event")
                 ? "10/08 a 20/08"
               : "Nunca",
@@ -531,7 +531,7 @@ export const toSeasonMock = (
     period: formatDateRange(season.startDate, season.endDate).replace(" a ", " - "),
     rate: template?.name || FALLBACK_RATE_LABEL,
     value: template?.baseAmount ?? 0,
-    target: scopeLabel(season.scopeType, roomTypeIds.includes("shared") ? "Compartilhados" : "Suites e privados"),
+    target: scopeLabel(season.scopeType, roomTypeIds.includes("shared") ? "Compartilhados" : "Suítes e privados"),
     status: seasonStatusLabel(season.status),
   };
 };
@@ -570,9 +570,9 @@ export const toSpecialPeriodMock = (
       : restriction.closedToDeparture
         ? normalizedId.includes("christmas") || normalizedId.includes("natal")
           ? "Fechado para checkout em 25/12"
-          : "Chegada liberada, saida controlada"
-        : "Disponivel",
-    scope: scopeLabel(restriction.scopeType, "Suites e privados"),
+          : "Chegada liberada, saída controlada"
+        : "Disponível",
+    scope: scopeLabel(restriction.scopeType, "Suítes e privados"),
     status: normalizedId.includes("christmas") || normalizedId.includes("natal") ? "Rascunho" : "Ativo",
   };
 };
@@ -583,11 +583,11 @@ export const toRateHistoryMock = (entry: RateChangeHistory): RateHistoryMock => 
   const origin = typeof metadata.origin === "string" ? metadata.origin : "Operacional";
   const actionLabel =
     entry.actionType === "apply_rate"
-      ? "Lancamento rapido"
+      ? "Lançamento rápido"
       : entry.actionType === "create_season"
         ? "Temporada"
         : entry.actionType === "create_exception"
-          ? "Excecao manual"
+          ? "Exceção manual"
           : entry.actionType;
 
   return {
@@ -599,18 +599,18 @@ export const toRateHistoryMock = (entry: RateChangeHistory): RateHistoryMock => 
         : entry.id === "hist-2"
           ? "Ontem, 17:10"
           : Number.isNaN(createdAt.getTime())
-            ? "Data indisponivel"
+            ? "Data indisponível"
             : `${createdAt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, 14:20`,
     action: actionLabel,
     period: formatDateRange(entry.period?.startDate, entry.period?.endDate).replace(" a ", " - "),
-    target: scopeLabel(entry.scope?.scopeType || "property", "Suites e privados"),
+    target: scopeLabel(entry.scope?.scopeType || "property", "Suítes e privados"),
     origin,
   };
 };
 
 export const getMockAvailabilityOverlay = (dateIso: string) => {
   if (dateIso >= "2026-09-03" && dateIso <= "2026-09-07") {
-    return { minStay: 3, label: "Independencia", kind: "Feriado" };
+    return { minStay: 3, label: "Independência", kind: "Feriado" };
   }
   if (dateIso >= "2026-12-19" && dateIso <= "2026-12-27") {
     return { minStay: 3, label: "Natal", kind: "Pacote" };
@@ -619,7 +619,7 @@ export const getMockAvailabilityOverlay = (dateIso: string) => {
     return { minStay: 4, label: "Ano Novo", kind: "Pacote" };
   }
   if (dateIso >= "2026-07-01" && dateIso <= "2026-08-31") {
-    return { minStay: 2, label: "Alta demanda", kind: "Minimo" };
+    return { minStay: 2, label: "Alta demanda", kind: "Mínimo" };
   }
   return null;
 };
@@ -673,7 +673,7 @@ export const getMockCalendarCell = (
       propertyId,
       finalAmount: dateIso.endsWith("-06") || dateIso.endsWith("-07") ? 219 : 179,
       sourceType: "template",
-      sourceLabel: "Tarifa Padrao Beta",
+      sourceLabel: "Tarifa Padrão Beta",
       minNights: 1,
       restrictions: { labels: [] },
       hasException: false,
@@ -716,7 +716,7 @@ export const getMockCalendarCell = (
       propertyId,
       finalAmount: 650,
       sourceType: "exception",
-      sourceLabel: "Reveillon",
+      sourceLabel: "Réveillon",
       minNights: 4,
       restrictions: { stopSell: true, labels: ["Pacote"] },
       hasException: true,
@@ -732,7 +732,7 @@ export const getMockCalendarCell = (
       sourceType: "season",
       sourceLabel: "Alta Temporada",
       minNights: 2,
-      restrictions: { labels: ["Minimo"] },
+      restrictions: { labels: ["Mínimo"] },
       hasException: false,
       hasConflict: false,
       isMissingRate: false,
@@ -743,7 +743,7 @@ export const getMockCalendarCell = (
     propertyId,
     finalAmount: 219,
     sourceType: "template",
-    sourceLabel: "Tarifa Padrao",
+    sourceLabel: "Tarifa Padrão",
     minNights: 1,
     restrictions: { labels: [] },
     hasException: false,
@@ -756,7 +756,7 @@ export const getMockCellTone = (cell: RateCalendarCell) => {
   if (cell.isMissingRate) {
     return "border-state-unpaid/30 bg-state-unpaid/5 text-state-unpaid";
   }
-  if (cell.sourceType === "exception" && cell.sourceLabel === "Reveillon") {
+  if (cell.sourceType === "exception" && cell.sourceLabel === "Réveillon") {
     return "border-state-unpaid/30 bg-state-unpaid/10 text-state-unpaid";
   }
   if (cell.sourceType === "exception") {
@@ -807,10 +807,10 @@ export const generateMockRatePreview = (
     {
       id: "mock-reservation-overlap",
       severity: "warning",
-      message: "2 reservas existentes usam datas dentro do periodo.",
+      message: "2 reservas existentes usam datas dentro do período.",
     },
   ],
-  warnings: ["Preview mockado; nenhuma alteracao foi persistida."],
+  warnings: ["Preview mockado; nenhuma alteração foi persistida."],
   options: {
     applyPrice: true,
     copyMinNights: "includeMinNights" in payload ? payload.includeMinNights : false,
@@ -818,7 +818,7 @@ export const generateMockRatePreview = (
     preserveExceptions: "preserveExceptions" in payload ? payload.preserveExceptions : true,
     replaceExceptions: "replaceExisting" in payload ? payload.replaceExisting : false,
   },
-  summary: "Preview operacional mockado para validacao antes da confirmacao.",
+  summary: "Preview operacional mockado para validação antes da confirmação.",
 });
 
 export const applyMockRate = (payload: Pick<RateApplication, "propertyId">) => ({

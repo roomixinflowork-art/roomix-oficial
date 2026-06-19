@@ -2127,20 +2127,20 @@ const TRANSLATIONS: Record<Language, any> = {
       email: "E-mail",
       password: "Senha",
       emailPlaceholder: "maryna.qa@roomix.test",
-      passwordPlaceholder: "Senha temporaria de QA",
+      passwordPlaceholder: "Senha temporária de QA",
       login: "Entrar",
       loading: "Entrando...",
       validationRequired: "Informe e-mail e senha.",
-      invalidCredentials: "E-mail ou senha invalidos.",
+      invalidCredentials: "E-mail ou senha inválidos.",
       rateLimited: "Muitas tentativas de login. Aguarde um pouco e tente novamente.",
-      notConfigured: "A autenticacao nao esta configurada neste ambiente.",
+      notConfigured: "A autenticação não está configurada neste ambiente.",
       qaOnly: "Ambiente controlado.",
       qaOnlyDesc: "Use apenas dados operacionais autorizados.",
       stagingEnvironmentNotice: "Ambiente de acesso controlado",
       roles: {
         QA: "QA",
-        RECEPTION: "Recepcao",
-        HOUSEKEEPING: "Governanca",
+        RECEPTION: "Recepção",
+        HOUSEKEEPING: "Governança",
       },
     },
     sidebar: {
@@ -2167,42 +2167,42 @@ const TRANSLATIONS: Record<Language, any> = {
     },
     roomixAgents: {
       title: "Agentes Roomix",
-      subtitle: "Monitore diagnosticos, tarefas e recomendacoes operacionais da plataforma.",
+      subtitle: "Monitore diagnósticos, tarefas e recomendações operacionais da plataforma.",
       tabAgents: "Agentes",
-      tabRuns: "Execucoes",
+      tabRuns: "Execuções",
       tabTasks: "Tarefas",
-      tabIntakes: "Solicitacoes de Conexao",
-      runDiagnostic: "Executar diagnostico",
+      tabIntakes: "Solicitações de Conexão",
+      runDiagnostic: "Executar diagnóstico",
       viewDetails: "Ver detalhes",
       agentDetails: "Detalhes do agente",
       running: "Executando...",
       score: "Score",
       risk: "Risco",
-      riskLevel: "Nivel de risco",
+      riskLevel: "Nível de risco",
       visibility: "Visibilidade",
       category: "Categoria",
       status: "Status",
-      lastRun: "Ultima execucao",
-      requiresHumanApproval: "Exige aprovacao humana",
+      lastRun: "Última execução",
+      requiresHumanApproval: "Exige aprovação humana",
       dataSources: "Fontes de dados",
-      allowedActions: "Acoes permitidas",
-      forbiddenActions: "Acoes proibidas",
-      noAgents: "Nenhum agente disponivel",
-      noRecommendations: "Nenhuma recomendacao",
+      allowedActions: "Ações permitidas",
+      forbiddenActions: "Ações proibidas",
+      noAgents: "Nenhum agente disponível",
+      noRecommendations: "Nenhuma recomendação",
       noEvents: "Nenhum evento",
-      noExecutions: "Nenhuma execucao",
-      noRuns: "Nenhuma execucao",
+      noExecutions: "Nenhuma execução",
+      noRuns: "Nenhuma execução",
       noTasks: "Nenhuma tarefa",
-      noIntakes: "Nenhuma solicitacao de conexao",
+      noIntakes: "Nenhuma solicitação de conexão",
       blockers: "Bloqueadores",
       warnings: "Alertas",
-      recommendations: "Recomendacoes",
+      recommendations: "Recomendações",
       recentEvents: "Eventos recentes",
-      nextAction: "Proxima acao",
-      requiresApproval: "Exige aprovacao interna",
+      nextAction: "Próxima ação",
+      requiresApproval: "Exige aprovação interna",
       agentRunSuccess: "Agente executado com sucesso.",
-      agentRunError: "Nao foi possivel executar o agente.",
-      loadError: "Nao foi possivel carregar dados do Channel Manager",
+      agentRunError: "Não foi possível executar o agente.",
+      loadError: "Não foi possível carregar dados do Channel Manager",
       triggers: "Triggers",
       runTriggers: "Executar triggers",
       runJob: "Executar",
@@ -2210,16 +2210,16 @@ const TRANSLATIONS: Record<Language, any> = {
       triggersSuccess: "Triggers disparados",
       jobSuccess: "Job iniciado",
       created: "Criado",
-      completed: "Concluido",
+      completed: "Concluído",
       summary: "Resumo",
       enabled: "Ativo",
       disabled: "Desativado",
       pending: "Pendente",
       open: "Aberto",
-      analysisInProgress: "Analise em andamento",
+      analysisInProgress: "Análise em andamento",
       prepared: "Preparado",
-      done: "Concluido",
-      awaitingApproval: "Acoes aguardando aprovacao",
+      done: "Concluído",
+      awaitingApproval: "Ações aguardando aprovação",
       tasksCreated: "Tarefas criadas",
       refresh: "Atualizar",
       draft: "Rascunho",
@@ -2228,75 +2228,75 @@ const TRANSLATIONS: Record<Language, any> = {
       customer: "Cliente",
       planGated: "Bloqueado por plano",
       low: "Baixo",
-      medium: "Medio",
+      medium: "Médio",
       high: "Alto",
       failed: "Falhou",
       queued: "Na fila",
-      runningStatus: "Em execucao",
+      runningStatus: "Em execução",
       visibilityInternal: "Interno",
       visibilityCustomer: "Cliente",
       visibilityPlanGated: "Bloqueado por plano",
       categoryPlatformInternal: "Interno da plataforma",
       categoryChannelManager: "Channel Manager",
-      categoryPropertyOperations: "Operacao da propriedade",
+      categoryPropertyOperations: "Operação da propriedade",
       categoryRatesAvailability: "Tarifas e disponibilidade",
       categoryReservations: "Reservas",
-      categoryInventory: "Inventario",
-      categorySecurity: "Seguranca",
+      categoryInventory: "Inventário",
+      categorySecurity: "Segurança",
       categoryCustomerAssistive: "Assistivo para cliente",
       categoryDiagnostics: "Interno da plataforma",
-      categoryRiskAnalysis: "Operacao da propriedade",
-      categoryOperations: "Operacao da propriedade",
+      categoryRiskAnalysis: "Operação da propriedade",
+      categoryOperations: "Operação da propriedade",
       categoryIncidentManagement: "Interno da plataforma",
       categoryIntakeManagement: "Channel Manager",
-      connectedViaBackend: "Operacao protegida pela Roomix.",
-      readRecommendOnly: "Le e recomenda. Acoes criticas exigem aprovacao humana.",
-      noSecrets: "Credenciais sensiveis nao sao exibidas.",
+      connectedViaBackend: "Operação protegida pela Roomix.",
+      readRecommendOnly: "Lê e recomenda. Ações críticas exigem aprovação humana.",
+      noSecrets: "Credenciais sensíveis não são exibidas.",
       sourceChannelManager: "Channel Manager",
-      sourcePropertySetup: "Configuracao da propriedade",
-      sourceInventory: "Inventario",
+      sourcePropertySetup: "Configuração da propriedade",
+      sourceInventory: "Inventário",
       sourceRates: "Tarifas e disponibilidade",
       sourceReservations: "Reservas",
       sourcePayments: "Status de pagamento",
-      sourceSecurity: "Contexto de seguranca",
+      sourceSecurity: "Contexto de segurança",
       allowedReadAnalyze: "Ler, analisar e recomendar",
-      allowedCreateTasks: "Criar recomendacoes e tarefas",
+      allowedCreateTasks: "Criar recomendações e tarefas",
       allowedPrepareMessages: "Preparar mensagens operacionais",
       forbiddenAutonomousWrite: "Alterar reservas, tarifas, canais ou pagamentos automaticamente",
       forbiddenSecretExposure: "Expor credenciais, tokens ou OTPs",
       agentNames: {
         "channel-intake": "Agente de Intake de Canais",
         "channel-mapping": "Agente de Mapeamento de Canais",
-        "preflight-readiness": "Agente de Prontidao de Preflight",
+        "preflight-readiness": "Agente de Prontidão de Preflight",
         "rates-availability": "Agente de Tarifas e Disponibilidade",
         "holiday-events": "Agente de Feriados e Eventos",
-        "inventory-health": "Agente de Saude do Inventario",
+        "inventory-health": "Agente de Saúde do Inventário",
         "reservation-map-monitor": "Agente Monitor do Mapa de Reservas",
         "payment-status": "Agente de Status de Pagamento",
-        "property-setup": "Agente de Configuracao da Propriedade",
-        "security-isolation": "Agente de Seguranca e Isolamento",
+        "property-setup": "Agente de Configuração da Propriedade",
+        "security-isolation": "Agente de Segurança e Isolamento",
         "pricing-assistant": "Assistente de Tarifas",
-        "property-setup-assistant": "Assistente de Configuracao da Propriedade",
+        "property-setup-assistant": "Assistente de Configuração da Propriedade",
         "availability-assistant": "Assistente de Disponibilidade",
         "channel-assistant": "Assistente de Canais",
         "reservation-assistant": "Assistente de Reservas",
       },
       agentDescriptions: {
-        "channel-intake": "Valida solicitacoes de conexao de canais e proximas acoes.",
-        "channel-mapping": "Sugere vinculos entre anuncios dos canais e tipos de quarto ROOMIX.",
-        "preflight-readiness": "Verifica prontidao antes da distribuicao em canais.",
-        "rates-availability": "Analisa tarifas, disponibilidade e prontidao de precos.",
+        "channel-intake": "Valida solicitações de conexão de canais e próximas ações.",
+        "channel-mapping": "Sugere vínculos entre anúncios dos canais e tipos de quarto ROOMIX.",
+        "preflight-readiness": "Verifica prontidão antes da distribuição em canais.",
+        "rates-availability": "Analisa tarifas, disponibilidade e prontidão de preços.",
         "holiday-events": "Revisa feriados, eventos e regras sazonais.",
-        "inventory-health": "Confere tipos de quarto, unidades e saude do inventario.",
+        "inventory-health": "Confere tipos de quarto, unidades e saúde do inventário.",
         "reservation-map-monitor": "Monitora sinais do mapa de reservas e lacunas operacionais.",
         "payment-status": "Revisa sinais de pagamento sem movimentar valores.",
-        "property-setup": "Revisa a completude da configuracao da propriedade.",
+        "property-setup": "Revisa a completude da configuração da propriedade.",
         "security-isolation": "Verifica riscos de isolamento entre tenant, workspace e propriedade.",
         "pricing-assistant": "Assistente futuro para planejamento de tarifas do cliente.",
-        "property-setup-assistant": "Assistente futuro para orientar configuracao da propriedade.",
+        "property-setup-assistant": "Assistente futuro para orientar configuração da propriedade.",
         "availability-assistant": "Assistente futuro para orientar disponibilidade.",
         "channel-assistant": "Assistente futuro para canais.",
-        "reservation-assistant": "Assistente futuro para duvidas de reservas.",
+        "reservation-assistant": "Assistente futuro para dúvidas de reservas.",
       },
     },
     rates: {
@@ -2430,11 +2430,11 @@ const TRANSLATIONS: Record<Language, any> = {
       noNotes: "Sem observações.",
       occupied: "Ocupado",
       vacant: "Vago",
-      pendingTasks: "Pendencias de limpeza",
+      pendingTasks: "Pendências de limpeza",
       taskFromCheckout: "Criada a partir do check-out",
       markClean: "Marcar limpa",
       cleaningTaskCreated: "Tarefa de limpeza criada.",
-      cleaningTaskCompleted: "Tarefa de limpeza concluida.",
+      cleaningTaskCompleted: "Tarefa de limpeza concluída.",
     },
     inventory: {
       title: "Inventário & POS",
@@ -2603,9 +2603,9 @@ const TRANSLATIONS: Record<Language, any> = {
       modules: {
         integratedPayments: "Pagamentos Integrados",
         integratedPaymentsDesc:
-          "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+          "Permite conectar gateways de pagamento da própria propriedade, como Mercado Pago ou InfinitePay.",
         taxFiscal: "Nota Fiscal & Fiscal",
-        taxFiscalDesc: "Modulo fiscal futuro preparado para planejamento comercial.",
+        taxFiscalDesc: "Módulo fiscal futuro preparado para planejamento comercial.",
       },
       paymentMethods: "Métodos de Pagamento",
       systemLanguage: "Idioma do Sistema",
@@ -2771,8 +2771,8 @@ const TRANSLATIONS: Record<Language, any> = {
       commitChanges: "Confirmar Alterações",
       saveSuccess: "Alterações sincronizadas com o SO.",
       deleteSuccess: "Removido com sucesso.",
-      inventoryAccessDenied: "Acesso negado ao inventario desta propriedade.",
-      inventoryFallback: "API de inventario indisponivel. Fallback local mantido.",
+      inventoryAccessDenied: "Acesso negado ao inventário desta propriedade.",
+      inventoryFallback: "API de inventário indisponível. Fallback local mantido.",
       handshake: "Sincronização",
       moduleDesc: "O SO foi projetado para escala. Este módulo foi arquitetado para lidar com dados de alta frequência de canais OTA, terminais financeiros e fluxos automatizados de hóspedes.",
       modulePerformance: "Desempenho do Módulo",
@@ -2913,29 +2913,29 @@ const TRANSLATIONS: Record<Language, any> = {
       paymentExpired: "Pagamento expirado",
       paymentTimeout: "Cancelada por falta de pagamento",
       paymentDueAt: "Prazo de pagamento",
-      alreadyPaid: "Esta reserva ja esta paga.",
+      alreadyPaid: "Esta reserva já está paga.",
       alreadyPaidShort: "Pago",
-      pendingChargeExists: "Ja existe uma cobranca pendente para esta reserva.",
+      pendingChargeExists: "Já existe uma cobrança pendente para esta reserva.",
       paymentConfirmed: "Pagamento confirmado e reserva atualizada.",
       collectOverdue: "Cobrar vencido",
       viewStay: "Ver estadia",
       inStay: "Check-in realizado",
-      checkinAlreadyDone: "Check-in ja realizado para esta reserva.",
+      checkinAlreadyDone: "Check-in já realizado para esta reserva.",
       checkinConfirmed: "Check-in realizado e mapa atualizado.",
       checkedOut: "Check-out realizado",
-      checkoutAlreadyDone: "Check-out ja realizado para esta reserva.",
+      checkoutAlreadyDone: "Check-out já realizado para esta reserva.",
       checkoutRequiresCheckin: "Realize o check-in antes do check-out.",
       checkoutConfirmed: "Check-out realizado. Unidade marcada para limpeza.",
       needsCleaning: "Precisa de limpeza",
-      recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberacao.",
+      recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberação.",
       mapRateSourceBackend: "Dados da propriedade ativa",
       mapRateSourceMock: "Tarifas estimadas",
       mapRateSourceEmpty: "Sem tarifas",
-      mapRateSourceError: "Tarifas indisponiveis",
+      mapRateSourceError: "Tarifas indisponíveis",
       mapNoRateShort: "Sem tarifa",
       mapSelectCheckout: "Selecione a data de check-out na mesma unidade.",
       mapSelectedNights: "{{count}} noites selecionadas",
-      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noites.",
+      mapMinNightsWarning: "Este período exige mínimo de {{count}} noites.",
       mapAdjustToMinimum: "Ajustar",
       mapMissingRateDates: "{{count}} data(s) sem tarifa.",
       sendToGuest: "Enviar ao hóspede",
@@ -5073,9 +5073,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.enabledTemplatesAuto": "Modelos ativos disparam automaticamente",
     "messages.protocolId": "ID do protocolo",
     "messages.discardPlans": "Descartar alterações",
-    "messages.dispatchTest": "Enviar previa",
+    "messages.dispatchTest": "Enviar prévia",
     "messages.commitProtocol": "Salvar protocolo",
-    "messages.testDispatched": "Previa enviada.",
+    "messages.testDispatched": "Prévia enviada.",
     "messages.systemUpdated": "Sistema atualizado com o novo protocolo.",
     "messages.logExportStarted": "Exportação de logs iniciada...",
     "messages.saveRule": "Salvar regra",
@@ -5511,7 +5511,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.optionalServicesStrategy": "Estratégia de serviços opcionais selecionada",
     "romixChannel.minStayConfigured": "Regras de estadia mínima configuradas",
     "romixChannel.extraGuestFeesAcknowledged": "Acréscimos de hóspede configurados ou reconhecidos",
-    "romixChannel.testConnectionPassed": "Ultima verificacao de conexao aprovada",
+    "romixChannel.testConnectionPassed": "Última verificação de conexão aprovada",
     "romixChannel.noBlockingAlerts": "Sem alertas bloqueantes",
     "romixChannel.blockingAlerts": "Alertas bloqueantes",
     "romixChannel.notApplicable": "Não aplicável",
@@ -5572,119 +5572,119 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.readOnlyViolation": "Violação do modo somente leitura",
     "platform.remove": "Remover",
     "platform.newNodeProvisioning": "Protocolo da plataforma: novo provisionamento",
-    "platform.sections.identityLocation": "01. Identidade e localizacao da propriedade",
-    "platform.sections.infrastructure": "02. Infraestrutura e padroes locais",
-    "platform.sections.planEntitlements": "03. Plano e permissoes",
+    "platform.sections.identityLocation": "01. Identidade e localização da propriedade",
+    "platform.sections.infrastructure": "02. Infraestrutura e padrões locais",
+    "platform.sections.planEntitlements": "03. Plano e permissões",
     "platform.sections.channelsBilling": "04. Canais e estimativa",
-    "platform.responsibleName": "Nome do responsavel",
-    "platform.responsibleEmail": "E-mail do responsavel",
+    "platform.responsibleName": "Nome do responsável",
+    "platform.responsibleEmail": "E-mail do responsável",
     "platform.propertyType": "Tipo / categoria da propriedade",
     "platform.unitCapacity": "Capacidade inicial de unidades",
     "platform.initialStatus": "Status inicial",
     "platform.accountPlan": "Plano da conta",
     "platform.contractedChannels": "Quantidade de canais contratados",
     "platform.channelAddOns": "Add-ons de canais",
-    "platform.channelAddOnsDesc": "Canais do Channel Manager sao add-ons fora do plano PMS.",
+    "platform.channelAddOnsDesc": "Canais do Channel Manager são add-ons fora do plano PMS.",
     "platform.internalNotes": "Notas internas",
     "platform.monthlyEstimate": "Estimativa mensal",
     "platform.selectedPlan": "Plano selecionado",
     "platform.planMonthly": "Mensalidade do plano",
     "platform.selectedChannels": "Canais selecionados",
-    "platform.channelUnitPrice": "Preco por canal",
+    "platform.channelUnitPrice": "Preço por canal",
     "platform.channelAddOnTotal": "Total de add-ons de canais",
     "platform.estimatedMonthlyTotal": "Total mensal estimado",
-    "platform.entitlementSync": "Sincronizacao de permissoes",
+    "platform.entitlementSync": "Sincronização de permissões",
     "platform.plan": "Plano",
-    "platform.modules": "Modulos",
+    "platform.modules": "Módulos",
     "platform.channels": "Canais",
-    "platform.upToUnits": "{{count}} unidades incluidas",
-    "platform.defaultModulesForPlan": "Modulos padrao do plano",
-    "platform.channelCapacityLogic": "Logica de capacidade de canais",
-    "platform.syncEntitlements": "Sincronizar permissoes",
+    "platform.upToUnits": "{{count}} unidades incluídas",
+    "platform.defaultModulesForPlan": "Módulos padrão do plano",
+    "platform.channelCapacityLogic": "Lógica de capacidade de canais",
+    "platform.syncEntitlements": "Sincronizar permissões",
     "platform.openWorkspace": "Abrir workspace",
-    "platform.openWorkspaceAsPlatformOwner": "Abrir como superusuario",
-    "platform.previewAsAccountOwner": "Pre-visualizar como proprietario",
-    "platform.returnToPlatformOwner": "Voltar para superusuario",
-    "platform.returnedToPlatformOwner": "Retornando para superusuario.",
-    "platform.configurePlanModules": "Plano e modulos",
+    "platform.openWorkspaceAsPlatformOwner": "Abrir como superusuário",
+    "platform.previewAsAccountOwner": "Pré-visualizar como proprietário",
+    "platform.returnToPlatformOwner": "Voltar para superusuário",
+    "platform.returnedToPlatformOwner": "Retornando para superusuário.",
+    "platform.configurePlanModules": "Plano e módulos",
     "platform.configureChannels": "Canais",
-    "platform.ownerUser": "Usuario responsavel",
-    "platform.viewOwner": "Acesso do proprietario",
-    "platform.ownerAccess": "Acesso do responsavel",
-    "platform.accountOwner": "Responsavel da conta",
+    "platform.ownerUser": "Usuário responsável",
+    "platform.viewOwner": "Acesso do proprietário",
+    "platform.ownerAccess": "Acesso do responsável",
+    "platform.accountOwner": "Responsável da conta",
     "platform.copyInviteLink": "Copiar link de convite",
     "platform.resendInvite": "Reenviar convite",
     "platform.invitePending": "Convite pendente",
-    "platform.ownerInviteStatus": "Status do convite do proprietario",
+    "platform.ownerInviteStatus": "Status do convite do proprietário",
     "platform.inviteCreatedAt": "Convite criado em",
     "platform.inviteAcceptedAt": "Convite aceito em",
     "platform.activateAccount": "Ativar conta",
     "platform.createPassword": "Criar senha",
     "platform.confirmPassword": "Confirmar senha",
-    "platform.passwordRequired": "Senha obrigatoria.",
-    "platform.passwordsDoNotMatch": "As senhas nao conferem.",
+    "platform.passwordRequired": "Senha obrigatória.",
+    "platform.passwordsDoNotMatch": "As senhas não conferem.",
     "platform.accountActivated": "Conta ativada.",
     "platform.mockInviteLink": "Link de convite",
     "platform.developmentOnly": "Somente desenvolvimento",
     "platform.copyInviteSuccess": "Link de convite copiado.",
-    "platform.copyInviteFallback": "Copia indisponivel. Use o link abaixo.",
+    "platform.copyInviteFallback": "Cópia indisponível. Use o link abaixo.",
     "platform.inviteResent": "Convite reenviado.",
-    "platform.ownerSuspended": "Acesso do responsavel suspenso.",
-    "platform.ownerReactivated": "Acesso do responsavel reativado.",
-    "platform.lastLogin": "Ultimo login",
+    "platform.ownerSuspended": "Acesso do responsável suspenso.",
+    "platform.ownerReactivated": "Acesso do responsável reativado.",
+    "platform.lastLogin": "Último login",
     "platform.language": "Idioma",
-    "platform.enabledModulesSummary": "{{count}} modulos ativos",
+    "platform.enabledModulesSummary": "{{count}} módulos ativos",
     "platform.activateViaInvite": "Ativar convite",
-    "platform.suspendOwner": "Suspender acesso do responsavel",
-    "platform.reactivateOwner": "Reativar acesso do responsavel",
+    "platform.suspendOwner": "Suspender acesso do responsável",
+    "platform.reactivateOwner": "Reativar acesso do responsável",
     "platform.tenantId": "Tenant ID",
     "platform.workspaceId": "Workspace ID",
     "platform.workspaceOpened": "Workspace aberto: {{propertyName}}",
-    "platform.workspaceOpenedAsPlatformOwner": "Workspace aberto como superusuario: {{propertyName}}",
-    "platform.previewingAsAccountOwner": "Previsualizando como responsavel da conta: {{propertyName}}",
-    "platform.workspaceMissing": "Workspace indisponivel. Tente novamente.",
-    "platform.restrictedPlatformAdmin": "Acesso restrito: apenas administracao da plataforma.",
+    "platform.workspaceOpenedAsPlatformOwner": "Workspace aberto como superusuário: {{propertyName}}",
+    "platform.previewingAsAccountOwner": "Previsualizando como responsável da conta: {{propertyName}}",
+    "platform.workspaceMissing": "Workspace indisponível. Tente novamente.",
+    "platform.restrictedPlatformAdmin": "Acesso restrito: apenas administração da plataforma.",
     "network.mode": "Modo Rede",
     "network.accountGroup": "Conta / Grupo",
-    "network.organization": "Organizacao",
-    "network.organizationName": "Nome da organizacao",
+    "network.organization": "Organização",
+    "network.organizationName": "Nome da organização",
     "network.accountProperties": "Propriedades da conta",
-    "network.addPropertyToAccount": "Adicionar propriedade a conta",
-    "network.addPropertyToNetwork": "Adicionar propriedade a rede",
+    "network.addPropertyToAccount": "Adicionar propriedade à conta",
+    "network.addPropertyToNetwork": "Adicionar propriedade à rede",
     "network.createNewAccount": "Criar conta individual",
     "network.createNetworkAccount": "Criar conta rede",
     "network.createNetwork": "Criar rede",
-    "network.linkExistingAccount": "Adicionar propriedade a rede existente",
+    "network.linkExistingAccount": "Adicionar propriedade à rede existente",
     "network.convertToNetwork": "Converter em rede",
     "network.networkName": "Nome da rede",
     "network.networkProperties": "Propriedades da rede",
     "network.standaloneAccount": "Conta individual",
     "network.networkAccount": "Conta rede",
     "network.networkPrefix": "Rede",
-    "network.noNetworkProperties": "Esta rede ainda nao possui propriedades.",
-    "network.selectPropertyForConfiguration": "Selecione uma propriedade para configurar este modulo.",
+    "network.noNetworkProperties": "Esta rede ainda não possui propriedades.",
+    "network.selectPropertyForConfiguration": "Selecione uma propriedade para configurar este módulo.",
     "network.propertyLimit": "Limite de propriedades",
     "network.primaryProperty": "Propriedade principal",
     "network.allProperties": "Todas as propriedades",
     "network.allPropertiesShort": "TOD",
-    "network.allPropertiesComingSoon": "A visao de todas as propriedades esta preparada para o Modo Rede e ainda nao agrega dados.",
-    "network.previewBadge": "Previa do Modo Rede",
-    "network.placeholderHelper": "Esta visao consolidada reunira reservas, ocupacao, receita e alertas da conta selecionada. Os dados continuam isolados por propriedade ate a consolidacao ser ativada.",
+    "network.allPropertiesComingSoon": "A visão de todas as propriedades está preparada para o Modo Rede e ainda não agrega dados.",
+    "network.previewBadge": "Prévia do Modo Rede",
+    "network.placeholderHelper": "Esta visão consolidada reunirá reservas, ocupação, receita e alertas da conta selecionada. Os dados continuam isolados por propriedade até a consolidação ser ativada.",
     "network.consolidatedReservations": "Reservas consolidadas",
-    "network.consolidatedOccupancy": "Ocupacao consolidada",
+    "network.consolidatedOccupancy": "Ocupação consolidada",
     "network.consolidatedRevenue": "Receita consolidada",
     "network.networkAlerts": "Alertas da rede",
-    "network.preparing": "Em preparacao",
+    "network.preparing": "Em preparação",
     "network.selectProperty": "Selecionar propriedade",
     "network.accountScope": "Escopo da conta",
-    "network.notIncluded": "Modo Rede nao incluido no plano atual.",
+    "network.notIncluded": "Modo Rede não incluído no plano atual.",
     "network.planAllowsSingleProperty": "Seu plano atual permite apenas uma propriedade.",
-    "network.upgradeToActivate": "Faca upgrade para ativar o Modo Rede.",
+    "network.upgradeToActivate": "Faça upgrade para ativar o Modo Rede.",
     "network.propertyColor": "Cor da propriedade",
     "network.propertyTag": "Etiqueta da propriedade",
-    "network.propertyCode": "Codigo da propriedade",
+    "network.propertyCode": "Código da propriedade",
     "network.property": "Propriedade",
-    "network.code": "Codigo",
+    "network.code": "Código",
     "network.tag": "Etiqueta",
     "network.propertyFilter": "Filtro de propriedades",
     "network.propertySelector": "Seletor de propriedade",
@@ -5696,24 +5696,24 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.propertyScope": "Escopo da propriedade",
     "network.selectedScope": "Escopo selecionado",
     "network.searchProperties": "Buscar propriedades...",
-    "network.selectPropertyForModule": "Selecione uma propriedade para acessar este modulo.",
-    "network.allPropertiesStillPreparing": "A visao Todas as propriedades ainda esta em preparacao.",
-    "network.integrationsPropertyScoped": "Integracoes sao configuradas por propriedade.",
-    "network.currentPropertyConfiguration": "Configuracao da propriedade atual",
+    "network.selectPropertyForModule": "Selecione uma propriedade para acessar este módulo.",
+    "network.allPropertiesStillPreparing": "A visão Todas as propriedades ainda está em preparação.",
+    "network.integrationsPropertyScoped": "Integrações são configuradas por propriedade.",
+    "network.currentPropertyConfiguration": "Configuração da propriedade atual",
     "network.consolidatedMap": "Mapa consolidado",
-    "network.consolidatedReports": "Relatorios consolidados",
+    "network.consolidatedReports": "Relatórios consolidados",
     "network.map": "Mapa da rede",
     "network.grid": "Grade da rede",
     "network.readOnlyPreview": "Prévia somente leitura",
     "network.selectedProperties": "Propriedades selecionadas",
     "network.noRoomsConfigured": "Nenhum quarto configurado nesta propriedade.",
-    "network.noReservationsInPeriod": "Nenhuma reserva no periodo selecionado.",
+    "network.noReservationsInPeriod": "Nenhuma reserva no período selecionado.",
     "network.openPropertyToEditReservation": "Abra a propriedade para editar esta reserva.",
     "network.openProperty": "Abrir propriedade",
     "network.viewPropertyReservations": "Ver reservas da propriedade",
     "network.editInPropertyContext": "Editar no contexto da propriedade",
     "network.reservationDetails": "Detalhes da reserva",
-    "network.period": "Periodo da rede",
+    "network.period": "Período da rede",
     "network.period.today": "Hoje",
     "network.period.7": "7 dias",
     "network.period.14": "14 dias",
@@ -5723,7 +5723,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.mapHelper": "Prévia somente leitura das propriedades selecionadas.",
     "network.roomsCount": "{{count}} quartos",
     "network.reservationsCount": "{{count}} reservas",
-    "network.includedProperties": "Propriedades incluidas",
+    "network.includedProperties": "Propriedades incluídas",
     "network.additionalProperties": "Propriedades adicionais",
     "network.additionalProperty": "Propriedade adicional",
     "network.additionalPropertyPriceMonthly": "Valor por propriedade adicional",
@@ -5735,75 +5735,75 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.additionalPropertiesAllowed": "Propriedades adicionais permitidas",
     "network.enabled": "Ativado",
     "network.disabled": "Desativado",
-    "network.entitlement.included": "Incluido",
+    "network.entitlement.included": "Incluído",
     "network.entitlement.add-on-ready": "Pronto para add-on",
-    "network.entitlement.not-included": "Nao incluido",
+    "network.entitlement.not-included": "Não incluído",
     "platform.totalUnitsRooms": "Total de unidades/quartos",
     "platform.sharedBeds": "Camas em quartos compartilhados",
-    "platform.billingBasis": "Base de cobranca",
+    "platform.billingBasis": "Base de cobrança",
     "platform.billingBasis.perRoomUnit": "Por quarto/unidade",
     "platform.billingBasis.perBed": "Por cama",
     "platform.billingBasis.mixed": "Mista",
-    "platform.capacityBilling": "Capacidade / cobranca",
-    "platform.requiredCoreModules": "Modulos essenciais obrigatorios do PMS",
-    "platform.optionalModules": "Modulos opcionais",
-    "platform.coreModuleRequiredHint": "Modulo essencial do PMS, necessario para o funcionamento do sistema.",
-    "platform.basicMessages": "Mensagens basicas",
-    "platform.advancedMessages": "Mensagens avancadas",
+    "platform.capacityBilling": "Capacidade / cobrança",
+    "platform.requiredCoreModules": "Módulos essenciais obrigatórios do PMS",
+    "platform.optionalModules": "Módulos opcionais",
+    "platform.coreModuleRequiredHint": "Módulo essencial do PMS, necessário para o funcionamento do sistema.",
+    "platform.basicMessages": "Mensagens básicas",
+    "platform.advancedMessages": "Mensagens avançadas",
     "platform.featureLimits": "Limites de recursos",
     "platform.messageTemplateLimit": "Limite de modelos de mensagem",
     "platform.automationRuleLimit": "Limite de regras de automação",
-    "platform.staffUserLimit": "Limite de usuarios da equipe",
+    "platform.staffUserLimit": "Limite de usuários da equipe",
     "platform.propertyLimit": "Limite de propriedades",
-    "platform.channelConnectionCapacity": "Capacidade de conexoes de canais",
-    "platform.advancedReportLimit": "Limite de relatorios avancados",
-    "platform.inventoryItemLimit": "Limite de itens de inventario",
-    "platform.includedUnits": "Unidades incluidas",
-    "platform.setupFee": "Taxa de implantacao",
-    "platform.customPricing": "Preco personalizado",
+    "platform.channelConnectionCapacity": "Capacidade de conexões de canais",
+    "platform.advancedReportLimit": "Limite de relatórios avançados",
+    "platform.inventoryItemLimit": "Limite de itens de inventário",
+    "platform.includedUnits": "Unidades incluídas",
+    "platform.setupFee": "Taxa de implantação",
+    "platform.customPricing": "Preço personalizado",
     "platform.unlimited": "Ilimitado",
     "platform.addOnBased": "Baseado em add-on",
     "platform.locked": "Bloqueado",
     "platform.optional": "Opcional",
     "platform.comingSoon": "Em breve",
     "platform.modules.integratedPayments": "Pagamentos Integrados",
-    "platform.modules.integratedPaymentsDesc": "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+    "platform.modules.integratedPaymentsDesc": "Permite conectar gateways de pagamento da própria propriedade, como Mercado Pago ou InfinitePay.",
     "platform.modules.taxFiscal": "Nota Fiscal & Fiscal",
-    "platform.modules.taxFiscalDesc": "Modulo fiscal futuro preparado para planejamento comercial.",
-    "platform.planPrice": "Preco do plano",
+    "platform.modules.taxFiscalDesc": "Módulo fiscal futuro preparado para planejamento comercial.",
+    "platform.planPrice": "Preço do plano",
     "platform.pmsPlan": "Plano PMS",
-    "platform.billingCycle": "Ciclo de cobranca",
+    "platform.billingCycle": "Ciclo de cobrança",
     "platform.billingCycle.monthly": "Mensal",
-    "platform.modules.basicReservationDetails": "Detalhes basicos da reserva / fatura",
-    "platform.modules.basicCheckinCheckout": "Check-in / checkout basico",
-    "platform.defaultModulesFromPlan": "Modulos padrao do plano selecionado",
-    "platform.platformOwnerOverride": "Sobrescrita do superusuario",
-    "platform.activeInactiveToggles": "Alternancias ativo / inativo",
+    "platform.modules.basicReservationDetails": "Detalhes básicos da reserva / fatura",
+    "platform.modules.basicCheckinCheckout": "Check-in / checkout básico",
+    "platform.defaultModulesFromPlan": "Módulos padrão do plano selecionado",
+    "platform.platformOwnerOverride": "Sobrescrita do superusuário",
+    "platform.activeInactiveToggles": "Alternâncias ativo / inativo",
     "platform.channelStatusMock": "Status do canal",
     "platform.selectedChannelsList": "Canais selecionados",
-    "platform.billableUnits": "Unidades faturaveis",
-    "platform.baseIncludedUnits": "Unidades base incluidas",
+    "platform.billableUnits": "Unidades faturáveis",
+    "platform.baseIncludedUnits": "Unidades base incluídas",
     "platform.unitCapacityAddOn": "Adicional por unidade/capacidade",
-    "platform.extraUnitPrice": "Preco por unidade extra",
+    "platform.extraUnitPrice": "Preço por unidade extra",
     "platform.extraUnits": "unidades extras",
     "platform.firstInvoiceEstimate": "Estimativa da primeira fatura",
     "platform.subscriptionStatus": "Status da assinatura",
-    "platform.nextBillingDate": "Proxima cobranca",
-    "platform.billableUnitsHelper": "As unidades faturaveis sao calculadas conforme a base de cobranca selecionada.",
-    "platform.hostelBillingHelper": "Para hostels, camas compartilhadas podem ser usadas como capacidade faturavel quando aplicavel.",
-    "platform.propertyCategoryHelper": "Esta categoria ajuda a orientar inventario, cobranca e mapeamento futuro com canais de venda.",
+    "platform.nextBillingDate": "Próxima cobrança",
+    "platform.billableUnitsHelper": "As unidades faturáveis são calculadas conforme a base de cobrança selecionada.",
+    "platform.hostelBillingHelper": "Para hostels, camas compartilhadas podem ser usadas como capacidade faturável quando aplicável.",
+    "platform.propertyCategoryHelper": "Esta categoria ajuda a orientar inventário, cobrança e mapeamento futuro com canais de venda.",
     "platform.propertyEmail": "E-mail da propriedade",
     "platform.propertyPhone": "Telefone da propriedade",
-    "platform.billingEmail": "E-mail de cobranca",
+    "platform.billingEmail": "E-mail de cobrança",
     "platform.legalDocument": "Documento legal",
     "platform.legalDocumentType": "Tipo de documento",
-    "platform.legalDocumentNumber": "Numero do documento",
-    "platform.legalCompanyName": "Razao social",
-    "platform.billingLegalName": "Nome legal para cobranca",
+    "platform.legalDocumentNumber": "Número do documento",
+    "platform.legalCompanyName": "Razão social",
+    "platform.billingLegalName": "Nome legal para cobrança",
     "platform.legalDocumentTypes.cpf": "CPF",
     "platform.legalDocumentTypes.cnpj": "CNPJ",
     "platform.legalDocumentTypes.other": "Outro / internacional",
-    "platform.managedPropertiesSearchPlaceholder": "Buscar propriedade, responsavel, e-mail ou documento...",
+    "platform.managedPropertiesSearchPlaceholder": "Buscar propriedade, responsável, e-mail ou documento...",
     "platform.subscription.status.TRIAL": "Teste",
     "platform.subscription.status.ACTIVE": "Ativa",
     "platform.subscription.status.PAST_DUE": "Em atraso",
@@ -5811,21 +5811,21 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.subscription.status.CANCELLED": "Cancelada",
     "topNav.searchProperty": "Buscar propriedade...",
     "topNav.noPropertyFound": "Nenhuma propriedade encontrada",
-    "topNav.globalSearchPlaceholder": "Buscar reservas, hospedes, tarefas ou relatorios...",
-    "topNav.notificationCenterPreparing": "Central de notificacoes em preparacao.",
+    "topNav.globalSearchPlaceholder": "Buscar reservas, hóspedes, tarefas ou relatórios...",
+    "topNav.notificationCenterPreparing": "Central de notificações em preparação.",
     "rates.strategy.roomOnly": "Somente hospedagem",
-    "rates.strategy.breakfastIncluded": "Cafe da manha incluido",
-    "rates.strategy.breakfastOptional": "Cafe da manha opcional",
+    "rates.strategy.breakfastIncluded": "Café da manhã incluído",
+    "rates.strategy.breakfastOptional": "Café da manhã opcional",
     "rates.strategy.package": "Pacote",
-    "rates.strategy.flexibleRate": "Tarifa flexivel",
-    "rates.strategy.nonRefundable": "Nao reembolsavel",
+    "rates.strategy.flexibleRate": "Tarifa flexível",
+    "rates.strategy.nonRefundable": "Não reembolsável",
     "rates.strategy.directOnly": "Apenas motor direto",
-    "rates.strategy.otaCompatible": "Compativel com OTAs",
-    "rates.strategyPlacementHint": "Cafe da manha incluido pertence a Planos tarifarios ou Pacotes. Cafe opcional e add-ons pertencem a Produtos e Servicos / Roomix Direct; taxas de limpeza e servico pertencem a Taxas e Servicos.",
+    "rates.strategy.otaCompatible": "Compatível com OTAs",
+    "rates.strategyPlacementHint": "Café da manhã incluído pertence a Planos tarifários ou Pacotes. Café opcional e add-ons pertencem a Produtos e Serviços / Roomix Direct; taxas de limpeza e serviço pertencem a Taxas e Serviços.",
     "rates.multiSource": "Multifonte",
     "rates.bookingApi": "API Booking.com",
-    "rates.airbnbConnection": "Conexao Airbnb",
-    "common.included": "incluidas",
+    "rates.airbnbConnection": "Conexão Airbnb",
+    "common.included": "incluídas",
     "common.yes": "Sim",
     "common.no": "Não",
     "platform.status.active": "Ativo",
@@ -5837,21 +5837,21 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.propertyTypes.guestHouse": "Guest House",
     "platform.propertyTypes.vacationRental": "Aluguel por temporada",
     "platform.propertyTypes.apartmentsRooms": "Apartamentos / Quartos",
-    "platform.propertyTypes.multiAddress": "Estadia multiendereco",
+    "platform.propertyTypes.multiAddress": "Estadia multiendereço",
     "platform.placeholders.propertyName": "Ex.: Romix Grand Hotel",
     "platform.placeholders.responsibleName": "Ex.: Eduardo Muniz",
     "platform.placeholders.responsibleEmail": "responsavel@propriedade.com",
     "platform.placeholders.propertyEmail": "propriedade@email.com",
     "platform.placeholders.propertyPhone": "+55 11 90000-0000",
     "platform.placeholders.billingEmail": "cobranca@email.com",
-    "platform.placeholders.legalDocument": "Numero do documento",
-    "platform.placeholders.legalCompanyName": "Razao social ou nome legal",
-    "platform.placeholders.billingLegalName": "Nome legal do destinatario da cobranca",
+    "platform.placeholders.legalDocument": "Número do documento",
+    "platform.placeholders.legalCompanyName": "Razão social ou nome legal",
+    "platform.placeholders.billingLegalName": "Nome legal do destinatário da cobrança",
     "platform.placeholders.internalNotes": "Notas internas de provisionamento...",
-    "platform.planDescriptions.Starter": "Operacao basica para anfitrioes independentes.",
-    "platform.planDescriptions.Growth": "Escala com governanca, mensagens e tarifas.",
-    "platform.planDescriptions.Evolution": "Suite operacional completa com inventario e analises.",
-    "platform.planDescriptions.Enterprise": "Todos os modulos com controles empresariais avancados preparados.",
+    "platform.planDescriptions.Starter": "Operação básica para anfitriões independentes.",
+    "platform.planDescriptions.Growth": "Escala com governança, mensagens e tarifas.",
+    "platform.planDescriptions.Evolution": "Suíte operacional completa com inventário e análises.",
+    "platform.planDescriptions.Enterprise": "Todos os módulos com controles empresariais avançados preparados.",
     "platform.removeWarning": "Esta ação remove o acesso no registro interno.",
     "platform.upgradeDesc": "Este módulo não está disponível no plano atual.",
     "platform.initialSupportReason": "Sequência de verificação de reforço da camada 5C",
@@ -5867,8 +5867,8 @@ const MISSING_KEY_FALLBACKS: Record<
     "rates.ratePlans": "Planos tarifários",
     "reservation.createReservation": "Criar reserva",
     "reservation.invoice": "Fatura",
-    "reservation.missingPropertyContext": "O contexto da propriedade nÃ£o estÃ¡ disponÃ­vel. Selecione uma propriedade e tente novamente.",
-    "reservation.missingReservationData": "Os dados da reserva estÃ£o incompletos. Atualize e tente novamente.",
+    "reservation.missingPropertyContext": "O contexto da propriedade não está disponível. Selecione uma propriedade e tente novamente.",
+    "reservation.missingReservationData": "Os dados da reserva estão incompletos. Atualize e tente novamente.",
     "reservation.payments": "Pagamentos",
     "reservation.print": "Imprimir",
     "reservation.sendEmail": "Enviar por e-mail",
@@ -8080,8 +8080,8 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Enabled templates fire automatically": "Modelos ativos disparam automaticamente",
     "Protocol ID": "ID do protocolo",
     "Discard Plans": "Descartar planos",
-    "Test instance dispatched.": "Previa enviada.",
-    "Dispatch Test": "Enviar previa",
+    "Test instance dispatched.": "Prévia enviada.",
+    "Dispatch Test": "Enviar prévia",
     "System updated with new protocol.": "Sistema atualizado com novo protocolo.",
     "Commit Protocol": "Salvar protocolo",
     "DEPLOY ACCESS RULES": "APLICAR REGRAS DE ACESSO",
@@ -11453,11 +11453,11 @@ const INITIAL_ADJUSTMENT_PRESETS: AdjustmentPreset[] = [
 const INITIAL_TEMPLATES: MessageTemplate[] = [
   {
     id: "tpl-reservation-confirmed",
-    title: "Confirmacao de reserva",
+    title: "Confirmação de reserva",
     type: "new-reservation",
     lang: "pt-BR",
     subject: "Reserva confirmada - {{property_name}}",
-    body: "Ola {{guest_name}},\n\nSua reserva {{booking_id}} esta confirmada em {{property_name}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nAcomodacao: {{room_type_name}} - {{room_name}}\nTotal: {{total_amount}}\n\nPolitica: {{cancellation_policy}}\nContato: {{property_email}} {{property_whatsapp}}\n\nAte breve.",
+    body: "Olá {{guest_name}},\n\nSua reserva {{booking_id}} está confirmada em {{property_name}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nAcomodação: {{room_type_name}} - {{room_name}}\nTotal: {{total_amount}}\n\nPolítica: {{cancellation_policy}}\nContato: {{property_email}} {{property_whatsapp}}\n\nAté breve.",
     active: true,
     variables: ["guest_name", "booking_id", "property_name", "check_in_date", "check_out_date", "total_amount"],
     eventType: "reservation.confirmed",
@@ -11468,7 +11468,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "payment-declined",
     lang: "pt-BR",
     subject: "Pagamento pendente da reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nRecebemos sua reserva {{booking_id}} em {{property_name}} e ela aguarda pagamento.\n\nPrazo: {{payment_due_at}}\nPix/instrucoes: {{pix_key}}\nLink de pagamento: {{payment_link}}\nSaldo: {{balance_due}}\n\nSe precisar de ajuda, fale com {{property_email}} {{property_whatsapp}}.",
+    body: "Olá {{guest_name}},\n\nRecebemos sua reserva {{booking_id}} em {{property_name}} e ela aguarda pagamento.\n\nPrazo: {{payment_due_at}}\nPix/instruções: {{pix_key}}\nLink de pagamento: {{payment_link}}\nSaldo: {{balance_due}}\n\nSe precisar de ajuda, fale com {{property_email}} {{property_whatsapp}}.",
     active: true,
     variables: ["guest_name", "booking_id", "property_name", "payment_due_at", "payment_link", "pix_key", "balance_due"],
     eventType: "reservation.payment_pending",
@@ -11479,7 +11479,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "new-reservation",
     lang: "pt-BR",
     subject: "Pagamento confirmado - reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nConfirmamos o recebimento do pagamento da reserva {{booking_id}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nTotal: {{total_amount}}\nPago: {{paid_amount}}\n\nObrigado por escolher {{property_name}}.",
+    body: "Olá {{guest_name}},\n\nConfirmamos o recebimento do pagamento da reserva {{booking_id}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nTotal: {{total_amount}}\nPago: {{paid_amount}}\n\nObrigado por escolher {{property_name}}.",
     active: true,
     variables: ["guest_name", "booking_id", "check_in_date", "check_out_date", "total_amount", "paid_amount", "property_name"],
     eventType: "reservation.payment_confirmed",
@@ -11490,7 +11490,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "payment-declined",
     lang: "pt-BR",
     subject: "Reserva {{booking_id}} cancelada",
-    body: "Ola {{guest_name}},\n\nA reserva {{booking_id}} foi cancelada porque o pagamento nao foi confirmado ate {{payment_due_at}}.\n\nVoce pode fazer uma nova reserva com {{property_name}} quando desejar.\n\nContato: {{property_email}} {{property_whatsapp}}.",
+    body: "Olá {{guest_name}},\n\nA reserva {{booking_id}} foi cancelada porque o pagamento não foi confirmado até {{payment_due_at}}.\n\nVocê pode fazer uma nova reserva com {{property_name}} quando desejar.\n\nContato: {{property_email}} {{property_whatsapp}}.",
     active: true,
     variables: ["guest_name", "booking_id", "payment_due_at", "property_name", "property_email", "property_whatsapp"],
     eventType: "reservation.payment_timeout",
@@ -11501,7 +11501,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "welcome",
     lang: "pt-BR",
     subject: "Seu check-in em {{property_name}}",
-    body: "Ola {{guest_name}},\n\nSeu check-in esta previsto para {{check_in_date}}.\n\nInstrucoes: {{checkin_instructions}}\nAcomodacao: {{room_type_name}} - {{room_name}}\n\nEstamos esperando voce.",
+    body: "Olá {{guest_name}},\n\nSeu check-in está previsto para {{check_in_date}}.\n\nInstruções: {{checkin_instructions}}\nAcomodação: {{room_type_name}} - {{room_name}}\n\nEstamos esperando você.",
     active: true,
     variables: ["guest_name", "property_name", "check_in_date", "checkin_instructions", "room_type_name", "room_name"],
     eventType: "reservation.checkin_due",
@@ -11512,18 +11512,18 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "goodbye",
     lang: "pt-BR",
     subject: "Check-out da reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nSeu check-out esta previsto para {{check_out_date}}.\n\nInstrucoes: {{checkout_instructions}}\n\nObrigado por se hospedar em {{property_name}}.",
+    body: "Olá {{guest_name}},\n\nSeu check-out está previsto para {{check_out_date}}.\n\nInstruções: {{checkout_instructions}}\n\nObrigado por se hospedar em {{property_name}}.",
     active: true,
     variables: ["guest_name", "booking_id", "check_out_date", "checkout_instructions", "property_name"],
     eventType: "reservation.checkout_due",
   },
   {
     id: "tpl-post-stay",
-    title: "Pos-estadia",
+    title: "Pós-estadia",
     type: "goodbye",
     lang: "pt-BR",
     subject: "Obrigado pela estadia em {{property_name}}",
-    body: "Ola {{guest_name}},\n\nObrigado por escolher {{property_name}}. Esperamos que sua estadia da reserva {{booking_id}} tenha sido excelente.\n\nEm breve poderemos enviar um convite de avaliacao.\n\nAte a proxima.",
+    body: "Olá {{guest_name}},\n\nObrigado por escolher {{property_name}}. Esperamos que sua estadia da reserva {{booking_id}} tenha sido excelente.\n\nEm breve poderemos enviar um convite de avaliação.\n\nAté a próxima.",
     active: true,
     variables: ["guest_name", "property_name", "booking_id"],
     eventType: "reservation.checked_out",
@@ -13275,7 +13275,7 @@ const mapCommunicationOutboxToDeliveryLog = (
       {
         id: item.id,
         reservationId: item.reservationId || "-",
-        guestName: item.recipientType === "guest" ? "Hospede" : item.recipientType,
+        guestName: item.recipientType === "guest" ? "Hóspede" : item.recipientType,
         templateName: templates.find((template) => template.id === item.templateId)?.title || item.eventType,
         recipient: item.recipientEmail || item.recipientPhone || item.recipientType,
         status: item.status === "sent" ? "sent" : item.status === "failed" ? "failed" : item.status === "disabled_provider" ? "failed" : "sent",
@@ -18378,12 +18378,12 @@ const RomixChannel = ({
     },
   ];
   const workspaceTabs = [
-    { id: "overview", label: "Visao geral", description: "Status e proximos passos" },
-    { id: "requests", label: "CC - Solicitacoes", description: "Conexao de canais" },
-    { id: "checklist", label: "Checklist", description: "Preflight por area" },
-    { id: "mapping", label: "Mapeamento", description: "Canais, anuncios e quartos" },
+    { id: "overview", label: "Visão geral", description: "Status e próximos passos" },
+    { id: "requests", label: "CC - Solicitações", description: "Conexão de canais" },
+    { id: "checklist", label: "Checklist", description: "Preflight por área" },
+    { id: "mapping", label: "Mapeamento", description: "Canais, anúncios e quartos" },
     ...(isInternal
-      ? [{ id: "internal", label: "Operacao interna", description: "Agentes e diagnostico" }]
+      ? [{ id: "internal", label: "Operação interna", description: "Agentes e diagnóstico" }]
       : []),
   ] as Array<{ id: typeof channelWorkspaceView; label: string; description: string }>;
   const directChannelReady =
@@ -18409,28 +18409,28 @@ const RomixChannel = ({
   }).length;
   const workflowShortcuts = [
     {
-      label: "CC - Solicitacoes",
-      description: "Criar e acompanhar conexoes de canais",
+      label: "CC - Solicitações",
+      description: "Criar e acompanhar conexões de canais",
       view: "requests",
       icon: ClipboardList,
     },
     {
       label: "Checklist",
-      description: "Preparar a propriedade por area",
+      description: "Preparar a propriedade por área",
       view: "checklist",
       icon: ClipboardCheck,
     },
     {
       label: "Mapeamento",
-      description: "Relacionar canais, anuncios e quartos",
+      description: "Relacionar canais, anúncios e quartos",
       view: "mapping",
       icon: Layers,
     },
     ...(isInternal
       ? [
           {
-            label: "Operacao interna",
-            description: "Agentes e diagnostico restritos",
+            label: "Operação interna",
+            description: "Agentes e diagnóstico restritos",
             view: "internal",
             icon: ShieldCheck,
           },
@@ -18444,29 +18444,29 @@ const RomixChannel = ({
   }>;
   const getPreflightGuide = (item: any) => {
     const base: Record<string, string> = {
-      provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configuracoes por propriedade.",
-      direct: "Ativa o ROOMIX Direct como canal nativo da distribuicao, separado dos canais externos que exigem credenciais.",
+      provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configurações por propriedade.",
+      direct: "Ativa o ROOMIX Direct como canal nativo da distribuição, separado dos canais externos que exigem credenciais.",
       rooms: "Relaciona quartos e tipos de quarto cadastrados na ROOMIX com a estrutura usada pelos canais.",
-      capacity: "Garante que ocupacao padrao, maxima e base de venda estejam coerentes antes da distribuicao.",
-      shared: "Evita divergencia em quartos compartilhados, principalmente onde o canal vende por cama ou hospede.",
+      capacity: "Garante que ocupação padrão, máxima e base de venda estejam coerentes antes da distribuição.",
+      shared: "Evita divergência em quartos compartilhados, principalmente onde o canal vende por cama ou hóspede.",
       virtual: "Indica quando um tipo de quarto precisa de estrutura virtual para ser entendido corretamente pelo canal.",
-      rates: "Valida que existem planos tarifarios ativos para alimentar disponibilidade e precos.",
-      rateMapping: "Relaciona planos tarifarios da ROOMIX com planos dos canais para evitar precos soltos.",
-      cancellation: "Prepara politicas comerciais para que o canal receba regras de cancelamento coerentes.",
-      meal: "Organiza cafe, refeicoes e codigos de plano alimentar quando o canal exigir.",
-      optional: "Define como servicos opcionais devem ser tratados antes da conexao.",
-      minStay: "Valida regras de estadia minima e restricoes antes de abrir distribuicao.",
-      futureReservations: "Ajuda a testar com seguranca sem abrir disponibilidade publica indevida.",
-      availability: "Confirma que a disponibilidade usada para testes esta controlada.",
-      extraGuestFees: "Prepara acrescimos de hospede para evitar diferenca entre ROOMIX e canal.",
-      connection: "Registra se o ultimo teste tecnico de conexao foi aprovado.",
-      alerts: "Mostra pendencias reais sem expor logs ou payloads tecnicos ao cliente.",
+      rates: "Valida que existem planos tarifários ativos para alimentar disponibilidade e preços.",
+      rateMapping: "Relaciona planos tarifários da ROOMIX com planos dos canais para evitar preços soltos.",
+      cancellation: "Prepara políticas comerciais para que o canal receba regras de cancelamento coerentes.",
+      meal: "Organiza café, refeições e códigos de plano alimentar quando o canal exigir.",
+      optional: "Define como serviços opcionais devem ser tratados antes da conexão.",
+      minStay: "Valida regras de estadia mínima e restrições antes de abrir distribuição.",
+      futureReservations: "Ajuda a testar com segurança sem abrir disponibilidade pública indevida.",
+      availability: "Confirma que a disponibilidade usada para testes está controlada.",
+      extraGuestFees: "Prepara acréscimos de hóspede para evitar diferença entre ROOMIX e canal.",
+      connection: "Registra se o último teste técnico de conexão foi aprovado.",
+      alerts: "Mostra pendências reais sem expor logs ou payloads técnicos ao cliente.",
     };
     return {
       what: base[item.id] || item.explanation,
-      why: "Essa etapa reduz erro de mapeamento, preco ou disponibilidade quando a solicitacao chegar aos agentes.",
-      impact: "Os agentes usam estes dados para diagnosticar lacunas, gerar sugestoes e orientar a ativacao sem expor segredos.",
-      data: "Dados esperados: propriedade ativa, quartos/tipos, canal, status, observacoes e vinculos relevantes.",
+      why: "Essa etapa reduz erro de mapeamento, preço ou disponibilidade quando a solicitação chegar aos agentes.",
+      impact: "Os agentes usam estes dados para diagnosticar lacunas, gerar sugestões e orientar a ativação sem expor segredos.",
+      data: "Dados esperados: propriedade ativa, quartos/tipos, canal, status, observações e vínculos relevantes.",
     };
   };
 
@@ -18536,10 +18536,10 @@ const RomixChannel = ({
               </span>
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-widest text-text-vibrant">
-                  Configuracao da propriedade
+                  Configuração da propriedade
                 </p>
                 <h3 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                  Integracao Roomix
+                  Integração Roomix
                 </h3>
               </div>
               {isInternal && (
@@ -18550,7 +18550,7 @@ const RomixChannel = ({
               )}
             </div>
             <p className="mt-3 text-sm font-bold text-text-muted max-w-3xl leading-relaxed">
-              Conecte canais externos, organize solicitacoes e prepare mapeamentos desta propriedade sem expor credenciais ou dados tecnicos sensiveis no frontend.
+              Conecte canais externos, organize solicitações e prepare mapeamentos desta propriedade sem expor credenciais ou dados técnicos sensíveis no frontend.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 xl:justify-end">
@@ -18604,7 +18604,7 @@ const RomixChannel = ({
         </div>
         <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
           <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
-            Solicitacoes
+            Solicitações
           </p>
           <p className="text-2xl font-black text-text-main">{connectionIntakes.length}</p>
           <p className="text-xs font-bold text-text-muted mt-1">{openIntakesCount} em acompanhamento</p>
@@ -18630,7 +18630,7 @@ const RomixChannel = ({
         </button>
       </section>
 
-      <div role="tablist" aria-label="Fluxos de integracao Roomix" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
+      <div role="tablist" aria-label="Fluxos de integração Roomix" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
         {workspaceTabs.map((tab) => {
           const active = channelWorkspaceView === tab.id;
           return (
@@ -18665,11 +18665,11 @@ const RomixChannel = ({
                   {property.name || t("common.none")}
                 </h4>
                 <p className="text-sm font-bold text-text-muted leading-relaxed max-w-3xl mt-2">
-                  A distribuicao abaixo pertence somente a esta propriedade. Solicitacoes, checklist e mapeamento usam quartos e tipos cadastrados nela.
+                  A distribuição abaixo pertence somente a esta propriedade. Solicitações, checklist e mapeamento usam quartos e tipos cadastrados nela.
                 </p>
               </div>
               <div className="rounded-2xl bg-text-main text-white p-4 min-w-[180px]">
-                <p className="text-xs font-black uppercase tracking-widest text-white/60">Prontidao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-white/60">Prontidão</p>
                 <div className="flex items-end gap-2 mt-1">
                   <span className="text-4xl font-black leading-none">{visualReadinessScore}</span>
                   <span className="text-xs font-black text-white/55 mb-1">/100</span>
@@ -18684,7 +18684,7 @@ const RomixChannel = ({
               <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
                 <p className="text-xs font-black uppercase tracking-widest text-text-muted">ROOMIX Direct</p>
                 <p className="text-base font-black text-text-main mt-2">
-                  {directChannelReady ? "Modulo nativo ativo" : "Modulo nativo pendente"}
+                  {directChannelReady ? "Módulo nativo ativo" : "Módulo nativo pendente"}
                 </p>
                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
                   Canal direto da propriedade dentro da ROOMIX, separado dos canais externos.
@@ -18698,7 +18698,7 @@ const RomixChannel = ({
                 </p>
               </div>
               <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
-                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Proxima acao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Próxima ação</p>
                 <p className="text-base font-black text-text-main mt-2 line-clamp-2">
                   {primaryNextAction}
                 </p>
@@ -18726,14 +18726,14 @@ const RomixChannel = ({
 
           <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6 space-y-4">
             <div>
-              <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico recente</p>
+              <p className="text-xs font-black uppercase tracking-widest text-text-main">Histórico recente</p>
               <p className="text-sm font-bold text-text-muted mt-1">
-                Ultimas solicitacoes desta propriedade, sem dados sensiveis.
+                Últimas solicitações desta propriedade, sem dados sensíveis.
               </p>
             </div>
             {connectionIntakes.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border-subtle p-6 text-center">
-                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao enviada</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitação enviada</p>
                 <button
                   type="button"
                   onClick={() => setChannelWorkspaceView("requests")}
@@ -18762,7 +18762,7 @@ const RomixChannel = ({
                       </span>
                     </div>
                     <p className="text-sm font-bold text-text-muted mt-2 truncate">
-                      {(intake.desiredChannels || []).join(", ") || "Canais nao informados"} - {formatIntakeDate(intake.createdAt)}
+                      {(intake.desiredChannels || []).join(", ") || "Canais não informados"} - {formatIntakeDate(intake.createdAt)}
                     </p>
                   </button>
                 ))}
@@ -18778,7 +18778,7 @@ const RomixChannel = ({
           <div className="min-w-0 max-w-4xl">
             <div className="flex flex-wrap items-center gap-3">
               <h4 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                CC - Solicitacoes de conexao
+                CC - Solicitações de conexão
               </h4>
               {selectedIntake && (
                 <span className={`max-w-full truncate px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
@@ -18787,18 +18787,18 @@ const RomixChannel = ({
               )}
             </div>
             <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
-              Solicite conexao de canais, organize anuncios por canal e acompanhe o fluxo sem expor senhas, OTPs, tokens ou payloads tecnicos para usuarios comuns.
+              Solicite conexão de canais, organize anúncios por canal e acompanhe o fluxo sem expor senhas, OTPs, tokens ou payloads técnicos para usuários comuns.
             </p>
           </div>
           <div className="flex flex-col items-start 2xl:items-end gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={handleStartNewIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[11px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95">
-                <Plus size={14} /> Nova solicitacao
+                <Plus size={14} /> Nova solicitação
               </button>
               <button type="button" onClick={handleDuplicateSelectedIntake} disabled={!selectedIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-main text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-45 disabled:cursor-not-allowed transition-all">
                 <Copy size={14} /> Duplicar / refazer
               </button>
-              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edicao direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edição direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
                 Editar envio
               </button>
               <button type="button" onClick={() => handleUnavailableIntakeAction("Cancelar envio")} title="Cancelar ou excluir depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
@@ -18809,7 +18809,7 @@ const RomixChannel = ({
               </button>
             </div>
             <p className="text-xs font-bold text-text-muted max-w-xl 2xl:text-right">
-              Para alterar um envio ja submetido, use Duplicar / refazer e reenvie os dados revisados.
+              Para alterar um envio já submetido, use Duplicar / refazer e reenvie os dados revisados.
             </p>
           </div>
         </div>
@@ -18818,9 +18818,9 @@ const RomixChannel = ({
           <div className="min-w-0 rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-xs font-black uppercase tracking-widest text-text-main">Nova solicitacao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-main">Nova solicitação</p>
                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                  Informe o responsavel, selecione canais e vincule os anuncios publicos aos quartos Roomix quando possivel.
+                  Informe o responsável, selecione canais e vincule os anúncios públicos aos quartos Roomix quando possível.
                 </p>
               </div>
               <Shield size={18} className="text-text-vibrant shrink-0 opacity-70" />
@@ -18832,7 +18832,7 @@ const RomixChannel = ({
               </label>
               <label className="min-w-0 block">
                 <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">WhatsApp</span>
-                <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="DDD + numero" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+                <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="DDD + número" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
               </label>
               <label className="min-w-0 block md:col-span-2">
                 <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">E-mail</span>
@@ -18854,18 +18854,18 @@ const RomixChannel = ({
               </div>
             </div>
             <label className="block">
-              <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Observacoes</span>
-              <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Contexto operacional da conexao, sem senhas ou tokens" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
+              <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Observações</span>
+              <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Contexto operacional da conexão, sem senhas ou tokens" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
             </label>
             <div className="space-y-4">
               {intakeDraft.desiredChannels.map((channelCode) => {
                 const drafts = listingDrafts[channelCode] || [createBlankListingDraft(channelCode)];
                 const helper =
                   channelCode === "BOOKING"
-                    ? "Informe apenas o hotel ID/listing ID ou dados publicos do anuncio. Nao envie login ou senha de OTA neste piloto."
+                    ? "Informe apenas o hotel ID/listing ID ou dados públicos do anúncio. Não envie login ou senha de OTA neste piloto."
                     : channelCode === "AIRBNB"
-                      ? "No Airbnb, use a URL publica do anuncio quando o ID nao estiver evidente."
-                      : "Informe nome, ID externo, URL e vinculo ROOMIX quando disponivel.";
+                      ? "No Airbnb, use a URL pública do anúncio quando o ID não estiver evidente."
+                      : "Informe nome, ID externo, URL e vínculo ROOMIX quando disponível.";
                 return (
                   <div key={channelCode} className="rounded-2xl bg-surface-muted/15 border border-border-subtle p-4 lg:p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -18877,31 +18877,31 @@ const RomixChannel = ({
                         <p className="text-sm font-bold text-text-muted leading-relaxed mt-1 max-w-2xl">{helper}</p>
                       </div>
                       <button type="button" onClick={() => addListingDraft(channelCode)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-border-subtle text-[11px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all">
-                        <Plus size={12} /> Adicionar anuncio
+                        <Plus size={12} /> Adicionar anúncio
                       </button>
                     </div>
                     <div className="rounded-xl border border-state-pending/20 bg-state-pending/10 px-4 py-3 text-sm font-bold text-text-main leading-relaxed">
-                      Piloto seguro: o SaaS envia inventario, tarifas, prontidao e dados do listing para o Channel Manager. Credenciais de OTA ficam fora deste envio.
+                      Piloto seguro: o SaaS envia inventário, tarifas, prontidão e dados do listing para o Channel Manager. Credenciais de OTA ficam fora deste envio.
                     </div>
                     <div className="space-y-3">
                       {drafts.map((draft, index) => (
                         <div key={`${channelCode}-${index}`} className="rounded-xl bg-white border border-border-subtle p-4 space-y-4">
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs font-black uppercase tracking-widest text-text-muted">Anuncio {index + 1}</span>
+                            <span className="text-xs font-black uppercase tracking-widest text-text-muted">Anúncio {index + 1}</span>
                             <div className="flex items-center gap-2">
-                              <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anuncio">
+                              <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anúncio">
                                 <Copy size={12} />
                               </button>
-                              <button type="button" onClick={() => removeListingDraft(channelCode, index)} disabled={drafts.length <= 1} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-state-unpaid disabled:opacity-35 disabled:cursor-not-allowed" title="Remover anuncio">
+                              <button type="button" onClick={() => removeListingDraft(channelCode, index)} disabled={drafts.length <= 1} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-state-unpaid disabled:opacity-35 disabled:cursor-not-allowed" title="Remover anúncio">
                                 <Trash2 size={12} />
                               </button>
                             </div>
                           </div>
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anuncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anúncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
                             <input value={draft.externalListingId || ""} onChange={(event) => updateListingDraft(channelCode, index, "externalListingId", event.target.value)} placeholder={channelCode === "BOOKING" ? "ID(s) do Booking" : "ID externo"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anuncio Airbnb" : "URL do anuncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observacoes do anuncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anúncio Airbnb" : "URL do anúncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observações do anúncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
                             <label className="block min-w-0">
                               <span className="text-xs font-black uppercase tracking-widest text-text-muted mb-1.5 block">Tipo de quarto ROOMIX</span>
                               <select value={draft.roomTypeId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomTypeId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
@@ -18930,10 +18930,10 @@ const RomixChannel = ({
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-widest ${draft.roomTypeId || draft.roomId ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-state-pending/10 text-state-pending border-state-pending/20"}`}>
-                              {draft.roomTypeId || draft.roomId ? "Vinculo informado" : "Vinculo pendente"}
+                              {draft.roomTypeId || draft.roomId ? "Vínculo informado" : "Vínculo pendente"}
                             </span>
                             <button type="button" onClick={() => showToast("Revise o tipo de quarto ou unidade selecionada antes de enviar.", "info")} className="px-3 py-1.5 rounded-lg bg-white border border-border-subtle text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant">
-                              Revisar vinculo
+                              Revisar vínculo
                             </button>
                           </div>
                         </div>
@@ -18945,11 +18945,11 @@ const RomixChannel = ({
             </div>
             {roomTypes.length === 0 && rooms.length === 0 && (
               <div className="p-4 rounded-xl border border-dashed border-border-subtle bg-white text-sm font-bold text-text-muted leading-relaxed">
-                Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitacao pode ser enviada, mas o mapeamento precisara ser complementado depois.
+                Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitação pode ser enviada, mas o mapeamento precisará ser complementado depois.
               </div>
             )}
             <button type="button" onClick={handleSubmitConnectionIntake} disabled={submittingIntake} className="w-full py-4 bg-text-vibrant text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:bg-text-main active:scale-95 disabled:opacity-60 shadow-sm">
-              {submittingIntake ? t("common.loading") : "Enviar solicitacao"}
+              {submittingIntake ? t("common.loading") : "Enviar solicitação"}
             </button>
           </div>
 
@@ -18957,12 +18957,12 @@ const RomixChannel = ({
             <div className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico de CC</p>
-                  <p className="text-sm font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e proximas acoes.</p>
+                  <p className="text-xs font-black uppercase tracking-widest text-text-main">Histórico de CC</p>
+                  <p className="text-sm font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e próximas ações.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {connectionIntakes.length === 0 ? (
-                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao</span>
+                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitação</span>
                   ) : (
                     connectionIntakes.map((intake, index) => (
                       <button key={intake.id} type="button" onClick={() => setSelectedIntakeId(intake.id)} className={`max-w-[240px] px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all truncate ${selectedIntake?.id === intake.id ? "bg-text-main text-white" : "bg-surface-muted/40 text-text-muted hover:bg-surface-muted hover:text-text-main"}`} title={safeStatusText(intake.status)}>
@@ -18993,16 +18993,16 @@ const RomixChannel = ({
                   </div>
                   <div className="p-4 rounded-xl bg-text-main text-white flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-black uppercase tracking-widest text-white/60">Proxima acao</p>
-                      <p className="text-sm font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Analise em andamento"}>
-                        {selectedIntake.nextBestAction || "Analise em andamento"}
+                      <p className="text-xs font-black uppercase tracking-widest text-white/60">Próxima ação</p>
+                      <p className="text-sm font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Análise em andamento"}>
+                        {selectedIntake.nextBestAction || "Análise em andamento"}
                       </p>
                     </div>
                     {canUseInternalChannelTools && (
                       <div className="flex flex-wrap gap-2 shrink-0">
                         <button type="button" onClick={handleExtractListingIds} className="px-3 py-2 rounded-lg bg-white/10 text-[10px] font-black uppercase tracking-widest hover:bg-white/20">Extrair IDs</button>
                         <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-white text-text-main text-[10px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-60">
-                          {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                          {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestões"}
                         </button>
                       </div>
                     )}
@@ -19011,7 +19011,7 @@ const RomixChannel = ({
               ) : (
                 <div className="min-h-56 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-subtle bg-surface-muted/20 text-center p-8">
                   <ClipboardList size={24} className="text-text-muted mb-3" />
-                  <p className="text-sm font-black uppercase tracking-widest text-text-main">Crie uma solicitacao para iniciar o acompanhamento.</p>
+                  <p className="text-sm font-black uppercase tracking-widest text-text-main">Crie uma solicitação para iniciar o acompanhamento.</p>
                 </div>
               )}
             </div>
@@ -19032,7 +19032,7 @@ const RomixChannel = ({
                             <Globe size={18} className="text-text-vibrant shrink-0" />
                             <div className="min-w-0">
                               <p className="text-sm font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
-                              <p className="text-sm font-bold text-text-muted truncate">{channelListings.length} anuncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestao(oes)</p>
+                              <p className="text-sm font-bold text-text-muted truncate">{channelListings.length} anúncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestão(ões)</p>
                             </div>
                           </div>
                         </div>
@@ -19044,9 +19044,9 @@ const RomixChannel = ({
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                           {[
                             ["Credenciais", channelCredentialsList.length ? "Recebidas" : "Pendentes"],
-                            ["IDs extraidos", String(extractedIds.length)],
+                            ["IDs extraídos", String(extractedIds.length)],
                             ["Listings", String(channelListings.length)],
-                            ["OTP", challenges.length ? "Pendente" : "Sem pendencia"],
+                            ["OTP", challenges.length ? "Pendente" : "Sem pendência"],
                           ].map(([label, value]) => (
                             <div key={label} className="min-w-0 p-3 rounded-xl bg-surface-muted/20">
                               <p className="text-xs font-black uppercase tracking-widest text-text-muted">{label}</p>
@@ -19057,16 +19057,16 @@ const RomixChannel = ({
                         <div>
                           <div className="flex items-center justify-between gap-3 mb-3">
                             <div className="min-w-0">
-                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Anuncios do canal</p>
-                              <p className="text-sm font-bold text-text-muted mt-1">Listings enviados nesta solicitacao e o vinculo com quartos ROOMIX.</p>
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Anúncios do canal</p>
+                              <p className="text-sm font-bold text-text-muted mt-1">Listings enviados nesta solicitação e o vínculo com quartos ROOMIX.</p>
                             </div>
                             <button type="button" onClick={handleDuplicateSelectedIntake} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/30 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted">
-                              <Plus size={12} /> Novo envio com anuncio
+                              <Plus size={12} /> Novo envio com anúncio
                             </button>
                           </div>
                           {channelListings.length === 0 ? (
                             <div className="p-4 rounded-xl bg-surface-muted/20 text-sm font-bold text-text-muted leading-relaxed">
-                              Nenhum anuncio foi registrado para este canal nesta solicitacao. Use um novo envio para complementar os dados com seguranca.
+                              Nenhum anúncio foi registrado para este canal nesta solicitação. Use um novo envio para complementar os dados com segurança.
                             </div>
                           ) : (
                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -19090,12 +19090,12 @@ const RomixChannel = ({
                                     </div>
                                     <div className="flex items-center gap-2 text-sm font-bold text-text-muted min-w-0">
                                       <Bed size={12} className="text-text-vibrant shrink-0" />
-                                      <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vinculo Roomix"}</span>
+                                      <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vínculo Roomix"}</span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
-                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anuncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vinculo</button>
+                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anúncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vínculo</button>
                                       <button type="button" onClick={handleDuplicateSelectedIntake} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-white">Usar em novo envio</button>
-                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anuncio")} title="Remocao de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
+                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anúncio")} title="Remoção de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
                                     </div>
                                   </div>
                                 );
@@ -19106,23 +19106,23 @@ const RomixChannel = ({
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                           <div className="rounded-xl bg-surface-muted/10 p-4">
                             <div className="mb-3">
-                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Sugestoes de vinculo</p>
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Sugestões de vínculo</p>
                               <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                O Channel Manager compara o anuncio do canal com quartos/tipos ROOMIX e sugere o melhor vinculo.
+                                O Channel Manager compara o anúncio do canal com quartos/tipos ROOMIX e sugere o melhor vínculo.
                               </p>
                             </div>
                             <div className="space-y-3">
                               {suggestions.length === 0 ? (
                                 <div className="rounded-xl border border-dashed border-border-subtle bg-white/60 p-4 space-y-3">
                                   <p className="text-sm font-bold text-text-muted leading-relaxed">
-                                    Nenhuma sugestao foi gerada ainda para este canal.
+                                    Nenhuma sugestão foi gerada ainda para este canal.
                                     {canUseInternalChannelTools
-                                      ? " Use Gerar sugestoes para acionar os agentes de mapeamento."
-                                      : " A equipe ROOMIX gera e revisa estas sugestoes durante a analise."}
+                                      ? " Use Gerar sugestões para acionar os agentes de mapeamento."
+                                      : " A equipe ROOMIX gera e revisa estas sugestões durante a análise."}
                                   </p>
                                   {canUseInternalChannelTools && (
                                     <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant disabled:opacity-60">
-                                      {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                                      {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestões"}
                                     </button>
                                   )}
                                 </div>
@@ -19152,7 +19152,7 @@ const RomixChannel = ({
                                         {canUseInternalChannelTools && suggestion.status !== "rejected" && (
                                           <button type="button" onClick={() => handleMappingDecision(suggestion.id, "reject")} className="px-3 py-2 rounded-lg bg-state-unpaid text-white text-[10px] font-black uppercase tracking-widest">Rejeitar</button>
                                         )}
-                                        <button type="button" onClick={() => showToast("Solicite revisao pela equipe ROOMIX no acompanhamento da solicitacao.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main">Pedir revisao</button>
+                                        <button type="button" onClick={() => showToast("Solicite revisão pela equipe ROOMIX no acompanhamento da solicitação.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main">Pedir revisão</button>
                                       </div>
                                     </div>
                                   </div>
@@ -19165,7 +19165,7 @@ const RomixChannel = ({
                               <div className="mb-3">
                                 <p className="text-sm font-black uppercase tracking-widest text-text-main">Mensagens para o cliente</p>
                                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                  Textos preparados para copiar e enviar ao responsavel quando a analise precisar de informacao adicional.
+                                  Textos preparados para copiar e enviar ao responsável quando a análise precisar de informação adicional.
                                 </p>
                               </div>
                               <div className="space-y-3">
@@ -19195,7 +19195,7 @@ const RomixChannel = ({
                               <div className="mb-3">
                                 <p className="text-sm font-black uppercase tracking-widest text-text-main">Acesso e OTP</p>
                                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                  Use apenas quando o canal solicitar codigo temporario. O codigo nao aparece em logs nem fica visivel depois do envio.
+                                  Use apenas quando o canal solicitar código temporário. O código não aparece em logs nem fica visível depois do envio.
                                 </p>
                               </div>
                               <div className="space-y-3">
@@ -19206,11 +19206,11 @@ const RomixChannel = ({
                                     <div key={challenge.id} className="rounded-xl bg-white/70 p-3">
                                       <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm font-black uppercase text-text-main truncate">{safeStatusText(challenge.type || "OTP_REQUIRED")}</p>
-                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[10px] font-black uppercase">Acao necessaria</span>
+                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[10px] font-black uppercase">Ação necessária</span>
                                       </div>
-                                      <p className="text-sm font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o codigo recebido pelo cliente."}</p>
+                                      <p className="text-sm font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o código recebido pelo cliente."}</p>
                                       <div className="flex gap-2">
-                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Codigo recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-sm font-bold outline-none" />
+                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Código recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-sm font-bold outline-none" />
                                         <button type="button" onClick={() => handleSubmitOtp(challenge.id)} disabled={!otpDrafts[challenge.id]?.trim()} className="px-3 py-2 rounded-xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest disabled:opacity-45">Enviar OTP</button>
                                       </div>
                                     </div>
@@ -19232,17 +19232,17 @@ const RomixChannel = ({
                           ROOMIX Agents
                         </p>
                         <p className="text-sm font-black uppercase tracking-widest text-white">
-                          Operacao interna da solicitacao
+                          Operação interna da solicitação
                         </p>
                         <p className="text-[10px] font-bold text-white/60 leading-relaxed mt-1 max-w-3xl">
-                          Acoes de diagnostico e reanalise continuam restritas ao superadmin e chamam os agentes do Channel Manager pelo backend do SaaS.
+                          Ações de diagnóstico e reanálise continuam restritas ao superadmin e chamam os agentes do Channel Manager pelo backend do SaaS.
                         </p>
                       </div>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 w-full xl:w-auto">
                         {[
-                          ["INTAKE_DIAGNOSTIC", "Diagnostico"],
+                          ["INTAKE_DIAGNOSTIC", "Diagnóstico"],
                           ["MAPPING_REANALYSIS", "Reanalisar"],
-                          ["PRICING_FEES_ANALYSIS", "Preco / taxas"],
+                          ["PRICING_FEES_ANALYSIS", "Preço / taxas"],
                           ["PREPARED_MESSAGES", "Mensagens"],
                         ].map(([agentCode, label]) => (
                           <button
@@ -19261,10 +19261,10 @@ const RomixChannel = ({
                     </div>
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 p-5 lg:p-6">
                       <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Ultimas execucoes</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Últimas execuções</p>
                         <div className="space-y-3">
                           {agentRuns.length === 0 ? (
-                            <p className="text-[10px] font-bold text-white/55">Nenhuma execucao recente.</p>
+                            <p className="text-[10px] font-bold text-white/55">Nenhuma execução recente.</p>
                           ) : (
                             agentRuns.slice(0, 3).map((run: any) => (
                               <div key={run.id || `${run.agentCode}-${run.createdAt}`} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
@@ -19292,7 +19292,7 @@ const RomixChannel = ({
                                   {task.title || task.label || "Tarefa do agente"}
                                 </p>
                                 <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={task.description || task.reason || ""}>
-                                  {task.description || task.reason || "Aguardando revisao operacional."}
+                                  {task.description || task.reason || "Aguardando revisão operacional."}
                                 </p>
                               </div>
                             ))
@@ -19300,16 +19300,16 @@ const RomixChannel = ({
                         </div>
                       </div>
                       <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Proximas acoes</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Próximas ações</p>
                         <div className="space-y-3">
                           {pendingAgentActions.length === 0 ? (
-                            <p className="text-[10px] font-bold text-white/55">Sem acao pendente.</p>
+                            <p className="text-[10px] font-bold text-white/55">Sem ação pendente.</p>
                           ) : (
                             pendingAgentActions.slice(0, 3).map((action: any) => (
                               <div key={action.id || action.code || action.title} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
                                 <div className="flex items-start justify-between gap-2">
                                   <p className="text-[9px] font-black uppercase text-white truncate" title={action.title || action.nextBestAction || ""}>
-                                    {action.title || action.nextBestAction || "Acao recomendada"}
+                                    {action.title || action.nextBestAction || "Ação recomendada"}
                                   </p>
                                   {typeof action.score === "number" && (
                                     <span className="shrink-0 px-2 py-1 rounded-lg bg-text-vibrant text-white text-[7px] font-black">
@@ -19318,7 +19318,7 @@ const RomixChannel = ({
                                   )}
                                 </div>
                                 <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={action.warning || action.blocker || action.description || ""}>
-                                  {action.warning || action.blocker || action.description || "Monitorar solicitacao."}
+                                  {action.warning || action.blocker || action.description || "Monitorar solicitação."}
                                 </p>
                               </div>
                             ))
@@ -19347,7 +19347,7 @@ const RomixChannel = ({
               {t("romixChannel.preflightChecklist")}
             </h4>
             <p className="text-sm font-bold text-text-muted max-w-3xl leading-relaxed mt-2">
-              Checklist operacional agrupado por area para preparar a propriedade antes da distribuicao nos canais.
+              Checklist operacional agrupado por área para preparar a propriedade antes da distribuição nos canais.
             </p>
           </div>
           <div className="rounded-2xl bg-text-main text-white p-5 shadow-sm">
@@ -19364,9 +19364,9 @@ const RomixChannel = ({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ["Concluidos", readyPreflightCount, "bg-state-paid/10 text-state-paid border-state-paid/20"],
+            ["Concluídos", readyPreflightCount, "bg-state-paid/10 text-state-paid border-state-paid/20"],
             ["Com alerta", warningPreflightCount, "bg-state-pending/10 text-state-pending border-state-pending/20"],
-            ["Nao configurados", notConfiguredPreflightCount, "bg-surface-muted text-text-muted border-border-subtle"],
+            ["Não configurados", notConfiguredPreflightCount, "bg-surface-muted text-text-muted border-border-subtle"],
             ["Bloqueadores", blockedPreflightCount, "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"],
           ].map(([label, value, style]) => (
             <div key={label as string} className={`p-4 rounded-xl ${style}`}>
@@ -19491,10 +19491,10 @@ const RomixChannel = ({
               return (
                 <div className="space-y-4">
                   {[
-                    ["O que e", guide.what],
+                    ["O que é", guide.what],
                     ["Por que configurar", guide.why],
-                    ["Impacto na distribuicao", guide.impact],
-                    ["Dados necessarios", guide.data],
+                    ["Impacto na distribuição", guide.impact],
+                    ["Dados necessários", guide.data],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-2xl bg-surface-muted/20 p-4">
                       <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
@@ -19517,7 +19517,7 @@ const RomixChannel = ({
                 }}
                 className="flex-1 min-w-[180px] px-5 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
               >
-                Abrir configuracao
+                Abrir configuração
               </button>
               <button
                 type="button"
@@ -19537,9 +19537,9 @@ const RomixChannel = ({
             <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-6">
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-widest text-white/55 mb-2">Superadmin ROOMIX</p>
-                <h4 className="text-xl font-black uppercase tracking-tight">Operacao interna</h4>
+                <h4 className="text-xl font-black uppercase tracking-tight">Operação interna</h4>
                 <p className="text-sm font-bold text-white/60 leading-relaxed max-w-3xl mt-2">
-                  Diagnostico, agentes, preflight tecnico e painel avancado ficam separados da experiencia do cliente.
+                  Diagnóstico, agentes, preflight técnico e painel avançado ficam separados da experiência do cliente.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -19556,9 +19556,9 @@ const RomixChannel = ({
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-6">
               {[
-                ["DIAGNOSTIC", "Diagnostico"],
+                ["DIAGNOSTIC", "Diagnóstico"],
                 ["MAPPING_ANALYZER", "Reanalisar mapeamento"],
-                ["PRICING_AUDITOR", "Preco e taxas"],
+                ["PRICING_AUDITOR", "Preço e taxas"],
                 ["PREPARED_MESSAGES", "Mensagens"],
               ].map(([agentCode, label]) => (
                 <button
@@ -19594,9 +19594,9 @@ const RomixChannel = ({
           )}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
             {[
-              ["Ultimas execucoes", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],
-              ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisao"],
-              ["Acoes pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Acao recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitacao"],
+              ["Últimas execuções", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],
+              ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisão"],
+              ["Ações pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Ação recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitação"],
             ].map(([title, items, getTitle, getDetail]: any) => (
               <div key={title} className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 space-y-4">
                 <p className="text-xs font-black uppercase tracking-widest text-text-main">{title}</p>
@@ -19618,7 +19618,7 @@ const RomixChannel = ({
           <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="text-xs font-black uppercase tracking-widest text-text-muted">Brain status</p>
-              <p className="text-sm font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Nao informado"}</p>
+              <p className="text-sm font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Não informado"}</p>
             </div>
             <div>
               <p className="text-xs font-black uppercase tracking-widest text-text-muted">Uso de IA</p>
@@ -19643,7 +19643,7 @@ const RomixChannel = ({
             {t("romixChannel.contractedChannel")}
           </h4>
           <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
-            Veja canais contratados, prontidao, sincronizacao e o vinculo com quartos desta propriedade.
+            Veja canais contratados, prontidão, sincronização e o vínculo com quartos desta propriedade.
           </p>
         </div>
         {visibleEntitlements.length === 0 && (
@@ -20612,7 +20612,7 @@ const PropertySetup = ({
             showToast(
               isInventoryAccessError(error)
                 ? t("common.inventoryAccessDenied")
-                : "Nao foi possivel atualizar esta unidade no banco. Tente novamente.",
+                : "Não foi possível atualizar esta unidade no banco. Tente novamente.",
               "warning",
             );
             return;
@@ -21057,7 +21057,7 @@ const PropertySetup = ({
       showToast(
         isInventoryAccessError(error)
           ? t("common.inventoryAccessDenied")
-          : "Nao foi possivel salvar esta unidade no banco. Tente novamente.",
+          : "Não foi possível salvar esta unidade no banco. Tente novamente.",
         "warning",
       );
     }
@@ -26656,11 +26656,11 @@ const SecureModuleLoader = ({
                 Acesso ou carregamento bloqueado
               </p>
               <h3 className="mt-1 text-xl font-black uppercase tracking-tight text-text-main">
-                {title} indisponivel para esta propriedade
+                {title} indisponível para esta propriedade
               </h3>
               <p className="mt-2 text-sm font-bold leading-relaxed text-text-muted">
                 {blockingState?.message ||
-                  "A resposta segura do backend impediu a renderizacao de dados locais para evitar vazamento entre propriedades."}
+                  "A resposta segura do backend impediu a renderização de dados locais para evitar vazamento entre propriedades."}
               </p>
             </div>
           </div>
@@ -27042,7 +27042,7 @@ const RateAutomationWorkspace = ({
     { value: "holiday-package", label: "Feriado / pacote" },
     { value: "availability", label: "Disponibilidade" },
     { value: "partial-block", label: "Bloqueio parcial" },
-    { value: "minimum-only", label: "Somente minimo de noites" },
+    { value: "minimum-only", label: "Somente mínimo de noites" },
   ];
   const minStayOptions = [1, 2, 3, 4, 5, 7].map((value) => ({
     value: String(value),
@@ -29148,7 +29148,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Destino inicio"
+                  label="Destino início"
                   value={copyDraft.targetStart}
                   onChange={(value) => setCopyDraft((current) => ({ ...current, targetStart: value }))}
                   lang={lang}
@@ -29162,7 +29162,7 @@ const RateAutomationWorkspace = ({
               </div>
               <div className="flex flex-wrap gap-2">
                 {[
-                  ["preserve-exceptions", "Preservar excecoes"],
+                  ["preserve-exceptions", "Preservar exceções"],
                   ["replace-all", "Substituir tudo"],
                   ["empty-only", "Somente datas vazias"],
                 ].map(([value, label]) => (
@@ -29173,8 +29173,8 @@ const RateAutomationWorkspace = ({
                 <p className="text-[11px] font-black uppercase tracking-wider text-text-muted mb-3">O que copiar junto</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ["rate", "Copiar tarifa", "Preco e origem do modelo"],
-                    ["minStay", "Copiar minimo de noites", "Ex.: minimo 3 noites"],
+                    ["rate", "Copiar tarifa", "Preço e origem do modelo"],
+                    ["minStay", "Copiar mínimo de noites", "Ex.: mínimo 3 noites"],
                     ["restrictions", "Copiar restrições", "Chegada, saída, canal"],
                     ["packageRule", "Copiar pacote/feriado", "Nome e regra especial"],
                   ].map(([key, label, helper]) => {
@@ -29734,7 +29734,7 @@ const RateAutomationWorkspace = ({
                         <span className="rounded-lg bg-white border border-border-subtle px-3 py-2">
                           Mín {detailDraft.minStay} {Number(detailDraft.minStay) === 1 ? "noite" : "noites"}
                         </span>
-                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatorio antes de aplicar em massa.</span>
+                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatório antes de aplicar em massa.</span>
                       </div>
                     </div>
 
@@ -32876,7 +32876,7 @@ const NewReservationFlow: React.FC<{
                   <input
                     value={documentId}
                     onChange={(e) => setDocumentId(e.target.value)}
-                    placeholder="Numero do documento"
+                    placeholder="Número do documento"
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -33332,7 +33332,7 @@ const NewReservationFlow: React.FC<{
                   <textarea
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Ex.: hospede solicita andar alto e quarto silencioso."
+                    placeholder="Ex.: hóspede solicita andar alto e quarto silencioso."
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-6 text-sm font-medium focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white h-[44px] resize-none"
                 />
               </div>
@@ -33400,7 +33400,7 @@ const NewReservationFlow: React.FC<{
                    <input
                       value={adjustmentReason}
                       onChange={(e) => setAdjustmentReason(e.target.value)}
-                       placeholder="Ex.: promocao antecipada, VIP..."
+                       placeholder="Ex.: promoção antecipada, VIP..."
                       className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                    />
                 </div>
@@ -37748,16 +37748,16 @@ const ReservationMap = ({
         );
       } catch (error) {
         if (isInventoryAccessError(error)) {
-          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          showToast("Acesso negado ao atualizar a governança desta unidade.", "error");
           throw error;
         }
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado ao persistir tarefa de governanca.", "error");
+          showToast("Acesso negado ao persistir tarefa de governança.", "error");
           throw error;
         }
-        showToast("Unidade marcada para limpeza. Sincronizacao de governanca pendente.", "warning");
+        showToast("Unidade marcada para limpeza. Sincronização de governança pendente.", "warning");
       }
-      onLogAudit?.("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      onLogAudit?.("update", "housekeeping", `Unidade ${room.id} marcada para limpeza após check-out.`);
       recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
         propertyId: property.id,
         reservationId: booking.id,
@@ -38957,7 +38957,7 @@ const MessagesView = ({
       .catch((error) => {
         if (cancelled) return;
         if (error instanceof CommunicationAutomationApiError && error.status === 403) {
-          showToast("Acesso negado as automacoes de comunicacao desta propriedade.", "error");
+          showToast("Acesso negado às automações de comunicação desta propriedade.", "error");
         }
       })
       .finally(() => {
@@ -39102,11 +39102,11 @@ const MessagesView = ({
       });
       setTemplatePreview(preview);
       showToast(
-        preview.warnings.length > 0 ? "Preview gerado com alertas de variaveis." : t("messages.previewGenerated"),
+        preview.warnings.length > 0 ? "Preview gerado com alertas de variáveis." : t("messages.previewGenerated"),
         preview.warnings.length > 0 ? "warning" : "info",
       );
     } catch {
-      showToast("Nao foi possivel gerar o preview do template.", "error");
+      showToast("Não foi possível gerar o preview do template.", "error");
     }
   }, [editingTemplate, property?.id, showToast, t]);
 
@@ -39130,14 +39130,14 @@ const MessagesView = ({
         lastDrainResult: summary,
       });
       showToast(
-        `Verificacao concluida: ${summary.emitted} eventos, ${summary.duplicates} duplicados, ${summary.failed} falhas.`,
+        `Verificação concluída: ${summary.emitted} eventos, ${summary.duplicates} duplicados, ${summary.failed} falhas.`,
         summary.failed > 0 ? "warning" : "success",
       );
     } catch (error) {
       if (error instanceof CommunicationAutomationApiError && error.status === 403) {
-        showToast("Apenas superadmin pode executar a verificacao agora.", "error");
+        showToast("Apenas superadmin pode executar a verificação agora.", "error");
       } else {
-        showToast("Nao foi possivel executar a verificacao das automacoes.", "error");
+        showToast("Não foi possível executar a verificação das automações.", "error");
       }
     } finally {
       setDrainRunning(false);
@@ -39247,7 +39247,7 @@ const MessagesView = ({
       officialVariables.length > 0
         ? officialVariables
         : [
-            { key: "guest_name", label: "Hospede", description: "", category: "guest" },
+            { key: "guest_name", label: "Hóspede", description: "", category: "guest" },
             { key: "booking_id", label: "Reserva", description: "", category: "reservation" },
             { key: "reservation_id", label: "ID da reserva", description: "", category: "reservation" },
             { key: "property_name", label: "Propriedade", description: "", category: "property" },
@@ -40250,12 +40250,12 @@ const MessagesView = ({
                           {templatePreview?.subject || editingTemplate.subject || "Assunto"}
                         </p>
                         <pre className="min-h-[260px] max-h-[44vh] whitespace-pre-wrap overflow-auto custom-scrollbar rounded-xl border border-border-subtle bg-white p-4 text-xs font-medium leading-relaxed text-text-muted">
-                          {templatePreview?.body || "Gere o preview para ver as variaveis resolvidas pelo backend."}
+                          {templatePreview?.body || "Gere o preview para ver as variáveis resolvidas pelo backend."}
                         </pre>
                       </div>
                       <div className="p-4 bg-white border border-border-subtle rounded-2xl">
                         <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-3">
-                          Alertas de variaveis
+                          Alertas de variáveis
                         </p>
                         {templatePreview?.warnings?.length ? (
                           <div className="space-y-2">
@@ -40269,7 +40269,7 @@ const MessagesView = ({
                           </div>
                         ) : (
                           <p className="text-xs font-medium text-text-muted leading-relaxed">
-                            Variaveis desconhecidas aparecem aqui no preview e nao bloqueiam a reserva.
+                            Variáveis desconhecidas aparecem aqui no preview e não bloqueiam a reserva.
                           </p>
                         )}
                       </div>
@@ -40454,7 +40454,7 @@ const MessagesView = ({
                                   showToast(t("common.readOnlyWarning"), "warning");
                                   return;
                                 }
-                                showToast("Nao foi possivel salvar o template.", "error");
+                                showToast("Não foi possível salvar o template.", "error");
                               });
                           },
                         );
@@ -40710,7 +40710,7 @@ const MessagesView = ({
                             showToast(t("common.readOnlyWarning"), "warning");
                             return;
                           }
-                          showToast("Nao foi possivel salvar a regra.", "error");
+                          showToast("Não foi possível salvar a regra.", "error");
                         });
                     },
                   );
@@ -40888,10 +40888,10 @@ const HousekeepingView = ({
             );
           } catch (error) {
             if (isInventoryAccessError(error) || isHousekeepingAccessError(error)) {
-              showToast("Acesso negado ao atualizar governanca desta unidade.", "error");
+              showToast("Acesso negado ao atualizar governança desta unidade.", "error");
               return;
             }
-            showToast("Nao foi possivel atualizar governanca desta unidade.", "error");
+            showToast("Não foi possível atualizar governança desta unidade.", "error");
           }
         })();
       },
@@ -46434,19 +46434,19 @@ const UpgradeRequestModal = ({
       const request = await commercialRequestService.create(property.id, {
         requestedModule: "upgrade",
         requestedPlan: "Evolution",
-        message: "Solicitacao de upgrade enviada pelo bloqueio de modulo/plano.",
+        message: "Solicitação de upgrade enviada pelo bloqueio de módulo/plano.",
         sourcePage: "module_plan_gate",
       });
       setRequests((current) =>
         current.some((item) => item.id === request.id) ? current : [request, ...current],
       );
-      showToast(`Solicitacao enviada. Status: ${getCommercialRequestStatusLabel(request.status)}.`, "success");
+      showToast(`Solicitação enviada. Status: ${getCommercialRequestStatusLabel(request.status)}.`, "success");
       onClose();
     } catch (error) {
       if (error instanceof CommercialRequestApiError && error.status === 403) {
-        showToast("Seu perfil nao permite solicitar upgrade nesta propriedade.", "error");
+        showToast("Seu perfil não permite solicitar upgrade nesta propriedade.", "error");
       } else {
-        showToast("Nao foi possivel registrar a solicitacao agora.", "error");
+        showToast("Não foi possível registrar a solicitação agora.", "error");
       }
     } finally {
       setIsSubmitting(false);
@@ -46489,7 +46489,7 @@ const UpgradeRequestModal = ({
           <div className="p-5 bg-white rounded-3xl border border-border-subtle mb-8 text-left">
             <div className="flex items-center justify-between gap-3 mb-4">
               <p className="text-[10px] font-black uppercase text-text-muted tracking-widest">
-                Status das solicitacoes
+                Status das solicitações
               </p>
               {isLoadingRequests && (
                 <RefreshCw size={14} className="animate-spin text-text-muted" />
@@ -46497,7 +46497,7 @@ const UpgradeRequestModal = ({
             </div>
             {requests.length === 0 ? (
               <p className="text-xs font-bold text-text-muted">
-                Nenhuma solicitacao comercial aberta para esta propriedade.
+                Nenhuma solicitação comercial aberta para esta propriedade.
               </p>
             ) : (
               <div className="space-y-2">
@@ -48319,13 +48319,13 @@ export default function App() {
       }
       const normalized = normalizePropertyProvisioning(targetProperty);
       if ((routeState.propertyId && !canUseProperty(routeProperty)) || (storedPropertyId && !canUseProperty(storedProperty))) {
-        setRouteRestoreNotice("A propriedade salva nao esta disponivel para este usuario. Abrimos a primeira propriedade permitida.");
+        setRouteRestoreNotice("A propriedade salva não está disponível para este usuário. Abrimos a primeira propriedade permitida.");
       }
       const resolveInitialView = (user: StaffUser, target: PropertyConfig) => {
         const allowedViews = getAllowedViewsForUser(target, user);
         if (routeState.view && allowedViews.includes(routeState.view)) return routeState.view;
         if (routeState.view && !allowedViews.includes(routeState.view)) {
-          setRouteRestoreNotice("O modulo salvo nao esta disponivel para este usuario. Abrimos uma area permitida.");
+          setRouteRestoreNotice("O módulo salvo não está disponível para este usuário. Abrimos uma área permitida.");
         }
         return getDefaultViewForUser(user, target);
       };
@@ -48620,7 +48620,7 @@ export default function App() {
               setInventoryDataState({
                 propertyId: materialized.id,
                 status: "loading",
-                message: "Propriedade criada no backend. Recarregando inventario.",
+                message: "Propriedade criada no backend. Recarregando inventário.",
               });
             })
             .catch(() => {
@@ -48630,7 +48630,7 @@ export default function App() {
               setInventoryDataState({
                 propertyId: property.id,
                 status: "error",
-                message: "Nao foi possivel preparar esta propriedade para inventario.",
+                message: "Não foi possível preparar esta propriedade para inventário.",
               });
             });
           return;
@@ -48641,7 +48641,7 @@ export default function App() {
         setInventoryDataState({
           propertyId: property.id,
           status: "access-error",
-          message: "Acesso negado ao inventario desta propriedade.",
+          message: "Acesso negado ao inventário desta propriedade.",
         });
         return;
       }
@@ -48649,7 +48649,7 @@ export default function App() {
         setInventoryDataState({
           propertyId: property.id,
           status: "fallback",
-          message: "Inventario local mantido temporariamente.",
+          message: "Inventário local mantido temporariamente.",
         });
         return;
       }
@@ -48658,7 +48658,7 @@ export default function App() {
       setInventoryDataState({
         propertyId: property.id,
         status: "error",
-        message: "Nao foi possivel carregar o inventario desta propriedade.",
+        message: "Não foi possível carregar o inventário desta propriedade.",
       });
       });
 
@@ -49609,7 +49609,7 @@ export default function App() {
                 label: "Abrir mapa",
                 onClick: () => {
                   if (activePropertyIdRef.current !== newest.propertyId) {
-                    showToast("A notificacao pertence a outra propriedade ativa.", "warning");
+                    showToast("A notificação pertence a outra propriedade ativa.", "warning");
                     return;
                   }
                   setView("map");
@@ -49690,7 +49690,7 @@ export default function App() {
           setReservationDataState({
             propertyId: property.id,
             status: "access-error",
-            message: "Acesso negado as reservas desta propriedade.",
+            message: "Acesso negado às reservas desta propriedade.",
           });
           showToast(t("reservation.backendAccessDenied"), "error");
           return;
@@ -49754,10 +49754,10 @@ export default function App() {
           previous.filter((task) => !isItemForProperty(task, property)),
         );
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado as tarefas de governanca desta propriedade.", "error");
+          showToast("Acesso negado às tarefas de governança desta propriedade.", "error");
           return;
         }
-        showToast("Nao foi possivel carregar tarefas de governanca desta propriedade.", "warning");
+        showToast("Não foi possível carregar tarefas de governança desta propriedade.", "warning");
       });
 
     return () => {
@@ -50402,8 +50402,8 @@ export default function App() {
           type: "housekeeping_cleaning",
           status: "pending",
           priority: "normal",
-          title: `Limpeza apos check-out - ${roomName}`,
-          description: "Gerada automaticamente apos check-out operacional.",
+          title: `Limpeza após check-out - ${roomName}`,
+          description: "Gerada automaticamente após check-out operacional.",
           guestName: booking.guest,
           createdFrom: "checkout",
           metadata: {
@@ -50420,10 +50420,10 @@ export default function App() {
         return task;
       } catch (error) {
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado ao criar tarefa de governanca.", "error");
+          showToast("Acesso negado ao criar tarefa de governança.", "error");
           throw error;
         }
-        showToast("Unidade marcada para limpeza, mas a tarefa de governanca nao foi persistida.", "warning");
+        showToast("Unidade marcada para limpeza, mas a tarefa de governança não foi persistida.", "warning");
         return null;
       }
     },
@@ -50458,12 +50458,12 @@ export default function App() {
         await createCheckoutCleaningTask(booking, dirtyRoom);
       } catch (error) {
         if (isInventoryAccessError(error)) {
-          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          showToast("Acesso negado ao atualizar a governança desta unidade.", "error");
           throw error;
         }
-        showToast("Unidade marcada localmente para limpeza. Sincronizacao de governanca pendente.", "warning");
+        showToast("Unidade marcada localmente para limpeza. Sincronização de governança pendente.", "warning");
       }
-      logAudit("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      logAudit("update", "housekeeping", `Unidade ${room.id} marcada para limpeza após check-out.`);
       recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
         propertyId: property.id,
         reservationId: booking.id,
@@ -50975,7 +50975,7 @@ export default function App() {
                   {view === "reports" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Relatorios"
+                      title="Relatórios"
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">
@@ -51008,7 +51008,7 @@ export default function App() {
                   {view === "inventory" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Inventario"
+                      title="Inventário"
                       states={[inventoryDataState]}
                     >
                       <InventoryView
@@ -51470,7 +51470,7 @@ export default function App() {
                   {view === "housekeeping" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Governanca"
+                      title="Governança"
                       states={[inventoryDataState]}
                     >
                       <HousekeepingView
@@ -51659,7 +51659,7 @@ export default function App() {
                   {view === "setup" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Configuracao da Propriedade"
+                      title="Configuração da Propriedade"
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">

@@ -177,7 +177,7 @@ const requestJson = async <T>(path: string, init: JsonInit = {}): Promise<T> => 
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new RatesApiError("Solicitacao de tarifas cancelada.", {
+      throw new RatesApiError("Solicitação de tarifas cancelada.", {
         code: "RATES_REQUEST_ABORTED",
         fallbackAllowed: false,
       });
@@ -202,7 +202,7 @@ const requestJson = async <T>(path: string, init: JsonInit = {}): Promise<T> => 
   try {
     return (await response.json()) as T;
   } catch {
-    throw new RatesApiError("A API de tarifas retornou JSON invalido.", {
+    throw new RatesApiError("A API de tarifas retornou JSON inválido.", {
       status: response.status,
       code: "RATES_API_INVALID_JSON",
       fallbackAllowed: false,
@@ -250,13 +250,13 @@ const assertRatesResponseMeta = (
     });
   }
   if (meta.propertyId !== requestedPropertyId || meta.source !== "real") {
-    throw new RatesApiError(`Resposta de ${endpoint} nao pertence a propriedade ativa.`, {
+    throw new RatesApiError(`Resposta de ${endpoint} não pertence à propriedade ativa.`, {
       code: "RATES_RESPONSE_SCOPE_MISMATCH",
       fallbackAllowed: false,
     });
   }
   if (!meta.tenantId || !meta.generatedAt) {
-    throw new RatesApiError(`Resposta de ${endpoint} sem origem confiavel.`, {
+    throw new RatesApiError(`Resposta de ${endpoint} sem origem confiável.`, {
       code: "RATES_RESPONSE_ORIGIN_INCOMPLETE",
       fallbackAllowed: false,
     });
@@ -270,7 +270,7 @@ const assertRatesItemsScoped = (
 ) => {
   const leaked = items.find((item) => item.propertyId !== requestedPropertyId);
   if (leaked) {
-    throw new RatesApiError(`Resposta de ${endpoint} contem dados de outra propriedade.`, {
+    throw new RatesApiError(`Resposta de ${endpoint} contém dados de outra propriedade.`, {
       code: "RATES_RESPONSE_ITEM_SCOPE_MISMATCH",
       fallbackAllowed: false,
     });
@@ -473,7 +473,7 @@ export const ratesApiService = {
         propertyId,
         options.currency || DEFAULT_CURRENCY,
         options.actorName || DEFAULT_ACTOR,
-        error instanceof Error ? error.message : "API de tarifas indisponivel.",
+        error instanceof Error ? error.message : "API de tarifas indisponível.",
       );
     }
   },

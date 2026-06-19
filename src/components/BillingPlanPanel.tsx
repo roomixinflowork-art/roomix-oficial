@@ -41,12 +41,12 @@ const STATUS_LABELS: Record<string, string> = {
   overdue: "Vencida",
   cancelled: "Cancelada",
   void: "Sem efeito",
-  not_contracted: "Nao contratado",
+  not_contracted: "Não contratado",
   requested: "Solicitado",
-  in_review: "Em analise",
+  in_review: "Em análise",
   active: "Ativo",
   blocked_by_plan: "Bloqueado pelo plano",
-  preparing: "Em preparacao",
+  preparing: "Em preparação",
 };
 
 const STATUS_STYLES: Record<string, string> = {
@@ -76,9 +76,9 @@ const formatMoney = (amount: number, currency = "BRL") =>
   }).format(Number(amount || 0));
 
 const formatDate = (value?: string | null) => {
-  if (!value) return "Nao gerada";
+  if (!value) return "Não gerada";
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Nao gerada";
+  if (Number.isNaN(date.getTime())) return "Não gerada";
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", year: "numeric" }).format(date);
 };
 
@@ -100,7 +100,7 @@ const EmptyInvoices = () => (
     </div>
     <h4 className="text-sm font-black text-text-main">Nenhuma fatura emitida ainda</h4>
     <p className="mt-2 text-sm text-text-muted">
-      A proxima cobranca aparece como previsao enquanto a fatura real ainda nao foi gerada.
+      A próxima cobrança aparece como previsão enquanto a fatura real ainda não foi gerada.
     </p>
   </div>
 );
@@ -159,7 +159,7 @@ const InvoiceActions = ({ invoice }: { invoice: BillingInvoice }) => (
       className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-2 text-xs font-bold text-text-main transition-colors hover:border-text-vibrant hover:text-text-vibrant disabled:cursor-not-allowed disabled:opacity-45"
     >
       <Eye size={14} />
-      {invoice.actions.viewAvailable ? "Visualizar" : "Indisponivel"}
+      {invoice.actions.viewAvailable ? "Visualizar" : "Indisponível"}
     </button>
     <button
       type="button"
@@ -193,9 +193,9 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
     } catch (error: any) {
       const code = error?.code || error?.message;
       if (error?.status === 403 || code === "FORBIDDEN") {
-        showToast("Seu perfil nao permite ver o plano desta propriedade.", "error");
+        showToast("Seu perfil não permite ver o plano desta propriedade.", "error");
       } else {
-        showToast("Nao foi possivel carregar Plano/Faturas agora.", "error");
+        showToast("Não foi possível carregar Plano/Faturas agora.", "error");
       }
     } finally {
       setLoading(false);
@@ -210,7 +210,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
 
   const handleRequestAddon = async (addonId: string) => {
     if (isReadOnly) {
-      showToast("Seu perfil nao permite solicitar alteracoes nesta propriedade.", "info");
+      showToast("Seu perfil não permite solicitar alterações nesta propriedade.", "info");
       return;
     }
     try {
@@ -226,13 +226,13 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
             }
           : current,
       );
-      showToast(`Solicitacao registrada. Status: ${statusLabel(result.request.status)}.`, "success");
+      showToast(`Solicitação registrada. Status: ${statusLabel(result.request.status)}.`, "success");
       await loadBilling();
     } catch (error: any) {
       if (error?.status === 403) {
-        showToast("Seu perfil nao permite enviar esta solicitacao.", "error");
+        showToast("Seu perfil não permite enviar esta solicitação.", "error");
       } else {
-        showToast("Nao foi possivel registrar a solicitacao agora.", "error");
+        showToast("Não foi possível registrar a solicitação agora.", "error");
       }
     } finally {
       setRequestingAddon(null);
@@ -250,7 +250,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
   if (!summary) {
     return (
       <div className="rounded-2xl border border-red-100 bg-red-50 p-6 text-sm font-bold text-red-700">
-        Nao foi possivel carregar o plano desta propriedade.
+        Não foi possível carregar o plano desta propriedade.
       </div>
     );
   }
@@ -271,7 +271,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
             </div>
             <h2 className="text-3xl font-black tracking-tight text-text-main">{summary.plan.name}</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-muted">
-              Plano ativo para {summary.propertyName}. Os dados de fatura abaixo sao sempre isolados por propriedade.
+              Plano ativo para {summary.propertyName}. Os dados de fatura abaixo são sempre isolados por propriedade.
             </p>
           </div>
           <button
@@ -290,13 +290,13 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
             <p className="mt-2 text-2xl font-black text-text-main">{formatMoney(summary.plan.amount, summary.plan.currency)}</p>
           </div>
           <div className="rounded-xl border border-border-subtle bg-surface-base p-4">
-            <p className="text-xs font-bold text-text-muted">Unidades incluidas</p>
+            <p className="text-xs font-bold text-text-muted">Unidades incluídas</p>
             <p className="mt-2 text-2xl font-black text-text-main">
               {summary.plan.includedUnits === null ? "Sob contrato" : summary.plan.includedUnits}
             </p>
           </div>
           <div className="rounded-xl border border-border-subtle bg-surface-base p-4">
-            <p className="text-xs font-bold text-text-muted">Proxima cobranca</p>
+            <p className="text-xs font-bold text-text-muted">Próxima cobrança</p>
             <p className="mt-2 text-lg font-black text-text-main">{formatDate(summary.nextInvoice.dueAt)}</p>
           </div>
           <div className="rounded-xl border border-border-subtle bg-surface-base p-4">
@@ -310,11 +310,11 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
         <div className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
           <div className="mb-5 flex items-center gap-2">
             <CheckCircle2 size={18} className="text-text-vibrant" />
-            <h3 className="text-base font-black text-text-main">O que esta incluso</h3>
+            <h3 className="text-base font-black text-text-main">O que está incluso</h3>
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <p className="mb-3 text-xs font-black uppercase tracking-widest text-text-muted">Modulos essenciais</p>
+              <p className="mb-3 text-xs font-black uppercase tracking-widest text-text-muted">Módulos essenciais</p>
               <div className="space-y-2">
                 {summary.plan.modulesEssential.map((moduleName) => (
                   <div key={moduleName} className="flex items-center gap-2 text-sm font-bold text-text-main">
@@ -325,7 +325,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
               </div>
             </div>
             <div>
-              <p className="mb-3 text-xs font-black uppercase tracking-widest text-text-muted">Opcionais e extensoes</p>
+              <p className="mb-3 text-xs font-black uppercase tracking-widest text-text-muted">Opcionais e extensões</p>
               <div className="space-y-2">
                 {summary.plan.modulesOptional.map((moduleName) => (
                   <div key={moduleName} className="flex items-center gap-2 text-sm font-bold text-text-main">
@@ -341,7 +341,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
         <div className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
           <div className="mb-4 flex items-center gap-2">
             <FileText size={18} className="text-text-vibrant" />
-            <h3 className="text-base font-black text-text-main">Proxima fatura</h3>
+            <h3 className="text-base font-black text-text-main">Próxima fatura</h3>
           </div>
           <div className="rounded-xl border border-border-subtle bg-surface-base p-4">
             <div className="flex items-start justify-between gap-4">
@@ -359,7 +359,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
       <section className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
         <div className="mb-2 flex items-center gap-2">
           <Shield size={18} className="text-text-vibrant" />
-          <h3 className="text-base font-black text-text-main">Add-ons e servicos contratados</h3>
+          <h3 className="text-base font-black text-text-main">Add-ons e serviços contratados</h3>
         </div>
         <p className="mb-4 text-sm leading-relaxed text-text-muted">{PAYMENT_DISCLAIMER}</p>
         <div className="divide-y divide-border-subtle">
@@ -378,8 +378,8 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
       <section className="rounded-2xl border border-border-subtle bg-white p-6 shadow-sm">
         <div className="mb-5 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <div>
-            <h3 className="text-base font-black text-text-main">Historico de faturas</h3>
-            <p className="text-sm text-text-muted">Emissao, vencimento, status e referencias disponiveis para esta propriedade.</p>
+            <h3 className="text-base font-black text-text-main">Histórico de faturas</h3>
+            <p className="text-sm text-text-muted">Emissão, vencimento, status e referências disponíveis para esta propriedade.</p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs font-bold text-text-muted">
             <span className="rounded-lg bg-surface-muted px-2.5 py-1">{summary.invoiceSummary.paid} pagas</span>
@@ -398,9 +398,9 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
                   <th className="py-3 pr-4">Fatura</th>
                   <th className="py-3 pr-4">Vencimento</th>
                   <th className="py-3 pr-4">Valor</th>
-                  <th className="py-3 pr-4">Metodo</th>
+                  <th className="py-3 pr-4">Método</th>
                   <th className="py-3 pr-4">Status</th>
-                  <th className="py-3 pr-0">Acoes</th>
+                  <th className="py-3 pr-0">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
@@ -408,11 +408,11 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
                   <tr key={invoice.id} className="align-top text-sm">
                     <td className="py-4 pr-4">
                       <div className="font-black text-text-main">{invoice.invoiceNumber}</div>
-                      <div className="mt-1 text-xs font-bold text-text-muted">{invoice.externalReference || "Sem referencia externa"}</div>
+                      <div className="mt-1 text-xs font-bold text-text-muted">{invoice.externalReference || "Sem referência externa"}</div>
                     </td>
                     <td className="py-4 pr-4 text-text-main">{formatDate(invoice.dueAt)}</td>
                     <td className="py-4 pr-4 font-black text-text-main">{formatMoney(invoice.amount, invoice.currency)}</td>
-                    <td className="py-4 pr-4 text-text-muted">{invoice.paymentMethod || invoice.gatewayProvider || "Nao informado"}</td>
+                    <td className="py-4 pr-4 text-text-muted">{invoice.paymentMethod || invoice.gatewayProvider || "Não informado"}</td>
                     <td className="py-4 pr-4">
                       <StatusPill status={invoice.status} />
                     </td>
@@ -429,7 +429,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
         <div className="mt-5 flex items-start gap-3 rounded-xl border border-border-subtle bg-surface-muted/40 p-4">
           <AlertCircle size={17} className="mt-0.5 text-text-vibrant" />
           <p className="text-sm leading-relaxed text-text-muted">
-            Esta area nao executa cobrancas reais. Quando um PDF ou URL externa nao existir, a acao fica indisponivel sem disparar erro.
+            Esta área não executa cobranças reais. Quando um PDF ou URL externa não existir, a ação fica indisponível sem disparar erro.
           </p>
         </div>
       </section>
@@ -437,7 +437,7 @@ export const BillingPlanPanel: React.FC<Props> = ({ propertyId, showToast, isRea
       {isReadOnly && (
         <div className="flex items-center gap-2 rounded-xl border border-border-subtle bg-surface-muted p-4 text-sm font-bold text-text-muted">
           <Lock size={16} />
-          Seu perfil esta em modo somente leitura para solicitacoes comerciais.
+          Seu perfil está em modo somente leitura para solicitações comerciais.
         </div>
       )}
     </div>

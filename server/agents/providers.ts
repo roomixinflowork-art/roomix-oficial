@@ -7,7 +7,49 @@ import type {
 } from "./types.ts";
 import { buildSafeLlmInput } from "./safety.ts";
 
+// --- Configurable upstream (gated; default behavior is unchanged) ---------
+// Base URL for the OpenAI-compatible API. Defaults to OpenAI. For NVIDIA NIM
+// set ROOMIX_AGENT_LLM_BASE_URL=https://integrate.api.nvidia.com/v1 and
+// ROOMIX_AGENT_LLM_API_STYLE=chat.
+const LLM_BASE_URL = (
+  process.env.ROOMIX_AGENT_LLM_BASE_URL ||
+  process.env.OPENAI_BASE_URL ||
+  "https://api.openai.com/v1"
+).replace(/\/+$/, "");
+
+// API surface to call:
+//   "responses" (default) -> OpenAI Responses API (/v1/responses)
+//   "chat"                 -> OpenAI-compatible Chat Completions (/v1/chat/completions)
+//                             required by NVIDIA NIM and most other vendors.
+const LLM_API_STYLE = (process.env.ROOMIX_AGENT_LLM_API_STYLE || "responses")
+  .trim()
+  .toLowerCase() === "chat"
+  ? "chat"
+  : "responses";
+
+// Default-style endpoint is OpenAI's hardcoded Responses URL (preserves the
+// exact pre-existing behavior). The chat style derives from LLM_BASE_URL.
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
+const LLM_CHAT_COMPLETIONS_URL = `${LLM_BASE_URL}/chat/completions`;
+
+// Master fail-closed gate. Upstream is only ever contacted when this is
+// exactly "true". Otherwise we behave exactly as today (deterministic blocks).
+const LLM_ENABLED =
+  String(process.env.ROOMIX_AGENT_LLM_ENABLED || "").trim().toLowerCase() === "true";
+
+// API key resolution shared by the OpenAI/NVIDIA-compatible path.
+const resolveLlmApiKey = () =>
+  process.env.ROOMIX_AGENT_LLM_API_KEY ||
+  process.env.NVIDIA_API_KEY ||
+  process.env.OPENAI_API_KEY ||
+  process.env.ROOMIX_OPENAI_API_KEY;
+
+// Model resolution. Honors a generic override first, then the legacy vars.
+const resolveLlmModel = () =>
+  process.env.ROOMIX_AGENT_LLM_MODEL ||
+  process.env.OPENAI_MODEL ||
+  process.env.ROOMIX_OPENAI_MODEL ||
+  "gpt-4o-mini";
 
 const normalizeProviderCode = (value: string | undefined): AgentLlmProviderCode => {
   const normalized = String(value || "openai").trim().toLowerCase();
@@ -19,7 +61,7 @@ const normalizeProviderCode = (value: string | undefined): AgentLlmProviderCode 
 };
 
 const providerModelFor = (provider: AgentLlmProviderCode) => {
-  if (provider === "openai") return process.env.OPENAI_MODEL || process.env.ROOMIX_OPENAI_MODEL || "gpt-4o-mini";
+  if (provider === "openai") return process.env.ROOMIX_AGENT_LLM_MODEL || process.env.OPENAI_MODEL || process.env.ROOMIX_OPENAI_MODEL || "gpt-4o-mini";
   if (provider === "anthropic") return process.env.ANTHROPIC_MODEL || process.env.ROOMIX_ANTHROPIC_MODEL || "claude-3-5-haiku-latest";
   if (provider === "gemini") return process.env.GEMINI_MODEL || process.env.ROOMIX_GEMINI_MODEL || "gemini-1.5-flash";
   if (provider === "minimax") return process.env.MINIMAX_MODEL || process.env.ROOMIX_MINIMAX_MODEL || "minimax-text-01";
@@ -27,7 +69,13 @@ const providerModelFor = (provider: AgentLlmProviderCode) => {
 };
 
 const providerKeyFor = (provider: AgentLlmProviderCode) => {
-  if (provider === "openai") return process.env.OPENAI_API_KEY || process.env.ROOMIX_OPENAI_API_KEY;
+  if (provider === "openai")
+    return (
+      process.env.ROOMIX_AGENT_LLM_API_KEY ||
+      process.env.NVIDIA_API_KEY ||
+      process.env.OPENAI_API_KEY ||
+      process.env.ROOMIX_OPENAI_API_KEY
+    );
   if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY || process.env.ROOMIX_ANTHROPIC_API_KEY;
   if (provider === "gemini") return process.env.GEMINI_API_KEY || process.env.ROOMIX_GEMINI_API_KEY;
   if (provider === "minimax") return process.env.MINIMAX_API_KEY || process.env.ROOMIX_MINIMAX_API_KEY;
@@ -57,6 +105,11 @@ export const getAgentLlmProviderStatus = (): AgentLlmProviderStatus => {
   if (requestedProvider !== "openai") {
     return mockMetadata(requestedProvider, "provider_not_implemented_yet");
   }
+  // FAIL-CLOSED GATE: key is present but real calls are not enabled yet.
+  // Report mock/disabled so the diagnostic is honest and behavior is unchanged.
+  if (!LLM_ENABLED) {
+    return mockMetadata(requestedProvider, "llm_disabled");
+  }
   return {
     provider: "openai",
     requestedProvider,
@@ -77,6 +130,25 @@ const extractOutputText = (payload: any): string => {
     }
   }
   return texts.join("\n").trim();
+};
+
+// Chat Completions extractor. Reasoning models (e.g. NVIDIA NIM kimi/deepseek)
+// may put the answer in message.content, or leave content empty and emit a
+// vendor-specific message.reasoning_content. We also strip any <think>...</think>
+// chain-of-thought wrapper so the downstream tryParseJson sees clean JSON.
+const stripThinkTags = (text: string) =>
+  text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
+const extractChatContent = (payload: any): string => {
+  const message = payload?.choices?.[0]?.message;
+  if (!message || typeof message !== "object") return "";
+  const content =
+    typeof message.content === "string" && message.content.trim()
+      ? message.content
+      : typeof message.reasoning_content === "string"
+        ? message.reasoning_content
+        : "";
+  return stripThinkTags(String(content));
 };
 
 const tryParseJson = (text: string) => {
@@ -136,10 +208,25 @@ const buildOpenAIInstructions = () =>
     "Para roomix_property_ops_analyst, use blocos curtos: Situacao geral, Pontos bons, Pendencias, Riscos, Recomendacoes e Proximo melhor passo.",
   ].join("\n");
 
+const buildProviderResponse = (parsed: any): Partial<AgentChatResponse> | null => {
+  if (!parsed || typeof parsed !== "object") return null;
+  return {
+    status:
+      parsed.status === "error" || parsed.status === "warning"
+        ? parsed.status
+        : "ok",
+    title: typeof parsed.title === "string" ? parsed.title : undefined,
+    summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
+    blocks: normalizeBlocks(parsed.blocks),
+  } satisfies Partial<AgentChatResponse>;
+};
+
 export const createOpenAIProvider = (): AgentLlmProvider | null => {
-  const apiKey = process.env.OPENAI_API_KEY || process.env.ROOMIX_OPENAI_API_KEY;
+  // FAIL-CLOSED GATE: never contact upstream unless explicitly enabled.
+  if (!LLM_ENABLED) return null;
+  const apiKey = resolveLlmApiKey();
   if (!apiKey) return null;
-  const model = process.env.OPENAI_MODEL || process.env.ROOMIX_OPENAI_MODEL || "gpt-4o-mini";
+  const model = resolveLlmModel();
 
   return {
     provider: "openai",
@@ -150,6 +237,35 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
       status: "configured",
     },
     async generate(input) {
+      // --- Chat Completions style (OpenAI-compatible, e.g. NVIDIA NIM) ------
+      if (LLM_API_STYLE === "chat") {
+        const response = await fetch(LLM_CHAT_COMPLETIONS_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: buildOpenAIInstructions() },
+              { role: "user", content: JSON.stringify(buildSafeLlmInput(input)) },
+            ],
+            max_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
+            response_format: { type: "json_object" },
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`LLM_PROVIDER_${response.status}`);
+        }
+
+        const payload = await response.json();
+        const parsed = tryParseJson(extractChatContent(payload));
+        return buildProviderResponse(parsed);
+      }
+
+      // --- Responses style (default; preserves exact pre-existing behavior) -
       const response = await fetch(OPENAI_RESPONSES_URL, {
         method: "POST",
         headers: {
@@ -171,17 +287,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
 
       const payload = await response.json();
       const parsed = tryParseJson(extractOutputText(payload));
-      if (!parsed || typeof parsed !== "object") return null;
-
-      return {
-        status:
-          parsed.status === "error" || parsed.status === "warning"
-            ? parsed.status
-            : "ok",
-        title: typeof parsed.title === "string" ? parsed.title : undefined,
-        summary: typeof parsed.summary === "string" ? parsed.summary : undefined,
-        blocks: normalizeBlocks(parsed.blocks),
-      } satisfies Partial<AgentChatResponse>;
+      return buildProviderResponse(parsed);
     },
   };
 };
@@ -192,7 +298,13 @@ export const createAgentLlmProvider = (): AgentLlmProvider => {
     return (
       createOpenAIProvider() || {
         provider: "mock",
-        metadata: mockMetadata(metadata.requestedProvider, "provider_key_missing"),
+        // Distinguish the gate being off (key present, not enabled) from a
+        // genuinely missing key. Either way generate() returns null →
+        // deterministic blocks, so live behavior is unchanged.
+        metadata: mockMetadata(
+          metadata.requestedProvider,
+          !LLM_ENABLED && resolveLlmApiKey() ? "llm_disabled" : "provider_key_missing",
+        ),
         async generate() {
           return null;
         },

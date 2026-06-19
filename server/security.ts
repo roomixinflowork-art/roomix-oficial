@@ -793,6 +793,11 @@ export const handleSecurityError = (error: unknown, req: Request, res: Response)
     sendError(res, error.status, error.code);
     return;
   }
+  // Non-SecurityError exceptions are unexpected (DB failure, bug, etc.). Log the
+  // real cause to the runtime logs so production 500s are diagnosable; the client
+  // still only ever sees the opaque INTERNAL_ERROR code.
+  const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error);
+  console.error(`[INTERNAL_ERROR] ${req.method} ${req.originalUrl ?? req.url} -> ${detail}`);
   sendError(res, 500, "INTERNAL_ERROR");
 };
 

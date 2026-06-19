@@ -233,12 +233,137 @@ export const resolvePostgresSsl = (
   return { rejectUnauthorized };
 };
 
+// Detect when a pg failure is a dead/recycled connection rather than a real SQL
+// error. The Supavisor transaction pooler aggressively closes idle upstream
+// connections; a serverless instance that froze between invocations then wakes
+// with a pooled client whose socket is already gone. node-postgres does not
+// always notice before handing that client back, so the FIRST query on it throws
+// one of these transient connection errors. These are safe to retry on a fresh
+// client — they are never application logic errors.
+export const isRecoverablePostgresConnectionError = (error: unknown): boolean => {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  // Postgres/Node socket-level codes for a broken or reset connection.
+  if (
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNREFUSED" ||
+    code === "57P01" || // admin_shutdown
+    code === "57P02" || // crash_shutdown
+    code === "57P03" || // cannot_connect_now
+    code === "08006" || // connection_failure
+    code === "08003" || // connection_does_not_exist
+    code === "08001" || // sqlclient_unable_to_establish_sqlconnection
+    code === "XX000" // internal_error (Supavisor surfaces pooler resets here)
+  ) {
+    return true;
+  }
+  const message = String((error as { message?: unknown }).message ?? "").toLowerCase();
+  return (
+    message.includes("connection terminated") ||
+    message.includes("connection terminated unexpectedly") ||
+    message.includes("connection closed") ||
+    message.includes("server closed the connection") ||
+    message.includes("terminating connection") ||
+    message.includes("connection ended") ||
+    message.includes("socket hang up") ||
+    message.includes("read econnreset") ||
+    message.includes("timeout exceeded when trying to connect")
+  );
+};
+
+// Wrap pool.query so a dead pooled connection (the Supavisor recycle race) is
+// retried transparently on a fresh client instead of bubbling up as a 500. Only
+// connection-level failures retry; real SQL errors propagate immediately. The
+// retry is safe because callers that go through pool.query() run a single
+// autonomous statement (no caller-managed transaction state to corrupt).
+const installResilientPoolQuery = (pool: Pool) => {
+  const originalQuery = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+  const maxAttempts = Math.max(1, Number(process.env.ROOMIX_DATABASE_QUERY_RETRIES || 2));
+
+  // Preserve pg's overloaded signature; pg returns a Promise when no callback is
+  // passed (the only form this codebase uses) and a Submittable otherwise.
+  (pool as { query: (...args: unknown[]) => unknown }).query = function patchedQuery(
+    ...args: unknown[]
+  ) {
+    const lastArg = args[args.length - 1];
+    // Callback / Submittable form — do not wrap (no callers use it, but stay safe).
+    if (typeof lastArg === "function") {
+      return originalQuery(...args);
+    }
+    const run = async () => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          return await originalQuery(...args);
+        } catch (error) {
+          lastError = error;
+          if (attempt < maxAttempts && isRecoverablePostgresConnectionError(error)) {
+            console.warn(
+              `[db] postgres query hit a recycled connection (attempt ${attempt}/${maxAttempts}); retrying on a fresh client`,
+            );
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw lastError;
+    };
+    return run();
+  };
+};
+
+// The Roomix SaaS schema lives in `public`, but the Supabase pooler tenant role
+// can carry a non-public default `search_path` (observed: `cm`, left over from a
+// co-tenant). A connection that inherits that default resolves every unqualified
+// table name against the wrong schema and fails with `relation "..." does not
+// exist` even though the table exists in `public`. We pin the search_path as a
+// libpq startup option so it is applied once per physical connection (correct for
+// Supavisor transaction mode) regardless of the role default. Override or extend
+// with ROOMIX_DATABASE_SEARCH_PATH (e.g. "public, cm").
+const resolveSearchPath = (env: NodeJS.ProcessEnv = process.env): string => {
+  const configured = env.ROOMIX_DATABASE_SEARCH_PATH?.trim();
+  return configured && configured.length > 0 ? configured : "public";
+};
+
+// pg passes `options` verbatim as the libpq `options` startup packet. A space in
+// that packet ends the value, so a comma-separated multi-schema path must carry
+// NO spaces (e.g. `public,cm`, not `public, cm`). Normalize accordingly.
+const buildPostgresStartupOptions = (env: NodeJS.ProcessEnv = process.env): string => {
+  const searchPath = resolveSearchPath(env)
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(",");
+  return `-c search_path=${searchPath}`;
+};
+
 const buildPostgresPool = (databaseUrl: string): RoomixPostgresPool => {
+  // Serverless + Supavisor transaction pooler tuning:
+  //  - `options`: pin search_path to `public` so unqualified table names resolve
+  //    correctly regardless of the pooler role's default (the real root cause of
+  //    the route 500s; see resolveSearchPath above).
+  //  - Small `max`: Supavisor multiplexes server-side, so the app pool only needs
+  //    a few client sockets per warm instance.
+  //  - Low `idleTimeoutMillis`: close idle clients quickly so we never reuse one
+  //    the pooler already recycled.
+  //  - `allowExitOnIdle`: let a frozen lambda drop its sockets cleanly instead of
+  //    pinning a connection that dies while the instance sleeps.
+  //  - `keepAlive`: enable TCP keepalive so a half-open socket is detected/kept
+  //    alive rather than silently going stale.
+  //  - SSL matches the verified fresh-Client path (resolvePostgresSsl ->
+  //    rejectUnauthorized:false for the Supabase pooler cert).
   const pool = new Pool({
     connectionString: databaseUrl,
-    max: Number(process.env.ROOMIX_DATABASE_POOL_MAX || 10),
-    idleTimeoutMillis: Number(process.env.ROOMIX_DATABASE_IDLE_TIMEOUT_MS || 30_000),
+    options: buildPostgresStartupOptions(),
+    max: Number(process.env.ROOMIX_DATABASE_POOL_MAX || 3),
+    idleTimeoutMillis: Number(process.env.ROOMIX_DATABASE_IDLE_TIMEOUT_MS || 10_000),
     connectionTimeoutMillis: Number(process.env.ROOMIX_DATABASE_CONNECTION_TIMEOUT_MS || 10_000),
+    maxUses: Number(process.env.ROOMIX_DATABASE_MAX_USES || 1_000),
+    allowExitOnIdle: (process.env.ROOMIX_DATABASE_ALLOW_EXIT_ON_IDLE || "true").trim().toLowerCase() !== "false",
+    keepAlive: (process.env.ROOMIX_DATABASE_KEEPALIVE || "true").trim().toLowerCase() !== "false",
+    keepAliveInitialDelayMillis: Number(process.env.ROOMIX_DATABASE_KEEPALIVE_DELAY_MS || 5_000),
     ssl: resolvePostgresSsl(databaseUrl),
   });
   // Without an 'error' listener, an idle-client error (e.g. a managed pooler
@@ -247,6 +372,7 @@ const buildPostgresPool = (databaseUrl: string): RoomixPostgresPool => {
   pool.on("error", (error) => {
     console.error(`[db] postgres idle client error: ${error?.message ?? String(error)}`);
   });
+  installResilientPoolQuery(pool);
   return pool;
 };
 

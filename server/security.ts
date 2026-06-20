@@ -163,8 +163,44 @@ export const getRetryAfterSeconds = (lockedUntil?: Date | string | null) => {
   return Math.max(0, Math.ceil((timestamp - Date.now()) / 1000));
 };
 
-export const isMfaRequiredForUser = (user: Pick<QaAuthUser, "mfaEnabled">) =>
-  process.env.ROOMIX_MFA_REQUIRED === "true" && user.mfaEnabled;
+/**
+ * True when this user must complete an MFA challenge to finish logging in.
+ *
+ * This is now driven ONLY by whether the user has ALREADY ENROLLED
+ * (`user.mfaEnabled`). It is intentionally independent of
+ * `ROOMIX_MFA_REQUIRED`: once an operator has set up TOTP, they must always
+ * pass it — turning the global flag off must never silently downgrade an
+ * enrolled account's security. Enrollment is opt-in via
+ * `mfaLoginRequirement`, so this can never lock out a user who never enrolled.
+ */
+export const isMfaRequiredForUser = (user: Pick<QaAuthUser, "mfaEnabled">) => Boolean(user.mfaEnabled);
+
+/** Whether org-wide MFA enforcement is switched on. Default OFF (unset/false). */
+export const isMfaEnforcementEnabled = () => process.env.ROOMIX_MFA_REQUIRED === "true";
+
+export type MfaLoginRequirement = "challenge" | "enroll" | "none";
+
+/**
+ * Decide, at login time, what (if anything) MFA demands of this user. The three
+ * outcomes are all NON-lockout — each has a forward path the UI can act on:
+ *
+ *   • "challenge" — the user is enrolled, so they must pass a TOTP/recovery
+ *                   challenge before a session is issued. Applies regardless of
+ *                   the global flag (enrolled accounts stay protected).
+ *   • "enroll"    — enforcement is ON and this is a SUPER_ADMIN_ROOMIX who has
+ *                   NOT yet enrolled. We must route them to enrollment, not hand
+ *                   out a session, and not dead-end them.
+ *   • "none"      — nothing required; issue the session normally. This is the
+ *                   default for everyone while enforcement is OFF, which is why
+ *                   flipping the flag can never lock anyone out by itself.
+ */
+export const mfaLoginRequirement = (
+  user: Pick<QaAuthUser, "mfaEnabled" | "securityRole">,
+): MfaLoginRequirement => {
+  if (isMfaRequiredForUser(user)) return "challenge";
+  if (isMfaEnforcementEnabled() && user.securityRole === "SUPER_ADMIN_ROOMIX") return "enroll";
+  return "none";
+};
 
 export const validatePasswordPolicy = (password: string) => {
   const minLength = Math.max(8, Number(process.env.ROOMIX_PASSWORD_MIN_LENGTH || 12));

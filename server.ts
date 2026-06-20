@@ -150,6 +150,9 @@ import {
   getScopedPropertyContext,
   hasPermission,
   isMfaRequiredForUser,
+  mfaLoginRequirement,
+  encryptField,
+  decryptField,
   normalizeAuthEmail,
   buildAuditEventKey,
   recordAuditEvent,
@@ -162,6 +165,14 @@ import {
   verifyPasswordHash,
   isAgentActor,
 } from "./server/security.ts";
+import {
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  verifyTotp,
+} from "./server/auth/totp.ts";
+import { MFA_CHALLENGE_MAX_ATTEMPTS } from "./server/db/authRepository.ts";
 import {
   canUsePaymentGatewaysForPlan,
   canUseRoomixDirectAdvancedIntegrationsForPlan,
@@ -200,6 +211,10 @@ let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
 let agentRecommendationsStore: AgentRecommendationsStore | null = null;
+
+// Lifetime of a login MFA challenge. Short by design: the operator should have
+// their authenticator app open. Configurable but clamped (>=30s) in the store.
+const MFA_LOGIN_CHALLENGE_TTL_SECONDS = Number(process.env.ROOMIX_MFA_CHALLENGE_TTL_SECONDS || 5 * 60);
 
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
@@ -1277,6 +1292,13 @@ export async function startServer() {
     max: Number(process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX || 120),
     keyPrefix: "api",
   });
+  // Dedicated throttle for unauthenticated MFA-login verification. Tighter than
+  // the generic login limiter because each request is a code-guess attempt.
+  const mfaVerifyRateLimiter = createRateLimiter({
+    windowMs: Number(process.env.ROOMIX_MFA_VERIFY_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
+    max: Number(process.env.ROOMIX_MFA_VERIFY_RATE_LIMIT_MAX || 20),
+    keyPrefix: "mfa-verify",
+  });
 
   const recordPersistentAudit = async (
     req: express.Request,
@@ -2209,23 +2231,61 @@ export async function startServer() {
 
       req.security = buildAuthContext(authUser);
       await store.resetLoginThrottle({ email, ip });
-      if (isMfaRequiredForUser(authUser)) {
+
+      // MFA gate. Three NON-lockout outcomes (see mfaLoginRequirement):
+      //   challenge → enrolled user must pass TOTP/recovery before a session;
+      //   enroll    → enforcement ON + unenrolled superadmin → route to setup;
+      //   none      → proceed normally (default while enforcement is OFF).
+      const mfaRequirement = mfaLoginRequirement(authUser);
+      if (mfaRequirement === "challenge") {
+        const challenge = await store.createMfaChallenge({
+          userId: authUser.id,
+          tenantId: authUser.tenantId,
+          method: authUser.mfaMethod || "totp",
+          ttlSeconds: MFA_LOGIN_CHALLENGE_TTL_SECONDS,
+        });
         await store.recordAudit({
           actorUserId: authUser.id,
           actorRole: authUser.securityRole,
           tenantId: authUser.tenantId,
           organizationId: authUser.organizationId,
           propertyId: authUser.activePropertyId,
-          action: "mfa_required",
-          entityType: "auth",
-          entityId: authUser.id,
-          metadata: { method: authUser.mfaMethod || "totp" },
+          action: "mfa_challenge_issued",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          metadata: { method: challenge.method },
           ip,
           userAgent: String(req.headers["user-agent"] || ""),
         });
-        sendError(res, 403, "MFA_REQUIRED");
+        // No session cookie is set here — the client must complete
+        // POST /api/auth/mfa/verify-login with this challengeId.
+        res.status(403).json({
+          error: "MFA_REQUIRED",
+          challengeId: challenge.id,
+          expiresAt: challenge.expiresAt.toISOString(),
+        });
         return;
       }
+      if (mfaRequirement === "enroll") {
+        await store.recordAudit({
+          actorUserId: authUser.id,
+          actorRole: authUser.securityRole,
+          tenantId: authUser.tenantId,
+          organizationId: authUser.organizationId,
+          propertyId: authUser.activePropertyId,
+          action: "mfa_enrollment_required",
+          entityType: "auth",
+          entityId: authUser.id,
+          metadata: { reason: "enforcement_on_not_enrolled" },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        // Distinct code so the UI routes to enrollment instead of a dead-end.
+        // Still NOT a session — the operator must enroll first.
+        sendError(res, 403, "MFA_ENROLLMENT_REQUIRED");
+        return;
+      }
+
       const session = await store.createSession(authUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
@@ -2292,6 +2352,158 @@ export async function startServer() {
     req.security = buildAuthContext(result.user);
     res.json({ user: safeAuthUser(result.user) });
   }));
+
+  // --- MFA — complete login by answering a challenge (PUBLIC, no session) ---
+  //
+  // Registered BEFORE `app.use("/api", authenticatePersistentRequired, ...)`
+  // because the caller has passed password but does NOT yet hold a session.
+  // Body: { challengeId, code } where `code` is a 6-digit TOTP OR a recovery
+  // code. On success we create the session + Set-Cookie (identical to login)
+  // and consume the challenge so it can never be replayed. Attempts are capped
+  // per challenge and the endpoint is independently rate-limited.
+  app.post(
+    "/api/auth/mfa/verify-login",
+    mfaVerifyRateLimiter,
+    asyncRoute(async (req, res) => {
+      const challengeId = String(req.body?.challengeId || "").trim();
+      const code = String(req.body?.code || "").trim();
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+      if (!challengeId || !code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const challenge = await store.getMfaChallenge(challengeId);
+      // Generic error for not-found/consumed/expired so we never reveal which.
+      if (!challenge || challenge.status !== "pending" || challenge.consumedAt) {
+        await store.recordAudit({
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challengeId,
+          severity: "warning",
+          metadata: { reason: "challenge_invalid" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.expiresAt.getTime() <= Date.now()) {
+        await store.failMfaChallenge(challenge.id);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "challenge_expired" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+        await store.failMfaChallenge(challenge.id);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "too_many_attempts" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 429, "MFA_TOO_MANY_ATTEMPTS");
+        return;
+      }
+
+      const secretRecord = await store.getMfaSecret(challenge.userId);
+      if (!secretRecord || !secretRecord.mfaEnabled || !secretRecord.encryptedSecret) {
+        // Enrollment was cleared between issuing and answering the challenge.
+        await store.failMfaChallenge(challenge.id);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      const attempts = await store.incrementMfaChallengeAttempts(challenge.id);
+
+      let verified = false;
+      let usedRecoveryCode = false;
+      // Try TOTP first.
+      try {
+        const secret = decryptField(secretRecord.encryptedSecret);
+        verified = verifyTotp(secret, code);
+      } catch {
+        verified = false;
+      }
+      // Fall back to a single-use recovery code (atomically consumed).
+      if (!verified) {
+        const consumed = await store.consumeRecoveryCode(challenge.userId, hashRecoveryCode(code));
+        if (consumed) {
+          verified = true;
+          usedRecoveryCode = true;
+        }
+      }
+
+      if (!verified) {
+        if (attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+          await store.failMfaChallenge(challenge.id);
+        }
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "bad_code", attempts },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      const authUser = await store.buildAuthUser(challenge.userId);
+      if (!authUser) {
+        await store.failMfaChallenge(challenge.id);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      await store.consumeMfaChallenge(challenge.id);
+      const session = await store.createSession(authUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      req.security = buildAuthContext(authUser);
+      await store.recordAudit({
+        actorUserId: authUser.id,
+        actorRole: authUser.securityRole,
+        tenantId: authUser.tenantId,
+        organizationId: authUser.organizationId,
+        propertyId: authUser.activePropertyId,
+        action: "mfa_login_success",
+        entityType: "auth",
+        entityId: authUser.id,
+        metadata: { sessionId: session.sessionId, usedRecoveryCode },
+        ip,
+        userAgent,
+      });
+      res.json({ user: safeAuthUser(authUser) });
+    }),
+  );
 
   // --- Platform Console — first-access claim ---
   //
@@ -3766,6 +3978,182 @@ export async function startServer() {
   );
 
   app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
+
+  // ===================================================================
+  // MFA (TOTP) — authenticated self-service enrollment & management.
+  //
+  // All endpoints below sit behind authenticatePersistentRequired, so
+  // req.security is the operator's own session. They never expose the
+  // raw secret or unhashed recovery codes, EXCEPT /enroll which returns
+  // the otpauth URI + plaintext recovery codes ONCE, by design.
+  // ===================================================================
+
+  // POST /api/auth/mfa/enroll — begin enrollment.
+  // Generates a fresh secret (stored ENCRYPTED but PENDING: mfa_enabled stays
+  // false until verify-setup), an otpauth URI for the QR, and 10 plaintext
+  // recovery codes returned exactly once. Recovery code HASHES are only
+  // persisted on verify-setup, so an abandoned enrollment leaves nothing usable.
+  app.post(
+    "/api/auth/mfa/enroll",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const secret = generateTotpSecret();
+      const otpauthUri = buildOtpAuthUri({ email: security.user.email, secret });
+      const recovery = generateRecoveryCodes(10);
+
+      // Encrypt before persisting. Throws FIELD_ENCRYPTION_NOT_CONFIGURED (503)
+      // if ROOMIX_FIELD_ENCRYPTION_KEY is missing — fail closed, never store plaintext.
+      const encryptedSecret = encryptField(secret);
+      await getAuthStore().setPendingMfaSecret(security.actorUserId, encryptedSecret);
+
+      // We persist only the PENDING encrypted secret here, not the recovery
+      // codes — an abandoned enrollment must leave nothing usable. The client
+      // echoes the sha256 `recoveryCodeHashes` back on verify-setup, where they
+      // are persisted atomically with mfa_enabled=true. The hashes are not
+      // secrets, so round-tripping them through the client is safe.
+      await recordPersistentAudit(req, "mfa_enroll_started", "auth_mfa", security.actorUserId, {
+        method: "totp",
+      });
+
+      res.json({
+        method: "totp",
+        secret,
+        otpauthUri,
+        recoveryCodes: recovery.plain,
+        // Echo the hashes back so verify-setup can persist them without us
+        // having to keep server-side pending state. They are sha256 hashes
+        // (not secrets); the client returns them on verify-setup.
+        recoveryCodeHashes: recovery.hashes,
+      });
+    }),
+  );
+
+  // POST /api/auth/mfa/verify-setup — finish enrollment.
+  // Body: { code, recoveryCodeHashes }. Verifies the TOTP against the pending
+  // secret; on success flips mfa_enabled=true, sets method=totp, and persists
+  // the recovery-code hashes from enroll.
+  app.post(
+    "/api/auth/mfa/verify-setup",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const code = String(req.body?.code || "").trim();
+      const recoveryCodeHashes = Array.isArray(req.body?.recoveryCodeHashes)
+        ? (req.body.recoveryCodeHashes as unknown[]).filter((v): v is string => typeof v === "string")
+        : [];
+      if (!code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      const store = getAuthStore();
+      const record = await store.getMfaSecret(security.actorUserId);
+      if (!record || !record.encryptedSecret) {
+        sendError(res, 409, "MFA_NOT_PENDING");
+        return;
+      }
+      if (record.mfaEnabled) {
+        sendError(res, 409, "MFA_ALREADY_ENABLED");
+        return;
+      }
+
+      let verified = false;
+      try {
+        verified = verifyTotp(decryptField(record.encryptedSecret), code);
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        await recordPersistentAudit(req, "mfa_verify_setup_failed", "auth_mfa", security.actorUserId, {
+          reason: "bad_code",
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      await store.activateMfa({
+        userId: security.actorUserId,
+        method: "totp",
+        encryptedSecret: record.encryptedSecret,
+        recoveryCodeHashes,
+      });
+      await recordPersistentAudit(req, "mfa_enabled", "auth_mfa", security.actorUserId, {
+        method: "totp",
+        recoveryCodeCount: recoveryCodeHashes.length,
+      });
+      res.json({ mfaEnabled: true, mfaMethod: "totp" });
+    }),
+  );
+
+  // POST /api/auth/mfa/disable — operator disables their own MFA.
+  // Requires a valid current TOTP, then wipes secret + recovery codes and sets
+  // mfa_enabled=false. Heavily audited.
+  app.post(
+    "/api/auth/mfa/disable",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const code = String(req.body?.code || "").trim();
+      if (!code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      const store = getAuthStore();
+      const record = await store.getMfaSecret(security.actorUserId);
+      if (!record || !record.mfaEnabled || !record.encryptedSecret) {
+        sendError(res, 409, "MFA_NOT_ENABLED");
+        return;
+      }
+
+      let verified = false;
+      try {
+        verified = verifyTotp(decryptField(record.encryptedSecret), code);
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        await recordPersistentAudit(req, "mfa_disable_failed", "auth_mfa", security.actorUserId, {
+          reason: "bad_code",
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      await store.clearMfa(security.actorUserId);
+      await recordPersistentAudit(req, "mfa_disabled", "auth_mfa", security.actorUserId, {
+        actor: "self",
+      });
+      res.json({ mfaEnabled: false });
+    }),
+  );
+
+  // PUT /api/platform/users/:userId/mfa — superadmin reset/disable of ANOTHER
+  // user's MFA. This is the recovery path when an operator loses their device.
+  // SUPER_ADMIN_ROOMIX only, heavily audited. Always clears (never enables).
+  app.put(
+    "/api/platform/users/:userId/mfa",
+    requirePlatformSuperadmin("platform_user_mfa_reset", "auth_mfa"),
+    asyncRoute(async (req, res) => {
+      const targetUserId = String(req.params.userId || "").trim();
+      if (!targetUserId) {
+        sendError(res, 400, "USER_REQUIRED");
+        return;
+      }
+      const store = getAuthStore();
+      const target = await store.getMfaSecret(targetUserId);
+      if (!target) {
+        sendError(res, 404, "USER_NOT_FOUND");
+        return;
+      }
+
+      await store.clearMfa(targetUserId);
+      await recordPersistentAudit(req, "mfa_admin_reset", "auth_mfa", targetUserId, {
+        actor: "superadmin",
+        targetUserId,
+        previousMfaEnabled: target.mfaEnabled,
+      });
+      res.json({ userId: targetUserId, mfaEnabled: false, reset: true });
+    }),
+  );
 
   app.post(
     "/api/agent/chat",

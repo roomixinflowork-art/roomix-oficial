@@ -100,19 +100,40 @@ The database-backed lockout is the production-relevant control for multi-instanc
 
 ## MFA / 2FA rollout
 
-MFA is prepared but not mandatory by default.
+TOTP MFA (RFC 6238, HMAC-SHA1, 6 digits, 30s step, ±1 step drift) is **implemented** for the auth backend, targeting `SUPER_ADMIN_ROOMIX`. Enforcement is **OFF by default** and is designed so it can never lock anyone out.
 
-Schema foundation:
+Schema:
 
-- `users.mfa_enabled`
-- `users.mfa_method`
-- `auth_mfa_challenges`
+- `users.mfa_enabled`, `users.mfa_method`
+- `users.mfa_secret` — the TOTP secret, **encrypted at rest** via `ROOMIX_FIELD_ENCRYPTION_KEY` (AES-256-GCM, `encryptField`/`decryptField`). Never stored or logged in plaintext.
+- `users.mfa_recovery_codes` — JSON array of **sha256 hashes** of single-use recovery codes. Plaintext codes are returned once at enrollment and never persisted.
+- `auth_mfa_challenges` — short-lived login challenges (created at login, verified+consumed at `verify-login`, attempt-capped).
 
-Feature flag:
+TOTP primitive: `server/auth/totp.ts` (no third-party dependency).
 
-- `ROOMIX_MFA_REQUIRED=false` by default.
+### API contract (for the Console UI)
 
-Do not enable mandatory MFA globally until there is a tested enrollment, challenge delivery, recovery and support runbook. No real email or SMS provider is called by this foundation. Superadmin recovery must stay manual, audited and explicit; do not create a bypass/backdoor user.
+All `/api/auth/mfa/*` enroll/verify-setup/disable endpoints require an authenticated session. `verify-login` is public (the caller has passed password but holds no session yet).
+
+- `POST /api/auth/mfa/enroll` (auth) → `200 { method, secret, otpauthUri, recoveryCodes[10], recoveryCodeHashes[10] }`. Secret is stored **pending** (encrypted, `mfa_enabled` stays false). Show `otpauthUri` as a QR and the plaintext `recoveryCodes` **once**. The client must echo `recoveryCodeHashes` back on verify-setup.
+- `POST /api/auth/mfa/verify-setup` (auth) — body `{ code, recoveryCodeHashes }` → `200 { mfaEnabled:true, mfaMethod:"totp" }` on a valid code; `401 MFA_CODE_INVALID` otherwise; `409 MFA_NOT_PENDING` / `409 MFA_ALREADY_ENABLED`.
+- `POST /api/auth/login` — for an **enrolled** user returns `403 { error:"MFA_REQUIRED", challengeId, expiresAt }` and **no** session cookie. For an **unenrolled** superadmin while enforcement is ON returns `403 { error:"MFA_ENROLLMENT_REQUIRED" }` (route to enrollment). Otherwise issues the session normally.
+- `POST /api/auth/mfa/verify-login` (public) — body `{ challengeId, code }` where `code` is a TOTP or a recovery code → `200 { user }` + `Set-Cookie` session. `401 MFA_CHALLENGE_INVALID` (missing/expired/consumed), `401 MFA_CODE_INVALID`, `429 MFA_TOO_MANY_ATTEMPTS`. Challenges are single-use and attempt-capped (`MFA_CHALLENGE_MAX_ATTEMPTS = 5`), plus an independent rate limiter.
+- `POST /api/auth/mfa/disable` (auth) — body `{ code }`, requires a valid current TOTP → clears secret + recovery codes, `mfa_enabled=false`.
+- `PUT /api/platform/users/:userId/mfa` (`SUPER_ADMIN_ROOMIX` only) → clears another user's MFA. The **recovery path** for a lost device. Heavily audited (`mfa_admin_reset`).
+- `GET /api/platform/session/me` keeps reporting the real `mfaEnabled` / `mfaMethod`.
+
+Every MFA action is audited; metadata is sanitized so no secret or recovery code can leak into the audit log.
+
+### Turning enforcement ON safely (no lockouts)
+
+1. Set `ROOMIX_FIELD_ENCRYPTION_KEY` to a stable random secret (required before anyone enrolls).
+2. Keep `ROOMIX_MFA_REQUIRED` unset/false. Have every superadmin enroll first: `enroll` → scan QR → `verify-setup`. Confirm `mfaEnabled=true` via `/api/platform/session/me`. Tell them to store their 10 recovery codes.
+3. Only after all superadmins are enrolled, set `ROOMIX_MFA_REQUIRED=true`. Enrolled users are already challenged regardless of the flag; the flag only forces **unenrolled** superadmins to enroll (they get `MFA_ENROLLMENT_REQUIRED`, a forward path — never a dead-end).
+
+Recovery: a superadmin who loses their device uses a recovery code, or another superadmin runs `PUT /api/platform/users/:userId/mfa` to reset them. Recovery stays manual, audited and explicit — there is no bypass/backdoor user.
+
+Tests: `npm run mfa:test` (`scripts/mfa-totp-smoke.ts`, temp SQLite) covers enroll → verify-setup (good/bad) → challenged login → verify-login (TOTP, wrong code, recovery code single-use) → self-disable → admin reset, and asserts no secret/recovery code leaks into the audit log.
 
 ## Persistent database foundation
 

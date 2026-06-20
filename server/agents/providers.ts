@@ -42,15 +42,24 @@ const LLM_ENABLED =
 // platform maxDuration (which surfaces to the client as a 504). Default 30s.
 const LLM_TIMEOUT_MS = Number(process.env.ROOMIX_AGENT_LLM_TIMEOUT_MS || 30000);
 
-const fetchWithTimeout = async (
+// Bounds the WHOLE upstream call — request, headers AND the body read
+// (response.json()) — under one AbortController. A vendor that returns headers
+// fast but streams the body slowly (NVIDIA NIM under load) would otherwise hang
+// past the abort and hold the function until its platform maxDuration (a 504).
+// On timeout the fetch is aborted so the event loop drains and the caller falls
+// back to the deterministic blocks.
+const fetchJsonWithTimeout = async (
   url: string,
   options: RequestInit,
   timeoutMs: number,
-) => {
+): Promise<{ ok: boolean; status: number; payload: any }> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.ok) return { ok: false, status: response.status, payload: null };
+    const payload = await response.json();
+    return { ok: true, status: response.status, payload };
   } finally {
     clearTimeout(timer);
   }
@@ -258,7 +267,39 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
     async generate(input) {
       // --- Chat Completions style (OpenAI-compatible, e.g. NVIDIA NIM) ------
       if (LLM_API_STYLE === "chat") {
-        const response = await fetchWithTimeout(LLM_CHAT_COMPLETIONS_URL, {
+        const { ok, status, payload } = await fetchJsonWithTimeout(
+          LLM_CHAT_COMPLETIONS_URL,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model,
+              messages: [
+                { role: "system", content: buildOpenAIInstructions() },
+                { role: "user", content: JSON.stringify(buildSafeLlmInput(input)) },
+              ],
+              max_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
+              response_format: { type: "json_object" },
+            }),
+          },
+          LLM_TIMEOUT_MS,
+        );
+
+        if (!ok) {
+          throw new Error(`LLM_PROVIDER_${status}`);
+        }
+
+        const parsed = tryParseJson(extractChatContent(payload));
+        return buildProviderResponse(parsed);
+      }
+
+      // --- Responses style (default; preserves exact pre-existing behavior) -
+      const { ok, status, payload } = await fetchJsonWithTimeout(
+        OPENAI_RESPONSES_URL,
+        {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -266,45 +307,19 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
           },
           body: JSON.stringify({
             model,
-            messages: [
-              { role: "system", content: buildOpenAIInstructions() },
-              { role: "user", content: JSON.stringify(buildSafeLlmInput(input)) },
-            ],
-            max_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
-            response_format: { type: "json_object" },
+            instructions: buildOpenAIInstructions(),
+            input: JSON.stringify(buildSafeLlmInput(input)),
+            max_output_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
+            store: false,
           }),
-        }, LLM_TIMEOUT_MS);
-
-        if (!response.ok) {
-          throw new Error(`LLM_PROVIDER_${response.status}`);
-        }
-
-        const payload = await response.json();
-        const parsed = tryParseJson(extractChatContent(payload));
-        return buildProviderResponse(parsed);
-      }
-
-      // --- Responses style (default; preserves exact pre-existing behavior) -
-      const response = await fetchWithTimeout(OPENAI_RESPONSES_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          model,
-          instructions: buildOpenAIInstructions(),
-          input: JSON.stringify(buildSafeLlmInput(input)),
-          max_output_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
-          store: false,
-        }),
-      }, LLM_TIMEOUT_MS);
+        LLM_TIMEOUT_MS,
+      );
 
-      if (!response.ok) {
-        throw new Error(`OPENAI_PROVIDER_${response.status}`);
+      if (!ok) {
+        throw new Error(`OPENAI_PROVIDER_${status}`);
       }
 
-      const payload = await response.json();
       const parsed = tryParseJson(extractOutputText(payload));
       return buildProviderResponse(parsed);
     },

@@ -130,7 +130,12 @@ export const fetchOperationalPulse = async (propertyId: string, date?: string): 
 // --- CSV helpers -----------------------------------------------------------
 
 const csvCell = (value: unknown): string => {
-  const text = value === null || value === undefined ? "" : String(value);
+  const raw = value === null || value === undefined ? "" : String(value);
+  // Neutralize spreadsheet formula injection (OWASP CSV injection): a leading
+  // = + - @ TAB or CR makes Excel/Sheets evaluate the cell as a formula. Guest,
+  // room-type and channel names can come from OTA imports or public booking-engine
+  // input, so prefix a single quote before they reach a spreadsheet.
+  const text = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n;]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 };

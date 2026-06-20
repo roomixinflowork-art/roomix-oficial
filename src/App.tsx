@@ -458,6 +458,22 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "Invalid email or password.",
       rateLimited: "Too many login attempts. Wait a moment and try again.",
       notConfigured: "Authentication is not configured for this environment.",
+      mfa: {
+        challengeTitle: "Two-step verification",
+        challengeSubtitle: "Enter the 6-digit code from your authenticator app to finish signing in.",
+        codeLabel: "Verification code (6 digits)",
+        codePlaceholder: "123456",
+        recoveryHint: "No access to the app? Use one of your recovery codes in this same field.",
+        verify: "Verify and sign in",
+        verifying: "Verifying...",
+        back: "Back to sign in",
+        codeRequired: "Enter the verification code.",
+        challengeInvalid: "Verification session expired. Go back and sign in again.",
+        codeInvalid: "Invalid code. Check your authenticator app (or use a recovery code).",
+        tooManyAttempts: "Too many verification attempts. Wait a few minutes and try again.",
+        enrollTitle: "MFA setup required",
+        enrollBody: "Your account requires two-step verification. Set up MFA in the Platform Console before signing in here.",
+      },
       qaOnly: "Test environment.",
       qaOnlyDesc: "Use only fictional data. Do not enter real guest, document or payment information.",
       stagingEnvironmentNotice: "Controlled access environment",
@@ -2134,6 +2150,22 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "E-mail ou senha inválidos.",
       rateLimited: "Muitas tentativas de login. Aguarde um pouco e tente novamente.",
       notConfigured: "A autenticação não está configurada neste ambiente.",
+      mfa: {
+        challengeTitle: "Verificação em duas etapas",
+        challengeSubtitle: "Digite o código de 6 dígitos do seu app autenticador para concluir o login.",
+        codeLabel: "Código de verificação (6 dígitos)",
+        codePlaceholder: "123456",
+        recoveryHint: "Sem acesso ao app? Use um dos seus códigos de recuperação neste mesmo campo.",
+        verify: "Verificar e entrar",
+        verifying: "Verificando...",
+        back: "Voltar para entrar",
+        codeRequired: "Informe o código de verificação.",
+        challengeInvalid: "Sessão de verificação expirada. Volte e faça login novamente.",
+        codeInvalid: "Código inválido. Confira o app autenticador (ou use um código de recuperação).",
+        tooManyAttempts: "Muitas tentativas de verificação. Aguarde alguns minutos antes de tentar de novo.",
+        enrollTitle: "Configuração de MFA pendente",
+        enrollBody: "Sua conta exige verificação em duas etapas. Configure o MFA no Console de Plataforma antes de entrar.",
+      },
       qaOnly: "Ambiente controlado.",
       qaOnlyDesc: "Use apenas dados operacionais autorizados.",
       stagingEnvironmentNotice: "Ambiente de acesso controlado",
@@ -3055,6 +3087,22 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "Correo o contraseña inválidos.",
       rateLimited: "Demasiados intentos de inicio de sesión. Espera un momento e inténtalo de nuevo.",
       notConfigured: "La autenticación no está configurada en este entorno.",
+      mfa: {
+        challengeTitle: "Verificación en dos pasos",
+        challengeSubtitle: "Ingresa el código de 6 dígitos de tu app de autenticación para completar el inicio de sesión.",
+        codeLabel: "Código de verificación (6 dígitos)",
+        codePlaceholder: "123456",
+        recoveryHint: "¿Sin acceso a la app? Usa uno de tus códigos de recuperación en este mismo campo.",
+        verify: "Verificar e ingresar",
+        verifying: "Verificando...",
+        back: "Volver a ingresar",
+        codeRequired: "Ingresa el código de verificación.",
+        challengeInvalid: "La sesión de verificación expiró. Vuelve e inicia sesión nuevamente.",
+        codeInvalid: "Código inválido. Revisa tu app de autenticación (o usa un código de recuperación).",
+        tooManyAttempts: "Demasiados intentos de verificación. Espera unos minutos e inténtalo de nuevo.",
+        enrollTitle: "Configuración de MFA pendiente",
+        enrollBody: "Tu cuenta requiere verificación en dos pasos. Configura el MFA en la Consola de Plataforma antes de ingresar.",
+      },
       qaOnly: "Entorno de prueba.",
       qaOnlyDesc: "Usa solo datos ficticios. No ingreses datos reales de huéspedes, documentos o pagos.",
       stagingEnvironmentNotice: "Entorno de acceso controlado",
@@ -47792,11 +47840,50 @@ const AuthLoadingScreen = () => {
   );
 };
 
+// Login step shown inside <LoginScreen>. "credentials" is the default
+// email + password form; the MFA steps appear only after the SaaS
+// challenges the login with a 403.
+type LoginStep = "credentials" | "mfa-challenge" | "mfa-enroll-required";
+
+// Structured outcome the credentials submit hands back to <LoginScreen>.
+// On a plain success the parent flips the app to "authenticated" and this
+// screen unmounts; on an MFA challenge it stays mounted and switches step.
+// We deliberately carry only non-secret metadata (the opaque challengeId),
+// never the typed code.
+type MfaLoginSignal =
+  | { kind: "mfa-required"; challengeId: string }
+  | { kind: "mfa-enroll-required" };
+
+// Thrown by onMfaVerify when the SaaS rejects the 6-digit code. `errorKey`
+// is a translation key (auth.mfa.*) so <LoginScreen> renders a localized,
+// inline message without ever touching the code the operator typed.
+class MfaVerifyError extends Error {
+  errorKey: string;
+  // When the challenge itself is gone (expired/invalid), the screen drops
+  // back to the credentials step instead of letting the operator keep
+  // retyping codes against a dead challenge.
+  resetToCredentials: boolean;
+  constructor(errorKey: string, resetToCredentials = false) {
+    super(errorKey);
+    this.errorKey = errorKey;
+    this.resetToCredentials = resetToCredentials;
+  }
+}
+
 const LoginScreen = ({
   onLogin,
+  onMfaVerify,
   error,
 }: {
-  onLogin: (email: string, password: string) => Promise<void>;
+  // Resolves to a signal: `null` means the login already succeeded (parent
+  // established the session and will unmount this screen). A non-null signal
+  // means the SaaS challenged the login and this screen must advance to the
+  // matching MFA step. Throwing keeps the legacy behavior (parent owns the
+  // localized credential error).
+  onLogin: (email: string, password: string) => Promise<MfaLoginSignal | null>;
+  // Completes an MFA-challenged login. Resolves on success (parent unmounts
+  // the screen) or throws MfaVerifyError with a localized error key.
+  onMfaVerify: (challengeId: string, code: string) => Promise<void>;
   error: string | null;
 }) => {
   const initialLanguage = useMemo(() => {
@@ -47808,6 +47895,31 @@ const LoginScreen = ({
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [step, setStep] = useState<LoginStep>("credentials");
+  // MFA challenge metadata + the code the operator types. The challengeId is
+  // opaque, non-secret; the code is held only in component state and is never
+  // logged, persisted, or sent anywhere except verify-login.
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const mfaCodeRef = useRef<HTMLInputElement | null>(null);
+
+  // Focus the code field as soon as the challenge step appears so the
+  // operator can paste/type immediately.
+  useEffect(() => {
+    if (step === "mfa-challenge") {
+      const timer = setTimeout(() => mfaCodeRef.current?.focus(), 30);
+      return () => clearTimeout(timer);
+    }
+  }, [step]);
+
+  // Returns to the credentials form, dropping any challenge state defensively
+  // so a stale code/challengeId never lingers.
+  const backToCredentials = () => {
+    setStep("credentials");
+    setChallengeId(null);
+    setMfaCode("");
+    setLocalError(null);
+  };
 
   const submitLogin = async () => {
     if (isSubmitting) return;
@@ -47818,7 +47930,21 @@ const LoginScreen = ({
     }
     setIsSubmitting(true);
     try {
-      await onLogin(email.trim(), password);
+      const signal = await onLogin(email.trim(), password);
+      if (signal?.kind === "mfa-required") {
+        // SaaS issued a challenge instead of a session — advance to the
+        // 6-digit verification step. Keep the challengeId in state only.
+        setChallengeId(signal.challengeId);
+        setMfaCode("");
+        setStep("mfa-challenge");
+        setLocalError(null);
+      } else if (signal?.kind === "mfa-enroll-required") {
+        // Enforcement is on and this account has no MFA configured yet —
+        // route to the enrollment guidance notice (no session was issued).
+        setStep("mfa-enroll-required");
+        setLocalError(null);
+      }
+      // signal === null → login already succeeded; parent unmounts this screen.
     } catch {
       // Parent state owns the localized authentication error.
     } finally {
@@ -47826,9 +47952,49 @@ const LoginScreen = ({
     }
   };
 
+  const submitMfa = async () => {
+    if (isSubmitting) return;
+    setLocalError(null);
+    if (!challengeId) {
+      backToCredentials();
+      setLocalError(t("auth.mfa.challengeInvalid"));
+      return;
+    }
+    const code = mfaCode.trim();
+    if (!code) {
+      setLocalError(t("auth.mfa.codeRequired"));
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await onMfaVerify(challengeId, code);
+      // Success — parent flips to authenticated and unmounts this screen.
+      // Drop the challenge/code from memory defensively.
+      setChallengeId(null);
+      setMfaCode("");
+    } catch (err) {
+      if (err instanceof MfaVerifyError) {
+        setLocalError(t(err.errorKey));
+        if (err.resetToCredentials) {
+          setChallengeId(null);
+          setMfaCode("");
+          setStep("credentials");
+        }
+      } else {
+        setLocalError(t("auth.invalidCredentials"));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    void submitLogin();
+    if (step === "mfa-challenge") {
+      void submitMfa();
+    } else if (step === "credentials") {
+      void submitLogin();
+    }
   };
 
   return (
@@ -47850,74 +48016,147 @@ const LoginScreen = ({
           </div>
           <div>
             <h1 className="text-3xl font-black uppercase tracking-tight italic text-text-main">
-              {t("auth.title")}
+              {step === "mfa-challenge"
+                ? t("auth.mfa.challengeTitle")
+                : step === "mfa-enroll-required"
+                  ? t("auth.mfa.enrollTitle")
+                  : t("auth.title")}
             </h1>
             <p className="mt-2 text-sm font-bold text-text-muted leading-relaxed">
-              {t("auth.subtitle")}
+              {step === "mfa-challenge"
+                ? t("auth.mfa.challengeSubtitle")
+                : step === "mfa-enroll-required"
+                  ? t("auth.mfa.enrollBody")
+                  : t("auth.subtitle")}
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <label className="block space-y-2">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
-              {t("auth.email")}
-            </span>
-            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
-              <Mail size={16} className="text-text-muted" />
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                autoComplete="email"
-                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
-                placeholder={t("auth.emailPlaceholder")}
-              />
-            </div>
-          </label>
+          {step === "credentials" && (
+            <>
+              <label className="block space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                  {t("auth.email")}
+                </span>
+                <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                  <Mail size={16} className="text-text-muted" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                    placeholder={t("auth.emailPlaceholder")}
+                  />
+                </div>
+              </label>
 
-          <label className="block space-y-2">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
-              {t("auth.password")}
-            </span>
-            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
-              <Lock size={16} className="text-text-muted" />
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
-                placeholder={t("auth.passwordPlaceholder")}
-              />
-            </div>
-          </label>
+              <label className="block space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                  {t("auth.password")}
+                </span>
+                <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                  <Lock size={16} className="text-text-muted" />
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                    placeholder={t("auth.passwordPlaceholder")}
+                  />
+                </div>
+              </label>
+            </>
+          )}
 
-          {(localError || error) && (
+          {step === "mfa-challenge" && (
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("auth.mfa.codeLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <ShieldCheck size={16} className="text-text-muted" />
+                <input
+                  ref={mfaCodeRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  // Accept a 6-digit TOTP OR a recovery code (longer, may have
+                  // letters/dashes). We do not force digits-only so recovery
+                  // codes work in the same field.
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  aria-label={t("auth.mfa.codeLabel")}
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted tracking-[0.3em]"
+                  placeholder={t("auth.mfa.codePlaceholder")}
+                  autoFocus
+                />
+              </div>
+              <span className="block text-[11px] font-bold text-text-muted leading-relaxed">
+                {t("auth.mfa.recoveryHint")}
+              </span>
+            </label>
+          )}
+
+          {step === "mfa-enroll-required" && (
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
+              <ShieldAlert size={18} className="text-amber-600 shrink-0" />
+              <span>{t("auth.mfa.enrollBody")}</span>
+            </div>
+          )}
+
+          {(localError || (step === "credentials" && error)) && (
             <div className="rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 px-4 py-3 text-xs font-bold text-state-unpaid">
               {localError || (error ? t(error) : null)}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            onClick={(event) => {
-              event.preventDefault();
-              void submitLogin();
-            }}
-            className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
-          >
-            {isSubmitting ? t("auth.loading") : t("auth.login")}
-          </button>
+          {step !== "mfa-enroll-required" && (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              onClick={(event) => {
+                event.preventDefault();
+                if (step === "mfa-challenge") {
+                  void submitMfa();
+                } else {
+                  void submitLogin();
+                }
+              }}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
+            >
+              {isSubmitting
+                ? step === "mfa-challenge"
+                  ? t("auth.mfa.verifying")
+                  : t("auth.loading")
+                : step === "mfa-challenge"
+                  ? t("auth.mfa.verify")
+                  : t("auth.login")}
+            </button>
+          )}
+
+          {(step === "mfa-challenge" || step === "mfa-enroll-required") && (
+            <button
+              type="button"
+              onClick={backToCredentials}
+              disabled={isSubmitting}
+              className="w-full text-[11px] font-black uppercase tracking-[0.2em] text-text-muted hover:text-text-main transition-colors disabled:opacity-60"
+            >
+              {t("auth.mfa.back")}
+            </button>
+          )}
         </form>
 
-        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
-          <span className="text-amber-600 font-black uppercase tracking-widest">
-            {t("auth.qaOnly")}
-          </span>{" "}
-          {t("auth.qaOnlyDesc")}
-        </div>
+        {step === "credentials" && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
+            <span className="text-amber-600 font-black uppercase tracking-widest">
+              {t("auth.qaOnly")}
+            </span>{" "}
+            {t("auth.qaOnlyDesc")}
+          </div>
+        )}
       </motion.div>
     </div>
   );
@@ -48395,7 +48634,7 @@ export default function App() {
   }, []);
 
   const handleLogin = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string): Promise<MfaLoginSignal | null> => {
       setAuthError(null);
       const response = await fetch("/api/auth/login", {
         method: "POST",
@@ -48405,6 +48644,23 @@ export default function App() {
       });
 
       if (!response.ok) {
+        // A 403 from /api/auth/login is the MFA gate, not a credential
+        // failure: either the account has MFA and the SaaS issued a login
+        // challenge (no cookie yet), or enforcement is on and a privileged
+        // account still has to enroll. In both cases we hand a signal back to
+        // <LoginScreen> instead of showing "invalid credentials". The 6-digit
+        // code is never read here — that happens in handleMfaVerify against
+        // /api/auth/mfa/verify-login.
+        if (response.status === 403) {
+          const body = await response.json().catch(() => ({}));
+          const errorCode = typeof body?.error === "string" ? body.error : null;
+          if (errorCode === "MFA_REQUIRED" && typeof body?.challengeId === "string") {
+            return { kind: "mfa-required", challengeId: body.challengeId };
+          }
+          if (errorCode === "MFA_ENROLLMENT_REQUIRED") {
+            return { kind: "mfa-enroll-required" };
+          }
+        }
         const message =
           response.status === 503
             ? "auth.notConfigured"
@@ -48413,6 +48669,44 @@ export default function App() {
               : "auth.invalidCredentials";
         setAuthError(message);
         throw new Error(message);
+      }
+
+      const data = await response.json();
+      await applyAuthSession(data.user);
+      setAuthStatus("authenticated");
+      setAuthError(null);
+      return null;
+    },
+    [applyAuthSession],
+  );
+
+  const handleMfaVerify = useCallback(
+    async (challengeId: string, code: string) => {
+      // Completes a login the SaaS challenged with 403 MFA_REQUIRED. The body
+      // carries the opaque challengeId plus the operator's 6-digit TOTP OR a
+      // recovery code. We never log, persist, or otherwise expose `code`.
+      setAuthError(null);
+      const response = await fetch("/api/auth/mfa/verify-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ challengeId, code }),
+      });
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const errorCode = typeof body?.error === "string" ? body.error : null;
+        // Map the SaaS error codes to localized, inline messages on the MFA
+        // step. An invalid/expired challenge bounces back to the credentials
+        // form; an invalid code keeps the operator on the challenge step.
+        if (errorCode === "MFA_CHALLENGE_INVALID") {
+          throw new MfaVerifyError("auth.mfa.challengeInvalid", true);
+        }
+        if (errorCode === "MFA_TOO_MANY_ATTEMPTS" || response.status === 429) {
+          throw new MfaVerifyError("auth.mfa.tooManyAttempts");
+        }
+        // MFA_CODE_INVALID (401) and any other rejection land here.
+        throw new MfaVerifyError("auth.mfa.codeInvalid");
       }
 
       const data = await response.json();
@@ -50786,7 +51080,13 @@ export default function App() {
   }
 
   if (authStatus === "unauthenticated") {
-    return <LoginScreen onLogin={handleLogin} error={authError} />;
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        onMfaVerify={handleMfaVerify}
+        error={authError}
+      />
+    );
   }
 
   if (bookingEnginePreviewPropertyId) {

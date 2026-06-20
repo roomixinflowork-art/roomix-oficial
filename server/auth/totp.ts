@@ -20,8 +20,10 @@ export const TOTP_DIGITS = 6;
 export const TOTP_STEP_SECONDS = 30;
 export const TOTP_ALGORITHM = "sha1";
 // How many ±steps we accept around "now" to tolerate clock drift between the
-// authenticator app and the server. 1 step = ±30s window on each side.
-export const TOTP_DRIFT_STEPS = 1;
+// authenticator app and the server. 1 step = 30s. We use ±2 (±60s) because
+// authenticator-app/device clocks are commonly a little out of sync; combined
+// with the per-account attempt cap + rate limiting this stays safe.
+export const TOTP_DRIFT_STEPS = 2;
 
 /** Encode raw bytes to an unpadded RFC 4648 base32 string (A–Z, 2–7). */
 export const encodeBase32 = (buffer: Buffer): string => {

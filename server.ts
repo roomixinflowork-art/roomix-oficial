@@ -69,6 +69,13 @@ import {
 } from "./server/db/guestReservationRepository.ts";
 import { createConfiguredInventoryStore, type InventoryStore } from "./server/db/inventoryRepository.ts";
 import {
+  createConfiguredReportsStore,
+  isReportType,
+  normalizeReportRange,
+  type ReportsStore,
+  type ReportType,
+} from "./server/db/reportsRepository.ts";
+import {
   createConfiguredHousekeepingStore,
   type HousekeepingStore,
 } from "./server/db/housekeepingRepository.ts";
@@ -174,9 +181,12 @@ import {
 } from "./server/auth/totp.ts";
 import { MFA_CHALLENGE_MAX_ATTEMPTS } from "./server/db/authRepository.ts";
 import {
+  canUseOperationalPulseForPlan,
   canUsePaymentGatewaysForPlan,
+  canUseReportForPlan,
   canUseRoomixDirectAdvancedIntegrationsForPlan,
   getBlockedRoomixDirectAdvancedIntegrationFields,
+  unlockedAdvancedReportsForPlan,
 } from "./server/planGates.ts";
 import {
   extractServiceToken,
@@ -195,6 +205,7 @@ const __dirname = path.dirname(__filename);
 let authStore: PersistentAuthStore | null = null;
 let inventoryStore: InventoryStore | null = null;
 let guestReservationStore: GuestReservationStore | null = null;
+let reportsStore: ReportsStore | null = null;
 let housekeepingStore: HousekeepingStore | null = null;
 let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
@@ -229,6 +240,11 @@ const getInventoryStore = () => {
 const getGuestReservationStore = () => {
   guestReservationStore ||= createConfiguredGuestReservationStore();
   return guestReservationStore;
+};
+
+const getReportsStore = () => {
+  reportsStore ||= createConfiguredReportsStore();
+  return reportsStore;
 };
 
 const getHousekeepingStore = () => {
@@ -1171,6 +1187,12 @@ const closeGuestReservationStore = async () => {
   guestReservationStore = null;
 };
 
+const closeReportsStore = async () => {
+  if (!reportsStore) return;
+  await reportsStore.close();
+  reportsStore = null;
+};
+
 const closeHousekeepingStore = async () => {
   if (!housekeepingStore) return;
   await housekeepingStore.close();
@@ -1235,6 +1257,7 @@ const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
   await closeGuestReservationStore();
+  await closeReportsStore();
   await closeHousekeepingStore();
   await closeRatesStore();
   await closeBookingEngineStore();
@@ -5291,6 +5314,117 @@ export async function startServer() {
         count: reservations.length,
       });
       res.json({ reservations });
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Reports module — READ-ONLY aggregated reports, tenant-scoped + plan-gated.
+  //   GET /api/properties/:propertyId/reports/:type?from&to&status&source
+  // "summary" is available on every plan; advanced report types unlock per the
+  // plan's advancedReportLimit (Starter 0 / Growth 1 / Evolution 5 / Enterprise
+  // unlimited) — enforced here (defense in depth) and mirrored in the frontend.
+  // -------------------------------------------------------------------------
+  app.get(
+    "/api/properties/:propertyId/reports/:type",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const typeRaw = String(req.params.type || "");
+      if (!isReportType(typeRaw)) {
+        sendError(res, 400, "REPORT_TYPE_INVALID");
+        return;
+      }
+      const type = typeRaw as ReportType;
+
+      // Plan gating (skip for platform superadmin).
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        const property = await getInventoryStore().getProperty(req.security!, propertyId);
+        if (!canUseReportForPlan(type, property.planTier)) {
+          await recordPersistentAudit(req, "report_plan_denied", "report", type, {
+            propertyId,
+            planTier: property.planTier ?? null,
+            reportType: type,
+          });
+          recordAuditEvent(req, "report_plan_denied", "report", type, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          sendError(res, 403, "REPORT_NOT_INCLUDED_IN_PLAN");
+          return;
+        }
+      }
+
+      const range = normalizeReportRange(req.query.from, req.query.to);
+      const filters = {
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+      };
+      const report = await getReportsStore().getReport(req.security!, propertyId, type, range, filters);
+      await recordPersistentAudit(req, "report_read", "report", type, {
+        propertyId,
+        reportType: type,
+        from: range.from,
+        to: range.to,
+      });
+      res.json({ report });
+    }),
+  );
+
+  // Lists which report types the property's plan unlocks (for the frontend to
+  // render lock badges without guessing). Always allowed (read-only metadata).
+  app.get(
+    "/api/properties/:propertyId/reports-entitlements",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const isSuperadmin = req.security?.securityRole === "SUPER_ADMIN_ROOMIX";
+      const property = await getInventoryStore().getProperty(req.security!, propertyId);
+      const planTier = property.planTier ?? null;
+      res.json({
+        entitlements: {
+          planTier,
+          advancedReports: isSuperadmin
+            ? unlockedAdvancedReportsForPlan("enterprise")
+            : unlockedAdvancedReportsForPlan(planTier),
+          operationalPulse: isSuperadmin || canUseOperationalPulseForPlan(planTier),
+        },
+      });
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Operational Pulse — real-time day panel (Evolution+ / analytics module).
+  //   GET /api/properties/:propertyId/operational-pulse?date=YYYY-MM-DD
+  // READ-ONLY, tenant-scoped.
+  // -------------------------------------------------------------------------
+  app.get(
+    "/api/properties/:propertyId/operational-pulse",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        const property = await getInventoryStore().getProperty(req.security!, propertyId);
+        if (!canUseOperationalPulseForPlan(property.planTier)) {
+          await recordPersistentAudit(req, "operational_pulse_plan_denied", "operational_pulse", propertyId, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          recordAuditEvent(req, "operational_pulse_plan_denied", "operational_pulse", propertyId, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          sendError(res, 403, "OPERATIONAL_PULSE_NOT_INCLUDED");
+          return;
+        }
+      }
+      const dateRaw = typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : new Date().toISOString().slice(0, 10);
+      const pulse = await getReportsStore().getOperationalPulse(req.security!, propertyId, dateRaw);
+      res.json({ pulse });
     }),
   );
 

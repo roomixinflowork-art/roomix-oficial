@@ -192,6 +192,16 @@ import {
   type HousekeepingApiTask,
 } from "./services/housekeepingApiService";
 import {
+  fetchReport as reportsFetchReport,
+  fetchOperationalPulse as reportsFetchPulse,
+  buildCsv as reportsBuildCsv,
+  downloadCsv as reportsDownloadCsv,
+  reportToCsvTable as reportsToCsvTable,
+  canUseReportForPlan as reportsCanUseReportForPlan,
+  unlockedAdvancedReportsForPlan as reportsUnlockedAdvanced,
+  type ReportType as ReportsReportType,
+} from "./services/reportsService";
+import {
   romixChannelService,
   type ConnectionIntake,
   type ConnectionIntakeListingPayload,
@@ -2121,6 +2131,65 @@ const TRANSLATIONS: Record<Language, any> = {
     "reports.coreReports": "Core reports",
     "reports.moduleReports": "Module reports",
     "reports.reportReady": "Report ready",
+    "reports.export": "Export CSV",
+    "reports.loading": "Loading report…",
+    "reports.error": "Could not load this report.",
+    "reports.retry": "Retry",
+    "reports.locked": "Available on a higher plan",
+    "reports.lockedDesc": "Upgrade your plan to unlock this advanced report.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "ADR",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Received revenue",
+    "reports.metric.pendingRevenue": "Pending revenue",
+    "reports.metric.roomNightsSold": "Room-nights sold",
+    "reports.metric.lostRevenue": "Lost revenue",
+    "reports.metric.cancellationRate": "Cancellation rate",
+    "reports.metric.uniqueGuests": "Unique guests",
+    "reports.metric.returningGuests": "Returning guests",
+    "reports.col.code": "Code",
+    "reports.col.guest": "Guest",
+    "reports.col.roomType": "Room type",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Nights",
+    "reports.col.status": "Status",
+    "reports.col.source": "Source",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Paid",
+    "reports.col.paymentStatus": "Payment",
+    "reports.col.reservations": "Reservations",
+    "reports.col.share": "Share",
+    "reports.col.country": "Country",
+    "reports.col.reason": "Reason",
+    "reports.col.count": "Count",
+    "reports.col.nightsSold": "Nights sold",
+    "reports.col.spent": "Total spent",
+    "reports.section.byRoomType": "By room type",
+    "reports.section.bySource": "By source / channel",
+    "reports.section.byPaymentStatus": "By payment status",
+    "reports.section.topGuests": "Top guests",
+    "reports.section.byCountry": "By country",
+    "reports.section.byReason": "By reason",
+    "pulse.export": "Export CSV",
+    "pulse.loading": "Loading operational pulse…",
+    "pulse.error": "Could not load the operational pulse.",
+    "pulse.occupiedRooms": "Occupied rooms",
+    "pulse.arrivalsToday": "Arrivals today",
+    "pulse.departuresToday": "Departures today",
+    "pulse.pending": "pending",
+    "pulse.checkedIn": "checked in",
+    "pulse.checkedOut": "checked out",
+    "pulse.dirtyRooms": "Rooms to clean",
+    "pulse.pendingTasks": "Pending tasks",
+    "pulse.paymentsPending": "Payments pending",
+    "pulse.missingFnrh": "Check-ins without FNRH",
+    "pulse.alerts": "Operational alerts",
+    "pulse.noAlerts": "No operational alerts right now.",
+    "pulse.alert.overbooking": "Possible overbooking",
+    "pulse.alert.missingFnrh": "Check-ins still without FNRH",
+    "pulse.alert.paymentPending": "Reservations with pending payment",
+    "pulse.alert.dirtyRooms": "Rooms waiting for housekeeping",
     "rates.fixed": "Fixed",
     "setup.roomInventory.inheritBlueprintHelper": "Uses the structure of the selected room type in this property.",
     "setup.roomInventory.activateUnit": "Activate unit",
@@ -5991,6 +6060,65 @@ const MISSING_KEY_FALLBACKS: Record<
     "reports.coreReports": "Relatórios básicos",
     "reports.moduleReports": "Relatórios por módulo",
     "reports.reportReady": "Relatório disponível",
+    "reports.export": "Exportar CSV",
+    "reports.loading": "Carregando relatório…",
+    "reports.error": "Não foi possível carregar este relatório.",
+    "reports.retry": "Tentar novamente",
+    "reports.locked": "Disponível em um plano superior",
+    "reports.lockedDesc": "Faça upgrade do plano para desbloquear este relatório avançado.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "Diária média (ADR)",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Receita recebida",
+    "reports.metric.pendingRevenue": "Receita pendente",
+    "reports.metric.roomNightsSold": "Diárias vendidas",
+    "reports.metric.lostRevenue": "Receita perdida",
+    "reports.metric.cancellationRate": "Taxa de cancelamento",
+    "reports.metric.uniqueGuests": "Hóspedes únicos",
+    "reports.metric.returningGuests": "Hóspedes recorrentes",
+    "reports.col.code": "Código",
+    "reports.col.guest": "Hóspede",
+    "reports.col.roomType": "Categoria",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Diárias",
+    "reports.col.status": "Status",
+    "reports.col.source": "Origem",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Pago",
+    "reports.col.paymentStatus": "Pagamento",
+    "reports.col.reservations": "Reservas",
+    "reports.col.share": "Participação",
+    "reports.col.country": "País",
+    "reports.col.reason": "Motivo",
+    "reports.col.count": "Quantidade",
+    "reports.col.nightsSold": "Diárias vendidas",
+    "reports.col.spent": "Total gasto",
+    "reports.section.byRoomType": "Por categoria",
+    "reports.section.bySource": "Por origem / canal",
+    "reports.section.byPaymentStatus": "Por status de pagamento",
+    "reports.section.topGuests": "Principais hóspedes",
+    "reports.section.byCountry": "Por país",
+    "reports.section.byReason": "Por motivo",
+    "pulse.export": "Exportar CSV",
+    "pulse.loading": "Carregando pulso operacional…",
+    "pulse.error": "Não foi possível carregar o pulso operacional.",
+    "pulse.occupiedRooms": "Quartos ocupados",
+    "pulse.arrivalsToday": "Chegadas de hoje",
+    "pulse.departuresToday": "Saídas de hoje",
+    "pulse.pending": "pendentes",
+    "pulse.checkedIn": "em check-in",
+    "pulse.checkedOut": "em check-out",
+    "pulse.dirtyRooms": "Quartos a limpar",
+    "pulse.pendingTasks": "Tarefas pendentes",
+    "pulse.paymentsPending": "Pagamentos pendentes",
+    "pulse.missingFnrh": "Check-ins sem FNRH",
+    "pulse.alerts": "Alertas operacionais",
+    "pulse.noAlerts": "Nenhum alerta operacional no momento.",
+    "pulse.alert.overbooking": "Possível overbooking",
+    "pulse.alert.missingFnrh": "Check-ins ainda sem FNRH",
+    "pulse.alert.paymentPending": "Reservas com pagamento pendente",
+    "pulse.alert.dirtyRooms": "Quartos aguardando governança",
     "rates.fixed": "Fixo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa a estrutura do tipo de quarto selecionado nesta propriedade.",
     "setup.roomInventory.activateUnit": "Ativar unidade",
@@ -7039,6 +7167,65 @@ const MISSING_KEY_FALLBACKS: Record<
     "reports.coreReports": "Informes básicos",
     "reports.moduleReports": "Informes por módulo",
     "reports.reportReady": "Informe disponible",
+    "reports.export": "Exportar CSV",
+    "reports.loading": "Cargando informe…",
+    "reports.error": "No se pudo cargar este informe.",
+    "reports.retry": "Reintentar",
+    "reports.locked": "Disponible en un plan superior",
+    "reports.lockedDesc": "Mejora tu plan para desbloquear este informe avanzado.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "Tarifa media (ADR)",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Ingresos recibidos",
+    "reports.metric.pendingRevenue": "Ingresos pendientes",
+    "reports.metric.roomNightsSold": "Noches vendidas",
+    "reports.metric.lostRevenue": "Ingresos perdidos",
+    "reports.metric.cancellationRate": "Tasa de cancelación",
+    "reports.metric.uniqueGuests": "Huéspedes únicos",
+    "reports.metric.returningGuests": "Huéspedes recurrentes",
+    "reports.col.code": "Código",
+    "reports.col.guest": "Huésped",
+    "reports.col.roomType": "Categoría",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Noches",
+    "reports.col.status": "Estado",
+    "reports.col.source": "Origen",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Pagado",
+    "reports.col.paymentStatus": "Pago",
+    "reports.col.reservations": "Reservas",
+    "reports.col.share": "Participación",
+    "reports.col.country": "País",
+    "reports.col.reason": "Motivo",
+    "reports.col.count": "Cantidad",
+    "reports.col.nightsSold": "Noches vendidas",
+    "reports.col.spent": "Total gastado",
+    "reports.section.byRoomType": "Por categoría",
+    "reports.section.bySource": "Por origen / canal",
+    "reports.section.byPaymentStatus": "Por estado de pago",
+    "reports.section.topGuests": "Principales huéspedes",
+    "reports.section.byCountry": "Por país",
+    "reports.section.byReason": "Por motivo",
+    "pulse.export": "Exportar CSV",
+    "pulse.loading": "Cargando pulso operativo…",
+    "pulse.error": "No se pudo cargar el pulso operativo.",
+    "pulse.occupiedRooms": "Habitaciones ocupadas",
+    "pulse.arrivalsToday": "Llegadas de hoy",
+    "pulse.departuresToday": "Salidas de hoy",
+    "pulse.pending": "pendientes",
+    "pulse.checkedIn": "en check-in",
+    "pulse.checkedOut": "en check-out",
+    "pulse.dirtyRooms": "Habitaciones por limpiar",
+    "pulse.pendingTasks": "Tareas pendientes",
+    "pulse.paymentsPending": "Pagos pendientes",
+    "pulse.missingFnrh": "Check-ins sin FNRH",
+    "pulse.alerts": "Alertas operativas",
+    "pulse.noAlerts": "No hay alertas operativas en este momento.",
+    "pulse.alert.overbooking": "Posible overbooking",
+    "pulse.alert.missingFnrh": "Check-ins aún sin FNRH",
+    "pulse.alert.paymentPending": "Reservas con pago pendiente",
+    "pulse.alert.dirtyRooms": "Habitaciones esperando limpieza",
     "rates.fixed": "Fijo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa la estructura del tipo de habitación seleccionado en esta propiedad.",
     "setup.roomInventory.activateUnit": "Activar unidad",
@@ -35334,76 +35521,116 @@ const OperationalPulse = ({
     [formatCurrency, property],
   );
   const [activeTab, setActiveTab] = useState("general");
-  const scopedRooms = useMemo(
-    () => (Array.isArray(rooms) ? rooms.filter((room: Room) => isItemForProperty(room, property)) : []),
-    [rooms, property.id, property.workspaceId],
-  );
-  const scopedBookings = useMemo(
-    () =>
-      Array.isArray(bookings)
-        ? bookings.filter((booking: Booking) => isItemForProperty(booking, property))
-        : [],
-    [bookings, property.id, property.workspaceId],
-  );
-  const pulseMetrics = useMemo(() => {
-    const parseBookingDate = (value: Date | string | number | null | undefined) => {
-      const date = value instanceof Date ? value : value ? new Date(value) : null;
-      return date && !Number.isNaN(date.getTime()) ? date : null;
-    };
-    const today = new Date();
-    const todayTime = getDateOnlyTime(today);
-    const revenueBookings = scopedBookings.filter((booking: Booking) => {
-      if (booking.status === "cancelled") return false;
-      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
-      return Number.isFinite(total) && total > 0;
-    });
-    const revenue = revenueBookings.reduce((sum: number, booking: Booking) => {
-      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
-      return sum + (Number.isFinite(total) ? total : 0);
-    }, 0);
-    const soldNights = revenueBookings.reduce(
-      (sum: number, booking: Booking) => sum + Math.max(1, Number(booking.duration || 1)),
-      0,
-    );
-    const coveredNights = new Set<string>();
-    revenueBookings.forEach((booking: Booking) => {
-      const start = parseBookingDate(booking.start);
-      if (!start) return;
-      const duration = Math.max(1, Number(booking.duration || 1));
-      for (let offset = 0; offset < duration; offset += 1) {
-        coveredNights.add(ADD_DAYS(start, offset).toISOString().slice(0, 10));
-      }
-    });
-    const availableRoomNights = scopedRooms.length * coveredNights.size;
-    const expectedCheckins = scopedBookings.filter((booking: Booking) => {
-      if (booking.status === "cancelled") return false;
-      const checkIn = parseBookingDate(booking.start);
-      return checkIn ? getDateOnlyTime(checkIn) === todayTime : false;
-    });
+  const [pulse, setPulse] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-    return {
-      adr: soldNights > 0 ? revenue / soldNights : null,
-      revpar: availableRoomNights > 0 ? revenue / availableRoomNights : null,
-      activeBookings: scopedBookings.filter(
-        (booking: Booking) => booking.status !== "cancelled" && booking.status !== "checked_out",
-      ).length,
-      expectedCheckins: expectedCheckins.length,
-      pendingCheckins: expectedCheckins.filter((booking: Booking) => {
-        const status = booking.fnrhStatus?.status;
-        return !booking.documentId || status === "not_ready" || status === "pending_guest_data" || status === "rejected" || status === "failed";
-      }).length,
+  // Fetch the real, tenant/property-scoped operational pulse for today.
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    reportsFetchPulse(property.id, today)
+      .then((data) => {
+        if (!cancelled) setPulse(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.code || "pulse.error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [scopedBookings, scopedRooms]);
+  }, [property.id, today]);
+
+  const occupancy = pulse?.occupancy ?? { occupiedRooms: 0, activeRooms: 0, occupancyRate: 0 };
+  const arrivals = pulse?.arrivals ?? { total: 0, pending: 0, checkedIn: 0 };
+  const departures = pulse?.departures ?? { total: 0, pending: 0, checkedOut: 0 };
+  const housekeeping = pulse?.housekeeping ?? { dirtyRooms: 0, pendingTasks: 0, inProgressTasks: 0 };
+  const payments = pulse?.payments ?? { pendingReservations: 0, pendingAmount: 0 };
+  const fnrh = pulse?.fnrh ?? { missingFnrh: 0 };
+  const alerts: any[] = Array.isArray(pulse?.alerts) ? pulse.alerts : [];
+
+  const handleExport = useCallback(() => {
+    if (!pulse) return;
+    const headers = ["metric", "value"];
+    const rows: Array<Array<unknown>> = [
+      ["date", pulse.date],
+      ["occupiedRooms", occupancy.occupiedRooms],
+      ["activeRooms", occupancy.activeRooms],
+      ["occupancyRate", occupancy.occupancyRate],
+      ["arrivalsTotal", arrivals.total],
+      ["arrivalsPending", arrivals.pending],
+      ["departuresTotal", departures.total],
+      ["departuresPending", departures.pending],
+      ["dirtyRooms", housekeeping.dirtyRooms],
+      ["housekeepingPendingTasks", housekeeping.pendingTasks],
+      ["paymentsPendingReservations", payments.pendingReservations],
+      ["paymentsPendingAmount", payments.pendingAmount],
+      ["missingFnrh", fnrh.missingFnrh],
+    ];
+    reportsDownloadCsv(`roomix-operational-pulse-${today}.csv`, reportsBuildCsv(headers, rows));
+  }, [pulse, occupancy, arrivals, departures, housekeeping, payments, fnrh, today]);
 
   const tabs = [
     { id: "general", label: t("analytics.tabs.general"), icon: LayoutDashboard },
     { id: "occupancy", label: t("analytics.tabs.occupancy"), icon: TrendingUp },
     { id: "bookings", label: t("analytics.tabs.bookings"), icon: Calendar },
-    { id: "revenue", label: t("analytics.tabs.revenue"), icon: DollarSign },
     { id: "housekeeping", label: t("analytics.tabs.housekeeping"), icon: Home },
-    { id: "channels", label: t("analytics.tabs.channels"), icon: Layers },
     { id: "alerts", label: t("analytics.tabs.alerts"), icon: AlertTriangle },
   ];
+
+  const metricCard = (
+    icon: any,
+    label: string,
+    value: React.ReactNode,
+    sub?: React.ReactNode,
+    accent = "text-text-vibrant",
+  ) => {
+    const Icon = icon;
+    return (
+      <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all">
+        <div className="flex items-center gap-2 text-text-muted mb-2">
+          <Icon size={14} className={accent} />
+          <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
+        </div>
+        <h3 className="text-2xl font-black text-text-main tracking-tighter tabular-nums">{value}</h3>
+        {sub !== undefined && <div className="mt-2 text-[10px] font-bold text-text-muted">{sub}</div>}
+      </div>
+    );
+  };
+
+  const severityClass = (severity: string) =>
+    severity === "critical"
+      ? "border-state-unpaid/40 bg-state-unpaid/5 text-state-unpaid"
+      : severity === "warning"
+      ? "border-amber-300 bg-amber-50 text-amber-700"
+      : "border-border-subtle bg-surface-muted/40 text-text-muted";
+
+  const renderAlerts = () => (
+    <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm space-y-3">
+      <h3 className="text-sm font-black uppercase tracking-widest text-text-main mb-2">{t("pulse.alerts")}</h3>
+      {alerts.length === 0 ? (
+        <p className="text-xs font-bold text-text-muted">{t("pulse.noAlerts")}</p>
+      ) : (
+        alerts.map((alert) => (
+          <div
+            key={alert.id}
+            className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border ${severityClass(alert.severity)}`}
+          >
+            <span className="text-xs font-black uppercase tracking-wide flex items-center gap-2">
+              <AlertTriangle size={14} />
+              {t(alert.code)}
+            </span>
+            <span className="text-sm font-black tabular-nums">{alert.count}</span>
+          </div>
+        ))
+      )}
+    </div>
+  );
 
   return (
     <div className="h-full flex flex-col bg-surface-muted/10 selection:bg-text-vibrant/10">
@@ -35438,122 +35665,157 @@ const OperationalPulse = ({
           </div>
           <button
             type="button"
-            disabled
-            title={t("analytics.exportPreparing")}
-            className="px-4 py-2 bg-surface-muted text-text-muted rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 opacity-60 cursor-not-allowed"
+            onClick={handleExport}
+            disabled={!pulse || loading}
+            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${
+              !pulse || loading
+                ? "bg-surface-muted text-text-muted opacity-60 cursor-not-allowed"
+                : "bg-text-main text-white hover:opacity-90"
+            }`}
           >
             <Printer size={14} />
-            {t("common.export")}
+            {t("pulse.export")}
           </button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto custom-scrollbar p-8">
         <div className="max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-          {activeTab === "general" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <TrendingUp size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.adr")}
-                  </span>
-                </div>
-                <h3
-                  className={`font-black tracking-tighter ${
-                    pulseMetrics.adr === null ? "text-base text-text-muted" : "text-2xl text-text-main"
-                  }`}
-                >
-                  {pulseMetrics.adr === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.adr)}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  Sem base comparativa validada
-                </div>
-              </div>
-              {/* More cards... */}
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <BarChart3 size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.revpar")}
-                  </span>
-                </div>
-                <h3
-                  className={`font-black tracking-tighter ${
-                    pulseMetrics.revpar === null ? "text-base text-text-muted" : "text-2xl text-text-main"
-                  }`}
-                >
-                  {pulseMetrics.revpar === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.revpar)}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  Sem base comparativa validada
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <Calendar size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.activeBookings")}
-                  </span>
-                </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {pulseMetrics.activeBookings}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  {t("analytics.metrics.currentlyActive")}
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <UserCheck size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.expectedCheckins")}
-                  </span>
-                </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {pulseMetrics.expectedCheckins}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-state-unpaid">
-                  {pulseMetrics.pendingCheckins} {t("analytics.metrics.checkinsPending")}
-                </div>
-              </div>
+          {loading ? (
+            <div className="p-12 text-center text-xs font-bold text-text-muted">{t("pulse.loading")}</div>
+          ) : error ? (
+            <div className="p-12 border border-dashed border-border-subtle rounded-[32px] bg-white text-center">
+              <AlertTriangle size={28} className="mx-auto mb-3 text-state-unpaid" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("pulse.error")}</p>
             </div>
-          )}
-
-          {activeTab === "occupancy" && (
-            <div className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-xl">
-              <h3 className="text-sm font-black uppercase tracking-widest text-text-main mb-6">
-                {t("analytics.metrics.occupancyAnalysis")}
-               </h3>
-               <div className="h-[400px] flex items-center justify-center border-2 border-dashed border-border-subtle rounded-3xl bg-surface-muted/30">
-                  <div className="text-center">
-                    <TrendingUp size={48} className="mx-auto mb-4 text-text-muted opacity-20" />
-                    <p className="text-xs font-bold text-text-muted">
-                      {t("analytics.occupancyTrendsVisualization")}
-                    </p>
+          ) : (
+            <>
+              {activeTab === "general" && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                    {metricCard(
+                      Home,
+                      t("pulse.occupiedRooms"),
+                      `${occupancy.occupiedRooms}/${occupancy.activeRooms}`,
+                      `${Math.round(occupancy.occupancyRate)}%`,
+                      "text-state-inhouse",
+                    )}
+                    {metricCard(
+                      UserCheck,
+                      t("pulse.arrivalsToday"),
+                      arrivals.total,
+                      `${arrivals.pending} ${t("pulse.pending")}`,
+                    )}
+                    {metricCard(
+                      DoorOpen,
+                      t("pulse.departuresToday"),
+                      departures.total,
+                      `${departures.pending} ${t("pulse.pending")}`,
+                      "text-text-muted",
+                    )}
+                    {metricCard(
+                      DollarSign,
+                      t("pulse.paymentsPending"),
+                      payments.pendingReservations,
+                      formatPropertyCurrency(payments.pendingAmount),
+                      "text-state-unpaid",
+                    )}
                   </div>
-               </div>
-            </div>
-          )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                    {metricCard(Home, t("pulse.dirtyRooms"), housekeeping.dirtyRooms, undefined, "text-amber-500")}
+                    {metricCard(ClipboardList, t("pulse.pendingTasks"), housekeeping.pendingTasks, undefined, "text-text-main")}
+                    {metricCard(FileText, t("pulse.missingFnrh"), fnrh.missingFnrh, undefined, "text-state-unpaid")}
+                    {metricCard(AlertTriangle, t("pulse.alerts"), alerts.length, undefined, "text-amber-500")}
+                  </div>
+                  {renderAlerts()}
+                </div>
+              )}
 
-          {/* Fallback for other tabs */}
-          {activeTab !== "general" && activeTab !== "occupancy" && (
-            <div className="bg-white p-20 rounded-[40px] border border-border-subtle shadow-xl text-center">
-              <div className="w-16 h-16 bg-surface-muted rounded-2xl flex items-center justify-center mx-auto mb-6 text-text-muted">
-                <Database size={32} />
-              </div>
-              <h3 className="text-xl font-black text-text-main uppercase tracking-tighter mb-2">
-                {t("analytics.underConstruction")}
-              </h3>
-              <p className="text-sm text-text-muted max-w-sm mx-auto font-medium">
-                {t("analytics.underConstructionDesc", {
-                  section: tabs.find((tab) => tab.id === activeTab)?.label || activeTab,
-                })}
-              </p>
-            </div>
+              {activeTab === "occupancy" && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {metricCard(
+                    Home,
+                    t("pulse.occupiedRooms"),
+                    `${occupancy.occupiedRooms}/${occupancy.activeRooms}`,
+                    `${Math.round(occupancy.occupancyRate)}%`,
+                    "text-state-inhouse",
+                  )}
+                  {metricCard(UserCheck, t("pulse.arrivalsToday"), arrivals.total, `${arrivals.checkedIn} ${t("pulse.checkedIn")}`)}
+                  {metricCard(DoorOpen, t("pulse.departuresToday"), departures.total, `${departures.checkedOut} ${t("pulse.checkedOut")}`, "text-text-muted")}
+                </div>
+              )}
+
+              {activeTab === "bookings" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {metricCard(UserCheck, t("pulse.arrivalsToday"), arrivals.total, `${arrivals.pending} ${t("pulse.pending")} • ${arrivals.checkedIn} ${t("pulse.checkedIn")}`)}
+                  {metricCard(DoorOpen, t("pulse.departuresToday"), departures.total, `${departures.pending} ${t("pulse.pending")} • ${departures.checkedOut} ${t("pulse.checkedOut")}`, "text-text-muted")}
+                  {metricCard(DollarSign, t("pulse.paymentsPending"), payments.pendingReservations, formatPropertyCurrency(payments.pendingAmount), "text-state-unpaid")}
+                  {metricCard(FileText, t("pulse.missingFnrh"), fnrh.missingFnrh, undefined, "text-state-unpaid")}
+                </div>
+              )}
+
+              {activeTab === "housekeeping" && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {metricCard(Home, t("pulse.dirtyRooms"), housekeeping.dirtyRooms, undefined, "text-amber-500")}
+                  {metricCard(ClipboardList, t("pulse.pendingTasks"), housekeeping.pendingTasks, undefined, "text-text-main")}
+                  {metricCard(TrendingUp, t("analytics.tabs.housekeeping"), housekeeping.inProgressTasks, undefined, "text-state-inhouse")}
+                </div>
+              )}
+
+              {activeTab === "alerts" && renderAlerts()}
+            </>
           )}
         </div>
       </div>
+    </div>
+  );
+};
+
+const computeReportRange = (period: string): { from: string; to: string; days: number } => {
+  const now = new Date();
+  const toUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  let from = new Date(toUtc);
+  if (period === "today") {
+    // single day
+  } else if (period === "7d") {
+    from.setUTCDate(from.getUTCDate() - 6);
+  } else if (period === "month") {
+    from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  } else {
+    from.setUTCDate(from.getUTCDate() - 29);
+  }
+  const days = Math.max(1, Math.round((toUtc.getTime() - from.getTime()) / 86400000) + 1);
+  return { from: from.toISOString().slice(0, 10), to: toUtc.toISOString().slice(0, 10), days };
+};
+
+// Lightweight inline horizontal bar chart (no chart dependency).
+const ReportBarChart = ({
+  data,
+  formatValue,
+}: {
+  data: Array<{ label: string; value: number }>;
+  formatValue?: (value: number) => string;
+}) => {
+  const max = Math.max(1, ...data.map((d) => d.value));
+  if (data.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {data.map((d) => (
+        <div key={d.label} className="flex items-center gap-3">
+          <span className="w-40 shrink-0 truncate text-[11px] font-bold text-text-muted" title={d.label}>
+            {d.label}
+          </span>
+          <div className="flex-1 h-5 rounded-full bg-surface-muted overflow-hidden">
+            <div
+              className="h-full rounded-full bg-text-vibrant/80"
+              style={{ width: `${Math.max(2, Math.round((d.value / max) * 100))}%` }}
+            />
+          </div>
+          <span className="w-24 shrink-0 text-right text-[11px] font-black tabular-nums text-text-main">
+            {formatValue ? formatValue(d.value) : d.value}
+          </span>
+        </div>
+      ))}
     </div>
   );
 };
@@ -35571,167 +35833,75 @@ const ReportsView = ({
 }) => {
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
-  const [activeReport, setActiveReport] = useState("reservations");
+  const [activeReport, setActiveReport] = useState<ReportsReportType>("summary");
+  const [report, setReport] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const currency = getPropertyCurrency(property);
   const enabledModules = getEnabledModulesForProperty(property);
-  const today = useMemo(() => new Date(), []);
+  const planTier = String(property.planTier || "Starter");
 
-  const periodRange = useMemo(() => {
-    const startOfDay = (date: Date) =>
-      new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const endOfDay = (date: Date) => {
-      const end = startOfDay(date);
-      end.setDate(end.getDate() + 1);
-      end.setMilliseconds(end.getMilliseconds() - 1);
-      return end;
-    };
-    if (activePeriod === "today") {
-      return { start: startOfDay(today), end: endOfDay(today), days: 1 };
-    }
-    if (activePeriod === "7d") {
-      return { start: ADD_DAYS(startOfDay(today), -6), end: endOfDay(today), days: 7 };
-    }
-    if (activePeriod === "month") {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start, end: endOfDay(today), days: Math.max(1, today.getDate()) };
-    }
-    return { start: ADD_DAYS(startOfDay(today), -29), end: endOfDay(today), days: 30 };
-  }, [activePeriod, today]);
-
-  const scopedRooms = useMemo(
-    () => (Array.isArray(rooms) ? rooms.filter((room) => isItemForProperty(room, property)) : []),
-    [rooms, property.id, property.workspaceId],
-  );
-  const scopedBookings = useMemo(
-    () =>
-      (Array.isArray(bookings) ? bookings : []).filter((booking) =>
-        isItemForProperty(booking, property),
-      ),
-    [bookings, property.id, property.workspaceId],
-  );
-
-  const overlapsPeriod = useCallback(
-    (booking: Booking) => {
-      const start = toSafeDate(booking.start, periodRange.start);
-      const end = ADD_DAYS(start, Math.max(1, Number(booking.duration) || 1));
-      return start.getTime() <= periodRange.end.getTime() && end.getTime() > periodRange.start.getTime();
-    },
-    [periodRange.end, periodRange.start],
-  );
-
-  const periodBookings = useMemo(
-    () => scopedBookings.filter((booking) => overlapsPeriod(booking)),
-    [overlapsPeriod, scopedBookings],
-  );
-
-  const isDateInPeriod = useCallback(
-    (date: Date) =>
-      date.getTime() >= periodRange.start.getTime() &&
-      date.getTime() <= periodRange.end.getTime(),
-    [periodRange.end, periodRange.start],
-  );
-
-  const metrics = useMemo(() => {
-    // Source of truth for dashboard finance: src/utils/bookingFinance.ts.
-    // aggregateDashboardFinance already excludes cancelled/no_show, derives
-    // received/expected/pending from the canonical paidAmount field, and falls
-    // back to zero when paidAmount is missing (no 50% guess — see P0.6).
-    const financeSummary = financeAggregateDashboard(periodBookings);
-    const activeBookings = periodBookings.filter((booking) => booking.status !== "cancelled");
-    const bookedRoomNights = activeBookings.reduce((total, booking) => {
-      const bookingStart = Math.max(
-        getDateOnlyTime(toSafeDate(booking.start, periodRange.start)),
-        getDateOnlyTime(periodRange.start),
-      );
-      const bookingEnd = Math.min(
-        getDateOnlyTime(ADD_DAYS(toSafeDate(booking.start, periodRange.start), Math.max(1, booking.duration || 1))),
-        getDateOnlyTime(ADD_DAYS(periodRange.end, 1)),
-      );
-      return total + Math.max(0, Math.round((bookingEnd - bookingStart) / 86400000));
-    }, 0);
-    const availableRoomNights = Math.max(1, scopedRooms.filter((room) => room.active !== false).length * periodRange.days);
-    return {
-      totalReservations: periodBookings.length,
-      occupancy: Math.round((bookedRoomNights / availableRoomNights) * 100),
-      revenue: financeSummary.expectedRevenue,
-      receivedRevenue: financeSummary.receivedRevenue,
-      pendingRevenue: financeSummary.pendingAmount,
-      activeReservations: financeSummary.activeCount,
-      checkIns: periodBookings.filter((booking) => isDateInPeriod(toSafeDate(booking.start))).length,
-      checkOuts: periodBookings.filter((booking) =>
-        isDateInPeriod(ADD_DAYS(toSafeDate(booking.start), Math.max(1, booking.duration || 1))),
-      ).length,
-      cancellations: financeSummary.cancelledCount,
-      noShows: periodBookings.filter((booking) =>
-        `${booking.status} ${booking.notes || ""}`.toLowerCase().includes("no-show"),
-      ).length,
-    };
-  }, [isDateInPeriod, periodBookings, periodRange.days, periodRange.end, periodRange.start, scopedRooms]);
+  const range = useMemo(() => computeReportRange(activePeriod), [activePeriod]);
+  const fmt = useCallback((value: number) => formatCurrency(value, currency), [formatCurrency, currency]);
+  const fmtPct = useCallback((value: number) => `${(Math.round(value * 10) / 10).toLocaleString(lang)}%`, [lang]);
 
   const reportSections = useMemo(() => {
-    const core = [
+    const all: Array<{ id: ReportsReportType; label: string; icon: any }> = [
+      { id: "summary", label: t("reports.coreReports"), icon: BarChart3 },
       { id: "reservations", label: t("reports.reservationReports"), icon: ClipboardList },
-      { id: "guests", label: t("reports.guestReports"), icon: Users },
-      { id: "checkin", label: t("reports.checkInOutReports"), icon: Key },
       { id: "occupancy", label: t("reports.occupancyReports"), icon: Home },
       { id: "financial", label: t("reports.financialReport"), icon: DollarSign },
+      { id: "channels", label: t("reports.channelReports"), icon: Globe },
+      { id: "guests", label: t("reports.guestReports"), icon: Users },
       { id: "cancellations", label: t("reports.cancellationsNoShow"), icon: XCircle },
     ];
-    const optional = [
-      enabledModules.includes("housekeeping") && {
-        id: "governance",
-        label: t("reports.governanceReports"),
-        icon: Home,
-      },
-      enabledModules.includes("inventory") && {
-        id: "inventory",
-        label: t("reports.inventoryReports"),
-        icon: Package,
-      },
-      enabledModules.includes("integrations") && {
-        id: "channels",
-        label: t("reports.channelReports"),
-        icon: Globe,
-      },
-      enabledModules.includes("analytics") && {
-        id: "pulse",
-        label: t("reports.pulseReports"),
-        icon: Activity,
-      },
-    ].filter(Boolean) as { id: string; label: string; icon: any }[];
-    return [...core, ...optional];
-  }, [enabledModules, t]);
+    return all;
+  }, [t]);
 
+  const isLocked = useCallback(
+    (id: ReportsReportType) => !reportsCanUseReportForPlan(id, planTier),
+    [planTier],
+  );
+
+  // Keep the active report on something the plan unlocks.
   useEffect(() => {
-    if (!reportSections.some((section) => section.id === activeReport)) {
-      setActiveReport(reportSections[0]?.id || "reservations");
-    }
-  }, [activeReport, reportSections]);
+    if (isLocked(activeReport)) setActiveReport("summary");
+  }, [activeReport, isLocked]);
 
-  const summaryCards = [
-    {
-      label: t("reports.totalReservations"),
-      value: metrics.totalReservations,
-      icon: ClipboardList,
-      accent: "text-text-vibrant",
-    },
-    {
-      label: t("reports.averageOccupancy"),
-      value: `${metrics.occupancy}%`,
-      icon: Home,
-      accent: "text-state-inhouse",
-    },
-    {
-      label: t("reports.estimatedRevenue"),
-      value: formatCurrency(metrics.revenue, currency),
-      icon: DollarSign,
-      accent: "text-state-paid",
-    },
-    { label: t("reports.checkIns"), value: metrics.checkIns, icon: LogOut, accent: "text-text-main" },
-    { label: t("reports.checkOuts"), value: metrics.checkOuts, icon: DoorOpen, accent: "text-text-muted" },
-    { label: t("reports.cancellations"), value: metrics.cancellations, icon: XCircle, accent: "text-state-unpaid" },
-    { label: t("reports.noShows"), value: metrics.noShows, icon: AlertTriangle, accent: "text-amber-500" },
-  ];
+  // Fetch the active report from the tenant-scoped backend whenever the report
+  // type or period changes. The backend re-enforces plan gating + isolation.
+  useEffect(() => {
+    if (isLocked(activeReport)) {
+      setReport(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    reportsFetchReport(property.id, activeReport, { from: range.from, to: range.to })
+      .then((data) => {
+        if (!cancelled) setReport(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.code || "reports.error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeReport, property.id, range.from, range.to, isLocked]);
+
+  const handleExport = useCallback(() => {
+    if (!report) return;
+    const table = reportsToCsvTable(report);
+    const csv = reportsBuildCsv(table.headers, table.rows);
+    const filename = `roomix-${activeReport}-${range.from}_${range.to}.csv`;
+    reportsDownloadCsv(filename, csv);
+  }, [report, activeReport, range.from, range.to]);
 
   const periodOptions = [
     { id: "today", label: t("reports.today") },
@@ -35739,7 +35909,172 @@ const ReportsView = ({
     { id: "30d", label: t("reports.thirtyDays") },
     { id: "month", label: t("reports.thisMonth") },
   ] as const;
-  const activeSection = reportSections.find((section) => section.id === activeReport);
+
+  const totals = report?.totals ?? {};
+  const summaryCards: Array<{ label: string; value: string | number; icon: any; accent: string }> = [];
+  if (report?.type === "summary") {
+    summaryCards.push(
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" },
+      { label: t("reports.averageOccupancy"), value: fmtPct(totals.occupancyRate ?? 0), icon: Home, accent: "text-state-inhouse" },
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.receivedRevenue"), value: fmt(totals.receivedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.pendingRevenue"), value: fmt(totals.pendingRevenue ?? 0), icon: AlertTriangle, accent: "text-state-unpaid" },
+      { label: t("reports.metric.adr"), value: fmt(totals.adr ?? 0), icon: TrendingUp, accent: "text-text-main" },
+      { label: t("reports.metric.revpar"), value: fmt(totals.revpar ?? 0), icon: BarChart3, accent: "text-text-muted" },
+    );
+  } else if (report?.type === "financial") {
+    summaryCards.push(
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.receivedRevenue"), value: fmt(totals.receivedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.pendingRevenue"), value: fmt(totals.pendingRevenue ?? 0), icon: AlertTriangle, accent: "text-state-unpaid" },
+      { label: t("reports.metric.adr"), value: fmt(totals.adr ?? 0), icon: TrendingUp, accent: "text-text-main" },
+      { label: t("reports.metric.revpar"), value: fmt(totals.revpar ?? 0), icon: BarChart3, accent: "text-text-muted" },
+    );
+  } else if (report?.type === "occupancy") {
+    summaryCards.push(
+      { label: t("reports.averageOccupancy"), value: fmtPct(totals.occupancyRate ?? 0), icon: Home, accent: "text-state-inhouse" },
+      { label: t("reports.metric.roomNightsSold"), value: totals.roomNightsSold ?? 0, icon: BarChart3, accent: "text-text-vibrant" },
+    );
+  } else if (report?.type === "channels") {
+    summaryCards.push(
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" },
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+    );
+  } else if (report?.type === "guests") {
+    summaryCards.push(
+      { label: t("reports.metric.uniqueGuests"), value: totals.uniqueGuests ?? 0, icon: Users, accent: "text-text-vibrant" },
+      { label: t("reports.metric.returningGuests"), value: totals.returningGuests ?? 0, icon: UserCheck, accent: "text-state-inhouse" },
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-main" },
+    );
+  } else if (report?.type === "reservations") {
+    summaryCards.push({ label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" });
+  } else if (report?.type === "cancellations") {
+    summaryCards.push(
+      { label: t("reports.cancellations"), value: totals.cancellations ?? 0, icon: XCircle, accent: "text-state-unpaid" },
+      { label: t("reports.noShows"), value: totals.noShows ?? 0, icon: AlertTriangle, accent: "text-amber-500" },
+      { label: t("reports.metric.lostRevenue"), value: fmt(totals.lostRevenue ?? 0), icon: DollarSign, accent: "text-state-unpaid" },
+      { label: t("reports.metric.cancellationRate"), value: fmtPct(totals.cancellationRate ?? 0), icon: TrendingUp, accent: "text-text-muted" },
+    );
+  }
+
+  const rows: any[] = Array.isArray(report?.rows) ? report.rows : [];
+  const statusLabel = (status: string) => t(`status.${status}`) || status;
+
+  const renderTable = () => {
+    if (report?.type === "reservations" || report?.type === "cancellations") {
+      if (rows.length === 0) return null;
+      return (
+        <div className="overflow-x-auto custom-scrollbar rounded-2xl border border-border-subtle">
+          <table className="w-full text-left text-[12px]">
+            <thead className="bg-surface-muted/60 text-[9px] uppercase tracking-widest text-text-muted">
+              <tr>
+                <th className="px-3 py-2 font-black">{t("reports.col.code")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.guest")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.roomType")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.checkIn")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.checkOut")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.nights")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.status")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.source")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.amount")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.paid")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {rows.map((r) => (
+                <tr key={r.id} className="hover:bg-surface-muted/40">
+                  <td className="px-3 py-2 font-bold text-text-main">{r.reservationCode}</td>
+                  <td className="px-3 py-2 text-text-main">{r.guestName || "—"}</td>
+                  <td className="px-3 py-2 text-text-muted">{r.roomTypeName || "—"}</td>
+                  <td className="px-3 py-2 text-text-muted tabular-nums">{r.checkInDate}</td>
+                  <td className="px-3 py-2 text-text-muted tabular-nums">{r.checkOutDate}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{r.nights}</td>
+                  <td className="px-3 py-2 text-text-muted">{statusLabel(r.status)}</td>
+                  <td className="px-3 py-2 text-text-muted">{r.source}</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-bold">{fmt(r.totalAmount)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{fmt(r.paidAmount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const renderChart = () => {
+    if (report?.type === "occupancy" && Array.isArray(report.byRoomType) && report.byRoomType.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byRoomType")}</p>
+          <ReportBarChart
+            data={report.byRoomType.map((r: any) => ({ label: r.roomTypeName || "—", value: r.roomNightsSold }))}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "channels" && Array.isArray(report.bySource) && report.bySource.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.bySource")}</p>
+          <ReportBarChart
+            data={report.bySource.map((r: any) => ({ label: r.source, value: r.reservations }))}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "financial" && Array.isArray(report.byStatus) && report.byStatus.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byPaymentStatus")}</p>
+          <ReportBarChart
+            data={report.byStatus.map((r: any) => ({ label: r.paymentStatus, value: r.expected }))}
+            formatValue={fmt}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "guests") {
+      const top = Array.isArray(report.topGuests) ? report.topGuests : [];
+      const byCountry = Array.isArray(report.byCountry) ? report.byCountry : [];
+      if (top.length === 0 && byCountry.length === 0) return null;
+      return (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {top.length > 0 && (
+            <div className="rounded-2xl border border-border-subtle p-5">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.topGuests")}</p>
+              <ReportBarChart data={top.slice(0, 8).map((g: any) => ({ label: g.guestName || "—", value: g.totalSpent }))} formatValue={fmt} />
+            </div>
+          )}
+          {byCountry.length > 0 && (
+            <div className="rounded-2xl border border-border-subtle p-5">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byCountry")}</p>
+              <ReportBarChart data={byCountry.slice(0, 8).map((cnt: any) => ({ label: cnt.country, value: cnt.reservations }))} />
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (report?.type === "cancellations" && Array.isArray(report.byReason) && report.byReason.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byReason")}</p>
+          <ReportBarChart data={report.byReason.map((r: any) => ({ label: r.reason, value: r.count }))} />
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const activeSection = reportSections.find((s) => s.id === activeReport);
+  const hasContent =
+    !!report &&
+    (summaryCards.length > 0 ||
+      rows.length > 0 ||
+      (Array.isArray(report.byRoomType) && report.byRoomType.length > 0) ||
+      (Array.isArray(report.bySource) && report.bySource.length > 0) ||
+      (Array.isArray(report.topGuests) && report.topGuests.length > 0));
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/30 p-8 space-y-8">
@@ -35750,19 +36085,13 @@ const ReportsView = ({
               <ClipboardList size={20} />
             </div>
             <div>
-              <h2 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                {t("reports.title")}
-              </h2>
-              <p className="text-xs font-bold text-text-muted">
-                {t("reports.subtitle")}
-              </p>
+              <h2 className="text-2xl font-black uppercase tracking-tight text-text-main">{t("reports.title")}</h2>
+              <p className="text-xs font-bold text-text-muted">{t("reports.subtitle")}</p>
             </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">
-            {t("reports.period")}
-          </span>
+          <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">{t("reports.period")}</span>
           {periodOptions.map((option) => (
             <button
               key={option.id}
@@ -35779,57 +36108,60 @@ const ReportsView = ({
           ))}
           <button
             type="button"
-            disabled
-            title={t("reports.exportPreparing")}
-            className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border border-border-subtle bg-surface-muted text-text-muted opacity-60 cursor-not-allowed flex items-center gap-2"
+            onClick={handleExport}
+            disabled={!report || loading}
+            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border flex items-center gap-2 transition-all ${
+              !report || loading
+                ? "border-border-subtle bg-surface-muted text-text-muted opacity-60 cursor-not-allowed"
+                : "border-text-main bg-text-main text-white hover:opacity-90"
+            }`}
           >
             <Download size={14} />
-            {t("reports.exportPreparing")}
+            {t("reports.export")}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
-        {summaryCards.map((card) => (
-          <div key={card.label} className="bg-white rounded-[24px] border border-border-subtle p-5 shadow-sm">
-            <div className={`w-9 h-9 rounded-2xl bg-surface-muted flex items-center justify-center mb-4 ${card.accent}`}>
-              <card.icon size={18} />
-            </div>
-            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-text-muted mb-1">
-              {card.label}
-            </p>
-            <p className="text-xl font-black text-text-main tabular-nums">{card.value}</p>
-          </div>
-        ))}
-      </div>
-
       <div className="bg-white rounded-[32px] border border-border-subtle shadow-sm overflow-hidden">
         <div className="p-5 border-b border-border-subtle flex flex-wrap gap-2">
-          {reportSections.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              onClick={() => setActiveReport(section.id)}
-              className={`px-4 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
-                activeReport === section.id
-                  ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20"
-                  : "bg-surface-muted/70 text-text-muted hover:text-text-main"
-              }`}
-            >
-              <section.icon size={14} />
-              {section.label}
-            </button>
-          ))}
+          {reportSections.map((section) => {
+            const locked = isLocked(section.id);
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => !locked && setActiveReport(section.id)}
+                disabled={locked}
+                title={locked ? t("reports.locked") : undefined}
+                className={`px-4 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
+                  activeReport === section.id && !locked
+                    ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20"
+                    : locked
+                    ? "bg-surface-muted/40 text-text-muted/60 cursor-not-allowed"
+                    : "bg-surface-muted/70 text-text-muted hover:text-text-main"
+                }`}
+              >
+                <section.icon size={14} />
+                {section.label}
+                {locked && (
+                  <span className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[8px]">
+                    <Lock size={9} />
+                    {t("reports.premium")}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="p-8">
-          <div className="flex items-center justify-between gap-4 mb-6">
+        <div className="p-8 space-y-6">
+          <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-vibrant mb-1">
-                {periodBookings.length > 0 ? t("reports.reportReady") : t("reports.noDataForPeriod")}
+                {loading ? t("reports.loading") : hasContent ? t("reports.reportReady") : t("reports.noDataForPeriod")}
               </p>
               <h3 className="text-xl font-black uppercase tracking-tight text-text-main">
-                {activeSection?.label || t("reports.reservationReports")}
+                {activeSection?.label || t("reports.title")}
               </h3>
             </div>
             <span className="px-3 py-1 rounded-full bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">
@@ -35837,31 +36169,43 @@ const ReportsView = ({
             </span>
           </div>
 
-          {periodBookings.length === 0 ? (
+          {isLocked(activeReport) ? (
+            <div className="p-10 border border-dashed border-amber-300 rounded-[28px] bg-amber-50/40 text-center">
+              <Lock size={28} className="mx-auto mb-3 text-amber-500" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.locked")}</p>
+              <p className="text-xs font-bold text-text-muted mt-2">{t("reports.lockedDesc")}</p>
+            </div>
+          ) : loading ? (
+            <div className="p-10 text-center text-xs font-bold text-text-muted">{t("reports.loading")}</div>
+          ) : error ? (
+            <div className="p-10 border border-dashed border-border-subtle rounded-[28px] bg-surface-muted/30 text-center">
+              <AlertTriangle size={24} className="mx-auto mb-3 text-state-unpaid" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.error")}</p>
+            </div>
+          ) : !hasContent ? (
             <div className="p-10 border border-dashed border-border-subtle rounded-[28px] bg-surface-muted/30 text-center">
               <Database size={28} className="mx-auto mb-3 text-text-muted opacity-50" />
-              <p className="text-sm font-black uppercase tracking-widest text-text-main">
-                {t("reports.noDataForPeriod")}
-              </p>
-              <p className="text-xs font-bold text-text-muted mt-2">
-                {t("reports.insufficientData")}
-              </p>
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.noDataForPeriod")}</p>
+              <p className="text-xs font-bold text-text-muted mt-2">{t("reports.insufficientData")}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                [t("reports.totalReservations"), metrics.totalReservations],
-                [t("reports.estimatedRevenue"), formatCurrency(metrics.revenue, currency)],
-                [t("reports.averageOccupancy"), `${metrics.occupancy}%`],
-              ].map(([label, value]) => (
-                <div key={label} className="p-5 bg-surface-muted/40 rounded-3xl border border-border-subtle">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
-                    {label}
-                  </p>
-                  <p className="text-2xl font-black text-text-main">{value}</p>
+            <>
+              {summaryCards.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {summaryCards.map((card) => (
+                    <div key={card.label} className="bg-surface-muted/40 rounded-[24px] border border-border-subtle p-5">
+                      <div className={`w-9 h-9 rounded-2xl bg-white flex items-center justify-center mb-3 ${card.accent}`}>
+                        <card.icon size={18} />
+                      </div>
+                      <p className="text-[9px] font-black uppercase tracking-[0.18em] text-text-muted mb-1">{card.label}</p>
+                      <p className="text-xl font-black text-text-main tabular-nums">{card.value}</p>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+              {renderChart()}
+              {renderTable()}
+            </>
           )}
         </div>
       </div>

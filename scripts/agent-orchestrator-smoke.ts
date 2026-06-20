@@ -281,6 +281,56 @@ try {
     "property ops response should include next best step",
   );
 
+  // GUIDE PATH: a how-to question must select the lightweight roomix_guide and
+  // run ZERO heavy property tools (no ~14s property snapshot). We assert the
+  // selected agent AND, after the run, that the DB recorded no tool calls for it.
+  const guideChat = await api("/api/agent/chat", {
+    method: "POST",
+    headers: { cookie: owner.cookie, "content-type": "application/json" },
+    body: JSON.stringify({
+      message: "Como faco para publicar minhas tarifas no Roomix?",
+      context: {
+        route: "/?view=rates&propertyId=prop-qa-alpha",
+        propertyId: "prop-qa-alpha",
+        accountId: "org-roomix-qa",
+        language: "pt-BR",
+      },
+    }),
+  });
+  const guideBody = await expectJson<any>(guideChat, 200, "owner guide how-to chat");
+  assert.equal(guideBody.agent, "roomix_guide", "how-to questions must select the lightweight guide");
+  assert.equal(guideBody.readOnly, true, "guide must stay read-only");
+  assert(
+    Array.isArray(guideBody.blocks) && guideBody.blocks.length >= 2,
+    "guide response must be structured (summary + steps)",
+  );
+  assert.deepEqual(guideBody.actions, [], "guide must not expose actions");
+  assert(
+    JSON.stringify(guideBody.blocks).toLowerCase().includes("tarifa"),
+    "guide should answer the rates how-to from product knowledge",
+  );
+
+  // DATA PATH: an operational/data question still selects the heavy property
+  // path (analyst/client assistant) — never the light guide.
+  const dataChat = await api("/api/agent/chat", {
+    method: "POST",
+    headers: { cookie: owner.cookie, "content-type": "application/json" },
+    body: JSON.stringify({
+      message: "Quais pendencias da minha propriedade devo resolver hoje?",
+      context: {
+        route: "/?view=dashboard&propertyId=prop-qa-alpha",
+        propertyId: "prop-qa-alpha",
+        accountId: "org-roomix-qa",
+      },
+    }),
+  });
+  const dataBody = await expectJson<any>(dataChat, 200, "owner data question chat");
+  assert.notEqual(dataBody.agent, "roomix_guide", "data questions must not fall into the light guide");
+  assert(
+    ["roomix_property_ops_analyst", "roomix_client_assistant"].includes(dataBody.agent),
+    `data questions must use a heavy-tool agent, got ${dataBody.agent}`,
+  );
+
   const securityChat = await api("/api/agent/chat", {
     method: "POST",
     headers: { cookie: superadmin.cookie, "content-type": "application/json" },
@@ -324,6 +374,20 @@ try {
     const usageScoreCall = verifyDb
       .prepare("SELECT tool_name FROM agent_tool_calls WHERE run_id = ? AND tool_name = ? LIMIT 1")
       .get(superOpsBody.runId, "getPropertyUsageScore") as { tool_name: string } | undefined;
+    // GUIDE: the how-to run must have executed ZERO heavy property tools.
+    const guideToolCallCount = (
+      verifyDb
+        .prepare("SELECT COUNT(*) AS count FROM agent_tool_calls WHERE run_id = ?")
+        .get(guideBody.runId) as { count: number }
+    ).count;
+    // DATA: the data question run must have executed property tools (heavy path).
+    const dataToolCallCount = (
+      verifyDb
+        .prepare("SELECT COUNT(*) AS count FROM agent_tool_calls WHERE run_id = ?")
+        .get(dataBody.runId) as { count: number }
+    ).count;
+    assert.equal(guideToolCallCount, 0, "guide how-to run must execute zero heavy tools");
+    assert(dataToolCallCount >= 1, "data question run must execute heavy property tools");
     assert(runCount >= 3, "agent_runs must record chat executions");
     assert(toolCall, "agent_tool_calls must record tenant isolation tool");
     assert.equal(ownerFollowUpCount, 0, "customer user must not run internal CS follow-up tool");

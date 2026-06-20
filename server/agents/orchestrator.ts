@@ -1,6 +1,11 @@
 import { SecurityError, type AuthContext } from "../security.ts";
 import { canUseAgentTool, selectRoomixAgent } from "./agentRegistry.ts";
 import { createAgentLlmProvider } from "./providers.ts";
+import {
+  buildGuideFallbackAnswer,
+  describeScreenContext,
+  getGuideDefaultAnswer,
+} from "./roomixKnowledge.ts";
 import { executeAgentTool } from "./tools.ts";
 import type {
   AgentActionProposal,
@@ -238,15 +243,65 @@ const deriveStatus = (toolResults: AgentToolResult[]): AgentResponseStatus => {
   return "ok";
 };
 
+const buildGuideBlocks = ({
+  message,
+  clientContext,
+}: {
+  message: string;
+  clientContext?: AgentChatContext;
+}): AgentResponseBlock[] => {
+  // Deterministic GUIDE fallback (LLM off/failed): keyword-match the message to
+  // a curated topic, else a friendly default. Grounded in the current screen
+  // when we recognize it. Zero LLM/DB calls.
+  const language = clientContext?.language;
+  const screenLine = clientContext
+    ? describeScreenContext(language, clientContext.view, clientContext.route)
+    : null;
+  const matched = buildGuideFallbackAnswer(message, language);
+  const answer = matched || getGuideDefaultAnswer(language);
+  const blocks: AgentResponseBlock[] = [
+    {
+      type: "status",
+      kind: "status",
+      title: "Guia Roomix",
+      text: answer.summary,
+      items: screenLine ? [screenLine] : undefined,
+      severity: "info",
+    },
+    {
+      type: "recommendations",
+      kind: "recommendations",
+      title: "Passo a passo",
+      items: answer.steps,
+      severity: "info",
+    },
+    {
+      type: "suggested_actions",
+      kind: "suggested_actions",
+      title: "Perguntas rapidas",
+      items: buildSuggestedPrompts("roomix_guide"),
+      severity: "info",
+    },
+  ];
+  return blocks;
+};
+
 const buildDeterministicBlocks = ({
   agent,
   toolResults,
   status,
+  message,
+  clientContext,
 }: {
   agent: AgentDefinition;
   toolResults: AgentToolResult[];
   status: AgentResponseStatus;
+  message?: string;
+  clientContext?: AgentChatContext;
 }): AgentResponseBlock[] => {
+  if (agent.code === "roomix_guide") {
+    return buildGuideBlocks({ message: message || "", clientContext });
+  }
   const goodPoints = unique(toolResults.flatMap((result) => result.goodPoints)).slice(0, 10);
   const pendingItems = unique(toolResults.flatMap((result) => result.pendingItems)).slice(0, 12);
   const riskSignals = unique(toolResults.flatMap((result) => result.riskSignals || [])).slice(0, 10);
@@ -548,6 +603,16 @@ const buildSuggestedPrompts = (agentCode: AgentDefinition["code"], toolResults: 
       "Existe risco de tenant isolation?",
       "Quais endpoints devo revisar primeiro?",
       "Ha risco de dados sensiveis no retorno?",
+    ];
+  }
+  if (agentCode === "roomix_guide") {
+    // How-to oriented chips so the user discovers and learns features.
+    return [
+      "O que posso fazer nesta tela?",
+      "Como publico minhas tarifas?",
+      "Como funciona o Channel Manager?",
+      "Como ativo a venda direta (Booking Engine)?",
+      "Por onde comeco a configurar a propriedade?",
     ];
   }
   return [
@@ -936,8 +1001,20 @@ const buildActionProposals = ({
   return proposals.slice(0, 3);
 };
 
-const buildSummary = (agent: AgentDefinition, toolResults: AgentToolResult[], status: AgentResponseStatus) => {
+const buildSummary = (
+  agent: AgentDefinition,
+  toolResults: AgentToolResult[],
+  status: AgentResponseStatus,
+  guideContext?: { message: string; clientContext: AgentChatContext },
+) => {
   const pendingCount = toolResults.reduce((sum, result) => sum + result.pendingItems.length, 0);
+  if (agent.code === "roomix_guide") {
+    const language = guideContext?.clientContext.language;
+    const matched = guideContext
+      ? buildGuideFallbackAnswer(guideContext.message, language)
+      : null;
+    return (matched || getGuideDefaultAnswer(language)).summary;
+  }
   if (agent.code === "roomix_property_ops_analyst") {
     const usageScore = toolResults.find((result) => result.toolName === "getPropertyUsageScore");
     const score = Number((usageScore?.data as Record<string, unknown> | undefined)?.overallScore || 0);
@@ -988,11 +1065,16 @@ export const runRoomixAgentChat = async ({
   });
   const provider = createAgentLlmProvider();
   const deterministicStatus = deriveStatus(toolResults);
-  const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus);
+  const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus, {
+    message,
+    clientContext,
+  });
   const deterministicBlocks = buildDeterministicBlocks({
     agent,
     toolResults,
     status: deterministicStatus,
+    message,
+    clientContext,
   });
 
   let providerResponse: Partial<AgentChatResponse> | null = null;
@@ -1029,7 +1111,13 @@ export const runRoomixAgentChat = async ({
     agent: agent.code,
     readOnly: true,
     status: providerResponse?.status || deterministicStatus,
-    title: providerResponse?.title || (agent.code === "roomix_property_ops_analyst" ? "Diagnostico da propriedade" : agent.name),
+    title:
+      providerResponse?.title ||
+      (agent.code === "roomix_property_ops_analyst"
+        ? "Diagnostico da propriedade"
+        : agent.code === "roomix_guide"
+          ? "Guia Roomix"
+          : agent.name),
     summary: providerResponse?.summary || deterministicSummary,
     blocks:
       Array.isArray(providerResponse?.blocks) && providerResponse.blocks.length > 0

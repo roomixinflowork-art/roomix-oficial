@@ -1,11 +1,18 @@
 import type {
   AgentChatResponse,
+  AgentLlmInput,
   AgentLlmProviderCode,
   AgentLlmProvider,
   AgentLlmProviderStatus,
   AgentResponseBlock,
 } from "./types.ts";
 import { buildSafeLlmInput } from "./safety.ts";
+import {
+  describeScreenContext,
+  getRoomixFeatureKnowledge,
+  getRoomixGuidePersona,
+  looksLikeGuideQuestion,
+} from "./roomixKnowledge.ts";
 
 // --- Configurable upstream (gated; default behavior is unchanged) ---------
 // Base URL for the OpenAI-compatible API. Defaults to OpenAI. For NVIDIA NIM
@@ -226,15 +233,64 @@ const normalizeBlocks = (value: unknown): AgentResponseBlock[] | undefined => {
     .filter((block): block is AgentResponseBlock => Boolean(block));
 };
 
-const buildOpenAIInstructions = () =>
-  [
-    "Voce e o Roomix Agent backend. Retorne somente JSON valido.",
-    "A fase atual e read-only: nao proponha executar alteracoes automaticamente.",
-    "Use apenas o contexto e os resultados de tools fornecidos.",
+// Builds the SYSTEM instructions. For the GUIDE agent (and any how-to/explain
+// question) we compose a system-aware guide: the per-agent persona + a guide
+// persona + a compact Roomix product-knowledge layer + the current-screen
+// description. The safe context/tool data stays in the user role and the JSON
+// response contract is preserved verbatim so the widget's parser is unaffected.
+const buildOpenAIInstructions = (input?: AgentLlmInput) => {
+  const language = input?.context?.language;
+  const isGuideAgent = input?.agent?.code === "roomix_guide";
+  const isGuideQuestion = input ? looksLikeGuideQuestion(input.message) : false;
+  const useGuide = isGuideAgent || isGuideQuestion;
+  const screenLine = input
+    ? describeScreenContext(language, input.context.view, input.context.route)
+    : null;
+
+  const lines: string[] = [
+    "Voce e o Roomix Agent: um assistente que conhece o sistema Roomix e ajuda o usuario a USAR e ENTENDER seus recursos. Retorne somente JSON valido.",
+  ];
+
+  // Per-agent persona (from the registry) so each agent keeps its job.
+  if (input?.agent?.systemInstructions) {
+    lines.push(input.agent.systemInstructions);
+  }
+
+  if (useGuide) {
+    // Guide persona + compact product knowledge so the LLM can explain features
+    // and give a clear step-by-step, grounded in what Roomix actually does.
+    lines.push(getRoomixGuidePersona(language));
+    lines.push(getRoomixFeatureKnowledge(language));
+  }
+
+  // Ground answers in where the user is, when we recognize the screen.
+  if (screenLine) {
+    lines.push(screenLine);
+    lines.push(
+      "Quando fizer sentido, conecte a resposta a esta tela e ao que o usuario pode fazer aqui.",
+    );
+  }
+
+  lines.push(
+    "A fase atual e read-only: explique COMO fazer, mas nunca afirme que executou ou alterou algo.",
+    "Use apenas o contexto e os resultados de tools fornecidos; quando houver resultados de tools, baseie o diagnostico neles.",
+    "Responda no idioma do usuario (campo context.language).",
     "Nao inclua secrets, tokens, documentos brutos, emails ou telefones.",
+  );
+
+  if (useGuide) {
+    lines.push(
+      "Esta e uma pergunta de uso/como-fazer: priorize uma explicacao clara e um passo a passo nos blocos recommendations, usando analysis/status para o contexto. Se nao souber, diga com franqueza.",
+    );
+  }
+
+  lines.push(
     "Formato obrigatorio: {\"status\":\"ok|warning|error\",\"title\":\"...\",\"summary\":\"...\",\"blocks\":[{\"type\":\"status|analysis|good_points|pending_items|risks|recommendations|next_best_step|suggested_actions\",\"title\":\"...\",\"content\":\"...\",\"items\":[\"...\"]}]}",
     "Para roomix_property_ops_analyst, use blocos curtos: Situacao geral, Pontos bons, Pendencias, Riscos, Recomendacoes e Proximo melhor passo.",
-  ].join("\n");
+  );
+
+  return lines.join("\n");
+};
 
 const buildProviderResponse = (parsed: any): Partial<AgentChatResponse> | null => {
   if (!parsed || typeof parsed !== "object") return null;
@@ -278,7 +334,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
             body: JSON.stringify({
               model,
               messages: [
-                { role: "system", content: buildOpenAIInstructions() },
+                { role: "system", content: buildOpenAIInstructions(input) },
                 { role: "user", content: JSON.stringify(buildSafeLlmInput(input)) },
               ],
               max_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
@@ -307,7 +363,7 @@ export const createOpenAIProvider = (): AgentLlmProvider | null => {
           },
           body: JSON.stringify({
             model,
-            instructions: buildOpenAIInstructions(),
+            instructions: buildOpenAIInstructions(input),
             input: JSON.stringify(buildSafeLlmInput(input)),
             max_output_tokens: Number(process.env.ROOMIX_AGENT_LLM_MAX_OUTPUT_TOKENS || 900),
             store: false,

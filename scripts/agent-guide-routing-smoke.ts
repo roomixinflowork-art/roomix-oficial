@@ -100,6 +100,12 @@ for (const message of howToQuestions) {
 
 const dataQuestions = [
   "Qual é a minha ocupação hoje?",
+  // Regression: accented "ocupação" with NO other data token. The data-intent
+  // root is ASCII ("ocupac"), so without diacritic-stripping these silently fell
+  // through to the light guide and the user got no occupancy number.
+  "Qual a ocupação atual?",
+  "Qual minha ocupação?",
+  "ocupação agora",
   "Quais reservas tenho para amanhã?",
   "Como está essa propriedade?",
   "Como está minha ocupação esta semana?",

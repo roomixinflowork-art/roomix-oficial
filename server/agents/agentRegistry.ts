@@ -7,6 +7,13 @@ import type {
 import type { AuthContext } from "../security.ts";
 import { looksLikeGuideQuestion } from "./roomixKnowledge.ts";
 
+// Strip diacritics so accented Portuguese (ocupação, operação, manutenção,
+// configuração, pendência...) matches the ASCII keyword roots below. Without it,
+// e.g. "ocupação" fails to match the data-intent root "ocupac" and a live
+// occupancy question would wrongly fall through to the lightweight guide.
+const stripAccents = (value: string): string =>
+  value.normalize("NFD").replace(/[̀-ͯ]/g, "");
+
 // DATA / OPERATION intent: the user is asking about THIS property's live numbers
 // or pending work (occupancy, reservations, rates as a status, billing, today's
 // tasks, specific dates). These must stay with the property ops analyst (tools +
@@ -269,7 +276,8 @@ export const selectRoomixAgent = ({
   authContext: AuthContext;
 }): AgentDefinition => {
   const isInternal = isInternalAgentUser(authContext);
-  const intent = `${message} ${clientContext.route} ${clientContext.view || ""}`;
+  const intent = stripAccents(`${message} ${clientContext.route} ${clientContext.view || ""}`);
+  const asciiMessage = stripAccents(message);
 
   if (securityKeywords.test(intent)) {
     return isInternal
@@ -293,7 +301,7 @@ export const selectRoomixAgent = ({
   // message (not route/view) so being on an ops screen never hijacks a how-to.
   const hasGuideIntent = looksLikeGuideQuestion(message);
   const hasDataIntent =
-    dataIntentKeywords.test(message) || diagnosticStatusPhrasing.test(message);
+    dataIntentKeywords.test(asciiMessage) || diagnosticStatusPhrasing.test(asciiMessage);
   if (hasGuideIntent && !hasDataIntent) {
     return ROOMIX_AGENT_REGISTRY.roomix_guide;
   }

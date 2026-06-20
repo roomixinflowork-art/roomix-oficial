@@ -17,6 +17,12 @@ import type {
   RoomixAgentToolName,
 } from "./types.ts";
 
+// Belt-and-suspenders hard cap on the single LLM generate() call. The provider
+// already aborts its own fetch (fetchJsonWithTimeout in providers.ts), but this
+// guarantees the orchestrator never holds the serverless function on a slow LLM:
+// on timeout the race resolves null and we fall back to the deterministic blocks.
+const LLM_HARD_CAP_MS = Number(process.env.ROOMIX_AGENT_LLM_HARD_CAP_MS || 25000);
+
 const MAX_MESSAGE_LENGTH = Number(process.env.ROOMIX_AGENT_MAX_MESSAGE_LENGTH || 4000);
 const MAX_CONTEXT_JSON_LENGTH = Number(process.env.ROOMIX_AGENT_MAX_CONTEXT_JSON_LENGTH || 8000);
 const MAX_SELECTED_ENTITY_JSON_LENGTH = Number(process.env.ROOMIX_AGENT_MAX_SELECTED_ENTITY_JSON_LENGTH || 2000);
@@ -166,36 +172,59 @@ const runAllowedTools = async ({
   clientContext: AgentChatContext;
   runId: string;
 }) => {
-  const results: AgentToolResult[] = [];
-  for (const toolName of agent.allowedTools) {
-    if (!shouldRunTool(agent, toolName, authContext, clientContext.propertyId)) continue;
-    try {
-      results.push(
-        await executeAgentTool(
-          {
-            authContext,
-            runId,
-            agentCode: agent.code,
-            propertyId: clientContext.propertyId,
-            stores,
-          },
-          toolName,
-          toolInputFor(toolName, clientContext.propertyId),
-        ),
-      );
-    } catch (error) {
-      if (error instanceof SecurityError) throw error;
-      results.push({
+  // ONE execution context shared by every tool of this request. Its coreCache
+  // memoizes loadPropertyCore so the ~26-query property snapshot is loaded once
+  // and reused by all tools, instead of each tool re-firing it (~9x). The cache
+  // is request-scoped (created here, never reused across requests/tenants).
+  const sharedContext = {
+    authContext,
+    runId,
+    agentCode: agent.code,
+    propertyId: clientContext.propertyId,
+    stores,
+    coreCache: new Map(),
+  };
+
+  const toolsToRun = agent.allowedTools.filter((toolName) =>
+    shouldRunTool(agent, toolName, authContext, clientContext.propertyId),
+  );
+
+  // Run the tools concurrently. With the shared coreCache the first tool to
+  // need loadPropertyCore triggers the single load and the rest await the same
+  // in-flight Promise, so concurrency does not multiply the query count.
+  // Promise.allSettled keeps the per-tool warning fallback (a single failing
+  // read-only tool must not fail the whole request) while a thrown SecurityError
+  // (security gate) still fails the request — we re-throw it after settling.
+  const settled = await Promise.allSettled(
+    toolsToRun.map((toolName) =>
+      executeAgentTool(
+        sharedContext,
         toolName,
-        title: toolName,
-        status: "warning",
-        summary: "A tool read-only falhou e foi omitida da analise principal.",
-        data: {},
-        goodPoints: [],
-        pendingItems: [error instanceof Error ? error.message : "TOOL_FAILED"],
-        recommendations: ["Tente novamente ou verifique logs do backend."],
-      });
+        toolInputFor(toolName, clientContext.propertyId),
+      ),
+    ),
+  );
+
+  const results: AgentToolResult[] = [];
+  for (let index = 0; index < settled.length; index += 1) {
+    const outcome = settled[index];
+    const toolName = toolsToRun[index];
+    if (outcome.status === "fulfilled") {
+      results.push(outcome.value);
+      continue;
     }
+    const error = outcome.reason;
+    if (error instanceof SecurityError) throw error;
+    results.push({
+      toolName,
+      title: toolName,
+      status: "warning",
+      summary: "A tool read-only falhou e foi omitida da analise principal.",
+      data: {},
+      goodPoints: [],
+      pendingItems: [error instanceof Error ? error.message : "TOOL_FAILED"],
+      recommendations: ["Tente novamente ou verifique logs do backend."],
+    });
   }
   return results;
 };
@@ -968,12 +997,26 @@ export const runRoomixAgentChat = async ({
 
   let providerResponse: Partial<AgentChatResponse> | null = null;
   try {
-    providerResponse = await provider.generate({
-      agent,
-      message,
-      context: clientContext,
-      toolResults,
+    // Race the LLM call against a hard timeout so a slow/hanging provider can
+    // never hold the function past LLM_HARD_CAP_MS; on timeout we resolve null
+    // and fall through to the deterministic blocks below.
+    let capTimer: ReturnType<typeof setTimeout> | undefined;
+    const hardCap = new Promise<null>((resolve) => {
+      capTimer = setTimeout(() => resolve(null), LLM_HARD_CAP_MS);
     });
+    try {
+      providerResponse = await Promise.race([
+        provider.generate({
+          agent,
+          message,
+          context: clientContext,
+          toolResults,
+        }),
+        hardCap,
+      ]);
+    } finally {
+      if (capTimer) clearTimeout(capTimer);
+    }
   } catch {
     providerResponse = null;
   }

@@ -354,12 +354,23 @@ const buildPostgresPool = (databaseUrl: string): RoomixPostgresPool => {
   //    alive rather than silently going stale.
   //  - SSL matches the verified fresh-Client path (resolvePostgresSsl ->
   //    rejectUnauthorized:false for the Supabase pooler cert).
+  // Hard per-query caps so one slow/stuck statement can never pin a pooled
+  // connection (and, under the small `max`, starve the whole instance) until the
+  // serverless platform's maxDuration — which surfaces to the client as a 504.
+  //  - statement_timeout: server-side cap; Postgres aborts the query.
+  //  - query_timeout: node-postgres client-side cap; aborts even if the server
+  //    never answers (dead pooler socket).
+  // Both default to the same budget and are well under the LLM/function caps.
+  const statementTimeoutMs = Number(process.env.ROOMIX_DATABASE_STATEMENT_TIMEOUT_MS || 8_000);
+  const queryTimeoutMs = Number(process.env.ROOMIX_DATABASE_QUERY_TIMEOUT_MS || statementTimeoutMs);
   const pool = new Pool({
     connectionString: databaseUrl,
     options: buildPostgresStartupOptions(),
     max: Number(process.env.ROOMIX_DATABASE_POOL_MAX || 3),
     idleTimeoutMillis: Number(process.env.ROOMIX_DATABASE_IDLE_TIMEOUT_MS || 10_000),
-    connectionTimeoutMillis: Number(process.env.ROOMIX_DATABASE_CONNECTION_TIMEOUT_MS || 10_000),
+    connectionTimeoutMillis: Number(process.env.ROOMIX_DATABASE_CONNECTION_TIMEOUT_MS || 5_000),
+    statement_timeout: statementTimeoutMs,
+    query_timeout: queryTimeoutMs,
     maxUses: Number(process.env.ROOMIX_DATABASE_MAX_USES || 1_000),
     allowExitOnIdle: (process.env.ROOMIX_DATABASE_ALLOW_EXIT_ON_IDLE || "true").trim().toLowerCase() !== "false",
     keepAlive: (process.env.ROOMIX_DATABASE_KEEPALIVE || "true").trim().toLowerCase() !== "false",

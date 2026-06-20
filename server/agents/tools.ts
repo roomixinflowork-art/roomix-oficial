@@ -30,12 +30,22 @@ import {
 } from "./paymentsFinancialHealth.ts";
 import { buildTenantIsolationAuditReport } from "./securityAudit.ts";
 
+type PropertyCore = Awaited<ReturnType<typeof loadPropertyCoreUncached>>;
+
 type ToolExecutionContext = {
   authContext: AuthContext;
   runId: string;
   agentCode: RoomixAgentCode;
   propertyId?: string;
   stores: AgentStoreDependencies;
+  // Per-request memoization of loadPropertyCore. The orchestrator builds ONE
+  // context per /api/agent/chat call and shares it across every tool of that
+  // request, so this Map caches the ~26-query property snapshot ONCE per
+  // (request, propertyId) instead of re-firing it for each of the ~9 tools that
+  // need it. The cache lives and dies with the request context, so it never
+  // leaks across requests or tenants. Storing the in-flight Promise (not the
+  // resolved value) also de-duplicates tools that run concurrently.
+  coreCache?: Map<string, Promise<PropertyCore>>;
 };
 
 type HealthStatus = "configured" | "partially_configured" | "missing" | "unavailable";
@@ -308,7 +318,7 @@ const runTool = async (
   }
 };
 
-const loadPropertyCore = async (context: ToolExecutionContext, propertyId: string) => {
+const loadPropertyCoreUncached = async (context: ToolExecutionContext, propertyId: string) => {
   const today = new Date();
   const calendarRange = {
     startDate: toIsoDate(today),
@@ -409,6 +419,28 @@ const loadPropertyCore = async (context: ToolExecutionContext, propertyId: strin
     payments,
     usersPermissions,
   };
+};
+
+// Per-request cache wrapper around loadPropertyCoreUncached. Every tool that
+// needs the property snapshot calls THIS, so the ~26 underlying queries run
+// exactly once per (request context, propertyId) and all of the request's tools
+// reuse the same snapshot (same data view within a request is desirable). The
+// cache is stored on the request-scoped ToolExecutionContext, so it is created
+// fresh per /api/agent/chat call and is never shared across requests/tenants.
+// We cache the Promise (not the value) so concurrent tools (parallelized in the
+// orchestrator) all await the SAME in-flight load instead of racing 9 copies.
+const loadPropertyCore = (
+  context: ToolExecutionContext,
+  propertyId: string,
+): Promise<PropertyCore> => {
+  if (!context.coreCache) {
+    return loadPropertyCoreUncached(context, propertyId);
+  }
+  const cached = context.coreCache.get(propertyId);
+  if (cached) return cached;
+  const pending = loadPropertyCoreUncached(context, propertyId);
+  context.coreCache.set(propertyId, pending);
+  return pending;
 };
 
 const buildMissingRanges = (missingDates: string[]) => {

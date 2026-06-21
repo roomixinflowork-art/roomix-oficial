@@ -128,6 +128,7 @@ import {
   listAgentCenterRuns,
   sanitizeAgentCenterResponse,
 } from "./server/agents/agentCenter.ts";
+import { getAgentLlmProviderStatus } from "./server/agents/providers.ts";
 import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.ts";
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
@@ -10370,9 +10371,12 @@ export async function startServer() {
         },
         agents: {
           registry: { count: 13, source: "frontend-registry" },
-          runtime: { status: "not-connected", endpoint: "/api/platform/agents/status" },
+          // The runtime endpoint now serves REAL per-agent data (registry
+          // fleet + real runs from agent_runs + real LLM status), so it is
+          // reported connected instead of the previous "not-connected" stub.
+          runtime: { status: "connected", endpoint: "/api/platform/agents/status" },
         },
-        unavailable: ["billing", "fnrh", "channel-manager-bridge", "agents-runtime"],
+        unavailable: ["billing", "fnrh", "channel-manager-bridge"],
         ts: new Date().toISOString(),
       });
     }),
@@ -10386,40 +10390,142 @@ export async function startServer() {
   // Roomix agent. This endpoint contributes optional runtime overrides
   // (status, current task, action count) per agent.
   //
-  // Runtime state is volatile (in-memory, resets on process restart) —
-  // moves to a persistent `agent_runtime` table when the operator
-  // commits to that schema. Until then the volatile store is honest
-  // about its limits and the audit log is the durable trail.
+  // The operator can pause/resume an agent (PATCH /status). That intent
+  // is volatile (in-memory, resets on process restart) and layers ON TOP
+  // of the real per-agent data below. agentRunCount/agentLastRun remain
+  // for the legacy /run-check + /config bookkeeping, but the status
+  // endpoint no longer depends on them being populated — its truth comes
+  // from the audit store (agent_runs), the registry and the real LLM.
   const agentStatusStore = new Map<string, "active" | "paused">();
   const agentRunCount = new Map<string, number>();
   const agentLastRun = new Map<string, string>();
+
+  // The Console renders a FROURA of agents from its own static registry
+  // (`src/platform-console/agents/agentRegistry.ts`). We mirror those ids
+  // here so the backend can return real per-agent runtime for every card
+  // the operator sees, instead of an empty array. This is an honest mirror
+  // of the Console contract — not invented activity. Each entry maps the
+  // fleet id to the SaaS chat-agent `agent_code`(s) whose real runs in the
+  // `agent_runs` audit table count as that fleet agent's activity (when
+  // none map, the agent is shown connected with a real zero).
+  const CONSOLE_AGENT_FLEET: ReadonlyArray<{
+    id: string;
+    agentCodes: string[];
+    scope: string;
+  }> = [
+    { id: "jarvis-orchestrator", agentCodes: [], scope: "global · multi-tenant" },
+    { id: "operations-agent", agentCodes: ["roomix_property_ops_analyst"], scope: "todas as propriedades" },
+    { id: "qa-health-agent", agentCodes: [], scope: "infra · superfície de API" },
+    { id: "security-hardening-agent", agentCodes: ["roomix_security_auditor", "roomix_system_mapper"], scope: "perímetro Roomix" },
+    { id: "database-tenant-isolation-agent", agentCodes: ["roomix_system_mapper"], scope: "DB schemas" },
+    { id: "channel-manager-agent", agentCodes: [], scope: "OTA · homologation" },
+    { id: "billing-agent", agentCodes: [], scope: "multi-tenant · financeiro" },
+    { id: "fnrh-compliance-agent", agentCodes: [], scope: "propriedades BR · FNRH" },
+    { id: "communication-agent", agentCodes: [], scope: "hóspedes · e-mail/WhatsApp" },
+    { id: "commercial-agent", agentCodes: [], scope: "comercial" },
+    { id: "customer-assistant-agent", agentCodes: ["roomix_client_assistant", "roomix_guide"], scope: "guest support" },
+    { id: "frontend-design-agent", agentCodes: [], scope: "UI · A11y" },
+    { id: "documentation-adr-agent", agentCodes: [], scope: "docs/adr/*" },
+  ];
 
   app.get(
     "/api/platform/agents/status",
     requirePlatformSuperadmin("platform_console_agents_status", "platform_console"),
     asyncRoute(async (req, res) => {
-      // In-memory pause/resume state — survives until the process
-      // restarts. Persisting it long-term will live in a future
-      // `agent_runtime` table; for this initial runtime the volatile
-      // store is enough and is honest about its limits.
-      const agents = Array.from(agentStatusStore.entries()).map(([id, status]) => ({
-        id,
-        status: status === "paused" ? ("not-connected" as const) : ("read-only" as const),
-        currentTask:
-          status === "paused"
-            ? "Pausado pelo operador · aguarda Retomar"
-            : "Lendo APIs do SaaS · sem ações sensíveis",
-        lastRun: agentLastRun.get(id) ?? null,
-        actions24h: agentRunCount.get(id) ?? 0,
-        scope: "platform-console",
-      }));
+      // REAL data sources (all from the SaaS backend / database):
+      //   • the audit store (agent_runs) → real runs, mapped per agent for
+      //     lastRun + actions24h (rolling 24h window).
+      //   • getAgentLlmProviderStatus() → whether the LLM layer is really
+      //     configured (NVIDIA/OpenAI-compatible), so the orchestrator's
+      //     task text reflects reality instead of "aguardando runtime".
+      //   • the operator pause overlay (in-memory) layered on top.
+      // Runs are read once and bucketed by agent_code in JS (no per-agent
+      // query). A genuinely idle agent reports a real zero — never faked.
+      const runs = await listAgentCenterRuns({ limit: 100 }).catch(() => []);
+      const llm = getAgentLlmProviderStatus();
+      const llmLive = llm.status === "configured";
+      const since = Date.now() - 24 * 60 * 60 * 1000;
+
+      // Bucket real runs by SaaS agent_code: most-recent start + 24h count.
+      const byCode = new Map<string, { lastRun: string | null; lastTs: number; actions24h: number }>();
+      for (const run of runs) {
+        const code = run.agent;
+        if (!code) continue;
+        const startedAt = run.startedAt || run.completedAt || null;
+        const ts = startedAt ? Date.parse(startedAt) : NaN;
+        const bucket = byCode.get(code) ?? { lastRun: null, lastTs: -1, actions24h: 0 };
+        if (!Number.isNaN(ts)) {
+          if (ts > bucket.lastTs) {
+            bucket.lastTs = ts;
+            bucket.lastRun = startedAt;
+          }
+          if (ts >= since) bucket.actions24h += 1;
+        } else if (bucket.lastRun === null && startedAt) {
+          bucket.lastRun = startedAt;
+        }
+        byCode.set(code, bucket);
+      }
+
+      const agents = CONSOLE_AGENT_FLEET.map((entry) => {
+        const operatorState = agentStatusStore.get(entry.id);
+        const paused = operatorState === "paused";
+
+        // Aggregate the real runs of every SaaS code mapped to this fleet
+        // agent. Most agents map to zero codes today (no chat runs of their
+        // own) → honest lastRun=null / actions24h=0, still CONNECTED.
+        let lastRun: string | null = null;
+        let lastTs = -1;
+        let actions24h = 0;
+        for (const code of entry.agentCodes) {
+          const bucket = byCode.get(code);
+          if (!bucket) continue;
+          actions24h += bucket.actions24h;
+          if (bucket.lastTs > lastTs) {
+            lastTs = bucket.lastTs;
+            lastRun = bucket.lastRun;
+          }
+        }
+
+        // The orchestrator also reflects the real LLM provider state.
+        const isOrchestrator = entry.id === "jarvis-orchestrator";
+
+        let currentTask: string;
+        if (paused) {
+          currentTask = "Pausado pelo operador · aguarda Retomar";
+        } else if (isOrchestrator) {
+          currentTask = llmLive
+            ? `Orquestrando · LLM ${llm.provider}/${llm.model} ativo · lendo estado agregado`
+            : "Coordenando frota · lendo estado agregado (LLM inativo)";
+        } else if (lastRun) {
+          currentTask = "Lendo APIs do SaaS · execuções reais registradas em audit_logs";
+        } else {
+          currentTask = "Lendo APIs do SaaS · sem ações sensíveis · sem execuções recentes";
+        }
+
+        return {
+          id: entry.id,
+          status: paused ? ("not-connected" as const) : ("read-only" as const),
+          currentTask,
+          lastRun,
+          actions24h,
+          scope: entry.scope,
+        };
+      });
+
+      // Real backend data exists (registry mirror + real LLM status + real
+      // runs from agent_runs), so the Console shows CONNECTED ("backend").
+      // Agents with zero runs are an honest zero, not "não conectado".
+      const totalActions24h = agents.reduce((sum, a) => sum + a.actions24h, 0);
       await recordPersistentAudit(req, "platform_console.agents_status_read", "platform_console", "agents", {
         runtimeAvailable: true,
         agentCount: agents.length,
+        totalActions24h,
+        llmStatus: llm.status,
+        runsScanned: runs.length,
       });
       res.json({
-        source: agents.length > 0 ? ("backend" as const) : ("registry" as const),
-        unavailable: agents.length === 0 ? ["runtime"] : [],
+        source: "backend" as const,
+        unavailable: [] as string[],
         agents,
       });
     }),

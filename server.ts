@@ -138,6 +138,7 @@ import {
   makeScryptHash as makePasswordHash,
   validatePasswordPolicy,
 } from "./server/db/passwordResetRepository.ts";
+import { getClientInviteStore } from "./server/db/clientInviteRepository.ts";
 import { sendEmail, isEmailConfigured, getEmailProviderInfo } from "./server/email/emailProvider.ts";
 import {
   AUTH_COOKIE_NAME,
@@ -169,6 +170,7 @@ import {
   sendError,
   setAuditPersistenceSink,
   validateWebhookSignature,
+  validatePasswordPolicy as validateStrongPasswordPolicy,
   verifyPasswordHash,
   isAgentActor,
 } from "./server/security.ts";
@@ -2309,25 +2311,29 @@ export async function startServer() {
         return;
       }
 
-      const session = await store.createSession(authUser);
+      // Stamp the login (shifts last_login_at -> previous_login_at) and rebuild
+      // the auth user so `lastLoginAt` in the payload is the PREVIOUS access.
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
-        actorUserId: authUser.id,
-        actorRole: authUser.securityRole,
-        tenantId: authUser.tenantId,
-        organizationId: authUser.organizationId,
-        propertyId: authUser.activePropertyId,
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
         action: "login_success",
         entityType: "auth",
-        entityId: authUser.id,
+        entityId: loggedInUser.id,
         metadata: { sessionId: session.sessionId, mfaRequired: false },
         ip,
         userAgent: String(req.headers["user-agent"] || ""),
       });
       req.persistedAuditKeys ||= new Set<string>();
-      req.persistedAuditKeys.add(buildAuditEventKey("login_success", "auth", authUser.id));
-      recordAuditEvent(req, "login_success", "auth", authUser.id);
-      res.json({ user: safeAuthUser(authUser) });
+      req.persistedAuditKeys.add(buildAuditEventKey("login_success", "auth", loggedInUser.id));
+      recordAuditEvent(req, "login_success", "auth", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
     }),
   );
 
@@ -2508,23 +2514,27 @@ export async function startServer() {
       }
 
       await store.consumeMfaChallenge(challenge.id);
-      const session = await store.createSession(authUser);
+      // Stamp the login (shifts last_login_at -> previous_login_at) and rebuild
+      // so the payload exposes `lastLoginAt` = the PREVIOUS access.
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
-      req.security = buildAuthContext(authUser);
+      req.security = buildAuthContext(loggedInUser);
       await store.recordAudit({
-        actorUserId: authUser.id,
-        actorRole: authUser.securityRole,
-        tenantId: authUser.tenantId,
-        organizationId: authUser.organizationId,
-        propertyId: authUser.activePropertyId,
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
         action: "mfa_login_success",
         entityType: "auth",
-        entityId: authUser.id,
+        entityId: loggedInUser.id,
         metadata: { sessionId: session.sessionId, usedRecoveryCode },
         ip,
         userAgent,
       });
-      res.json({ user: safeAuthUser(authUser) });
+      res.json({ user: safeAuthUser(loggedInUser) });
     }),
   );
 
@@ -2725,23 +2735,284 @@ export async function startServer() {
         return;
       }
       await store.resetLoginThrottle({ email, ip });
-      const session = await store.createSession(authUser);
+      // First access IS a login — stamp it (lastLoginAt stays null until 2nd).
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
-        actorUserId: authUser.id,
-        actorRole: authUser.securityRole,
-        tenantId: authUser.tenantId,
-        organizationId: authUser.organizationId,
-        propertyId: authUser.activePropertyId,
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
         action: "platform_console.first_access_claimed",
         entityType: "user",
-        entityId: authUser.id,
+        entityId: loggedInUser.id,
         metadata: { emailHash, ipHash, sessionId: session.sessionId },
         ip,
         userAgent: String(req.headers["user-agent"] || ""),
       });
-      recordAuditEvent(req, "platform_console.first_access_claimed", "user", authUser.id);
-      res.json({ user: safeAuthUser(authUser) });
+      recordAuditEvent(req, "platform_console.first_access_claimed", "user", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
+    }),
+  );
+
+  // --- Client-account invite (token-based create-password flow) ---
+  //
+  // PUBLIC endpoints registered BEFORE `app.use("/api", authenticatePersistentRequired)`
+  // so a freshly-invited client with no session can validate their token and
+  // set a password. The companion superadmin endpoint that ISSUES the invite
+  // (POST /api/platform/clients/accounts) lives behind the auth middleware
+  // further below.
+  //
+  // Contract:
+  //   GET  /api/auth/invite/:token        -> { email, valid: true }   (400 INVITE_INVALID/EXPIRED)
+  //   POST /api/auth/accept-invite {token,password}
+  //        -> 200 { user } + Set-Cookie    (client logged straight in)
+  //        -> 400 INVITE_INVALID / INVITE_EXPIRED ; 422 weak password
+  //
+  // Tokens are single-use SHA-256 hashes (client_invite_tokens). A client
+  // created this way is a normal tenant operator — never a superadmin and
+  // never MFA-enrolled, so mfaLoginRequirement() returns "none" for them.
+
+  // Validate an invite token (no mutation). Generic about WHY it is invalid
+  // beyond the expired/used distinction the UI needs.
+  app.get(
+    "/api/auth/invite/:token",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.params?.token || "").trim();
+      if (!token) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      const invite = await getClientInviteStore().findValidInvite(token);
+      if (!invite) {
+        // findValidInvite returns null for not-found, used, AND expired. We
+        // cannot cheaply distinguish expired-but-known here without leaking,
+        // so the public validator reports INVITE_INVALID; the accept path
+        // surfaces INVITE_EXPIRED when it can tell them apart.
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      res.json({ email: invite.email, valid: true });
+    }),
+  );
+
+  // Accept an invite: set the password, activate the account, grant property
+  // access for the tenant, consume the token, and establish a session.
+  app.post(
+    "/api/auth/accept-invite",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.body?.token || "").trim();
+      const password = String(req.body?.password || "");
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+
+      if (!token) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      // 422 for a weak password (distinct from the 400 token errors) so the UI
+      // can show inline field validation vs. a dead invite. Uses the STRONG
+      // shared policy from server/security.ts (uppercase + lowercase + number +
+      // symbol + min length), which matches the frontend's
+      // evaluateInvitePasswordPolicy in src/App.tsx — both require a symbol.
+      const passwordPolicy = validateStrongPasswordPolicy(password);
+      if (!passwordPolicy.ok) {
+        res.status(422).json({ error: "PASSWORD_WEAK", failures: passwordPolicy.failures });
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const inviteStore = getClientInviteStore();
+      const invite = await inviteStore.findValidInvite(token);
+      if (!invite) {
+        await store
+          .recordAudit({
+            action: "client_invite_accept_invalid",
+            entityType: "auth",
+            entityId: "client_invite",
+            severity: "warning",
+            ip,
+            userAgent,
+            metadata: { reason: "token_not_found_or_expired" },
+          })
+          .catch(() => undefined);
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+
+      // Resolve the invited user row directly: store.getUserById() filters to
+      // status='active', but the row we need is status='invited', so we read it
+      // straight from the provider to get its tenant/role for the grant.
+      const provider = getDatabaseProvider();
+      const { openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
+        "./server/db/database.ts"
+      );
+
+      type InvitedUserRow = {
+        id: string;
+        tenant_id: string;
+        status: string;
+        security_role: string;
+      };
+      const loadInvitedUser = async (): Promise<InvitedUserRow | null> => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            const r = await pool.query<InvitedUserRow>(
+              `SELECT id, tenant_id, status, security_role FROM users WHERE id = $1 LIMIT 1`,
+              [invite.userId],
+            );
+            return r.rows[0] ?? null;
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+        }
+        const db = openRoomixDatabase();
+        try {
+          return (db
+            .prepare(`SELECT id, tenant_id, status, security_role FROM users WHERE id = ? LIMIT 1`)
+            .get(invite.userId) as InvitedUserRow | undefined) || null;
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      const userRow = await loadInvitedUser();
+      if (!userRow) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      // Already activated? The invite is stale — treat as consumed.
+      if (userRow.status === "active") {
+        await inviteStore.markInviteUsed(invite.id).catch(() => undefined);
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+
+      const passwordHash = makePasswordHash(password);
+      const nowIsoTs = new Date().toISOString();
+
+      const activateAndGrant = async () => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            await pool.query(
+              `UPDATE users
+                 SET password_hash = $1, status = 'active', session_version = session_version + 1, updated_at = $2
+               WHERE id = $3`,
+              [passwordHash, nowIsoTs, userRow.id],
+            );
+            const props = await pool.query<{ id: string; organization_id: string }>(
+              `SELECT id, organization_id FROM properties WHERE tenant_id = $1 AND status != 'deleted'`,
+              [userRow.tenant_id],
+            );
+            for (const prop of props.rows) {
+              await pool.query(
+                `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (user_id, property_id) DO UPDATE
+                   SET role = EXCLUDED.role, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at`,
+                [
+                  `access-${userRow.id}-${prop.id}`,
+                  userRow.tenant_id,
+                  prop.organization_id || "org-roomix-qa",
+                  prop.id,
+                  userRow.id,
+                  userRow.security_role,
+                  "[]",
+                  "active",
+                  nowIsoTs,
+                  nowIsoTs,
+                ],
+              );
+            }
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+          return;
+        }
+        const db = openRoomixDatabase();
+        try {
+          db.prepare(
+            `UPDATE users
+               SET password_hash = ?, status = 'active', session_version = session_version + 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(passwordHash, nowIsoTs, userRow.id);
+          const properties = db
+            .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
+            .all(userRow.tenant_id) as Array<{ id: string; organization_id: string }>;
+          for (const prop of properties) {
+            db.prepare(
+              `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
+            ).run(
+              `access-${userRow.id}-${prop.id}`,
+              userRow.tenant_id,
+              prop.organization_id || "org-roomix-qa",
+              prop.id,
+              userRow.id,
+              userRow.security_role,
+              "[]",
+              "active",
+              nowIsoTs,
+              nowIsoTs,
+            );
+          }
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      try {
+        await activateAndGrant();
+      } catch (err) {
+        console.error("[client-invite] accept activation failed:", err);
+        sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+        return;
+      }
+
+      // Single-use: consume immediately so a parallel submit cannot replay it.
+      await inviteStore.markInviteUsed(invite.id);
+
+      const authUser = await store.buildAuthUser(userRow.id);
+      if (!authUser) {
+        sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+        return;
+      }
+      // First login for the new client — stamp it (lastLoginAt stays null).
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      req.security = buildAuthContext(loggedInUser);
+      await store.recordAudit({
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
+        action: "client_invite_accepted",
+        entityType: "user",
+        entityId: loggedInUser.id,
+        metadata: { inviteId: invite.id, sessionId: session.sessionId },
+        ip,
+        userAgent,
+      });
+      recordAuditEvent(req, "client_invite_accepted", "user", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
     }),
   );
 
@@ -9265,6 +9536,218 @@ export async function startServer() {
       } finally {
         db.close();
       }
+    }),
+  );
+
+  // --- Platform Console — provision a CLIENT account (superadmin-only) ---
+  //
+  // A superadmin creates a tenant-scoped CLIENT (operator) account and gets
+  // back a token-based invite link the client uses to set their own password
+  // (POST /api/auth/accept-invite). Distinct from the console self-claim
+  // (/api/platform/console/invites): that creates SUPER_ADMIN_ROOMIX operators
+  // who type their own email+password; THIS creates ordinary tenant operators
+  // who never become superadmins and are never forced into MFA.
+  //
+  // No email provider yet, so the response RETURNS the link + token so the
+  // superadmin can deliver it manually. When EMAIL_PROVIDER is wired we send it
+  // automatically and can stop returning the raw token.
+  //
+  // Body: { email, name?, role?, tenantId? }
+  //   role     defaults to TENANT_OWNER; SUPER_ADMIN_ROOMIX is rejected here.
+  //   tenantId defaults to the acting superadmin's tenant (tenant-scoped).
+  //
+  // Least-privilege guard: accept-invite grants user_property_access for ALL
+  // properties of the tenant (tenant-wide), which is only correct for the
+  // account owner. So for now we ONLY allow TENANT_OWNER here and reject the
+  // reduced roles (PROPERTY_ADMIN/MANAGER/FRONT_DESK/HOUSEKEEPING/FINANCE/VIEWER)
+  // with INVITE_ROLE_NOT_SUPPORTED — otherwise a reduced-role invitee would be
+  // over-provisioned across every property of the tenant.
+  // FOLLOW-UP: add a per-property scope (propertyIds allowlist) to the emission
+  // endpoint + accept-invite grant, then re-enable the reduced roles below.
+  const INVITE_CLIENT_ROLES = new Set([
+    "TENANT_OWNER",
+  ]);
+  app.post(
+    "/api/platform/clients/accounts",
+    requirePlatformSuperadmin("platform_client_account_create", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const rawEmail = String(req.body?.email || "");
+      const email = normalizeAuthEmail(rawEmail);
+      const name = String(req.body?.name || "").trim();
+      const requestedRole = String(req.body?.role || "TENANT_OWNER").trim().toUpperCase();
+      const tenantId = String(req.body?.tenantId || req.security?.tenantId || "tenant-roomix-qa").trim();
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendError(res, 400, "INVALID_EMAIL");
+        return;
+      }
+      // Reduced operator roles are a real product concept but cannot be safely
+      // provisioned until per-property scoping lands (see INVITE_CLIENT_ROLES
+      // note above). Reject them with a distinct, clear error so the caller
+      // knows it is a not-yet-supported path, not a typo.
+      const REDUCED_INVITE_ROLES = new Set([
+        "PROPERTY_ADMIN",
+        "MANAGER",
+        "FRONT_DESK",
+        "HOUSEKEEPING",
+        "FINANCE",
+        "VIEWER",
+      ]);
+      if (REDUCED_INVITE_ROLES.has(requestedRole)) {
+        sendError(res, 400, "INVITE_ROLE_NOT_SUPPORTED");
+        return;
+      }
+      if (requestedRole === "SUPER_ADMIN_ROOMIX" || !INVITE_CLIENT_ROLES.has(requestedRole)) {
+        // Superadmins are provisioned via /api/platform/console/invites, not here.
+        sendError(res, 400, "INVALID_ROLE");
+        return;
+      }
+      if (!tenantId) {
+        sendError(res, 400, "TENANT_REQUIRED");
+        return;
+      }
+
+      const provider = getDatabaseProvider();
+      const { openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
+        "./server/db/database.ts"
+      );
+      const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ");
+      const resolvedName = name || fallbackName;
+      const nowIsoTs = new Date().toISOString();
+
+      type ExistingRow = { id: string; status: string; password_hash: string };
+      const upsertInvitedUser = async (): Promise<{ userId: string; conflict: boolean }> => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            const existingRes = await pool.query<ExistingRow>(
+              `SELECT id, status, password_hash FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 1`,
+              [tenantId, email],
+            );
+            const existing = existingRes.rows[0];
+            if (existing && existing.status === "active" && existing.password_hash !== "pending") {
+              return { userId: existing.id, conflict: true };
+            }
+            const userId = existing?.id || `user-roomix-client-${nodeCrypto.randomBytes(6).toString("hex")}`;
+            await pool.query(
+              `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, 'pending', $5, 'invited', 1, $6, $6)
+               ON CONFLICT (tenant_id, email) DO UPDATE SET
+                 password_hash = 'pending',
+                 security_role = EXCLUDED.security_role,
+                 status = 'invited',
+                 name = EXCLUDED.name,
+                 updated_at = EXCLUDED.updated_at`,
+              [userId, tenantId, email, resolvedName, requestedRole, nowIsoTs],
+            );
+            return { userId, conflict: false };
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+        }
+        const db = openRoomixDatabase();
+        try {
+          const existing = db
+            .prepare(`SELECT id, status, password_hash FROM users WHERE tenant_id = ? AND email = ?`)
+            .get(tenantId, email) as ExistingRow | undefined;
+          if (existing && existing.status === "active" && existing.password_hash !== "pending") {
+            return { userId: existing.id, conflict: true };
+          }
+          const userId = existing?.id || `user-roomix-client-${nodeCrypto.randomBytes(6).toString("hex")}`;
+          db.prepare(
+            `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, 'invited', 1, ?, ?)
+             ON CONFLICT(tenant_id, email) DO UPDATE SET
+               password_hash = 'pending',
+               security_role = excluded.security_role,
+               status = 'invited',
+               name = excluded.name,
+               updated_at = excluded.updated_at`,
+          ).run(userId, tenantId, email, resolvedName, requestedRole, nowIsoTs, nowIsoTs);
+          return { userId, conflict: false };
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      let upsert: { userId: string; conflict: boolean };
+      try {
+        upsert = await upsertInvitedUser();
+      } catch (err) {
+        console.error("[client-invite] account provisioning failed:", err);
+        sendError(res, 500, "CLIENT_ACCOUNT_CREATE_FAILED");
+        return;
+      }
+      if (upsert.conflict) {
+        sendError(res, 409, "ALREADY_ACTIVE");
+        return;
+      }
+
+      // Issue the single-use invite token. Plaintext is returned ONCE here so
+      // the superadmin can forward the link until email delivery is wired.
+      const issued = await getClientInviteStore().issueInvite({
+        userId: upsert.userId,
+        tenantId,
+        email,
+        invitedBy: req.security?.actorUserId,
+        requestedIp: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+
+      const appBase = (
+        process.env.VITE_APP_URL ||
+        process.env.FRONTEND_ORIGIN ||
+        process.env.VITE_PLATFORM_CONSOLE_URL ||
+        ""
+      )
+        .trim()
+        .replace(/\/$/, "");
+      // Query param name MUST match the frontend's APP_INVITE_QUERY_PARAM
+      // ("token") in src/App.tsx (readInviteTokenFromLocation), otherwise the
+      // official link never opens AcceptInviteScreen.
+      const inviteLink = appBase
+        ? `${appBase}/?token=${encodeURIComponent(issued.token)}`
+        : `(set VITE_APP_URL to build the full invite link)`;
+
+      // Try to send via the configured provider (no-op/neutral when unset).
+      const emailResult = await sendEmail({
+        to: email,
+        subject: "Roomix · Ative sua conta",
+        text:
+          `Olá ${resolvedName},\n\n` +
+          "Uma conta foi criada para você no Roomix. Use o link abaixo para definir sua senha e entrar:\n\n" +
+          `${inviteLink}\n\n` +
+          "Por segurança, este link expira em algumas horas e só pode ser usado uma vez.",
+      }).catch(() => ({ delivered: false, provider: "disabled" as const, reason: "send_failed" }));
+
+      await recordPersistentAudit(req, "platform_client_account_created", "user", upsert.userId, {
+        emailDomain: email.split("@")[1],
+        role: requestedRole,
+        tenantId,
+        inviteId: issued.id,
+        expiresAt: issued.expiresAt.toISOString(),
+        emailDelivered: emailResult.delivered,
+        emailProvider: emailResult.provider,
+      });
+
+      res.json({
+        account: {
+          userId: upsert.userId,
+          email,
+          name: resolvedName,
+          role: requestedRole,
+          tenantId,
+          status: "invited",
+        },
+        invite: {
+          // Returned for manual delivery until EMAIL_PROVIDER is configured.
+          // Once email is live, drop `token` and rely on `emailDelivered`.
+          token: issued.token,
+          link: inviteLink,
+          expiresAt: issued.expiresAt.toISOString(),
+          emailDelivered: emailResult.delivered,
+        },
+      });
     }),
   );
 

@@ -326,6 +326,25 @@ type InventorySetupTab = "types" | "rooms" | "beds" | "occupancy" | "channels";
 const APP_ROUTE_STORAGE_KEY = "roomix.routeState";
 const APP_VIEW_QUERY_PARAM = "view";
 const APP_PROPERTY_QUERY_PARAM = "propertyId";
+const APP_INVITE_QUERY_PARAM = "token";
+const APP_INVITE_ROUTE = "/aceitar-convite";
+
+// #12 — extract an invite-acceptance token from the current location. Supports
+// both `?token=...` (any path) and the dedicated `/aceitar-convite?token=...`
+// route. Returns null when no invite is being accepted. Kept dependency-free so
+// it can seed useState lazily on first render (pre-auth).
+const readInviteTokenFromLocation = (): string | null => {
+  if (typeof window === "undefined") return null;
+  const search = new URLSearchParams(window.location.search);
+  const token = search.get(APP_INVITE_QUERY_PARAM);
+  if (token && token.trim()) return token.trim();
+  // Allow a path-only form like /aceitar-convite/<token> as a fallback.
+  if (window.location.pathname.startsWith(APP_INVITE_ROUTE)) {
+    const tail = window.location.pathname.slice(APP_INVITE_ROUTE.length).replace(/^\/+/, "");
+    if (tail) return decodeURIComponent(tail);
+  }
+  return null;
+};
 const APP_VIEWS: View[] = [
   "dashboard",
   "map",
@@ -491,6 +510,37 @@ const TRANSLATIONS: Record<Language, any> = {
         QA: "QA",
         RECEPTION: "Reception",
         HOUSEKEEPING: "Housekeeping",
+      },
+    },
+    invite: {
+      badge: "Invite",
+      title: "Accept invite",
+      subtitle: "Create your password to activate your Roomix access.",
+      validating: "Validating your invite...",
+      invalid: "This invite is not valid. Ask your account administrator for a new link.",
+      expired: "This invite has expired. Ask your account administrator for a new invite.",
+      emailLabel: "Your account",
+      passwordLabel: "New password",
+      passwordPlaceholder: "Create a strong password",
+      confirmLabel: "Confirm password",
+      confirmPlaceholder: "Repeat the password",
+      togglePassword: "Show or hide password",
+      submit: "Create password and sign in",
+      submitting: "Creating access...",
+      accepted: "Access created! Signing you in...",
+      backToLogin: "Back to sign in",
+      policy: {
+        length: "At least {{min}} characters",
+        uppercase: "One uppercase letter",
+        lowercase: "One lowercase letter",
+        number: "One number",
+        symbol: "One symbol (e.g. !@#$%)",
+      },
+      errors: {
+        weakPassword: "The password does not meet the security policy. Check the requirements below.",
+        mismatch: "Passwords do not match.",
+        generic: "We couldn't finish. Please try again.",
+        network: "Connection failed. Check your internet and try again.",
       },
     },
     sidebar: {
@@ -2244,6 +2294,37 @@ const TRANSLATIONS: Record<Language, any> = {
         HOUSEKEEPING: "Governança",
       },
     },
+    invite: {
+      badge: "Convite",
+      title: "Aceitar convite",
+      subtitle: "Crie sua senha para ativar seu acesso ao Roomix.",
+      validating: "Validando seu convite...",
+      invalid: "Este convite não é válido. Solicite um novo link ao administrador da sua conta.",
+      expired: "Este convite expirou. Peça um novo convite ao administrador da sua conta.",
+      emailLabel: "Sua conta",
+      passwordLabel: "Nova senha",
+      passwordPlaceholder: "Crie uma senha forte",
+      confirmLabel: "Confirme a senha",
+      confirmPlaceholder: "Repita a senha",
+      togglePassword: "Mostrar ou ocultar senha",
+      submit: "Criar senha e entrar",
+      submitting: "Criando acesso...",
+      accepted: "Acesso criado! Entrando...",
+      backToLogin: "Voltar para o login",
+      policy: {
+        length: "Pelo menos {{min}} caracteres",
+        uppercase: "Uma letra maiúscula",
+        lowercase: "Uma letra minúscula",
+        number: "Um número",
+        symbol: "Um símbolo (ex.: !@#$%)",
+      },
+      errors: {
+        weakPassword: "A senha não atende à política de segurança. Verifique os requisitos abaixo.",
+        mismatch: "As senhas não coincidem.",
+        generic: "Não foi possível concluir. Tente novamente.",
+        network: "Falha de conexão. Verifique sua internet e tente novamente.",
+      },
+    },
     sidebar: {
       ops: "Operações",
       business: "Inteligência de Negócio",
@@ -3179,6 +3260,37 @@ const TRANSLATIONS: Record<Language, any> = {
         QA: "QA",
         RECEPTION: "Recepción",
         HOUSEKEEPING: "Gobernanza",
+      },
+    },
+    invite: {
+      badge: "Invitación",
+      title: "Aceptar invitación",
+      subtitle: "Crea tu contraseña para activar tu acceso a Roomix.",
+      validating: "Validando tu invitación...",
+      invalid: "Esta invitación no es válida. Solicita un nuevo enlace al administrador de tu cuenta.",
+      expired: "Esta invitación expiró. Pide una nueva invitación al administrador de tu cuenta.",
+      emailLabel: "Tu cuenta",
+      passwordLabel: "Nueva contraseña",
+      passwordPlaceholder: "Crea una contraseña segura",
+      confirmLabel: "Confirma la contraseña",
+      confirmPlaceholder: "Repite la contraseña",
+      togglePassword: "Mostrar u ocultar contraseña",
+      submit: "Crear contraseña e ingresar",
+      submitting: "Creando acceso...",
+      accepted: "¡Acceso creado! Iniciando sesión...",
+      backToLogin: "Volver al inicio de sesión",
+      policy: {
+        length: "Al menos {{min}} caracteres",
+        uppercase: "Una letra mayúscula",
+        lowercase: "Una letra minúscula",
+        number: "Un número",
+        symbol: "Un símbolo (ej.: !@#$%)",
+      },
+      errors: {
+        weakPassword: "La contraseña no cumple la política de seguridad. Revisa los requisitos abajo.",
+        mismatch: "Las contraseñas no coinciden.",
+        generic: "No pudimos completar. Inténtalo de nuevo.",
+        network: "Fallo de conexión. Revisa tu internet e inténtalo de nuevo.",
       },
     },
     sidebar: {
@@ -8964,6 +9076,10 @@ interface StaffUser {
   organizationId?: string;
   organizationIds?: string[];
   isPlatformUser?: boolean;
+  // Previous (penultimate) successful login, ISO 8601, served by the backend
+  // session payload. Shown read-only in Profile settings (#13). Absent until
+  // the user has logged in at least twice.
+  lastLoginAt?: string;
 }
 
 interface AuthSessionUser {
@@ -8987,6 +9103,8 @@ interface AuthSessionUser {
   activePropertyId?: string;
   preferredLanguage?: Language;
   isPlatformUser?: boolean;
+  // Previous (penultimate) login timestamp, ISO 8601, from /api/auth/me (#13).
+  lastLoginAt?: string;
 }
 
 interface GlobalPreferences {
@@ -10528,6 +10646,7 @@ const buildStaffUserFromAuthSession = (
       ),
     ) as string[],
     isPlatformUser,
+    lastLoginAt: authUser.lastLoginAt,
   };
 };
 
@@ -10552,6 +10671,7 @@ const buildOwnerSessionUser = (
   organizationId: property.organizationId,
   organizationIds: property.organizationId ? [property.organizationId] : [],
   isPlatformUser: false,
+  lastLoginAt: property.ownerUser?.lastLoginAt,
 });
 
 interface Booking {
@@ -11247,23 +11367,44 @@ const ACTIVE_ORGANIZATION_STORAGE_KEY = "roomix.activeOrganizationId";
 const SELECTED_NETWORK_PROPERTY_IDS_STORAGE_KEY = "roomix.selectedNetworkPropertyIds";
 const PLATFORM_OWNER_PREVIEW_STORAGE_KEY = "roomix.platformOwnerPreview";
 
+// Snapshot of the platform-operator state captured the instant they enter an
+// owner preview. Restoring this on "Voltar para Super Usuário" returns the
+// operator to EXACTLY where they were (org/scope/view/property) instead of
+// deriving a bogus state from the previewed owner's property.
+type PlatformOwnerPreviewSnapshot = {
+  activeOrganizationId: string | null;
+  activeScope: ActiveScope;
+  view: View;
+  activePropertyId: string;
+};
+
 const readPlatformOwnerPreview = () => {
   if (typeof window === "undefined") return null;
   try {
     const stored = window.localStorage.getItem(PLATFORM_OWNER_PREVIEW_STORAGE_KEY);
     if (!stored) return null;
-    const parsed = JSON.parse(stored) as { propertyId?: string };
+    const parsed = JSON.parse(stored) as {
+      propertyId?: string;
+      snapshot?: PlatformOwnerPreviewSnapshot;
+    };
     return parsed.propertyId ? parsed : null;
   } catch {
     return null;
   }
 };
 
-const writePlatformOwnerPreview = (propertyId: string) => {
+const writePlatformOwnerPreview = (
+  propertyId: string,
+  snapshot?: PlatformOwnerPreviewSnapshot,
+) => {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(
     PLATFORM_OWNER_PREVIEW_STORAGE_KEY,
-    JSON.stringify({ propertyId, startedAt: new Date().toISOString() }),
+    JSON.stringify({
+      propertyId,
+      startedAt: new Date().toISOString(),
+      ...(snapshot ? { snapshot } : {}),
+    }),
   );
 };
 
@@ -46210,6 +46351,7 @@ const TopNav = ({
   currentUser,
   supportMode,
   setSupportMode,
+  onLaunchSupport,
   logAction,
   internalUser,
   handleProfileClick,
@@ -46228,6 +46370,7 @@ const TopNav = ({
   currentUser: StaffUser;
   supportMode: any;
   setSupportMode: any;
+  onLaunchSupport: (mode: "read-only" | "elevated") => void;
   logAction: (a: string, c?: any) => void;
   internalUser: any;
   handleProfileClick: () => void;
@@ -46658,9 +46801,7 @@ const TopNav = ({
                         <div className="space-y-1 mt-1">
                           <button
                             onClick={() => {
-                              (window as any).setShowSupportLauncher({
-                                mode: "read-only",
-                              });
+                              onLaunchSupport("read-only");
                               setShowProfileMenu(false);
                             }}
                             className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[10px] font-bold text-text-muted hover:bg-white hover:text-text-vibrant transition-all border border-transparent hover:border-border-subtle group"
@@ -46676,9 +46817,7 @@ const TopNav = ({
                           </button>
                           <button
                             onClick={() => {
-                              (window as any).setShowSupportLauncher({
-                                mode: "elevated",
-                              });
+                              onLaunchSupport("elevated");
                               setShowProfileMenu(false);
                             }}
                             className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[10px] font-bold text-text-muted hover:bg-state-unpaid/5 hover:text-state-unpaid transition-all border border-transparent hover:border-state-unpaid/10 group"
@@ -47960,12 +48099,20 @@ const ProfileSettingsModal = ({
   lang: Language;
   showToast: (m: string, t: any) => void;
 }) => {
-  const { t } = useRoomixTranslation(lang);
+  const { t, formatDate } = useRoomixTranslation(lang);
   const [editedName, setEditedName] = useState(user.name);
   const [editedEmail, setEditedEmail] = useState(user.email);
   const [pendingVerification, setPendingVerification] = useState(false);
 
   const isPlatformOwner = isPlatformRole(user.role);
+
+  // Real previous-login timestamp from the session payload (#13). The backend
+  // exposes the PENULTIMATE login (the one before the current session), so a
+  // user logging in for the first time has no value yet — show a neutral
+  // placeholder instead of a fabricated time.
+  const lastLoginDisplay = user.lastLoginAt
+    ? formatDate(user.lastLoginAt, { dateStyle: "medium", timeStyle: "short" })
+    : t("common.none");
 
   const handleSave = () => {
     onSave({
@@ -48137,7 +48284,7 @@ const ProfileSettingsModal = ({
                   {t("topNav.profileSettings.lastLogin")}
                 </span>
                 <span className="text-[10px] font-bold text-text-main">
-                  Today, 10:32 AM
+                  {lastLoginDisplay}
                 </span>
               </div>
             </div>
@@ -48506,6 +48653,318 @@ const LoginScreen = ({
   );
 };
 
+// Frontend-only mirror of server/security.ts validatePasswordPolicy used for
+// live UX hints while typing. The backend remains the source of truth and a
+// 422 response (PASSWORD_WEAK) is always honored. We cannot read
+// ROOMIX_PASSWORD_MIN_LENGTH from the browser, so we default to 12 (the server
+// default). A weaker server min only means the server accepts more than the UI
+// hints — never less, so we never block a server-valid password incorrectly
+// because the submit defers to the server's verdict.
+const INVITE_PASSWORD_MIN_LENGTH = 12;
+const evaluateInvitePasswordPolicy = (password: string) => {
+  const checks = {
+    length: password.length >= INVITE_PASSWORD_MIN_LENGTH,
+    uppercase: /[A-Z]/.test(password),
+    lowercase: /[a-z]/.test(password),
+    number: /[0-9]/.test(password),
+    symbol: /[^A-Za-z0-9]/.test(password),
+  };
+  return {
+    checks,
+    ok: Object.values(checks).every(Boolean),
+  };
+};
+
+type AcceptInviteStatus =
+  | { kind: "validating" }
+  | { kind: "invalid"; reason: "INVITE_INVALID" | "INVITE_EXPIRED" | "GENERIC" }
+  | { kind: "ready"; email: string }
+  | { kind: "accepted" };
+
+// #12 — Accept-invite screen. Reached while UNAUTHENTICATED with `?token=...`
+// or via the /aceitar-convite route. Validates the token against
+// GET /api/auth/invite/:token, shows the invited e-mail, collects a new
+// password under policy, then POSTs /api/auth/accept-invite to create the
+// session (the server Set-Cookie logs the user straight in). On success the
+// parent flips to authenticated and unmounts this screen.
+const AcceptInviteScreen = ({
+  token,
+  onAccepted,
+  onBackToLogin,
+}: {
+  token: string;
+  onAccepted: () => void | Promise<void>;
+  onBackToLogin: () => void;
+}) => {
+  const initialLanguage = useMemo(() => {
+    if (typeof navigator === "undefined") return "pt-BR";
+    return normalizeLanguage(navigator.language);
+  }, []);
+  const { t } = useRoomixTranslation(initialLanguage);
+
+  const [status, setStatus] = useState<AcceptInviteStatus>({ kind: "validating" });
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Validate the token on mount. Maps the contract's 400 error codes to a
+  // friendly, terminal "invalid/expired" state; anything else is GENERIC.
+  useEffect(() => {
+    let cancelled = false;
+    const validate = async () => {
+      try {
+        const response = await fetch(
+          `/api/auth/invite/${encodeURIComponent(token)}`,
+          { credentials: "include", headers: { Accept: "application/json" } },
+        );
+        const body = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (response.ok && body?.valid && typeof body?.email === "string") {
+          setStatus({ kind: "ready", email: body.email });
+          return;
+        }
+        const code = typeof body?.error === "string" ? body.error : "";
+        setStatus({
+          kind: "invalid",
+          reason:
+            code === "INVITE_EXPIRED"
+              ? "INVITE_EXPIRED"
+              : code === "INVITE_INVALID"
+                ? "INVITE_INVALID"
+                : "GENERIC",
+        });
+      } catch {
+        if (!cancelled) setStatus({ kind: "invalid", reason: "GENERIC" });
+      }
+    };
+    void validate();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const policy = evaluateInvitePasswordPolicy(password);
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
+  const canSubmit = policy.ok && passwordsMatch && !isSubmitting;
+
+  const handleAccept = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (status.kind !== "ready" || isSubmitting) return;
+    setSubmitError(null);
+    if (!policy.ok) {
+      setSubmitError(t("invite.errors.weakPassword"));
+      return;
+    }
+    if (!passwordsMatch) {
+      setSubmitError(t("invite.errors.mismatch"));
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/accept-invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ token, password }),
+      });
+      if (response.ok) {
+        setStatus({ kind: "accepted" });
+        // The server issued the session cookie — hand control back so the app
+        // re-checks /api/auth/me and lands the user logged in.
+        await onAccepted();
+        return;
+      }
+      const body = await response.json().catch(() => ({}));
+      const code = typeof body?.error === "string" ? body.error : "";
+      if (response.status === 422) {
+        setSubmitError(t("invite.errors.weakPassword"));
+      } else if (code === "INVITE_EXPIRED") {
+        setStatus({ kind: "invalid", reason: "INVITE_EXPIRED" });
+      } else if (code === "INVITE_INVALID") {
+        setStatus({ kind: "invalid", reason: "INVITE_INVALID" });
+      } else {
+        setSubmitError(t("invite.errors.generic"));
+      }
+    } catch {
+      setSubmitError(t("invite.errors.network"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const policyRow = (met: boolean, label: string) => (
+    <li className="flex items-center gap-2">
+      <span
+        className={`flex h-4 w-4 items-center justify-center rounded-full ${
+          met ? "bg-state-paid/15 text-state-paid" : "bg-surface-muted text-text-muted"
+        }`}
+      >
+        {met ? <Check size={10} /> : <span className="block h-1 w-1 rounded-full bg-current" />}
+      </span>
+      <span className={met ? "text-text-main" : "text-text-muted"}>{label}</span>
+    </li>
+  );
+
+  return (
+    <div className="min-h-screen w-full bg-surface-base text-text-main flex items-center justify-center p-6">
+      <div className="absolute inset-x-0 top-0 h-1 bg-text-vibrant" />
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md bg-surface-raised border border-border-subtle rounded-[2rem] shadow-2xl shadow-black/10 p-8 space-y-8"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="w-12 h-12 rounded-2xl bg-text-main text-white flex items-center justify-center shadow-xl shadow-black/20">
+              <ShieldCheck size={22} />
+            </div>
+            <span className="px-3 py-1.5 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[9px] font-black uppercase tracking-[0.2em]">
+              {t("invite.badge")}
+            </span>
+          </div>
+          <div>
+            <h1 className="text-3xl font-black uppercase tracking-tight italic text-text-main">
+              {t("invite.title")}
+            </h1>
+            <p className="mt-2 text-sm font-bold text-text-muted leading-relaxed">
+              {t("invite.subtitle")}
+            </p>
+          </div>
+        </div>
+
+        {status.kind === "validating" && (
+          <div className="flex flex-col items-center gap-4 py-6">
+            <div className="w-10 h-10 border-4 border-text-vibrant/20 border-t-text-vibrant rounded-full animate-spin" />
+            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-text-muted">
+              {t("invite.validating")}
+            </p>
+          </div>
+        )}
+
+        {status.kind === "invalid" && (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3 rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 p-4 text-xs font-bold text-state-unpaid leading-relaxed">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>
+                {status.reason === "INVITE_EXPIRED"
+                  ? t("invite.expired")
+                  : status.reason === "INVITE_INVALID"
+                    ? t("invite.invalid")
+                    : t("invite.errors.generic")}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onBackToLogin}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all"
+            >
+              {t("invite.backToLogin")}
+            </button>
+          </div>
+        )}
+
+        {status.kind === "ready" && (
+          <form onSubmit={handleAccept} className="space-y-5">
+            <div className="rounded-2xl border border-border-subtle bg-surface-muted/40 px-4 py-3">
+              <span className="block text-[9px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.emailLabel")}
+              </span>
+              <div className="mt-1 flex items-center gap-2">
+                <Mail size={14} className="text-text-muted" />
+                <span className="text-sm font-black text-text-main break-all">
+                  {status.email}
+                </span>
+              </div>
+            </div>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.passwordLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <Lock size={16} className="text-text-muted" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                  placeholder={t("invite.passwordPlaceholder")}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  aria-label={t("invite.togglePassword")}
+                  className="text-text-muted hover:text-text-main transition-colors"
+                >
+                  <Eye size={16} />
+                </button>
+              </div>
+            </label>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.confirmLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <Lock size={16} className="text-text-muted" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  autoComplete="new-password"
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                  placeholder={t("invite.confirmPlaceholder")}
+                />
+              </div>
+              {confirmPassword.length > 0 && !passwordsMatch && (
+                <span className="block text-[11px] font-bold text-state-unpaid">
+                  {t("invite.errors.mismatch")}
+                </span>
+              )}
+            </label>
+
+            <ul className="space-y-1.5 text-[11px] font-bold">
+              {policyRow(policy.checks.length, t("invite.policy.length", { min: INVITE_PASSWORD_MIN_LENGTH }))}
+              {policyRow(policy.checks.uppercase, t("invite.policy.uppercase"))}
+              {policyRow(policy.checks.lowercase, t("invite.policy.lowercase"))}
+              {policyRow(policy.checks.number, t("invite.policy.number"))}
+              {policyRow(policy.checks.symbol, t("invite.policy.symbol"))}
+            </ul>
+
+            {submitError && (
+              <div className="rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 px-4 py-3 text-xs font-bold text-state-unpaid">
+                {submitError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:translate-y-0 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? t("invite.submitting") : t("invite.submit")}
+            </button>
+          </form>
+        )}
+
+        {status.kind === "accepted" && (
+          <div className="flex flex-col items-center gap-4 py-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-state-paid/15 text-state-paid flex items-center justify-center">
+              <CheckCircle2 size={26} />
+            </div>
+            <p className="text-sm font-black text-text-main">{t("invite.accepted")}</p>
+            <div className="w-8 h-8 border-4 border-text-vibrant/20 border-t-text-vibrant rounded-full animate-spin" />
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+};
+
 export default function App() {
   const [view, setView] = useState<View>(() => readPersistedRouteState().view || "dashboard");
   const [staff, setStaff] = useState<StaffUser[]>(INITIAL_STAFF);
@@ -48514,11 +48973,23 @@ export default function App() {
     return nonPlatformUser || INITIAL_STAFF[0];
   });
   const [platformPreviewUser, setPlatformPreviewUser] = useState<StaffUser | null>(null);
+  // Captured at preview-entry; consumed by handleReturnToPlatformOwner to
+  // restore the operator's exact pre-preview platform state (#10).
+  const [platformPreviewSnapshot, setPlatformPreviewSnapshot] =
+    useState<PlatformOwnerPreviewSnapshot | null>(null);
   const [authStatus, setAuthStatus] = useState<
     "checking" | "authenticated" | "unauthenticated"
   >("checking");
   const [authError, setAuthError] = useState<string | null>(null);
   const [routeRestoreNotice, setRouteRestoreNotice] = useState<string | null>(null);
+
+  // #12 — invite-acceptance token detected from the URL. Present when the user
+  // opens an invite link (`?token=...`) or the /aceitar-convite route. While
+  // set, the top-level gate renders <AcceptInviteScreen> instead of login so a
+  // brand-new owner can set their password and log straight in.
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    readInviteTokenFromLocation(),
+  );
 
   // Lifted State
   const [properties, setProperties] =
@@ -48929,6 +49400,12 @@ export default function App() {
           ownerAccessibleProperties,
         );
         setPlatformPreviewUser(sessionUser);
+        // Rehydrate the pre-preview snapshot persisted on entry so that, after
+        // a refresh while previewing, "Voltar para Super Usuário" still
+        // restores the operator's original state (#10). May be absent for
+        // previews started before this field existed — the return handler
+        // falls back to a safe platform-admin default in that case.
+        setPlatformPreviewSnapshot(storedOwnerPreview?.snapshot ?? null);
         setCurrentUser(ownerSessionUser);
         setActivePropertyId(normalizedPreviewProperty.id);
         setPropertyState(normalizedPreviewProperty);
@@ -48947,10 +49424,27 @@ export default function App() {
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
       setView(resolveInitialView(sessionUser, normalized));
       setPlatformPreviewUser(null);
+      setPlatformPreviewSnapshot(null);
       clearPlatformOwnerPreview();
     },
     [organizations, properties, property],
   );
+
+  // Re-checks the current session against /api/auth/me and syncs auth state.
+  // Reused by the initial mount and by the invite-acceptance flow (#12), which
+  // needs to re-evaluate the session right after the server sets its cookie.
+  const refreshAuthSession = useCallback(async () => {
+    try {
+      const response = await fetch("/api/auth/me", { credentials: "include" });
+      if (!response.ok) throw new Error("UNAUTHENTICATED");
+      const data = await response.json();
+      await applyAuthSession(data.user);
+      setAuthStatus("authenticated");
+      setAuthError(null);
+    } catch {
+      setAuthStatus("unauthenticated");
+    }
+  }, [applyAuthSession]);
 
   useEffect(() => {
     let isMounted = true;
@@ -49069,6 +49563,7 @@ export default function App() {
     setAuthStatus("unauthenticated");
     setAuthError(null);
     setPlatformPreviewUser(null);
+    setPlatformPreviewSnapshot(null);
     clearPlatformOwnerPreview();
   }, []);
 
@@ -49926,10 +50421,6 @@ export default function App() {
     showToast(`Support session active (${mode})`, "success");
   };
 
-  useEffect(() => {
-    (window as any).setShowSupportLauncher = setShowSupportLauncher;
-  }, [setShowSupportLauncher]);
-
   const logAudit = (
     operation: AuditRecord["operation"],
     type: AuditRecord["entityType"],
@@ -50084,6 +50575,7 @@ export default function App() {
       setAuthStatus("unauthenticated");
       setAuthError(null);
       setPlatformPreviewUser(null);
+      setPlatformPreviewSnapshot(null);
       clearPlatformOwnerPreview();
       const allowedViews = getAllowedViewsForUser(property, currentUser);
       setView(allowedViews.includes(view) ? view : getDefaultViewForUser(currentUser, property));
@@ -50488,8 +50980,19 @@ export default function App() {
       }
       const normalized = normalizePropertyProvisioning(next);
       if (isPlatformRole(currentUser.role)) {
+        // Snapshot where the operator is RIGHT NOW so "Voltar para Super
+        // Usuário" restores this exact state instead of deriving it from the
+        // previewed owner's property (#10). Persist it alongside the preview
+        // marker so a page refresh while previewing can still restore.
+        const snapshot: PlatformOwnerPreviewSnapshot = {
+          activeOrganizationId,
+          activeScope,
+          view,
+          activePropertyId,
+        };
         setPlatformPreviewUser(currentUser);
-        writePlatformOwnerPreview(normalized.id);
+        setPlatformPreviewSnapshot(snapshot);
+        writePlatformOwnerPreview(normalized.id, snapshot);
       }
       const ownerAccessibleProperties = getAccountOwnerAccessibleProperties(
         normalized,
@@ -50507,7 +51010,16 @@ export default function App() {
         "success",
       );
     },
-    [currentUser, organizations, properties, t],
+    [
+      activeOrganizationId,
+      activePropertyId,
+      activeScope,
+      currentUser,
+      organizations,
+      properties,
+      t,
+      view,
+    ],
   );
 
   const handleReturnToPlatformOwner = useCallback(() => {
@@ -50515,12 +51027,33 @@ export default function App() {
     setCurrentUser(platformPreviewUser);
     setPlatformPreviewUser(null);
     clearPlatformOwnerPreview();
-    setActiveScope("PROPERTY");
     setNetworkScopeNoticeView(null);
-    setActiveOrganizationId(getOrganizationIdForProperty(property));
-    setView("platform-admin");
+    // Restore the operator's EXACT pre-preview state (#10). Prefer the
+    // in-memory snapshot captured on entry; fall back to the persisted one
+    // (covers refresh-while-previewing); only as a last resort derive a safe
+    // default so the operator always lands back in the platform console.
+    const snapshot =
+      platformPreviewSnapshot ?? readPlatformOwnerPreview()?.snapshot ?? null;
+    if (snapshot) {
+      const restoredProperty = properties.find(
+        (item) => item.id === snapshot.activePropertyId,
+      );
+      if (restoredProperty) {
+        const normalizedRestored = normalizePropertyProvisioning(restoredProperty);
+        setActivePropertyId(normalizedRestored.id);
+        setPropertyState(normalizedRestored);
+      }
+      setActiveScope(snapshot.activeScope);
+      setActiveOrganizationId(snapshot.activeOrganizationId);
+      setView(snapshot.view);
+    } else {
+      setActiveScope("PROPERTY");
+      setActiveOrganizationId(getOrganizationIdForProperty(property));
+      setView("platform-admin");
+    }
+    setPlatformPreviewSnapshot(null);
     showToast(t("platform.returnedToPlatformOwner"), "success");
-  }, [platformPreviewUser, property, t]);
+  }, [platformPreviewSnapshot, platformPreviewUser, properties, property, t]);
 
   // Console → SaaS impersonation entry point. When the operator clicks
   // "Entrar como superadmin" in the Platform Console, the Console opens
@@ -50581,7 +51114,11 @@ export default function App() {
         }),
         status: "ACTIVE",
         inviteAcceptedAt: activationProperty.ownerUser?.inviteAcceptedAt || now,
-        lastLoginAt: now,
+        // Do NOT fabricate lastLoginAt at activation time — the owner has not
+        // logged in yet. Leave any pre-existing real value untouched; a genuine
+        // login is what populates it (#13). Fabricating `now` here would render
+        // a fake "último login" in Profile settings.
+        lastLoginAt: activationProperty.ownerUser?.lastLoginAt,
       };
       const next = normalizePropertyProvisioning({
         ...activationProperty,
@@ -50609,6 +51146,10 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    // Defer to the real invite-acceptance flow (#12): when an invite token is
+    // being handled by <AcceptInviteScreen> for an unauthenticated user, this
+    // legacy local-provisioning matcher must not consume/strip the token.
+    if (inviteToken && authStatus !== "authenticated") return;
     const token = new URLSearchParams(window.location.search).get("token");
     if (!token) return;
     const match = properties.find(
@@ -50617,7 +51158,7 @@ export default function App() {
     if (!match) return;
     setActivatingOwnerProperty(normalizePropertyProvisioning(match));
     window.history.replaceState(null, "", window.location.pathname);
-  }, [properties]);
+  }, [authStatus, inviteToken, properties]);
 
   const handleSaveProperty = () => {
     guardAction("Update Property Identity", "setup", "structural", () => {
@@ -51419,6 +51960,44 @@ export default function App() {
     view,
   ]);
 
+  // #12 — invite acceptance takes precedence over login while the user is not
+  // yet authenticated. Rendered even during the initial auth check so an invite
+  // link never flashes the loading/login screen first. Once accepted, the
+  // server cookie is set, we strip the token and re-check the session — landing
+  // the user authenticated.
+  if (inviteToken && authStatus !== "authenticated") {
+    return (
+      <AcceptInviteScreen
+        token={inviteToken}
+        onAccepted={async () => {
+          // Drop the token from the URL so a reload doesn't re-open the flow,
+          // then revalidate the freshly-issued session.
+          if (typeof window !== "undefined") {
+            const url = new URL(window.location.href);
+            url.searchParams.delete(APP_INVITE_QUERY_PARAM);
+            const cleanedPath = url.pathname.startsWith(APP_INVITE_ROUTE)
+              ? "/"
+              : url.pathname;
+            window.history.replaceState(null, "", `${cleanedPath}${url.search}${url.hash}`);
+          }
+          setInviteToken(null);
+          await refreshAuthSession();
+        }}
+        onBackToLogin={() => {
+          if (typeof window !== "undefined") {
+            const url = new URL(window.location.href);
+            url.searchParams.delete(APP_INVITE_QUERY_PARAM);
+            const cleanedPath = url.pathname.startsWith(APP_INVITE_ROUTE)
+              ? "/"
+              : url.pathname;
+            window.history.replaceState(null, "", `${cleanedPath}${url.search}${url.hash}`);
+          }
+          setInviteToken(null);
+        }}
+      />
+    );
+  }
+
   if (authStatus === "checking") {
     return <AuthLoadingScreen />;
   }
@@ -51535,6 +52114,7 @@ export default function App() {
           currentUser={currentUser}
           supportMode={supportMode}
           setSupportMode={setSupportMode}
+          onLaunchSupport={(mode) => setShowSupportLauncher({ mode })}
           logAction={logPlatformAction}
           handleProfileClick={() => setIsProfileSettingsOpen(true)}
           internalUser={internalUser}

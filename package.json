@@ -42,6 +42,7 @@
     "qa:reset:test": "tsx scripts/qa-reset-isolation-smoke.ts",
     "security:test": "tsx scripts/mfa-totp-smoke.ts && tsx scripts/security-smoke.ts && tsx scripts/navigation-isolation-smoke.ts && tsx scripts/operational-hardening-smoke.ts",
     "auth:hardening:test": "tsx scripts/auth-hardening-smoke.ts",
+    "client-invite:test": "tsx scripts/client-invite-smoke.ts",
     "mfa:test": "tsx scripts/mfa-totp-smoke.ts",
     "lgpd:test": "tsx scripts/lgpd-smoke.ts",
     "db:migrate": "tsx scripts/db-migrate.ts",

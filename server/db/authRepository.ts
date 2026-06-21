@@ -34,6 +34,10 @@ export type PersistentUserRow = {
   session_version: number;
   mfa_enabled?: boolean | number;
   mfa_method?: string | null;
+  /** Timestamp of the CURRENT (most recent) successful login, or null. */
+  last_login_at?: string | Date | null;
+  /** Timestamp of the login BEFORE the current one — surfaced as `lastLoginAt`. */
+  previous_login_at?: string | Date | null;
 };
 
 /**
@@ -158,6 +162,14 @@ export type PersistentAuthStore = {
   assessLoginThrottle(input: AuthLoginThrottleInput): Promise<AuthLoginThrottleResult>;
   recordLoginFailure(input: AuthLoginThrottleInput): Promise<AuthLoginThrottleResult>;
   resetLoginThrottle(input: AuthLoginThrottleInput): Promise<void>;
+  /**
+   * Stamp a successful login. Shifts users.last_login_at -> previous_login_at,
+   * then sets last_login_at = now(). Call this on EVERY successful auth (login,
+   * MFA-verified login, invite acceptance) right before building the session so
+   * the subsequently-built auth user exposes `lastLoginAt` = the PREVIOUS login.
+   * Returns the previous login timestamp (ISO) for convenience, or null.
+   */
+  recordLogin(userId: string): Promise<string | null>;
   createSession(user: QaAuthUser): Promise<{ token: string; sessionId: string; expiresAt: Date }>;
   resolveSessionToken(token?: string): Promise<PersistentSessionResolution>;
   revokeSessionToken(token?: string): Promise<PersistentSessionResolution>;
@@ -338,6 +350,12 @@ const normalizeAuditLog = (row: {
   };
 };
 
+const toIsoOrNull = (value?: string | Date | null): string | null => {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+};
+
 const normalizeAuthUser = (user: PersistentUserRow, properties: PersistentPropertyRow[]): QaAuthUser => {
   const securityRole = toSecurityRole(user.security_role);
   const firstProperty = properties[0];
@@ -357,6 +375,11 @@ const normalizeAuthUser = (user: PersistentUserRow, properties: PersistentProper
     activePropertyId: firstProperty?.id,
     preferredLanguage: "pt-BR",
     sessionVersion: Number(user.session_version || 1),
+    // `lastLoginAt` is intentionally the PREVIOUS login, not the current one.
+    // recordLogin() shifts last_login_at -> previous_login_at before stamping
+    // the new login, so by the time the auth payload is built the "previous"
+    // column holds the access right before this one.
+    lastLoginAt: toIsoOrNull(user.previous_login_at),
   };
 };
 
@@ -561,7 +584,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
   const getUserById = async (userId: string) =>
     (db
       .prepare(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
+        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
          FROM users
          WHERE id = ? AND status = 'active' AND deleted_at IS NULL
          LIMIT 1`,
@@ -572,6 +595,24 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     const user = await getUserById(userId);
     if (!user) return null;
     return normalizeAuthUser(user, getPropertiesForUser(user));
+  };
+
+  const recordLogin = async (userId: string): Promise<string | null> => {
+    // Read the current last_login_at FIRST so we can return the value that is
+    // about to become "previous". The shift is a single UPDATE so it is atomic.
+    const before = db
+      .prepare(`SELECT last_login_at FROM users WHERE id = ? LIMIT 1`)
+      .get(userId) as { last_login_at?: string | null } | undefined;
+    const previous = before?.last_login_at ? toIsoOrNull(before.last_login_at) : null;
+    const now = nowIso();
+    db.prepare(
+      `UPDATE users
+          SET previous_login_at = last_login_at,
+              last_login_at = ?,
+              updated_at = ?
+        WHERE id = ?`,
+    ).run(now, now, userId);
+    return previous;
   };
 
   const recordAudit = async (input: PersistentAuditInput) => {
@@ -869,7 +910,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     async findActiveUserByEmail(email: string) {
       const rows = db
         .prepare(
-          `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
+          `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
            FROM users
            WHERE lower(email) = lower(?) AND status = 'active' AND deleted_at IS NULL`,
         )
@@ -881,6 +922,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     assessLoginThrottle,
     recordLoginFailure,
     resetLoginThrottle,
+    recordLogin,
     async createSession(user: QaAuthUser) {
       const token = createOpaqueSessionToken();
       const sessionId = crypto.randomUUID();
@@ -945,7 +987,8 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
 export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAuthStore => {
   const getUserById = async (userId: string) => {
     const result = await pool.query<PersistentUserRow>(
-      `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
+      `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method,
+              last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at
        FROM users
        WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
        LIMIT 1`,
@@ -1055,6 +1098,21 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     const user = await getUserById(userId);
     if (!user) return null;
     return normalizeAuthUser(user, await getPropertiesForUser(user));
+  };
+
+  const recordLogin = async (userId: string): Promise<string | null> => {
+    // RETURNING gives us the OLD last_login_at (the value that just became
+    // "previous") in the same statement, so there is no read-then-write race.
+    const result = await pool.query<{ previous_login_at: string | null }>(
+      `UPDATE users
+          SET previous_login_at = last_login_at,
+              last_login_at = now(),
+              updated_at = now()
+        WHERE id = $1
+      RETURNING previous_login_at::text AS previous_login_at`,
+      [userId],
+    );
+    return toIsoOrNull(result.rows[0]?.previous_login_at ?? null);
   };
 
   const recordAudit = async (input: PersistentAuditInput) => {
@@ -1349,7 +1407,8 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     },
     async findActiveUserByEmail(email: string) {
       const result = await pool.query<PersistentUserRow>(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method
+        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method,
+                last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at
          FROM users
          WHERE lower(email) = lower($1) AND status = 'active' AND deleted_at IS NULL`,
         [email],
@@ -1361,6 +1420,7 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     assessLoginThrottle,
     recordLoginFailure,
     resetLoginThrottle,
+    recordLogin,
     async createSession(user: QaAuthUser) {
       const token = createOpaqueSessionToken();
       const sessionId = crypto.randomUUID();

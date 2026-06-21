@@ -66,6 +66,12 @@ export interface QaAuthUser {
   activePropertyId?: string;
   preferredLanguage?: string;
   sessionVersion: number;
+  /**
+   * ISO timestamp of the user's PREVIOUS login (the access before the current
+   * one), or null/undefined if they have never logged in before. This is NOT
+   * the current session's login — see authRepository.recordLogin().
+   */
+  lastLoginAt?: string | null;
 }
 
 export interface SessionPayload {
@@ -498,6 +504,8 @@ export const safeAuthUser = (user: QaAuthUser) => ({
   activePropertyId: user.activePropertyId,
   preferredLanguage: user.preferredLanguage,
   isPlatformUser: user.securityRole === "SUPER_ADMIN_ROOMIX",
+  // Previous login (penultimate), not the current session. null until 2nd login.
+  lastLoginAt: user.lastLoginAt ?? null,
 });
 
 const scryptAsync = (password: string, salt: string) =>

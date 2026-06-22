@@ -10,6 +10,13 @@ import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
 import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
 import { agentLoopWorker } from "./server/agentLoopWorker.ts";
+import { getAgentLoopStore } from "./server/agents/loops/loopRepository.ts";
+import { runLoopNow } from "./server/agents/loops/loopRuntime.ts";
+import { initAgentLoops } from "./server/agents/loops/loopInit.ts";
+import { verifyLlm } from "./server/agents/llm/verify.ts";
+import { getPublicLLMConfiguration } from "./server/agents/llm/index.ts";
+import type { LoopControlPatch } from "./server/agents/loops/loopRepository.ts";
+import type { LoopMode } from "./server/agents/loops/loopTypes.ts";
 import {
   createConfiguredPaymentGatewayStore,
   encryptToken,
@@ -9283,6 +9290,160 @@ async function startServer() {
   );
 
   // -----------------------------------------------------------------
+  // Operational Loops — durable autonomy control (superadmin-only).
+  //
+  // Every mutation is gated by requirePlatformSuperadmin (SUPER_ADMIN_ROOMIX —
+  // the platform role that represents "agents.manage_autonomy"; there is no
+  // separate Permission entry) and persistently audited with before/after.
+  // ENGINEERING_DRAFT_PR and any external_write are blocked by policy and can
+  // never be enabled through this API. "Run now" creates a persistent job
+  // (agent_loop_runs) — it does not run the loop inside the HTTP request body
+  // beyond invoking the durable runtime.
+  // -----------------------------------------------------------------
+  const LOOP_ID_RE = /^[a-z0-9_-]{1,80}$/i;
+  const API_ALLOWED_LOOP_MODES: ReadonlySet<LoopMode> = new Set<LoopMode>([
+    "DISABLED",
+    "MANUAL",
+    "SCHEDULED_REPORT",
+    "SCHEDULED_INTERNAL_RECOMMENDATIONS",
+    "ENGINEERING_REPORT",
+  ]);
+
+  app.get(
+    "/api/platform/agents/loops",
+    requirePlatformSuperadmin("agents_loops_list", "agent"),
+    asyncRoute(async (req, res) => {
+      const loops = await getAgentLoopStore().listDefinitions();
+      await recordPersistentAudit(req, "agents_loops_list", "agent", "loops", { count: loops.length });
+      res.json({ loops });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_read", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const store = getAgentLoopStore();
+      const definition = await store.getDefinition(loopId);
+      if (!definition) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const runs = await store.listRuns(loopId, 20);
+      res.json({ definition, runs });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/pause-all",
+    requirePlatformSuperadmin("agents_loops_pause_all", "agent"),
+    asyncRoute(async (req, res) => {
+      const paused = await getAgentLoopStore().pauseAll(req.security!.actorUserId);
+      await recordPersistentAudit(req, "agents_loops_pause_all", "agent", "loops", { paused });
+      res.json({ paused });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/:loopId/run",
+    requirePlatformSuperadmin("agents_loop_run_now", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const outcome = await runLoopNow(getAgentLoopStore(), loopId, { triggeredByUser: req.security!.actorUserId });
+      if ("error" in outcome) {
+        sendError(res, 409, outcome.error);
+        return;
+      }
+      await recordPersistentAudit(req, "agents_loop_run_now", "agent", loopId, {
+        status: outcome.run.status,
+        outcome: outcome.run.outcome,
+        escalationRequired: outcome.run.escalationRequired,
+      });
+      res.json({ run: outcome.run });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_control", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const patch: LoopControlPatch = { updatedBy: req.security!.actorUserId };
+      if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+      if (typeof body.killed === "boolean") patch.killed = body.killed;
+      if (typeof body.scheduleIntervalMs === "number" && body.scheduleIntervalMs >= 0) patch.scheduleIntervalMs = body.scheduleIntervalMs;
+      if (body.scheduleIntervalMs === null) patch.scheduleIntervalMs = null;
+      if (typeof body.budgetLimit === "number" && body.budgetLimit >= 0) patch.budgetLimit = body.budgetLimit;
+      if (body.budgetLimit === null) patch.budgetLimit = null;
+      if (typeof body.maxAttempts === "number" && body.maxAttempts >= 1) patch.maxAttempts = body.maxAttempts;
+      if (typeof body.mode === "string") {
+        const mode = body.mode as LoopMode;
+        if (mode === "ENGINEERING_DRAFT_PR") {
+          sendError(res, 403, "LOOP_MODE_BLOCKED_BY_POLICY");
+          return;
+        }
+        if (!API_ALLOWED_LOOP_MODES.has(mode)) {
+          sendError(res, 400, "LOOP_MODE_INVALID");
+          return;
+        }
+        patch.mode = mode;
+      }
+      const store = getAgentLoopStore();
+      const before = await store.getDefinition(loopId);
+      if (!before) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const after = await store.updateControl(loopId, patch);
+      await recordPersistentAudit(req, "agents_loop_control", "agent", loopId, {
+        reason: typeof body.reason === "string" ? String(body.reason).slice(0, 240) : undefined,
+        before: { enabled: before.enabled, mode: before.mode, killed: before.killed, scheduleIntervalMs: before.scheduleIntervalMs, budgetLimit: before.budgetLimit, maxAttempts: before.maxAttempts },
+        after: after ? { enabled: after.enabled, mode: after.mode, killed: after.killed, scheduleIntervalMs: after.scheduleIntervalMs, budgetLimit: after.budgetLimit, maxAttempts: after.maxAttempts } : null,
+      });
+      res.json({ definition: after });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/llm/status",
+    requirePlatformSuperadmin("agents_llm_status", "agent"),
+    asyncRoute(async (_req, res) => {
+      res.json({ llm: getPublicLLMConfiguration() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/llm/verify",
+    requirePlatformSuperadmin("agents_llm_verify", "agent"),
+    asyncRoute(async (req, res) => {
+      const result = await verifyLlm();
+      await recordPersistentAudit(req, "agents_llm_verify", "agent", "llm", {
+        provider: result.provider,
+        model: result.model,
+        ok: result.ok,
+        mode: result.mode,
+        latencyMs: result.latencyMs,
+        fallbackActive: result.fallbackActive,
+      });
+      res.json({ result });
+    }),
+  );
+
+  // -----------------------------------------------------------------
   // Agent runtime endpoints — initial, safe, read-only.
   //
   // Contract:
@@ -10392,6 +10553,7 @@ async function startServer() {
     if (communicationAutomationWorker.start()) {
       console.log("Roomix communication automation worker started.");
     }
+    void initAgentLoops();
     if (agentLoopWorker.start()) {
       console.log("Roomix agent operational-loop worker started.");
     }

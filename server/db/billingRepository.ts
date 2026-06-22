@@ -10,6 +10,8 @@ import {
   createConfiguredCommercialRequestStore,
   type CommercialRequestRecord,
 } from "./commercialRequestsRepository.ts";
+// Fonte única de métricas financeiras (Billing & Payments Core, Fase A).
+import { computeInvoiceMetrics, type InvoiceMetricInput, type InvoiceStatus } from "../billing/billingMetrics.ts";
 
 export type BillingInvoiceStatus = "draft" | "open" | "paid" | "overdue" | "cancelled" | "void";
 export type BillingCycle = "monthly" | "annual";
@@ -98,6 +100,16 @@ export type BillingSummary = {
     open: number;
     overdue: number;
     cancelled: number;
+  };
+  // Métricas em moeda calculadas pelo serviço ÚNICO (billingMetrics) — Faturado/
+  // Recebido (só com evidência)/Em aberto/Vencidos. Aditivo; consumidores antigos
+  // ignoram. MRR é tenant-level (Console), não entra no resumo por-propriedade.
+  financialMetrics: {
+    faturado: number;
+    recebido: number;
+    emAberto: number;
+    vencidos: number;
+    currency: string;
   };
   addOns: BillingAddonPublic[];
   paymentDisclaimer: string;
@@ -458,6 +470,16 @@ const buildSummaryFromParts = (
       note: "Previsao calculada a partir do plano atual; ainda nao e uma fatura emitida.",
     },
     invoiceSummary: invoiceSummary(invoices),
+    financialMetrics: computeInvoiceMetrics(
+      invoices.map<InvoiceMetricInput>((inv) => ({
+        status: inv.status as InvoiceStatus,
+        amount: inv.amount,
+        dueAt: inv.dueAt,
+        paidAt: inv.paidAt,
+      })),
+      Date.now(),
+      row.property_currency || "BRL",
+    ),
     addOns,
     paymentDisclaimer: PAYMENT_DISCLAIMER,
   };

@@ -178,7 +178,7 @@ const canonicalize = (value: unknown): unknown => {
   return value;
 };
 
-const computePayloadHash = (actionType: string, tenantId: string, propertyId: string | null, payload: Record<string, unknown>) => {
+export const computePayloadHash = (actionType: string, tenantId: string, propertyId: string | null, payload: Record<string, unknown>) => {
   const canonical = JSON.stringify(canonicalize(payload ?? {}));
   return crypto
     .createHash("sha256")

@@ -217,6 +217,7 @@ import {
 } from "./components/BookingEngineAdminView";
 import { PaymentGatewaySettings } from "./components/PaymentGatewaySettings";
 import { BillingPlanPanel } from "./components/BillingPlanPanel";
+import { BillingPlanPage } from "./components/billing/saas";
 import { ReservationPaymentBlock } from "./components/ReservationPaymentBlock";
 import {
   RoomixAgentWidget,
@@ -24433,11 +24434,18 @@ const PropertySetup = ({
           )}
 
           {activeTab === "plan" && (
-            <BillingPlanPanel
-              propertyId={property.id}
-              showToast={showToast}
-              isReadOnly={isReadOnly}
-            />
+            <div className="space-y-8">
+              <BillingPlanPanel
+                propertyId={property.id}
+                showToast={showToast}
+                isReadOnly={isReadOnly}
+              />
+              <BillingPlanPage
+                onRequestPlanChange={() =>
+                  showToast(t("setup.plan.upgradePortalToast"), "info")
+                }
+              />
+            </div>
           )}
 
           {activeTab === "imports" && (
@@ -28640,7 +28648,7 @@ const RateAutomationWorkspace = ({
                       ["Virar modelo", "Criação de modelo a partir de exceção será tratada na Biblioteca.", true],
                     ].map(([label, message, disabled]) => (
                       <button
-                        key={label}
+                        key={String(label)}
                         type="button"
                         disabled={Boolean(disabled)}
                         title={String(message)}

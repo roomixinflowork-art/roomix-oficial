@@ -82,6 +82,47 @@ const ACTION_CATALOG: ApprovalActionDefinition[] = [
     riskLevel: "high",
     description: "Resolve an open overbooking incident via the existing resolution service. Deferred — not wired in Phase 1.",
   },
+  // Billing & Payments Core (Fase A) — ações financeiras sensíveis do Domínio A
+  // (assinatura Roomix). Catalogadas como DEFERRED (wired:false, sem `execute`):
+  // aparecem como "exige aprovação humana" e o dispatcher devolve ACTION_NOT_WIRED
+  // se alguém tentar executá-las. Serão ligadas em fases futuras (executor +
+  // auditoria + evidência). NUNCA tocam o Domínio B (pagamentos dos hotéis).
+  {
+    actionType: "billing.invoice.issue",
+    wired: false,
+    riskLevel: "medium",
+    description: "Emitir fatura manual da assinatura Roomix. Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
+  {
+    actionType: "billing.plan.change",
+    wired: false,
+    riskLevel: "medium",
+    description: "Alterar plano de uma assinatura Roomix. Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
+  {
+    actionType: "billing.invoice.mark_paid",
+    wired: false,
+    riskLevel: "high",
+    description: "Baixa manual de fatura como paga (somente com evidencia valida). Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
+  {
+    actionType: "billing.invoice.cancel",
+    wired: false,
+    riskLevel: "medium",
+    description: "Cancelar/anular uma fatura da assinatura Roomix. Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
+  {
+    actionType: "billing.writeoff",
+    wired: false,
+    riskLevel: "high",
+    description: "Baixa contabil (write-off) de fatura inadimplente. Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
+  {
+    actionType: "billing.refund",
+    wired: false,
+    riskLevel: "high",
+    description: "Reembolso de cobranca da assinatura Roomix. Deferred — exige aprovacao humana; sem efeito real na Fase A.",
+  },
 ];
 
 const CATALOG_BY_TYPE = new Map(ACTION_CATALOG.map((def) => [def.actionType, def]));

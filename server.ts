@@ -172,6 +172,29 @@ import {
   dispatchApprovedAction,
   listApprovalActionCatalog,
 } from "./server/approvalDispatcher.ts";
+// --- Roomix Billing & Payments (006) I6 — montagem cirúrgica das rotas billing ---
+// Registradores ISOLADOS (cada um anexa seus PRÓPRIOS middlewares escopados:
+// express.raw p/ webhook, express.json p/ rotas internas) + conectores reais.
+// Providers DESABILITADOS por padrão: as rotas existem, mas os serviços recusam
+// (lançam código sanitizado) sem flags/approval; ZERO chamada externa no boot.
+import { registerStripeBillingRoutes } from "./server/billing/stripe/http/registerStripeBillingRoutes.ts";
+import { registerBillingRoutes } from "./server/billing/http/registerBillingRoutes.ts";
+import { registerStripeSandboxExecutionRoutes } from "./server/billing/stripe/http/registerStripeSandboxExecutionRoutes.ts";
+import { registerBtgRoutes } from "./server/billing/btg/http/registerBtgRoutes.ts";
+import { createStripeInvoiceApplier } from "./server/billing/stripe/stripeInvoiceApplier.ts";
+import { createStripeCheckoutService } from "./server/billing/stripe/stripeCheckoutService.ts";
+import { createStripeCustomerPortalService } from "./server/billing/stripe/stripeCustomerPortalService.ts";
+import { createStripeReconciliationService } from "./server/billing/stripe/stripeReconciliationService.ts";
+import { createConfiguredBillingExternalEventsStore } from "./server/db/billingExternalEventsRepository.ts";
+import { createConfiguredBillingExternalRefsStore } from "./server/db/billingExternalRefsRepository.ts";
+import { createConfiguredBillingPlanPriceMapStore } from "./server/db/billingPlanPriceMapRepository.ts";
+import { createConfiguredBillingReadModelsStore } from "./server/billing/billingReadModels.ts";
+import { createConfiguredBillingProvisioningOperationsStore } from "./server/db/billingProvisioningOperationsRepository.ts";
+import { createBtgOAuthService } from "./server/billing/btg/btgOAuth.ts";
+import { createBtgProvider } from "./server/billing/btg/btgProvider.ts";
+import { loadBtgConfig } from "./server/billing/btg/btgConfig.ts";
+import { recordPersistentAuditLog } from "./server/db/tenantRepository.ts";
+import { openRoomixDatabase as openRoomixDatabaseForBilling } from "./server/db/database.ts";
 
 dotenv.config();
 
@@ -2084,6 +2107,121 @@ async function startServer() {
   app.use(securityHeaders);
   app.use(applyCors(allowedOrigins));
   app.use(csrfProtection(allowedOrigins));
+
+  // ===========================================================================
+  // Roomix Billing & Payments Production Delivery (006) — I6: MONTAGEM CIRÚRGICA
+  // ===========================================================================
+  // Registra os webhooks billing com corpo BRUTO (express.raw ESCOPADO à rota)
+  // ANTES do express.json() GLOBAL logo abaixo — assim a assinatura do webhook é
+  // verificada sobre os bytes EXATOS recebidos (o JSON global re-serializaria o
+  // corpo e quebraria a verificação). Cada registrador anexa seus PRÓPRIOS
+  // middlewares escopados (raw p/ webhook; json+auth p/ rotas internas), portanto
+  // o express.json() global NÃO afeta nenhuma destas rotas; as rotas internas/SaaS
+  // ficam em /billing/* e /internal/billing/* (FORA de /api) e revalidam RBAC na
+  // entrada via o authMiddleware injetado (authenticatePersistentRequired) + os
+  // authorizers (superadmin/tenant). Providers DESABILITADOS por padrão: sem flags/
+  // approval os serviços recusam (código sanitizado) e ZERO chamada externa ocorre.
+  //
+  // CSRF: o csrfProtection acima só bloqueia POST quando há header Origin fora da
+  // allowlist; webhooks server-to-server (Stripe/BTG) não enviam Origin e passam.
+  {
+    // Conectores reais do webhook Stripe (DB-backed, dual-provider): resolvem o
+    // vínculo local (billing_external_refs) e aplicam a baixa via invoiceState
+    // (autoridade). applyInvoicePaid só marca paid com evidência + vínculo + valor
+    // compatível; idempotente. Sem mutar Domínio B.
+    const stripeInvoiceApplier = createStripeInvoiceApplier();
+    const billingExternalEventsStore = createConfiguredBillingExternalEventsStore();
+    const billingExternalRefsStore = createConfiguredBillingExternalRefsStore();
+    const billingPlanPriceMapStore = createConfiguredBillingPlanPriceMapStore();
+
+    // Auditoria persistente sanitizada — reusa recordPersistentAuditLog (SQLite).
+    // O webhook nunca tem AuthContext; o escopo do audit vem dos próprios dados.
+    const persistBillingAudit = (action: string, metadata: Record<string, unknown>) => {
+      try {
+        recordPersistentAuditLog(openRoomixDatabaseForBilling(), {
+          actorRole: "SYSTEM",
+          action,
+          entityType: "billing_external_event",
+          metadata,
+        });
+      } catch {
+        /* auditoria nunca derruba a rota */
+      }
+    };
+
+    // Serviços Stripe (gated): refsStore/planPriceMap reais; sem fetch injetado o
+    // serviço usa o global apenas QUANDO os gates abrem (flags on) — desabilitado
+    // por padrão, então nenhuma rede ocorre.
+    const stripeCheckoutService = createStripeCheckoutService({
+      refsStore: billingExternalRefsStore,
+      planPriceMapStore: billingPlanPriceMapStore,
+    });
+    const stripeCustomerPortalService = createStripeCustomerPortalService({});
+    const stripeReconciliationService = createStripeReconciliationService({
+      refsStore: billingExternalRefsStore,
+    });
+
+    // (1) Stripe: webhook (raw, ANTES do json global) + rotas internas (json+auth
+    //     escopados; SUPER_ADMIN_ROOMIX via superadminAuthorizer).
+    registerStripeBillingRoutes(app, {
+      rawBodyMiddleware: () => express.raw({ type: "application/json" }),
+      jsonBodyMiddleware: () => express.json({ limit: "8kb" }),
+      authMiddleware: authenticatePersistentRequired,
+      webhook: {
+        eventsStore: billingExternalEventsStore,
+        refsStore: billingExternalRefsStore,
+        resolveLocalInvoice: stripeInvoiceApplier.resolveLocalInvoice,
+        applyInvoicePaid: stripeInvoiceApplier.applyInvoicePaid,
+        recordAudit: persistBillingAudit,
+      },
+      checkoutService: stripeCheckoutService,
+      customerPortalService: stripeCustomerPortalService,
+      reconciliationService: stripeReconciliationService,
+    });
+
+    // (2) Billing gerais (SaaS tenant-scoped + Console). express.json escopado.
+    registerBillingRoutes(app, {
+      jsonBodyMiddleware: () => express.json({ limit: "8kb" }),
+      saasAuthMiddleware: authenticatePersistentRequired,
+      consoleAuthMiddleware: authenticatePersistentRequired,
+      readModels: createConfiguredBillingReadModelsStore(),
+    });
+
+    // (3) Execução controlada sandbox (dry-run; SUPER_ADMIN_ROOMIX). Auditoria de
+    //     intenção persistente OBRIGATÓRIA (fail-closed) via recordPersistentAuditLog.
+    registerStripeSandboxExecutionRoutes(app, {
+      jsonBodyMiddleware: () => express.json({ limit: "1kb" }),
+      authMiddleware: authenticatePersistentRequired,
+      operationsStore: createConfiguredBillingProvisioningOperationsStore(),
+      persistAudit: (event) => {
+        // ExecutionIntentAuditEvent carrega o ator dentro de `metadata` (strings
+        // sanitizadas); não há campos actor* separados no evento.
+        recordPersistentAuditLog(openRoomixDatabaseForBilling(), {
+          action: event.action,
+          entityType: event.entityType,
+          entityId: event.entityId,
+          severity: event.outcome === "allowed" ? "info" : "warning",
+          metadata: { ...event.metadata, outcome: event.outcome },
+        });
+      },
+    });
+
+    // (4) BTG: webhook (raw, ANTES do json global) + rotas internas. Providers de
+    //     cobrança em capability-detection (awaiting_btg_enablement) até endpoint
+    //     oficial; OAuth standards-based. DESABILITADO por padrão (BTG_ENABLED off).
+    const btgConfig = loadBtgConfig();
+    registerBtgRoutes(app, {
+      rawBodyMiddleware: () => express.raw({ type: "application/json" }),
+      jsonBodyMiddleware: () => express.json({ limit: "8kb" }),
+      authMiddleware: authenticatePersistentRequired,
+      oauthService: createBtgOAuthService({ config: btgConfig }),
+      provider: createBtgProvider({ config: btgConfig }),
+      config: btgConfig,
+      eventsStore: billingExternalEventsStore,
+      recordAudit: persistBillingAudit,
+    });
+  }
+
   app.use(
     express.json({
       limit: process.env.ROOMIX_JSON_BODY_LIMIT || "1mb",

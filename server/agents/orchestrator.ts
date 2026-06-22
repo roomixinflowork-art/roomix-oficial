@@ -1,7 +1,12 @@
 import { SecurityError, type AuthContext } from "../security.ts";
-import { canUseAgentTool, selectRoomixAgent } from "./agentRegistry.ts";
+import { selectRoomixAgent } from "./agentRegistry.ts";
 import { createAgentLlmProvider } from "./providers.ts";
-import { executeAgentTool } from "./tools.ts";
+import { runAgentToolViaGateway } from "./toolGateway.ts";
+import {
+  buildAgentExecutionContext,
+  type AgentExecutionContext,
+  type AgentRequestMeta,
+} from "./executionContext.ts";
 import type {
   AgentActionProposal,
   AgentActionSuggestion,
@@ -139,50 +144,36 @@ const toolInputFor = (toolName: RoomixAgentToolName, propertyId?: string) =>
     ? { scope: "codebase" }
     : { propertyId };
 
-const shouldRunTool = (
-  agent: AgentDefinition,
-  toolName: RoomixAgentToolName,
-  authContext: AuthContext,
-  propertyId?: string,
-) => {
-  return agent.allowedTools.includes(toolName) && canUseAgentTool({
-    agentCode: agent.code,
-    toolName,
-    authContext,
-    propertyId,
-  });
-};
-
 const runAllowedTools = async ({
   agent,
   stores,
-  authContext,
+  exec,
   clientContext,
   runId,
 }: {
   agent: AgentDefinition;
   stores: AgentStoreDependencies;
-  authContext: AuthContext;
+  exec: AgentExecutionContext;
   clientContext: AgentChatContext;
   runId: string;
 }) => {
   const results: AgentToolResult[] = [];
   for (const toolName of agent.allowedTools) {
-    if (!shouldRunTool(agent, toolName, authContext, clientContext.propertyId)) continue;
     try {
-      results.push(
-        await executeAgentTool(
-          {
-            authContext,
-            runId,
-            agentCode: agent.code,
-            propertyId: clientContext.propertyId,
-            stores,
-          },
-          toolName,
-          toolInputFor(toolName, clientContext.propertyId),
-        ),
-      );
+      // Every tool call goes through the central Tool Gateway. It resolves
+      // the tool against the internal registry, classifies the action,
+      // blocks unknown/disabled/external_write, and enforces RBAC/scope
+      // from the TRUSTED execution context (never the client body).
+      const { decision, result } = await runAgentToolViaGateway({
+        exec,
+        agentCode: agent.code,
+        tool: toolName,
+        input: toolInputFor(toolName, clientContext.propertyId),
+        stores,
+        runId,
+      });
+      if (!decision.allowed || !result) continue;
+      results.push(result);
     } catch (error) {
       if (error instanceof SecurityError) throw error;
       results.push({
@@ -923,10 +914,12 @@ export const runRoomixAgentChat = async ({
   body,
   authContext,
   stores,
+  requestMeta,
 }: {
   body: AgentChatRequestBody;
   authContext: AuthContext;
   stores: AgentStoreDependencies;
+  requestMeta?: AgentRequestMeta;
 }): Promise<AgentChatResponse> => {
   const message = validateMessage(body);
   validateSafeIntent(message, authContext);
@@ -941,6 +934,14 @@ export const runRoomixAgentChat = async ({
     authContext: scopedAuthContext,
   });
 
+  // Trusted, immutable execution context. Scope comes from the server-resolved
+  // AuthContext (assertUserPropertyAccess already ran) — never from the body.
+  const exec = buildAgentExecutionContext(scopedAuthContext, {
+    agentCode: agent.code,
+    hotelId: clientContext.propertyId,
+    ...(requestMeta || {}),
+  });
+
   const ids = await stores.auditStore.startRun({
     context: scopedAuthContext,
     agentCode: agent.code,
@@ -953,7 +954,7 @@ export const runRoomixAgentChat = async ({
   const toolResults = await runAllowedTools({
     agent,
     stores,
-    authContext: scopedAuthContext,
+    exec,
     clientContext,
     runId: ids.runId,
   });

@@ -3625,10 +3625,17 @@ async function startServer() {
     "/api/agent/chat",
     asyncRoute(async (req, res) => {
       try {
+        // Explicit auth at the route (defense in depth on top of the global
+        // /api gate). The agent never trusts the body for identity/scope.
+        if (!req.security) {
+          sendError(res, 401, "AGENT_UNAUTHENTICATED");
+          return;
+        }
         const response = await runRoomixAgentChat({
           body: req.body || {},
-          authContext: req.security!,
+          authContext: req.security,
           stores: getAgentStoreDependencies(),
+          requestMeta: { source: "api/agent/chat" },
         });
         const agentPropertyId =
           typeof req.body?.context?.propertyId === "string"

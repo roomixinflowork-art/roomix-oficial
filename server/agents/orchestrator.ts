@@ -1,6 +1,6 @@
 import { SecurityError, type AuthContext } from "../security.ts";
 import { selectRoomixAgent } from "./agentRegistry.ts";
-import { createAgentLlmProvider } from "./providers.ts";
+import { createLLMProvider } from "./llm/index.ts";
 import { runAgentToolViaGateway } from "./toolGateway.ts";
 import {
   buildAgentExecutionContext,
@@ -958,7 +958,7 @@ export const runRoomixAgentChat = async ({
     clientContext,
     runId: ids.runId,
   });
-  const provider = createAgentLlmProvider();
+  const provider = createLLMProvider();
   const deterministicStatus = deriveStatus(toolResults);
   const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus);
   const deterministicBlocks = buildDeterministicBlocks({

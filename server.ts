@@ -9,6 +9,7 @@ import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
 import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
+import { agentLoopWorker } from "./server/agentLoopWorker.ts";
 import {
   createConfiguredPaymentGatewayStore,
   encryptToken,
@@ -10391,10 +10392,14 @@ async function startServer() {
     if (communicationAutomationWorker.start()) {
       console.log("Roomix communication automation worker started.");
     }
+    if (agentLoopWorker.start()) {
+      console.log("Roomix agent operational-loop worker started.");
+    }
   });
 
   const shutdown = async (signal: NodeJS.Signals) => {
     console.log(`Roomix app received ${signal}; stopping workers and HTTP server.`);
+    await agentLoopWorker.stop();
     await communicationAutomationWorker.stop();
     await channelManagerOutboxWorker.stop();
     server.close(() => process.exit(0));

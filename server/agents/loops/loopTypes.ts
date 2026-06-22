@@ -146,6 +146,7 @@ export type LoopSeed = {
   kind: LoopKind;
   mode: LoopMode;
   scheduleIntervalMs: number | null;
+  enabled?: boolean;
   maxAttempts?: number;
   budgetLimit?: number | null;
   tenantScope?: string;

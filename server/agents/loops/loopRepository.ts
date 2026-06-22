@@ -152,15 +152,17 @@ export const createSqliteAgentLoopStore = (
   async ensureSeeds(seeds) {
     return runSafely(undefined as void, () => {
       const ts = nowIso();
+      const scheduled = (m: LoopMode) => m !== "DISABLED" && m !== "MANUAL";
       for (const s of seeds) {
+        const nextRunAt = s.enabled && scheduled(s.mode) ? ts : null;
         db.prepare(
           `INSERT INTO agent_loop_definitions
-            (id, agent_id, name, kind, status, mode, enabled, killed, schedule_interval_ms, max_attempts, budget_limit, tenant_scope, metadata_json, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            (id, agent_id, name, kind, status, mode, enabled, killed, schedule_interval_ms, next_run_at, max_attempts, budget_limit, tenant_scope, metadata_json, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(id) DO NOTHING`,
         ).run(
-          s.id, s.agentId, s.name, s.kind, "idle", s.mode, 0, 0,
-          s.scheduleIntervalMs ?? null, s.maxAttempts ?? 3, s.budgetLimit ?? null,
+          s.id, s.agentId, s.name, s.kind, "idle", s.mode, s.enabled ? 1 : 0, 0,
+          s.scheduleIntervalMs ?? null, nextRunAt, s.maxAttempts ?? 3, s.budgetLimit ?? null,
           s.tenantScope ?? "platform", JSON.stringify(s.metadata ?? {}), ts, ts,
         );
       }
@@ -286,14 +288,16 @@ export const createPostgresAgentLoopStore = (
   async ensureSeeds(seeds) {
     return runSafely(undefined as void, async () => {
       const ts = nowIso();
+      const scheduled = (m: LoopMode) => m !== "DISABLED" && m !== "MANUAL";
       for (const s of seeds) {
+        const nextRunAt = s.enabled && scheduled(s.mode) ? ts : null;
         await pool.query(
           `INSERT INTO agent_loop_definitions
-            (id, agent_id, name, kind, status, mode, enabled, killed, schedule_interval_ms, max_attempts, budget_limit, tenant_scope, metadata_json, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15)
+            (id, agent_id, name, kind, status, mode, enabled, killed, schedule_interval_ms, next_run_at, max_attempts, budget_limit, tenant_scope, metadata_json, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16)
            ON CONFLICT (id) DO NOTHING`,
-          [s.id, s.agentId, s.name, s.kind, "idle", s.mode, false, false,
-            s.scheduleIntervalMs ?? null, s.maxAttempts ?? 3, s.budgetLimit ?? null,
+          [s.id, s.agentId, s.name, s.kind, "idle", s.mode, Boolean(s.enabled), false,
+            s.scheduleIntervalMs ?? null, nextRunAt, s.maxAttempts ?? 3, s.budgetLimit ?? null,
             s.tenantScope ?? "platform", JSON.stringify(s.metadata ?? {}), ts, ts],
         );
       }

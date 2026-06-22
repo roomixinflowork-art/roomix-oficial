@@ -21,6 +21,16 @@ const { runConfiguredMigrations } = await import("../server/db/migrate.ts");
 const { createConfiguredAgentLoopStore } = await import("../server/agents/loops/loopRepository.ts");
 const { runLoopNow, runDueLoops, registerLoopExecutor } = await import("../server/agents/loops/loopRuntime.ts");
 const loopTypes = await import("../server/agents/loops/loopTypes.ts");
+const {
+  registerAllLoopExecutors,
+  SYSTEM_READINESS_LOOP_ID,
+  SECURITY_COMPLIANCE_LOOP_ID,
+  PROPERTY_OPS_LOOP_ID,
+  ENGINEERING_REPORT_LOOP_ID,
+} = await import("../server/agents/loops/loopExecutors.ts");
+const { OPERATIONAL_LOOP_SEEDS } = await import("../server/agents/loops/loopSeeds.ts");
+const { verifyLlm } = await import("../server/agents/llm/verify.ts");
+void loopTypes;
 
 type LoopExecutionResult = Awaited<ReturnType<Parameters<typeof registerLoopExecutor>[1]>>;
 
@@ -122,6 +132,29 @@ const run = async () => {
   await store.updateControl(B, { enabled: true, mode: "SCHEDULED_REPORT", updatedBy: "t" });
   const paused = await store.pauseAll("t");
   ok("pauseAll disabled enabled loops", paused >= 1 && (await store.getDefinition(B))?.enabled === false);
+
+  // ---- Real executors (Workstream A) + LLM verify (Workstream B) ----
+  registerAllLoopExecutors();
+  await store.ensureSeeds(OPERATIONAL_LOOP_SEEDS);
+
+  const TAXONOMY = ["healthy", "degraded", "no_configuration", "incomplete", "unavailable", "insufficient_data", "not_confirmed"];
+  const sysRun = await runLoopNow(store, SYSTEM_READINESS_LOOP_ID, { triggeredByUser: "tester" });
+  ok("system readiness produced module results", "run" in sysRun && sysRun.run.modules.length >= 16);
+  ok("system readiness has a valid status", "run" in sysRun && ["healthy", "findings", "degraded"].includes(sysRun.run.status));
+  ok("readiness uses the official taxonomy", "run" in sysRun && sysRun.run.modules.every((m) => TAXONOMY.includes(m.readiness)));
+
+  const secRun = await runLoopNow(store, SECURITY_COMPLIANCE_LOOP_ID, { triggeredByUser: "tester" });
+  ok("security compliance ran with a summary", "run" in secRun && Boolean(secRun.run.summary));
+
+  const propRun = await runLoopNow(store, PROPERTY_OPS_LOOP_ID, { triggeredByUser: "tester" });
+  ok("property ops ran with internal findings", "run" in propRun && propRun.run.findings.length >= 1);
+
+  const engRun = await runLoopNow(store, ENGINEERING_REPORT_LOOP_ID, { triggeredByUser: "tester" });
+  ok("engineering report is honest (executor not configured)", "run" in engRun && String(engRun.run.summary).includes("Executor de engenharia não configurado"));
+
+  const llm = await verifyLlm();
+  ok("llm verify uses safe fallback (no key)", llm.provider === "mock" && llm.willCallUpstream === false && llm.mode === "fallback" && llm.ok === true);
+  ok("llm verify exposes no secret", !/sk-|api_key|secret|bearer|token/i.test(JSON.stringify(llm)));
 
   // eslint-disable-next-line no-console
   console.log(`[agent:loops:test] ${passed} durable-loop checks passed.`);

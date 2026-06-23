@@ -28,6 +28,10 @@
     {
       "path": "/api/internal/cron/expire-manual-payments",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/internal/cron/agent-loops-run",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

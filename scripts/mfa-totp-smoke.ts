@@ -193,9 +193,8 @@ try {
   );
   assert.equal(meBefore.user.mfaEnabled, false, "mfaEnabled must be false before enrollment");
 
-  // === 2. Enroll → returns secret, otpauth URI, plaintext recovery codes ====
+  // === 2. Enroll → returns otpauth URI, plaintext recovery codes ============
   const enroll = await expectJson<{
-    secret: string;
     otpauthUri: string;
     recoveryCodes: string[];
     recoveryCodeHashes: string[];
@@ -204,10 +203,10 @@ try {
     200,
     "enroll",
   );
-  assert(enroll.secret && enroll.secret.length >= 16, "enroll must return a base32 secret");
   // Label is URL-encoded, so "Roomix:email" becomes "Roomix%3Aemail".
   assert(enroll.otpauthUri.startsWith("otpauth://totp/Roomix%3A"), "enroll must return an otpauth URI");
-  assert(enroll.otpauthUri.includes(`secret=${enroll.secret}`), "otpauth URI must carry the secret");
+  const enrollSecret = new URL(enroll.otpauthUri).searchParams.get("secret") || "";
+  assert(enrollSecret.length >= 16, "otpauth URI must carry the base32 secret");
   assert(enroll.otpauthUri.includes("issuer=Roomix"), "otpauth URI must carry the issuer");
   assert.equal(enroll.recoveryCodes.length, 10, "enroll must return 10 recovery codes");
   assert.equal(enroll.recoveryCodeHashes.length, 10, "enroll must return 10 recovery code hashes");
@@ -231,7 +230,7 @@ try {
     "verify-setup bad code fails",
   );
 
-  const goodSetupCode = generateTotp(enroll.secret);
+  const goodSetupCode = generateTotp(enrollSecret);
   const verifySetup = await expectJson<{ mfaEnabled: boolean; mfaMethod: string }>(
     await api("/api/auth/mfa/verify-setup", {
       method: "POST",
@@ -272,7 +271,7 @@ try {
     "verify-login wrong code fails",
   );
 
-  const loginCode = generateTotp(enroll.secret);
+  const loginCode = generateTotp(enrollSecret);
   const verifyLoginResponse = await api("/api/auth/mfa/verify-login", {
     method: "POST",
     headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.11" },
@@ -288,7 +287,7 @@ try {
     await api("/api/auth/mfa/verify-login", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.11" },
-      body: JSON.stringify({ challengeId, code: generateTotp(enroll.secret) }),
+      body: JSON.stringify({ challengeId, code: generateTotp(enrollSecret) }),
     }),
     401,
     "consumed challenge cannot be replayed",
@@ -334,7 +333,7 @@ try {
     await api("/api/auth/mfa/disable", {
       method: "POST",
       headers: { cookie: enrolleeCookie, "content-type": "application/json" },
-      body: JSON.stringify({ code: generateTotp(enroll.secret) }),
+      body: JSON.stringify({ code: generateTotp(enrollSecret) }),
     }),
     200,
     "disable with valid code succeeds",
@@ -348,16 +347,18 @@ try {
   // === 8. admin reset clears another user's MFA =============================
   // Re-enroll the enrollee so the admin has something to reset.
   const reCookie = postDisableLogin.setCookie.split(";")[0];
-  const reEnroll = await expectJson<{ secret: string; recoveryCodeHashes: string[] }>(
+  const reEnroll = await expectJson<{ otpauthUri: string; recoveryCodeHashes: string[] }>(
     await api("/api/auth/mfa/enroll", { method: "POST", headers: { cookie: reCookie } }),
     200,
     "re-enroll",
   );
+  const reEnrollSecret = new URL(reEnroll.otpauthUri).searchParams.get("secret") || "";
+  assert(reEnrollSecret.length >= 16, "re-enroll otpauth URI must carry the base32 secret");
   await expectJson(
     await api("/api/auth/mfa/verify-setup", {
       method: "POST",
       headers: { cookie: reCookie, "content-type": "application/json" },
-      body: JSON.stringify({ code: generateTotp(reEnroll.secret), recoveryCodeHashes: reEnroll.recoveryCodeHashes }),
+      body: JSON.stringify({ code: generateTotp(reEnrollSecret), recoveryCodeHashes: reEnroll.recoveryCodeHashes }),
     }),
     200,
     "re-enroll verify-setup",
@@ -402,7 +403,7 @@ try {
       assert(actions.includes(expected), `audit_logs must include ${expected}`);
     }
     const serialized = JSON.stringify(rows);
-    assert(!serialized.includes(enroll.secret), "audit logs must never contain the raw TOTP secret");
+    assert(!serialized.includes(enrollSecret), "audit logs must never contain the raw TOTP secret");
     for (const code of enroll.recoveryCodes) {
       assert(!serialized.includes(code), "audit logs must never contain a plaintext recovery code");
     }

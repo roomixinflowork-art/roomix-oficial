@@ -1,0 +1,41 @@
+# Agent Foundation Hardening — executable gate.
+#
+# Runs the deterministic agent safety/regression suite plus typecheck and
+# build. The suite needs NO API key and makes NO external call, so it is
+# fully reproducible in CI and locally via `npm run test:agents`.
+#
+# NOTE: project memory indicates the repo's existing CI historically does
+# not run tests; this workflow adds the minimal, scoped gate for the agent
+# foundation. Pre-existing failures elsewhere are out of scope for this gate.
+name: Agent Foundation Gate
+
+on:
+  pull_request:
+    paths:
+      - "server/agents/**"
+      - "server/agentServicePrincipal.ts"
+      - "server/approvalDispatcher.ts"
+      - "server/db/approvalRequestsRepository.ts"
+      - "scripts/agent-*.ts"
+      - "scripts/approvals-smoke.ts"
+      - "docs/agents/**"
+      - ".github/workflows/agent-hardening-gate.yml"
+  workflow_dispatch: {}
+
+jobs:
+  agent-foundation-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck / lint
+        run: npm run lint
+      - name: Agent safety & regression suite (no API key, no external calls)
+        run: npm run test:agents
+      - name: Build app
+        run: npm run build:app

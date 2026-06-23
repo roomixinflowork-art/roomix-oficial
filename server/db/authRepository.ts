@@ -212,11 +212,11 @@ export type PersistentAuthStore = {
   /** Look up a pending, unexpired challenge by id (no state mutation). */
   getMfaChallenge(challengeId: string): Promise<MfaChallengeRecord | null>;
   /** Increment the attempt counter for a challenge; returns the new count. */
-  incrementMfaChallengeAttempts(challengeId: string): Promise<number>;
+  incrementMfaChallengeAttempts(challengeId: string, tenantId: string): Promise<number>;
   /** Mark a challenge as approved+consumed so it can never be replayed. */
-  consumeMfaChallenge(challengeId: string): Promise<void>;
+  consumeMfaChallenge(challengeId: string, tenantId: string): Promise<void>;
   /** Mark a challenge failed (e.g. attempts exhausted). */
-  failMfaChallenge(challengeId: string): Promise<void>;
+  failMfaChallenge(challengeId: string, tenantId: string): Promise<void>;
 };
 
 export const createOpaqueSessionToken = () => crypto.randomBytes(32).toString("base64url");
@@ -830,10 +830,11 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     if (!record) return false;
     if (!record.recoveryCodeHashes.includes(codeHash)) return false;
     const remaining = record.recoveryCodeHashes.filter((hash) => hash !== codeHash);
-    db.prepare("UPDATE users SET mfa_recovery_codes = ?, updated_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE users SET mfa_recovery_codes = ?, updated_at = ? WHERE id = ? AND tenant_id = ?").run(
       JSON.stringify(remaining),
       nowIso(),
       userId,
+      record.tenantId,
     );
     return true;
   };
@@ -878,27 +879,29 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     return row ? normalizeMfaChallenge(row) : null;
   };
 
-  const incrementMfaChallengeAttempts = async (challengeId: string) => {
-    db.prepare("UPDATE auth_mfa_challenges SET attempts = attempts + 1, updated_at = ? WHERE id = ?").run(
+  const incrementMfaChallengeAttempts = async (challengeId: string, tenantId: string) => {
+    db.prepare("UPDATE auth_mfa_challenges SET attempts = attempts + 1, updated_at = ? WHERE id = ? AND tenant_id = ?").run(
       nowIso(),
       challengeId,
+      tenantId,
     );
-    const row = db.prepare("SELECT attempts FROM auth_mfa_challenges WHERE id = ?").get(challengeId) as
+    const row = db.prepare("SELECT attempts FROM auth_mfa_challenges WHERE id = ? AND tenant_id = ?").get(challengeId, tenantId) as
       | { attempts: number }
       | undefined;
     return Number(row?.attempts || 0);
   };
 
-  const consumeMfaChallenge = async (challengeId: string) => {
+  const consumeMfaChallenge = async (challengeId: string, tenantId: string) => {
     db.prepare(
-      "UPDATE auth_mfa_challenges SET status = 'approved', consumed_at = ?, updated_at = ? WHERE id = ?",
-    ).run(nowIso(), nowIso(), challengeId);
+      "UPDATE auth_mfa_challenges SET status = 'approved', consumed_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+    ).run(nowIso(), nowIso(), challengeId, tenantId);
   };
 
-  const failMfaChallenge = async (challengeId: string) => {
-    db.prepare("UPDATE auth_mfa_challenges SET status = 'failed', updated_at = ? WHERE id = ?").run(
+  const failMfaChallenge = async (challengeId: string, tenantId: string) => {
+    db.prepare("UPDATE auth_mfa_challenges SET status = 'failed', updated_at = ? WHERE id = ? AND tenant_id = ?").run(
       nowIso(),
       challengeId,
+      tenantId,
     );
   };
 
@@ -1336,8 +1339,8 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     const result = await pool.query(
       `UPDATE users
        SET mfa_recovery_codes = $1, updated_at = now()
-       WHERE id = $2 AND mfa_recovery_codes = $3`,
-      [JSON.stringify(remaining), userId, JSON.stringify(record.recoveryCodeHashes)],
+       WHERE id = $2 AND tenant_id = $3 AND mfa_recovery_codes = $4`,
+      [JSON.stringify(remaining), userId, record.tenantId, JSON.stringify(record.recoveryCodeHashes)],
     );
     return (result.rowCount || 0) === 1;
   };
@@ -1379,24 +1382,25 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     return result.rows[0] ? normalizeMfaChallenge(result.rows[0]) : null;
   };
 
-  const incrementMfaChallengeAttempts = async (challengeId: string) => {
+  const incrementMfaChallengeAttempts = async (challengeId: string, tenantId: string) => {
     const result = await pool.query<{ attempts: number }>(
-      "UPDATE auth_mfa_challenges SET attempts = attempts + 1, updated_at = now() WHERE id = $1 RETURNING attempts",
-      [challengeId],
+      "UPDATE auth_mfa_challenges SET attempts = attempts + 1, updated_at = now() WHERE id = $1 AND tenant_id = $2 RETURNING attempts",
+      [challengeId, tenantId],
     );
     return Number(result.rows[0]?.attempts || 0);
   };
 
-  const consumeMfaChallenge = async (challengeId: string) => {
+  const consumeMfaChallenge = async (challengeId: string, tenantId: string) => {
     await pool.query(
-      "UPDATE auth_mfa_challenges SET status = 'approved', consumed_at = now(), updated_at = now() WHERE id = $1",
-      [challengeId],
+      "UPDATE auth_mfa_challenges SET status = 'approved', consumed_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2",
+      [challengeId, tenantId],
     );
   };
 
-  const failMfaChallenge = async (challengeId: string) => {
-    await pool.query("UPDATE auth_mfa_challenges SET status = 'failed', updated_at = now() WHERE id = $1", [
+  const failMfaChallenge = async (challengeId: string, tenantId: string) => {
+    await pool.query("UPDATE auth_mfa_challenges SET status = 'failed', updated_at = now() WHERE id = $1 AND tenant_id = $2", [
       challengeId,
+      tenantId,
     ]);
   };
 

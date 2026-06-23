@@ -12,6 +12,14 @@ import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
 import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
+import { agentLoopWorker } from "./server/agentLoopWorker.ts";
+import { getAgentLoopStore } from "./server/agents/loops/loopRepository.ts";
+import { runDueLoops, runLoopNow } from "./server/agents/loops/loopRuntime.ts";
+import { initAgentLoops } from "./server/agents/loops/loopInit.ts";
+import { verifyLlm } from "./server/agents/llm/verify.ts";
+import { getPublicLLMConfiguration } from "./server/agents/llm/index.ts";
+import type { LoopControlPatch } from "./server/agents/loops/loopRepository.ts";
+import type { LoopMode } from "./server/agents/loops/loopTypes.ts";
 import {
   createConfiguredPaymentGatewayStore,
   encryptToken,
@@ -2428,7 +2436,7 @@ export async function startServer() {
         return;
       }
       if (challenge.expiresAt.getTime() <= Date.now()) {
-        await store.failMfaChallenge(challenge.id);
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
         await store.recordAudit({
           actorUserId: challenge.userId,
           tenantId: challenge.tenantId,
@@ -2444,7 +2452,7 @@ export async function startServer() {
         return;
       }
       if (challenge.attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
-        await store.failMfaChallenge(challenge.id);
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
         await store.recordAudit({
           actorUserId: challenge.userId,
           tenantId: challenge.tenantId,
@@ -2463,12 +2471,12 @@ export async function startServer() {
       const secretRecord = await store.getMfaSecret(challenge.userId);
       if (!secretRecord || !secretRecord.mfaEnabled || !secretRecord.encryptedSecret) {
         // Enrollment was cleared between issuing and answering the challenge.
-        await store.failMfaChallenge(challenge.id);
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
         sendError(res, 401, "MFA_CHALLENGE_INVALID");
         return;
       }
 
-      const attempts = await store.incrementMfaChallengeAttempts(challenge.id);
+      const attempts = await store.incrementMfaChallengeAttempts(challenge.id, challenge.tenantId);
 
       let verified = false;
       let usedRecoveryCode = false;
@@ -2490,7 +2498,7 @@ export async function startServer() {
 
       if (!verified) {
         if (attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
-          await store.failMfaChallenge(challenge.id);
+          await store.failMfaChallenge(challenge.id, challenge.tenantId);
         }
         await store.recordAudit({
           actorUserId: challenge.userId,
@@ -2509,12 +2517,12 @@ export async function startServer() {
 
       const authUser = await store.buildAuthUser(challenge.userId);
       if (!authUser) {
-        await store.failMfaChallenge(challenge.id);
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
         sendError(res, 401, "MFA_CHALLENGE_INVALID");
         return;
       }
 
-      await store.consumeMfaChallenge(challenge.id);
+      await store.consumeMfaChallenge(challenge.id, challenge.tenantId);
       // Stamp the login (shifts last_login_at -> previous_login_at) and rebuild
       // so the payload exposes `lastLoginAt` = the PREVIOUS access.
       await store.recordLogin(authUser.id);
@@ -3319,21 +3327,27 @@ export async function startServer() {
   //
   // Auth: Vercel automatically attaches `Authorization: Bearer <CRON_SECRET>` to
   // cron invocations when the CRON_SECRET env var is configured on the project.
-  // We fail CLOSED: if CRON_SECRET is unset we return 503; an absent/invalid token
-  // returns 401. These routes are registered BEFORE the authenticated `/api`
-  // middleware and before any SPA fallback so they are reachable without a session.
+  // ROOMIX_INTERNAL_JOB_SECRET is accepted as a secondary internal-job secret for
+  // non-Vercel dispatchers. We fail CLOSED: if both are unset we return 503; an
+  // absent/invalid token returns 401. These routes are registered BEFORE the
+  // authenticated `/api` middleware and before any SPA fallback so they are
+  // reachable without a session.
   const authorizeCronRequest = (req: express.Request, res: express.Response): boolean => {
-    const secret = process.env.CRON_SECRET;
-    if (!secret) {
+    const acceptedSecrets = [
+      process.env.CRON_SECRET,
+      process.env.ROOMIX_INTERNAL_JOB_SECRET,
+    ].map((value) => String(value || "")).filter(Boolean);
+    if (acceptedSecrets.length === 0) {
       // Fail-closed: never run unauthenticated drains in production.
       sendError(res, 503, "CRON_SECRET_NOT_CONFIGURED");
       return false;
     }
     const header = String(req.headers.authorization || "");
-    const expected = `Bearer ${secret}`;
     const provided = Buffer.from(header);
-    const reference = Buffer.from(expected);
-    const ok = provided.length === reference.length && nodeCrypto.timingSafeEqual(provided, reference);
+    const ok = acceptedSecrets.some((secret) => {
+      const reference = Buffer.from(`Bearer ${secret}`);
+      return provided.length === reference.length && nodeCrypto.timingSafeEqual(provided, reference);
+    });
     if (!ok) {
       sendError(res, 401, "CRON_UNAUTHORIZED");
       return false;
@@ -3439,6 +3453,22 @@ export async function startServer() {
           now: now.toISOString(),
         },
       });
+    }),
+  );
+
+  // Agent operational loops. Serverless-safe: one bounded cron invocation claims
+  // due rows atomically from agent_loop_definitions, executes a small batch, then
+  // persists run state/budget/lock release in Supabase/Postgres.
+  app.post(
+    "/api/internal/cron/agent-loops-run",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      await initAgentLoops();
+      const result = await runDueLoops(getAgentLoopStore(), {
+        batchSize: Math.max(1, Number(process.env.ROOMIX_AGENT_LOOP_WORKER_BATCH_SIZE || 10)),
+        lockTimeoutMs: Math.max(30_000, Number(process.env.ROOMIX_AGENT_LOOP_LOCK_TIMEOUT_MS || 300_000)),
+      });
+      res.json({ ok: true, job: "agent-loops-run", result });
     }),
   );
   // --- End internal cron endpoints --------------------------------------------
@@ -4310,16 +4340,9 @@ export async function startServer() {
         method: "totp",
       });
 
-      res.json({
-        method: "totp",
-        secret,
-        otpauthUri,
-        recoveryCodes: recovery.plain,
-        // Echo the hashes back so verify-setup can persist them without us
-        // having to keep server-side pending state. They are sha256 hashes
-        // (not secrets); the client returns them on verify-setup.
-        recoveryCodeHashes: recovery.hashes,
-      });
+      // Echo the hashes back so verify-setup can persist them without keeping
+      // server-side pending state.
+      res.json({ method: "totp", otpauthUri, recoveryCodes: recovery.plain, recoveryCodeHashes: recovery.hashes });
     }),
   );
 
@@ -4454,10 +4477,17 @@ export async function startServer() {
     "/api/agent/chat",
     asyncRoute(async (req, res) => {
       try {
+        // Explicit auth at the route (defense in depth on top of the global
+        // /api gate). The agent never trusts the body for identity/scope.
+        if (!req.security) {
+          sendError(res, 401, "AGENT_UNAUTHENTICATED");
+          return;
+        }
         const response = await runRoomixAgentChat({
           body: req.body || {},
-          authContext: req.security!,
+          authContext: req.security,
           stores: getAgentStoreDependencies(),
+          requestMeta: { source: "api/agent/chat" },
         });
         const agentPropertyId =
           typeof req.body?.context?.propertyId === "string"
@@ -10532,6 +10562,160 @@ export async function startServer() {
   );
 
   // -----------------------------------------------------------------
+  // Operational Loops — durable autonomy control (superadmin-only).
+  //
+  // Every mutation is gated by requirePlatformSuperadmin (SUPER_ADMIN_ROOMIX —
+  // the platform role that represents "agents.manage_autonomy"; there is no
+  // separate Permission entry) and persistently audited with before/after.
+  // ENGINEERING_DRAFT_PR and any external_write are blocked by policy and can
+  // never be enabled through this API. "Run now" creates a persistent job
+  // (agent_loop_runs) — it does not run the loop inside the HTTP request body
+  // beyond invoking the durable runtime.
+  // -----------------------------------------------------------------
+  const LOOP_ID_RE = /^[a-z0-9_-]{1,80}$/i;
+  const API_ALLOWED_LOOP_MODES: ReadonlySet<LoopMode> = new Set<LoopMode>([
+    "DISABLED",
+    "MANUAL",
+    "SCHEDULED_REPORT",
+    "SCHEDULED_INTERNAL_RECOMMENDATIONS",
+    "ENGINEERING_REPORT",
+  ]);
+
+  app.get(
+    "/api/platform/agents/loops",
+    requirePlatformSuperadmin("agents_loops_list", "agent"),
+    asyncRoute(async (req, res) => {
+      const loops = await getAgentLoopStore().listDefinitions();
+      await recordPersistentAudit(req, "agents_loops_list", "agent", "loops", { count: loops.length });
+      res.json({ loops });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_read", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const store = getAgentLoopStore();
+      const definition = await store.getDefinition(loopId);
+      if (!definition) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const runs = await store.listRuns(loopId, 20);
+      res.json({ definition, runs });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/pause-all",
+    requirePlatformSuperadmin("agents_loops_pause_all", "agent"),
+    asyncRoute(async (req, res) => {
+      const paused = await getAgentLoopStore().pauseAll(req.security!.actorUserId);
+      await recordPersistentAudit(req, "agents_loops_pause_all", "agent", "loops", { paused });
+      res.json({ paused });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/:loopId/run",
+    requirePlatformSuperadmin("agents_loop_run_now", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const outcome = await runLoopNow(getAgentLoopStore(), loopId, { triggeredByUser: req.security!.actorUserId });
+      if ("error" in outcome) {
+        sendError(res, 409, outcome.error);
+        return;
+      }
+      await recordPersistentAudit(req, "agents_loop_run_now", "agent", loopId, {
+        status: outcome.run.status,
+        outcome: outcome.run.outcome,
+        escalationRequired: outcome.run.escalationRequired,
+      });
+      res.json({ run: outcome.run });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_control", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const patch: LoopControlPatch = { updatedBy: req.security!.actorUserId };
+      if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+      if (typeof body.killed === "boolean") patch.killed = body.killed;
+      if (typeof body.scheduleIntervalMs === "number" && body.scheduleIntervalMs >= 0) patch.scheduleIntervalMs = body.scheduleIntervalMs;
+      if (body.scheduleIntervalMs === null) patch.scheduleIntervalMs = null;
+      if (typeof body.budgetLimit === "number" && body.budgetLimit >= 0) patch.budgetLimit = body.budgetLimit;
+      if (body.budgetLimit === null) patch.budgetLimit = null;
+      if (typeof body.maxAttempts === "number" && body.maxAttempts >= 1) patch.maxAttempts = body.maxAttempts;
+      if (typeof body.mode === "string") {
+        const mode = body.mode as LoopMode;
+        if (mode === "ENGINEERING_DRAFT_PR") {
+          sendError(res, 403, "LOOP_MODE_BLOCKED_BY_POLICY");
+          return;
+        }
+        if (!API_ALLOWED_LOOP_MODES.has(mode)) {
+          sendError(res, 400, "LOOP_MODE_INVALID");
+          return;
+        }
+        patch.mode = mode;
+      }
+      const store = getAgentLoopStore();
+      const before = await store.getDefinition(loopId);
+      if (!before) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const after = await store.updateControl(loopId, patch);
+      await recordPersistentAudit(req, "agents_loop_control", "agent", loopId, {
+        reason: typeof body.reason === "string" ? String(body.reason).slice(0, 240) : undefined,
+        before: { enabled: before.enabled, mode: before.mode, killed: before.killed, scheduleIntervalMs: before.scheduleIntervalMs, budgetLimit: before.budgetLimit, maxAttempts: before.maxAttempts },
+        after: after ? { enabled: after.enabled, mode: after.mode, killed: after.killed, scheduleIntervalMs: after.scheduleIntervalMs, budgetLimit: after.budgetLimit, maxAttempts: after.maxAttempts } : null,
+      });
+      res.json({ definition: after });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/llm/status",
+    requirePlatformSuperadmin("agents_llm_status", "agent"),
+    asyncRoute(async (_req, res) => {
+      res.json({ llm: getPublicLLMConfiguration() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/llm/verify",
+    requirePlatformSuperadmin("agents_llm_verify", "agent"),
+    asyncRoute(async (req, res) => {
+      const result = await verifyLlm();
+      await recordPersistentAudit(req, "agents_llm_verify", "agent", "llm", {
+        provider: result.provider,
+        model: result.model,
+        ok: result.ok,
+        mode: result.mode,
+        latencyMs: result.latencyMs,
+        fallbackActive: result.fallbackActive,
+      });
+      res.json({ result });
+    }),
+  );
+
+  // -----------------------------------------------------------------
   // Agent runtime endpoints — initial, safe, read-only.
   //
   // Contract:
@@ -10691,8 +10875,9 @@ export async function startServer() {
   // jarvis-runtime service, which CLASSIFIES it against the Context Map
   // (read_only / safe_execute=insight.publish / gated / blocked) and answers in
   // PT-BR. The runtime is READ-ONLY/ADVISORY — it never mutates. The operator
-  // token lives ONLY in the backend env (JARVIS_OPERATOR_TOKEN); it is NEVER sent
-  // to the browser. Superadmin-only; every call is audited. No domain mutation.
+  // token lives ONLY in the backend env (ROOMIX_AGENT_GATEWAY_SECRET, with
+  // JARVIS_OPERATOR_TOKEN as legacy alias); it is NEVER sent to the browser.
+  // Superadmin-only; every call is audited. No domain mutation.
   app.post(
     "/api/platform/agents/jarvis/instruct",
     requirePlatformSuperadmin("jarvis_instruct", "agent"),
@@ -10707,7 +10892,7 @@ export async function startServer() {
         return;
       }
       const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
-      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
+      const operatorToken = String(process.env.ROOMIX_AGENT_GATEWAY_SECRET || process.env.JARVIS_OPERATOR_TOKEN || "");
       if (!baseUrl || !operatorToken) {
         sendError(res, 503, "JARVIS_INSTRUCT_NOT_CONFIGURED");
         return;
@@ -10763,19 +10948,19 @@ export async function startServer() {
   // autonomous run) instead of inferring it from the SaaS env or a briefing.
   // No mutation, no DB, no domain change. A runtime that is down returns HTTP
   // 200 with `online:false` + a real error code (the UI shows the true state,
-  // not an HTTP failure). The operator token (when set) stays in the backend
-  // env and is NEVER sent to the browser; /status itself exposes no secret.
+  // not an HTTP failure). The gateway token (when set) stays in the backend env
+  // and is NEVER sent to the browser; /status itself exposes no secret.
   app.get(
     "/api/platform/agents/jarvis/status",
     requirePlatformSuperadmin("jarvis_status", "agent"),
     asyncRoute(async (_req, res) => {
       const ts = new Date().toISOString();
       const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
+      const operatorToken = String(process.env.ROOMIX_AGENT_GATEWAY_SECRET || process.env.JARVIS_OPERATOR_TOKEN || "");
       if (!baseUrl) {
         res.json({ configured: false, online: false, error: "JARVIS_RUNTIME_NOT_CONFIGURED", llm: null, loop: null, lastRun: null, ts });
         return;
       }
-      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
       let body: any = null;
       let upstreamOk = false;
       try {
@@ -11649,10 +11834,15 @@ export async function startServer() {
     if (communicationAutomationWorker.start()) {
       console.log("Roomix communication automation worker started.");
     }
+    void initAgentLoops();
+    if (agentLoopWorker.start()) {
+      console.log("Roomix agent operational-loop worker started.");
+    }
   });
 
   const shutdown = async (signal: NodeJS.Signals) => {
     console.log(`Roomix app received ${signal}; stopping workers and HTTP server.`);
+    await agentLoopWorker.stop();
     await communicationAutomationWorker.stop();
     await channelManagerOutboxWorker.stop();
     server.close(() => process.exit(0));

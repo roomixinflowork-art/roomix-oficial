@@ -1,12 +1,17 @@
 import { SecurityError, type AuthContext } from "../security.ts";
-import { canUseAgentTool, selectRoomixAgent } from "./agentRegistry.ts";
-import { createAgentLlmProvider } from "./providers.ts";
+import { selectRoomixAgent } from "./agentRegistry.ts";
+import { createLLMProvider } from "./llm/index.ts";
 import {
   buildGuideFallbackAnswer,
   describeScreenContext,
   getGuideDefaultAnswer,
 } from "./roomixKnowledge.ts";
-import { executeAgentTool } from "./tools.ts";
+import { runAgentToolViaGateway } from "./toolGateway.ts";
+import {
+  buildAgentExecutionContext,
+  type AgentExecutionContext,
+  type AgentRequestMeta,
+} from "./executionContext.ts";
 import type {
   AgentActionProposal,
   AgentActionSuggestion,
@@ -150,72 +155,43 @@ const toolInputFor = (toolName: RoomixAgentToolName, propertyId?: string) =>
     ? { scope: "codebase" }
     : { propertyId };
 
-const shouldRunTool = (
-  agent: AgentDefinition,
-  toolName: RoomixAgentToolName,
-  authContext: AuthContext,
-  propertyId?: string,
-) => {
-  return agent.allowedTools.includes(toolName) && canUseAgentTool({
-    agentCode: agent.code,
-    toolName,
-    authContext,
-    propertyId,
-  });
-};
-
 const runAllowedTools = async ({
   agent,
   stores,
-  authContext,
+  exec,
   clientContext,
   runId,
 }: {
   agent: AgentDefinition;
   stores: AgentStoreDependencies;
-  authContext: AuthContext;
+  exec: AgentExecutionContext;
   clientContext: AgentChatContext;
   runId: string;
 }) => {
-  // ONE execution context shared by every tool of this request. Its coreCache
-  // memoizes loadPropertyCore so the ~26-query property snapshot is loaded once
-  // and reused by all tools, instead of each tool re-firing it (~9x). The cache
-  // is request-scoped (created here, never reused across requests/tenants).
-  const sharedContext = {
-    authContext,
-    runId,
-    agentCode: agent.code,
-    propertyId: clientContext.propertyId,
-    stores,
-    coreCache: new Map(),
-  };
-
-  const toolsToRun = agent.allowedTools.filter((toolName) =>
-    shouldRunTool(agent, toolName, authContext, clientContext.propertyId),
-  );
-
-  // Run the tools concurrently. With the shared coreCache the first tool to
-  // need loadPropertyCore triggers the single load and the rest await the same
-  // in-flight Promise, so concurrency does not multiply the query count.
-  // Promise.allSettled keeps the per-tool warning fallback (a single failing
-  // read-only tool must not fail the whole request) while a thrown SecurityError
-  // (security gate) still fails the request — we re-throw it after settling.
+  // Every tool call goes through the central Tool Gateway. A shared coreCache
+  // memoizes loadPropertyCore across concurrent tools, so the trusted gateway
+  // path keeps the serverless DB-query reduction from the Vercel branch.
+  const coreCache = new Map<string, Promise<any>>();
   const settled = await Promise.allSettled(
-    toolsToRun.map((toolName) =>
-      executeAgentTool(
-        sharedContext,
-        toolName,
-        toolInputFor(toolName, clientContext.propertyId),
-      ),
-    ),
+    agent.allowedTools.map(async (toolName) => {
+      const { result } = await runAgentToolViaGateway({
+        exec,
+        agentCode: agent.code,
+        tool: toolName,
+        input: toolInputFor(toolName, clientContext.propertyId),
+        stores,
+        runId,
+        coreCache,
+      });
+      return result;
+    }),
   );
-
   const results: AgentToolResult[] = [];
   for (let index = 0; index < settled.length; index += 1) {
     const outcome = settled[index];
-    const toolName = toolsToRun[index];
+    const toolName = agent.allowedTools[index];
     if (outcome.status === "fulfilled") {
-      results.push(outcome.value);
+      if (outcome.value) results.push(outcome.value);
       continue;
     }
     const error = outcome.reason;
@@ -1029,10 +1005,12 @@ export const runRoomixAgentChat = async ({
   body,
   authContext,
   stores,
+  requestMeta,
 }: {
   body: AgentChatRequestBody;
   authContext: AuthContext;
   stores: AgentStoreDependencies;
+  requestMeta?: AgentRequestMeta;
 }): Promise<AgentChatResponse> => {
   const message = validateMessage(body);
   validateSafeIntent(message, authContext);
@@ -1047,6 +1025,14 @@ export const runRoomixAgentChat = async ({
     authContext: scopedAuthContext,
   });
 
+  // Trusted, immutable execution context. Scope comes from the server-resolved
+  // AuthContext (assertUserPropertyAccess already ran) — never from the body.
+  const exec = buildAgentExecutionContext(scopedAuthContext, {
+    agentCode: agent.code,
+    hotelId: clientContext.propertyId,
+    ...(requestMeta || {}),
+  });
+
   const ids = await stores.auditStore.startRun({
     context: scopedAuthContext,
     agentCode: agent.code,
@@ -1059,11 +1045,11 @@ export const runRoomixAgentChat = async ({
   const toolResults = await runAllowedTools({
     agent,
     stores,
-    authContext: scopedAuthContext,
+    exec,
     clientContext,
     runId: ids.runId,
   });
-  const provider = createAgentLlmProvider();
+  const provider = createLLMProvider();
   const deterministicStatus = deriveStatus(toolResults);
   const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus, {
     message,

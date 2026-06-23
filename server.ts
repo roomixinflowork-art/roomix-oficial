@@ -105,6 +105,11 @@ import {
   type ApprovalStatus,
 } from "./server/db/approvalRequestsRepository.ts";
 import {
+  createConfiguredInternalUsersStore,
+  type InternalUserMutationResult,
+  type InternalUsersStore,
+} from "./server/db/internalUsersRepository.ts";
+import {
   createConfiguredBillingStore,
   type BillingStore,
 } from "./server/db/billingRepository.ts";
@@ -227,6 +232,7 @@ let channelManagerInboundStore: ChannelManagerInboundStore | null = null;
 let communicationAutomationStore: CommunicationAutomationStore | null = null;
 let commercialRequestStore: CommercialRequestStore | null = null;
 let approvalRequestStore: ApprovalRequestStore | null = null;
+let internalUsersStore: InternalUsersStore | null = null;
 let billingStore: BillingStore | null = null;
 let lgpdRequestStore: LgpdRequestStore | null = null;
 let usersPermissionsStore: UsersPermissionsStore | null = null;
@@ -306,6 +312,11 @@ const getCommercialRequestStore = () => {
 const getApprovalRequestStore = () => {
   approvalRequestStore ||= createConfiguredApprovalRequestStore();
   return approvalRequestStore;
+};
+
+const getInternalUsersStore = () => {
+  internalUsersStore ||= createConfiguredInternalUsersStore();
+  return internalUsersStore;
 };
 
 const getBillingStore = () => {
@@ -1673,6 +1684,34 @@ export async function startServer() {
       next();
     });
 
+  const auditInternalUserMutation = async (
+    req: express.Request,
+    action: string,
+    result: InternalUserMutationResult,
+    reason?: unknown,
+  ) => {
+    const cleanedReason = String(reason || "")
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500);
+    await recordPersistentAudit(req, action, "user", result.user.id, {
+      origin: "platform_console",
+      targetUserId: result.user.id,
+      targetEmailDomain: result.user.email.split("@")[1] || null,
+      before: result.before,
+      after: result.after,
+      authInvalidated: result.sessionsRevoked,
+      sessionsRevoked: result.sessionsRevoked,
+      reason: cleanedReason || null,
+    });
+    recordAuditEvent(req, action, "user", result.user.id, {
+      targetAccountType: result.after.accountType,
+      targetStatus: result.after.status,
+      sessionsRevoked: result.sessionsRevoked,
+    });
+  };
+
   const LGPD_PROPERTY_ROLES = new Set([
     "SUPER_ADMIN_ROOMIX",
     "TENANT_OWNER",
@@ -2604,6 +2643,7 @@ export async function startServer() {
         password_hash: string;
         status: string;
         security_role: string;
+        account_type?: string | null;
       };
 
       const findInvited = async (): Promise<InvitedRow | null> => {
@@ -2611,7 +2651,7 @@ export async function startServer() {
           const pool = openPostgresPool();
           try {
             const r = await pool.query<InvitedRow>(
-              `SELECT id, tenant_id, password_hash, status, security_role
+              `SELECT id, tenant_id, password_hash, status, security_role, account_type
                FROM users
                WHERE email = $1 AND status = 'invited' AND password_hash = 'pending'
                LIMIT 1`,
@@ -2626,7 +2666,7 @@ export async function startServer() {
         try {
           return (db
             .prepare(
-              `SELECT id, tenant_id, password_hash, status, security_role
+              `SELECT id, tenant_id, password_hash, status, security_role, account_type
                FROM users
                WHERE email = ? AND status = 'invited' AND password_hash = 'pending'
                LIMIT 1`,
@@ -2649,31 +2689,33 @@ export async function startServer() {
                WHERE id = $4`,
               [passwordHash, updateName, nowIso, row.id],
             );
-            const props = await pool.query<{ id: string; organization_id: string }>(
-              `SELECT id, organization_id FROM properties WHERE tenant_id = $1 AND status != 'deleted'`,
-              [row.tenant_id],
-            );
-            for (const prop of props.rows) {
-              await pool.query(
-                `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                 ON CONFLICT (user_id, property_id) DO UPDATE
-                   SET role = EXCLUDED.role,
-                       status = EXCLUDED.status,
-                       updated_at = EXCLUDED.updated_at`,
-                [
-                  `access-${row.id}-${prop.id}`,
-                  row.tenant_id,
-                  prop.organization_id || "org-roomix-qa",
-                  prop.id,
-                  row.id,
-                  row.security_role,
-                  "[]",
-                  "active",
-                  nowIso,
-                  nowIso,
-                ],
+            if (row.security_role === "SUPER_ADMIN_ROOMIX" && row.account_type !== "EMPLOYEE") {
+              const props = await pool.query<{ id: string; organization_id: string }>(
+                `SELECT id, organization_id FROM properties WHERE tenant_id = $1 AND status != 'deleted'`,
+                [row.tenant_id],
               );
+              for (const prop of props.rows) {
+                await pool.query(
+                  `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                   ON CONFLICT (user_id, property_id) DO UPDATE
+                     SET role = EXCLUDED.role,
+                         status = EXCLUDED.status,
+                         updated_at = EXCLUDED.updated_at`,
+                  [
+                    `access-${row.id}-${prop.id}`,
+                    row.tenant_id,
+                    prop.organization_id || "org-roomix-qa",
+                    prop.id,
+                    row.id,
+                    row.security_role,
+                    "[]",
+                    "active",
+                    nowIso,
+                    nowIso,
+                  ],
+                );
+              }
             }
           } finally {
             await closePostgresPool(pool).catch(() => undefined);
@@ -2688,26 +2730,28 @@ export async function startServer() {
                    name = COALESCE(?, name), updated_at = ?
              WHERE id = ?`,
           ).run(passwordHash, updateName, nowIso, row.id);
-          const properties = db
-            .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
-            .all(row.tenant_id) as Array<{ id: string; organization_id: string }>;
-          for (const prop of properties) {
-            db.prepare(
-              `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
-            ).run(
-              `access-${row.id}-${prop.id}`,
-              row.tenant_id,
-              prop.organization_id || "org-roomix-qa",
-              prop.id,
-              row.id,
-              row.security_role,
-              "[]",
-              "active",
-              nowIso,
-              nowIso,
-            );
+          if (row.security_role === "SUPER_ADMIN_ROOMIX" && row.account_type !== "EMPLOYEE") {
+            const properties = db
+              .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
+              .all(row.tenant_id) as Array<{ id: string; organization_id: string }>;
+            for (const prop of properties) {
+              db.prepare(
+                `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
+              ).run(
+                `access-${row.id}-${prop.id}`,
+                row.tenant_id,
+                prop.organization_id || "org-roomix-qa",
+                prop.id,
+                row.id,
+                row.security_role,
+                "[]",
+                "active",
+                nowIso,
+                nowIso,
+              );
+            }
           }
         } finally {
           try { db.close(); } catch { /* ignore */ }
@@ -9460,6 +9504,114 @@ export async function startServer() {
         status: request.status,
       });
       res.json({ request });
+    }),
+  );
+
+  // --- Platform Console — internal Roomix users (OWNER/SUPER_ADMIN/EMPLOYEE) ---
+  //
+  // Production contract for internal-user management. Authorization is
+  // enforced from persisted account_type/security_role, never from SPA-only
+  // state. Mutations bump session_version, revoke active auth_sessions, and
+  // write an audit trail with actor, target and before/after snapshots.
+  app.get(
+    "/api/platform/internal-users",
+    requirePlatformSuperadmin("platform_internal_users_list", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().listMembers(req.security!);
+      await recordPersistentAudit(req, "platform_internal_users.listed", "platform_console", "internal-users", {
+        activeCount: result.activeCount,
+        count: result.members.length,
+      });
+      res.json({ ...result, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.get(
+    "/api/platform/internal-users/invites",
+    requirePlatformSuperadmin("platform_internal_users_invites_list", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().listInvites(req.security!);
+      await recordPersistentAudit(
+        req,
+        "platform_internal_users.invites_listed",
+        "platform_console",
+        "internal-user-invites",
+        { count: result.invites.length },
+      );
+      res.json({ ...result, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/internal-users",
+    requirePlatformSuperadmin("platform_internal_users_create", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().createInvite(req.security!, {
+        email: req.body?.email,
+        name: req.body?.name,
+        accountType: req.body?.accountType,
+        securityRole: req.body?.securityRole,
+        propertyIds: Array.isArray(req.body?.propertyIds) ? req.body.propertyIds : undefined,
+      });
+      await auditInternalUserMutation(req, "platform_internal_users.invite_created", result, req.body?.reason);
+      res.status(201).json({ invite: result.user, user: result.user, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/internal-users/:userId/role",
+    requirePlatformSuperadmin("platform_internal_users_role_update", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().updateRole(req.security!, req.params.userId, {
+        accountType: req.body?.accountType,
+        securityRole: req.body?.securityRole,
+        propertyIds: Array.isArray(req.body?.propertyIds) ? req.body.propertyIds : undefined,
+      });
+      await auditInternalUserMutation(req, "platform_internal_users.role_updated", result, req.body?.reason);
+      res.json({ user: result.user, sessionsRevoked: result.sessionsRevoked, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/internal-users/:userId/suspend",
+    requirePlatformSuperadmin("platform_internal_users_suspend", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().suspend(req.security!, req.params.userId);
+      await auditInternalUserMutation(req, "platform_internal_users.suspended", result, req.body?.reason);
+      res.json({ user: result.user, sessionsRevoked: result.sessionsRevoked, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/internal-users/:userId/reactivate",
+    requirePlatformSuperadmin("platform_internal_users_reactivate", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().reactivate(req.security!, req.params.userId);
+      await auditInternalUserMutation(req, "platform_internal_users.reactivated", result, req.body?.reason);
+      res.json({ user: result.user, sessionsRevoked: result.sessionsRevoked, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/internal-users/:userId/revoke",
+    requirePlatformSuperadmin("platform_internal_users_revoke", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const result = await getInternalUsersStore().revoke(req.security!, req.params.userId);
+      await auditInternalUserMutation(req, "platform_internal_users.revoked", result, req.body?.reason);
+      res.json({ user: result.user, sessionsRevoked: result.sessionsRevoked, ts: new Date().toISOString() });
+    }),
+  );
+
+  app.get(
+    "/api/platform/internal-users/:userId/audit",
+    requirePlatformSuperadmin("platform_internal_users_audit", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const limit = Math.max(1, Math.min(200, Number(req.query.limit || 50)));
+      const events = await getInternalUsersStore().listAudit(req.security!, req.params.userId, limit);
+      await recordPersistentAudit(req, "platform_internal_users.audit_viewed", "user", req.params.userId, {
+        count: events.length,
+      });
+      res.json({ events, count: events.length, limit, ts: new Date().toISOString() });
     }),
   );
 

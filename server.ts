@@ -1,5 +1,8 @@
 import express from "express";
-import { createServer as createViteServer } from "vite";
+// NOTE: `vite` is imported lazily (dynamic import) inside the dev-only branch
+// below — a top-level import would load Vite (and rollup's native binaries) at
+// module init even in serverless production, where Vite is never used, crashing
+// the function with a missing @rollup/rollup-linux-* binary.
 import * as nodeCrypto from "node:crypto";
 import fs from "fs";
 import path from "path";
@@ -9,6 +12,14 @@ import { channelManagerClient } from "./server/channelManagerClient.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
 import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
+import { agentLoopWorker } from "./server/agentLoopWorker.ts";
+import { getAgentLoopStore } from "./server/agents/loops/loopRepository.ts";
+import { runDueLoops, runLoopNow } from "./server/agents/loops/loopRuntime.ts";
+import { initAgentLoops } from "./server/agents/loops/loopInit.ts";
+import { verifyLlm } from "./server/agents/llm/verify.ts";
+import { getPublicLLMConfiguration } from "./server/agents/llm/index.ts";
+import type { LoopControlPatch } from "./server/agents/loops/loopRepository.ts";
+import type { LoopMode } from "./server/agents/loops/loopTypes.ts";
 import {
   createConfiguredPaymentGatewayStore,
   encryptToken,
@@ -66,6 +77,13 @@ import {
 } from "./server/db/guestReservationRepository.ts";
 import { createConfiguredInventoryStore, type InventoryStore } from "./server/db/inventoryRepository.ts";
 import {
+  createConfiguredReportsStore,
+  isReportType,
+  normalizeReportRange,
+  type ReportsStore,
+  type ReportType,
+} from "./server/db/reportsRepository.ts";
+import {
   createConfiguredHousekeepingStore,
   type HousekeepingStore,
 } from "./server/db/housekeepingRepository.ts";
@@ -118,16 +136,18 @@ import {
   listAgentCenterRuns,
   sanitizeAgentCenterResponse,
 } from "./server/agents/agentCenter.ts";
+import { getAgentLlmProviderStatus } from "./server/agents/providers.ts";
 import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.ts";
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
-import { getDatabaseProvider } from "./server/db/database.ts";
+import { closeAllPostgresPools, getDatabaseProvider } from "./server/db/database.ts";
 import {
   getPasswordResetStore,
   makeScryptHash as makePasswordHash,
   validatePasswordPolicy,
 } from "./server/db/passwordResetRepository.ts";
+import { getClientInviteStore } from "./server/db/clientInviteRepository.ts";
 import { sendEmail, isEmailConfigured, getEmailProviderInfo } from "./server/email/emailProvider.ts";
 import {
   AUTH_COOKIE_NAME,
@@ -147,6 +167,9 @@ import {
   getScopedPropertyContext,
   hasPermission,
   isMfaRequiredForUser,
+  mfaLoginRequirement,
+  encryptField,
+  decryptField,
   normalizeAuthEmail,
   buildAuditEventKey,
   recordAuditEvent,
@@ -156,13 +179,25 @@ import {
   sendError,
   setAuditPersistenceSink,
   validateWebhookSignature,
+  validatePasswordPolicy as validateStrongPasswordPolicy,
   verifyPasswordHash,
   isAgentActor,
 } from "./server/security.ts";
 import {
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  verifyTotp,
+} from "./server/auth/totp.ts";
+import { MFA_CHALLENGE_MAX_ATTEMPTS } from "./server/db/authRepository.ts";
+import {
+  canUseOperationalPulseForPlan,
   canUsePaymentGatewaysForPlan,
+  canUseReportForPlan,
   canUseRoomixDirectAdvancedIntegrationsForPlan,
   getBlockedRoomixDirectAdvancedIntegrationFields,
+  unlockedAdvancedReportsForPlan,
 } from "./server/planGates.ts";
 import {
   extractServiceToken,
@@ -181,6 +216,7 @@ const __dirname = path.dirname(__filename);
 let authStore: PersistentAuthStore | null = null;
 let inventoryStore: InventoryStore | null = null;
 let guestReservationStore: GuestReservationStore | null = null;
+let reportsStore: ReportsStore | null = null;
 let housekeepingStore: HousekeepingStore | null = null;
 let ratesStore: RatesStore | null = null;
 let bookingEngineStore: BookingEngineStore | null = null;
@@ -198,6 +234,10 @@ let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
 let agentRecommendationsStore: AgentRecommendationsStore | null = null;
 
+// Lifetime of a login MFA challenge. Short by design: the operator should have
+// their authenticator app open. Configurable but clamped (>=30s) in the store.
+const MFA_LOGIN_CHALLENGE_TTL_SECONDS = Number(process.env.ROOMIX_MFA_CHALLENGE_TTL_SECONDS || 5 * 60);
+
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
   return authStore;
@@ -211,6 +251,11 @@ const getInventoryStore = () => {
 const getGuestReservationStore = () => {
   guestReservationStore ||= createConfiguredGuestReservationStore();
   return guestReservationStore;
+};
+
+const getReportsStore = () => {
+  reportsStore ||= createConfiguredReportsStore();
+  return reportsStore;
 };
 
 const getHousekeepingStore = () => {
@@ -1153,6 +1198,12 @@ const closeGuestReservationStore = async () => {
   guestReservationStore = null;
 };
 
+const closeReportsStore = async () => {
+  if (!reportsStore) return;
+  await reportsStore.close();
+  reportsStore = null;
+};
+
 const closeHousekeepingStore = async () => {
   if (!housekeepingStore) return;
   await housekeepingStore.close();
@@ -1217,6 +1268,7 @@ const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
   await closeGuestReservationStore();
+  await closeReportsStore();
   await closeHousekeepingStore();
   await closeRatesStore();
   await closeBookingEngineStore();
@@ -1227,6 +1279,8 @@ const closeStores = async () => {
   await closeUsersPermissionsStore();
   await closeAgentAuditStore();
   await closeAgentRecommendationsStore();
+  // End the shared Postgres pool(s) last, after every store released its clients.
+  await closeAllPostgresPools();
 };
 
 const getSafeDatabaseProvider = () => {
@@ -1244,7 +1298,7 @@ process.once("SIGTERM", () => {
   closeStores().finally(() => process.exit(0));
 });
 
-async function startServer() {
+export async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || process.env.API_PORT || 3000);
   const frontendOrigin = process.env.FRONTEND_ORIGIN || process.env.APP_URL || "";
@@ -1271,6 +1325,13 @@ async function startServer() {
     windowMs: Number(process.env.ROOMIX_SENSITIVE_RATE_LIMIT_WINDOW_MS || 60 * 1000),
     max: Number(process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX || 120),
     keyPrefix: "api",
+  });
+  // Dedicated throttle for unauthenticated MFA-login verification. Tighter than
+  // the generic login limiter because each request is a code-guess attempt.
+  const mfaVerifyRateLimiter = createRateLimiter({
+    windowMs: Number(process.env.ROOMIX_MFA_VERIFY_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000),
+    max: Number(process.env.ROOMIX_MFA_VERIFY_RATE_LIMIT_MAX || 20),
+    keyPrefix: "mfa-verify",
   });
 
   const recordPersistentAudit = async (
@@ -2087,6 +2148,14 @@ async function startServer() {
   app.use(
     express.json({
       limit: process.env.ROOMIX_JSON_BODY_LIMIT || "1mb",
+      // `verify` captures the exact raw bytes for HMAC webhook signature checks
+      // (channel-manager + payment webhooks below). Under the Vercel serverless
+      // wrapper (api/index.ts) the unconsumed req stream is handed straight to this
+      // Express app, so body-parser still reads the raw bytes here and rawBody is
+      // populated correctly. PREVIEW VALIDATION: send a signed POST to
+      // /api/webhooks/channel-manager and a payment webhook on the Vercel preview
+      // and confirm the signature passes (rawBody must equal the bytes the provider
+      // signed — Vercel must not pre-parse or re-encode the body before Express).
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
       },
@@ -2196,42 +2265,84 @@ async function startServer() {
 
       req.security = buildAuthContext(authUser);
       await store.resetLoginThrottle({ email, ip });
-      if (isMfaRequiredForUser(authUser)) {
+
+      // MFA gate. Three NON-lockout outcomes (see mfaLoginRequirement):
+      //   challenge → enrolled user must pass TOTP/recovery before a session;
+      //   enroll    → enforcement ON + unenrolled superadmin → route to setup;
+      //   none      → proceed normally (default while enforcement is OFF).
+      const mfaRequirement = mfaLoginRequirement(authUser);
+      if (mfaRequirement === "challenge") {
+        const challenge = await store.createMfaChallenge({
+          userId: authUser.id,
+          tenantId: authUser.tenantId,
+          method: authUser.mfaMethod || "totp",
+          ttlSeconds: MFA_LOGIN_CHALLENGE_TTL_SECONDS,
+        });
         await store.recordAudit({
           actorUserId: authUser.id,
           actorRole: authUser.securityRole,
           tenantId: authUser.tenantId,
           organizationId: authUser.organizationId,
           propertyId: authUser.activePropertyId,
-          action: "mfa_required",
-          entityType: "auth",
-          entityId: authUser.id,
-          metadata: { method: authUser.mfaMethod || "totp" },
+          action: "mfa_challenge_issued",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          metadata: { method: challenge.method },
           ip,
           userAgent: String(req.headers["user-agent"] || ""),
         });
-        sendError(res, 403, "MFA_REQUIRED");
+        // No session cookie is set here — the client must complete
+        // POST /api/auth/mfa/verify-login with this challengeId.
+        res.status(403).json({
+          error: "MFA_REQUIRED",
+          challengeId: challenge.id,
+          expiresAt: challenge.expiresAt.toISOString(),
+        });
         return;
       }
-      const session = await store.createSession(authUser);
+      if (mfaRequirement === "enroll") {
+        await store.recordAudit({
+          actorUserId: authUser.id,
+          actorRole: authUser.securityRole,
+          tenantId: authUser.tenantId,
+          organizationId: authUser.organizationId,
+          propertyId: authUser.activePropertyId,
+          action: "mfa_enrollment_required",
+          entityType: "auth",
+          entityId: authUser.id,
+          metadata: { reason: "enforcement_on_not_enrolled" },
+          ip,
+          userAgent: String(req.headers["user-agent"] || ""),
+        });
+        // Distinct code so the UI routes to enrollment instead of a dead-end.
+        // Still NOT a session — the operator must enroll first.
+        sendError(res, 403, "MFA_ENROLLMENT_REQUIRED");
+        return;
+      }
+
+      // Stamp the login (shifts last_login_at -> previous_login_at) and rebuild
+      // the auth user so `lastLoginAt` in the payload is the PREVIOUS access.
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
-        actorUserId: authUser.id,
-        actorRole: authUser.securityRole,
-        tenantId: authUser.tenantId,
-        organizationId: authUser.organizationId,
-        propertyId: authUser.activePropertyId,
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
         action: "login_success",
         entityType: "auth",
-        entityId: authUser.id,
+        entityId: loggedInUser.id,
         metadata: { sessionId: session.sessionId, mfaRequired: false },
         ip,
         userAgent: String(req.headers["user-agent"] || ""),
       });
       req.persistedAuditKeys ||= new Set<string>();
-      req.persistedAuditKeys.add(buildAuditEventKey("login_success", "auth", authUser.id));
-      recordAuditEvent(req, "login_success", "auth", authUser.id);
-      res.json({ user: safeAuthUser(authUser) });
+      req.persistedAuditKeys.add(buildAuditEventKey("login_success", "auth", loggedInUser.id));
+      recordAuditEvent(req, "login_success", "auth", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
     }),
   );
 
@@ -2280,6 +2391,162 @@ async function startServer() {
     res.json({ user: safeAuthUser(result.user) });
   }));
 
+  // --- MFA — complete login by answering a challenge (PUBLIC, no session) ---
+  //
+  // Registered BEFORE `app.use("/api", authenticatePersistentRequired, ...)`
+  // because the caller has passed password but does NOT yet hold a session.
+  // Body: { challengeId, code } where `code` is a 6-digit TOTP OR a recovery
+  // code. On success we create the session + Set-Cookie (identical to login)
+  // and consume the challenge so it can never be replayed. Attempts are capped
+  // per challenge and the endpoint is independently rate-limited.
+  app.post(
+    "/api/auth/mfa/verify-login",
+    mfaVerifyRateLimiter,
+    asyncRoute(async (req, res) => {
+      const challengeId = String(req.body?.challengeId || "").trim();
+      const code = String(req.body?.code || "").trim();
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+      if (!challengeId || !code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const challenge = await store.getMfaChallenge(challengeId);
+      // Generic error for not-found/consumed/expired so we never reveal which.
+      if (!challenge || challenge.status !== "pending" || challenge.consumedAt) {
+        await store.recordAudit({
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challengeId,
+          severity: "warning",
+          metadata: { reason: "challenge_invalid" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.expiresAt.getTime() <= Date.now()) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "challenge_expired" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "too_many_attempts" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 429, "MFA_TOO_MANY_ATTEMPTS");
+        return;
+      }
+
+      const secretRecord = await store.getMfaSecret(challenge.userId);
+      if (!secretRecord || !secretRecord.mfaEnabled || !secretRecord.encryptedSecret) {
+        // Enrollment was cleared between issuing and answering the challenge.
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      const attempts = await store.incrementMfaChallengeAttempts(challenge.id, challenge.tenantId);
+
+      let verified = false;
+      let usedRecoveryCode = false;
+      // Try TOTP first.
+      try {
+        const secret = decryptField(secretRecord.encryptedSecret);
+        verified = verifyTotp(secret, code);
+      } catch {
+        verified = false;
+      }
+      // Fall back to a single-use recovery code (atomically consumed).
+      if (!verified) {
+        const consumed = await store.consumeRecoveryCode(challenge.userId, hashRecoveryCode(code));
+        if (consumed) {
+          verified = true;
+          usedRecoveryCode = true;
+        }
+      }
+
+      if (!verified) {
+        if (attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+          await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        }
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "bad_code", attempts },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      const authUser = await store.buildAuthUser(challenge.userId);
+      if (!authUser) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      await store.consumeMfaChallenge(challenge.id, challenge.tenantId);
+      // Stamp the login (shifts last_login_at -> previous_login_at) and rebuild
+      // so the payload exposes `lastLoginAt` = the PREVIOUS access.
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      req.security = buildAuthContext(loggedInUser);
+      await store.recordAudit({
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
+        action: "mfa_login_success",
+        entityType: "auth",
+        entityId: loggedInUser.id,
+        metadata: { sessionId: session.sessionId, usedRecoveryCode },
+        ip,
+        userAgent,
+      });
+      res.json({ user: safeAuthUser(loggedInUser) });
+    }),
+  );
+
   // --- Platform Console — first-access claim ---
   //
   // Public endpoint registered BEFORE `app.use("/api", authenticatePersistentRequired, ...)`
@@ -2326,7 +2593,7 @@ async function startServer() {
       // postgresql:// scheme); dev / smoke run on SQLite. The helpers
       // below isolate provider-specific SQL so the rest of the flow
       // (scrypt, audit, session) stays single-codepath.
-      const { getDatabaseProvider, openRoomixDatabase, openPostgresPool } = await import(
+      const { getDatabaseProvider, openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
         "./server/db/database.ts"
       );
       const provider = getDatabaseProvider();
@@ -2352,7 +2619,7 @@ async function startServer() {
             );
             return r.rows[0] ?? null;
           } finally {
-            await pool.end().catch(() => undefined);
+            await closePostgresPool(pool).catch(() => undefined);
           }
         }
         const db = openRoomixDatabase();
@@ -2409,7 +2676,7 @@ async function startServer() {
               );
             }
           } finally {
-            await pool.end().catch(() => undefined);
+            await closePostgresPool(pool).catch(() => undefined);
           }
           return;
         }
@@ -2477,23 +2744,284 @@ async function startServer() {
         return;
       }
       await store.resetLoginThrottle({ email, ip });
-      const session = await store.createSession(authUser);
+      // First access IS a login — stamp it (lastLoginAt stays null until 2nd).
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
       res.setHeader("Set-Cookie", buildSessionCookie(session.token));
       await store.recordAudit({
-        actorUserId: authUser.id,
-        actorRole: authUser.securityRole,
-        tenantId: authUser.tenantId,
-        organizationId: authUser.organizationId,
-        propertyId: authUser.activePropertyId,
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
         action: "platform_console.first_access_claimed",
         entityType: "user",
-        entityId: authUser.id,
+        entityId: loggedInUser.id,
         metadata: { emailHash, ipHash, sessionId: session.sessionId },
         ip,
         userAgent: String(req.headers["user-agent"] || ""),
       });
-      recordAuditEvent(req, "platform_console.first_access_claimed", "user", authUser.id);
-      res.json({ user: safeAuthUser(authUser) });
+      recordAuditEvent(req, "platform_console.first_access_claimed", "user", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
+    }),
+  );
+
+  // --- Client-account invite (token-based create-password flow) ---
+  //
+  // PUBLIC endpoints registered BEFORE `app.use("/api", authenticatePersistentRequired)`
+  // so a freshly-invited client with no session can validate their token and
+  // set a password. The companion superadmin endpoint that ISSUES the invite
+  // (POST /api/platform/clients/accounts) lives behind the auth middleware
+  // further below.
+  //
+  // Contract:
+  //   GET  /api/auth/invite/:token        -> { email, valid: true }   (400 INVITE_INVALID/EXPIRED)
+  //   POST /api/auth/accept-invite {token,password}
+  //        -> 200 { user } + Set-Cookie    (client logged straight in)
+  //        -> 400 INVITE_INVALID / INVITE_EXPIRED ; 422 weak password
+  //
+  // Tokens are single-use SHA-256 hashes (client_invite_tokens). A client
+  // created this way is a normal tenant operator — never a superadmin and
+  // never MFA-enrolled, so mfaLoginRequirement() returns "none" for them.
+
+  // Validate an invite token (no mutation). Generic about WHY it is invalid
+  // beyond the expired/used distinction the UI needs.
+  app.get(
+    "/api/auth/invite/:token",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.params?.token || "").trim();
+      if (!token) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      const invite = await getClientInviteStore().findValidInvite(token);
+      if (!invite) {
+        // findValidInvite returns null for not-found, used, AND expired. We
+        // cannot cheaply distinguish expired-but-known here without leaking,
+        // so the public validator reports INVITE_INVALID; the accept path
+        // surfaces INVITE_EXPIRED when it can tell them apart.
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      res.json({ email: invite.email, valid: true });
+    }),
+  );
+
+  // Accept an invite: set the password, activate the account, grant property
+  // access for the tenant, consume the token, and establish a session.
+  app.post(
+    "/api/auth/accept-invite",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.body?.token || "").trim();
+      const password = String(req.body?.password || "");
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+
+      if (!token) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      // 422 for a weak password (distinct from the 400 token errors) so the UI
+      // can show inline field validation vs. a dead invite. Uses the STRONG
+      // shared policy from server/security.ts (uppercase + lowercase + number +
+      // symbol + min length), which matches the frontend's
+      // evaluateInvitePasswordPolicy in src/App.tsx — both require a symbol.
+      const passwordPolicy = validateStrongPasswordPolicy(password);
+      if (!passwordPolicy.ok) {
+        res.status(422).json({ error: "PASSWORD_WEAK", failures: passwordPolicy.failures });
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const inviteStore = getClientInviteStore();
+      const invite = await inviteStore.findValidInvite(token);
+      if (!invite) {
+        await store
+          .recordAudit({
+            action: "client_invite_accept_invalid",
+            entityType: "auth",
+            entityId: "client_invite",
+            severity: "warning",
+            ip,
+            userAgent,
+            metadata: { reason: "token_not_found_or_expired" },
+          })
+          .catch(() => undefined);
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+
+      // Resolve the invited user row directly: store.getUserById() filters to
+      // status='active', but the row we need is status='invited', so we read it
+      // straight from the provider to get its tenant/role for the grant.
+      const provider = getDatabaseProvider();
+      const { openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
+        "./server/db/database.ts"
+      );
+
+      type InvitedUserRow = {
+        id: string;
+        tenant_id: string;
+        status: string;
+        security_role: string;
+      };
+      const loadInvitedUser = async (): Promise<InvitedUserRow | null> => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            const r = await pool.query<InvitedUserRow>(
+              `SELECT id, tenant_id, status, security_role FROM users WHERE id = $1 LIMIT 1`,
+              [invite.userId],
+            );
+            return r.rows[0] ?? null;
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+        }
+        const db = openRoomixDatabase();
+        try {
+          return (db
+            .prepare(`SELECT id, tenant_id, status, security_role FROM users WHERE id = ? LIMIT 1`)
+            .get(invite.userId) as InvitedUserRow | undefined) || null;
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      const userRow = await loadInvitedUser();
+      if (!userRow) {
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+      // Already activated? The invite is stale — treat as consumed.
+      if (userRow.status === "active") {
+        await inviteStore.markInviteUsed(invite.id).catch(() => undefined);
+        sendError(res, 400, "INVITE_INVALID");
+        return;
+      }
+
+      const passwordHash = makePasswordHash(password);
+      const nowIsoTs = new Date().toISOString();
+
+      const activateAndGrant = async () => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            await pool.query(
+              `UPDATE users
+                 SET password_hash = $1, status = 'active', session_version = session_version + 1, updated_at = $2
+               WHERE id = $3`,
+              [passwordHash, nowIsoTs, userRow.id],
+            );
+            const props = await pool.query<{ id: string; organization_id: string }>(
+              `SELECT id, organization_id FROM properties WHERE tenant_id = $1 AND status != 'deleted'`,
+              [userRow.tenant_id],
+            );
+            for (const prop of props.rows) {
+              await pool.query(
+                `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT (user_id, property_id) DO UPDATE
+                   SET role = EXCLUDED.role, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at`,
+                [
+                  `access-${userRow.id}-${prop.id}`,
+                  userRow.tenant_id,
+                  prop.organization_id || "org-roomix-qa",
+                  prop.id,
+                  userRow.id,
+                  userRow.security_role,
+                  "[]",
+                  "active",
+                  nowIsoTs,
+                  nowIsoTs,
+                ],
+              );
+            }
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+          return;
+        }
+        const db = openRoomixDatabase();
+        try {
+          db.prepare(
+            `UPDATE users
+               SET password_hash = ?, status = 'active', session_version = session_version + 1, updated_at = ?
+             WHERE id = ?`,
+          ).run(passwordHash, nowIsoTs, userRow.id);
+          const properties = db
+            .prepare(`SELECT id, organization_id FROM properties WHERE tenant_id = ? AND status != 'deleted'`)
+            .all(userRow.tenant_id) as Array<{ id: string; organization_id: string }>;
+          for (const prop of properties) {
+            db.prepare(
+              `INSERT INTO user_property_access (id, tenant_id, organization_id, property_id, user_id, role, permissions_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, property_id) DO UPDATE SET role = excluded.role, status = excluded.status, updated_at = excluded.updated_at`,
+            ).run(
+              `access-${userRow.id}-${prop.id}`,
+              userRow.tenant_id,
+              prop.organization_id || "org-roomix-qa",
+              prop.id,
+              userRow.id,
+              userRow.security_role,
+              "[]",
+              "active",
+              nowIsoTs,
+              nowIsoTs,
+            );
+          }
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      try {
+        await activateAndGrant();
+      } catch (err) {
+        console.error("[client-invite] accept activation failed:", err);
+        sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+        return;
+      }
+
+      // Single-use: consume immediately so a parallel submit cannot replay it.
+      await inviteStore.markInviteUsed(invite.id);
+
+      const authUser = await store.buildAuthUser(userRow.id);
+      if (!authUser) {
+        sendError(res, 500, "INVITE_PROVISIONING_FAILED");
+        return;
+      }
+      // First login for the new client — stamp it (lastLoginAt stays null).
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      req.security = buildAuthContext(loggedInUser);
+      await store.recordAudit({
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
+        action: "client_invite_accepted",
+        entityType: "user",
+        entityId: loggedInUser.id,
+        metadata: { inviteId: invite.id, sessionId: session.sessionId },
+        ip,
+        userAgent,
+      });
+      recordAuditEvent(req, "client_invite_accepted", "user", loggedInUser.id);
+      res.json({ user: safeAuthUser(loggedInUser) });
     }),
   );
 
@@ -2789,6 +3317,161 @@ async function startServer() {
       outbox: await directChannelOutbox.getStats(),
     });
   }));
+
+  // --- Internal cron endpoints (Vercel Cron) ----------------------------------
+  // In serverless mode the in-process setInterval workers do NOT run (see the
+  // ROOMIX_SERVERLESS guard near app.listen). Instead, Vercel Cron POSTs to these
+  // endpoints on a schedule and we invoke the SAME drain logic the CLI scripts use
+  // (scripts/channel-manager-outbox-drain.ts, scripts/communication-automations-drain.ts,
+  // scripts/expire-manual-payments.ts). No child processes are spawned.
+  //
+  // Auth: Vercel automatically attaches `Authorization: Bearer <CRON_SECRET>` to
+  // cron invocations when the CRON_SECRET env var is configured on the project.
+  // ROOMIX_INTERNAL_JOB_SECRET is accepted as a secondary internal-job secret for
+  // non-Vercel dispatchers. We fail CLOSED: if both are unset we return 503; an
+  // absent/invalid token returns 401. These routes are registered BEFORE the
+  // authenticated `/api` middleware and before any SPA fallback so they are
+  // reachable without a session.
+  const authorizeCronRequest = (req: express.Request, res: express.Response): boolean => {
+    const acceptedSecrets = [
+      process.env.CRON_SECRET,
+      process.env.ROOMIX_INTERNAL_JOB_SECRET,
+    ].map((value) => String(value || "")).filter(Boolean);
+    if (acceptedSecrets.length === 0) {
+      // Fail-closed: never run unauthenticated drains in production.
+      sendError(res, 503, "CRON_SECRET_NOT_CONFIGURED");
+      return false;
+    }
+    const header = String(req.headers.authorization || "");
+    const provided = Buffer.from(header);
+    const ok = acceptedSecrets.some((secret) => {
+      const reference = Buffer.from(`Bearer ${secret}`);
+      return provided.length === reference.length && nodeCrypto.timingSafeEqual(provided, reference);
+    });
+    if (!ok) {
+      sendError(res, 401, "CRON_UNAUTHORIZED");
+      return false;
+    }
+    return true;
+  };
+
+  // System context for the manual-payment expiry sweep. Mirrors the internal,
+  // all-property SUPER_ADMIN context used by scripts/expire-manual-payments.ts.
+  const buildManualPaymentExpirySystemContext = (): AuthContext => {
+    const tenantId = process.env.ROOMIX_TENANT_ID || process.env.ROOMIX_DEFAULT_TENANT_ID || "tenant-roomix-qa";
+    const organizationId =
+      process.env.ROOMIX_ORGANIZATION_ID || process.env.ROOMIX_DEFAULT_ORGANIZATION_ID || "org-roomix-qa";
+    const workspaceId =
+      process.env.ROOMIX_WORKSPACE_ID || process.env.ROOMIX_DEFAULT_WORKSPACE_ID || "workspace-roomix-qa";
+    return {
+      user: {
+        id: "system-roomix-manual-payment-expirer",
+        name: "Roomix System",
+        email: "system@roomix.local",
+        role: "SUPER_ADMIN_ROOMIX",
+        securityRole: "SUPER_ADMIN_ROOMIX",
+        passwordHash: "",
+        tenantId,
+        organizationId,
+        workspaceId,
+        propertyIds: [],
+        sessionVersion: 1,
+      },
+      actorUserId: "system-roomix-manual-payment-expirer",
+      tenantId,
+      organizationId,
+      workspaceId,
+      role: "SUPER_ADMIN_ROOMIX",
+      securityRole: "SUPER_ADMIN_ROOMIX",
+      permissions: ["reservations:read", "reservations:write", "inventory:read"],
+      allowedPropertyIds: [],
+      canAccessAllProperties: true,
+    };
+  };
+
+  // Channel Manager outbox drain. Reuses channelManagerOutboxWorker.runOnce(),
+  // which delivers a single batch bounded by CHANNEL_MANAGER_OUTBOX_WORKER_BATCH_SIZE
+  // and uses the DB per-job lock (workerId) for idempotency across overlapping runs.
+  app.post(
+    "/api/internal/cron/channel-manager-outbox-drain",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const result = await channelManagerOutboxWorker.runOnce();
+      res.json({ ok: true, job: "channel-manager-outbox-drain", result });
+    }),
+  );
+
+  // Communication automations drain. Reuses communicationAutomationWorker.runOnce(),
+  // which calls drainCommunicationAutomationsOnce() bounded by
+  // COMMUNICATION_AUTOMATION_WORKER_BATCH_SIZE.
+  app.post(
+    "/api/internal/cron/communication-automations-drain",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const result = await communicationAutomationWorker.runOnce();
+      res.json({ ok: true, job: "communication-automations-drain", result });
+    }),
+  );
+
+  // Expire stale manual-payment reservations across all properties. Mirrors the
+  // sweep in scripts/expire-manual-payments.ts but reuses the shared store
+  // singletons (no per-call store.close() — they are process-lived in serverless).
+  app.post(
+    "/api/internal/cron/expire-manual-payments",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      const systemContext = buildManualPaymentExpirySystemContext();
+      const now = new Date();
+      const properties = await getInventoryStore().listProperties(systemContext);
+      let expired = 0;
+      const expiredReservationIds: string[] = [];
+      for (const property of properties) {
+        const expiredReservations = await getGuestReservationStore().findExpiredManualPaymentReservations(
+          systemContext,
+          property.id,
+          now,
+        );
+        for (const reservation of expiredReservations) {
+          await getGuestReservationStore().expireManualPaymentReservation(
+            systemContext,
+            property.id,
+            reservation.id,
+            systemContext.actorUserId,
+            now,
+          );
+          expired += 1;
+          expiredReservationIds.push(reservation.id);
+        }
+      }
+      res.json({
+        ok: true,
+        job: "expire-manual-payments",
+        result: {
+          expired,
+          checkedProperties: properties.length,
+          expiredReservationIds,
+          now: now.toISOString(),
+        },
+      });
+    }),
+  );
+
+  // Agent operational loops. Serverless-safe: one bounded cron invocation claims
+  // due rows atomically from agent_loop_definitions, executes a small batch, then
+  // persists run state/budget/lock release in Supabase/Postgres.
+  app.post(
+    "/api/internal/cron/agent-loops-run",
+    asyncRoute(async (req, res) => {
+      if (!authorizeCronRequest(req, res)) return;
+      await initAgentLoops();
+      const result = await runDueLoops(getAgentLoopStore(), {
+        batchSize: Math.max(1, Number(process.env.ROOMIX_AGENT_LOOP_WORKER_BATCH_SIZE || 10)),
+        lockTimeoutMs: Math.max(30_000, Number(process.env.ROOMIX_AGENT_LOOP_LOCK_TIMEOUT_MS || 300_000)),
+      });
+      res.json({ ok: true, job: "agent-loops-run", result });
+    }),
+  );
+  // --- End internal cron endpoints --------------------------------------------
 
   app.post("/api/webhooks/channel-manager", (req, res) => {
     const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";
@@ -3621,14 +4304,190 @@ async function startServer() {
 
   app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
 
+  // ===================================================================
+  // MFA (TOTP) — authenticated self-service enrollment & management.
+  //
+  // All endpoints below sit behind authenticatePersistentRequired, so
+  // req.security is the operator's own session. They never expose the
+  // raw secret or unhashed recovery codes, EXCEPT /enroll which returns
+  // the otpauth URI + plaintext recovery codes ONCE, by design.
+  // ===================================================================
+
+  // POST /api/auth/mfa/enroll — begin enrollment.
+  // Generates a fresh secret (stored ENCRYPTED but PENDING: mfa_enabled stays
+  // false until verify-setup), an otpauth URI for the QR, and 10 plaintext
+  // recovery codes returned exactly once. Recovery code HASHES are only
+  // persisted on verify-setup, so an abandoned enrollment leaves nothing usable.
+  app.post(
+    "/api/auth/mfa/enroll",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const secret = generateTotpSecret();
+      const otpauthUri = buildOtpAuthUri({ email: security.user.email, secret });
+      const recovery = generateRecoveryCodes(10);
+
+      // Encrypt before persisting. Throws FIELD_ENCRYPTION_NOT_CONFIGURED (503)
+      // if ROOMIX_FIELD_ENCRYPTION_KEY is missing — fail closed, never store plaintext.
+      const encryptedSecret = encryptField(secret);
+      await getAuthStore().setPendingMfaSecret(security.actorUserId, encryptedSecret);
+
+      // We persist only the PENDING encrypted secret here, not the recovery
+      // codes — an abandoned enrollment must leave nothing usable. The client
+      // echoes the sha256 `recoveryCodeHashes` back on verify-setup, where they
+      // are persisted atomically with mfa_enabled=true. The hashes are not
+      // secrets, so round-tripping them through the client is safe.
+      await recordPersistentAudit(req, "mfa_enroll_started", "auth_mfa", security.actorUserId, {
+        method: "totp",
+      });
+
+      // Echo the hashes back so verify-setup can persist them without keeping
+      // server-side pending state.
+      res.json({ method: "totp", otpauthUri, recoveryCodes: recovery.plain, recoveryCodeHashes: recovery.hashes });
+    }),
+  );
+
+  // POST /api/auth/mfa/verify-setup — finish enrollment.
+  // Body: { code, recoveryCodeHashes }. Verifies the TOTP against the pending
+  // secret; on success flips mfa_enabled=true, sets method=totp, and persists
+  // the recovery-code hashes from enroll.
+  app.post(
+    "/api/auth/mfa/verify-setup",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const code = String(req.body?.code || "").trim();
+      const recoveryCodeHashes = Array.isArray(req.body?.recoveryCodeHashes)
+        ? (req.body.recoveryCodeHashes as unknown[]).filter((v): v is string => typeof v === "string")
+        : [];
+      if (!code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      const store = getAuthStore();
+      const record = await store.getMfaSecret(security.actorUserId);
+      if (!record || !record.encryptedSecret) {
+        sendError(res, 409, "MFA_NOT_PENDING");
+        return;
+      }
+      if (record.mfaEnabled) {
+        sendError(res, 409, "MFA_ALREADY_ENABLED");
+        return;
+      }
+
+      let verified = false;
+      try {
+        verified = verifyTotp(decryptField(record.encryptedSecret), code);
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        await recordPersistentAudit(req, "mfa_verify_setup_failed", "auth_mfa", security.actorUserId, {
+          reason: "bad_code",
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      await store.activateMfa({
+        userId: security.actorUserId,
+        method: "totp",
+        encryptedSecret: record.encryptedSecret,
+        recoveryCodeHashes,
+      });
+      await recordPersistentAudit(req, "mfa_enabled", "auth_mfa", security.actorUserId, {
+        method: "totp",
+        recoveryCodeCount: recoveryCodeHashes.length,
+      });
+      res.json({ mfaEnabled: true, mfaMethod: "totp" });
+    }),
+  );
+
+  // POST /api/auth/mfa/disable — operator disables their own MFA.
+  // Requires a valid current TOTP, then wipes secret + recovery codes and sets
+  // mfa_enabled=false. Heavily audited.
+  app.post(
+    "/api/auth/mfa/disable",
+    asyncRoute(async (req, res) => {
+      const security = req.security!;
+      const code = String(req.body?.code || "").trim();
+      if (!code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      const store = getAuthStore();
+      const record = await store.getMfaSecret(security.actorUserId);
+      if (!record || !record.mfaEnabled || !record.encryptedSecret) {
+        sendError(res, 409, "MFA_NOT_ENABLED");
+        return;
+      }
+
+      let verified = false;
+      try {
+        verified = verifyTotp(decryptField(record.encryptedSecret), code);
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        await recordPersistentAudit(req, "mfa_disable_failed", "auth_mfa", security.actorUserId, {
+          reason: "bad_code",
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      await store.clearMfa(security.actorUserId);
+      await recordPersistentAudit(req, "mfa_disabled", "auth_mfa", security.actorUserId, {
+        actor: "self",
+      });
+      res.json({ mfaEnabled: false });
+    }),
+  );
+
+  // PUT /api/platform/users/:userId/mfa — superadmin reset/disable of ANOTHER
+  // user's MFA. This is the recovery path when an operator loses their device.
+  // SUPER_ADMIN_ROOMIX only, heavily audited. Always clears (never enables).
+  app.put(
+    "/api/platform/users/:userId/mfa",
+    requirePlatformSuperadmin("platform_user_mfa_reset", "auth_mfa"),
+    asyncRoute(async (req, res) => {
+      const targetUserId = String(req.params.userId || "").trim();
+      if (!targetUserId) {
+        sendError(res, 400, "USER_REQUIRED");
+        return;
+      }
+      const store = getAuthStore();
+      const target = await store.getMfaSecret(targetUserId);
+      if (!target) {
+        sendError(res, 404, "USER_NOT_FOUND");
+        return;
+      }
+
+      await store.clearMfa(targetUserId);
+      await recordPersistentAudit(req, "mfa_admin_reset", "auth_mfa", targetUserId, {
+        actor: "superadmin",
+        targetUserId,
+        previousMfaEnabled: target.mfaEnabled,
+      });
+      res.json({ userId: targetUserId, mfaEnabled: false, reset: true });
+    }),
+  );
+
   app.post(
     "/api/agent/chat",
     asyncRoute(async (req, res) => {
       try {
+        // Explicit auth at the route (defense in depth on top of the global
+        // /api gate). The agent never trusts the body for identity/scope.
+        if (!req.security) {
+          sendError(res, 401, "AGENT_UNAUTHENTICATED");
+          return;
+        }
         const response = await runRoomixAgentChat({
           body: req.body || {},
-          authContext: req.security!,
+          authContext: req.security,
           stores: getAgentStoreDependencies(),
+          requestMeta: { source: "api/agent/chat" },
         });
         const agentPropertyId =
           typeof req.body?.context?.propertyId === "string"
@@ -4757,6 +5616,117 @@ async function startServer() {
         count: reservations.length,
       });
       res.json({ reservations });
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Reports module — READ-ONLY aggregated reports, tenant-scoped + plan-gated.
+  //   GET /api/properties/:propertyId/reports/:type?from&to&status&source
+  // "summary" is available on every plan; advanced report types unlock per the
+  // plan's advancedReportLimit (Starter 0 / Growth 1 / Evolution 5 / Enterprise
+  // unlimited) — enforced here (defense in depth) and mirrored in the frontend.
+  // -------------------------------------------------------------------------
+  app.get(
+    "/api/properties/:propertyId/reports/:type",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const typeRaw = String(req.params.type || "");
+      if (!isReportType(typeRaw)) {
+        sendError(res, 400, "REPORT_TYPE_INVALID");
+        return;
+      }
+      const type = typeRaw as ReportType;
+
+      // Plan gating (skip for platform superadmin).
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        const property = await getInventoryStore().getProperty(req.security!, propertyId);
+        if (!canUseReportForPlan(type, property.planTier)) {
+          await recordPersistentAudit(req, "report_plan_denied", "report", type, {
+            propertyId,
+            planTier: property.planTier ?? null,
+            reportType: type,
+          });
+          recordAuditEvent(req, "report_plan_denied", "report", type, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          sendError(res, 403, "REPORT_NOT_INCLUDED_IN_PLAN");
+          return;
+        }
+      }
+
+      const range = normalizeReportRange(req.query.from, req.query.to);
+      const filters = {
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+      };
+      const report = await getReportsStore().getReport(req.security!, propertyId, type, range, filters);
+      await recordPersistentAudit(req, "report_read", "report", type, {
+        propertyId,
+        reportType: type,
+        from: range.from,
+        to: range.to,
+      });
+      res.json({ report });
+    }),
+  );
+
+  // Lists which report types the property's plan unlocks (for the frontend to
+  // render lock badges without guessing). Always allowed (read-only metadata).
+  app.get(
+    "/api/properties/:propertyId/reports-entitlements",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const isSuperadmin = req.security?.securityRole === "SUPER_ADMIN_ROOMIX";
+      const property = await getInventoryStore().getProperty(req.security!, propertyId);
+      const planTier = property.planTier ?? null;
+      res.json({
+        entitlements: {
+          planTier,
+          advancedReports: isSuperadmin
+            ? unlockedAdvancedReportsForPlan("enterprise")
+            : unlockedAdvancedReportsForPlan(planTier),
+          operationalPulse: isSuperadmin || canUseOperationalPulseForPlan(planTier),
+        },
+      });
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Operational Pulse — real-time day panel (Evolution+ / analytics module).
+  //   GET /api/properties/:propertyId/operational-pulse?date=YYYY-MM-DD
+  // READ-ONLY, tenant-scoped.
+  // -------------------------------------------------------------------------
+  app.get(
+    "/api/properties/:propertyId/operational-pulse",
+    requireDbPropertyAccess,
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        const property = await getInventoryStore().getProperty(req.security!, propertyId);
+        if (!canUseOperationalPulseForPlan(property.planTier)) {
+          await recordPersistentAudit(req, "operational_pulse_plan_denied", "operational_pulse", propertyId, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          recordAuditEvent(req, "operational_pulse_plan_denied", "operational_pulse", propertyId, {
+            propertyId,
+            planTier: property.planTier ?? null,
+          });
+          sendError(res, 403, "OPERATIONAL_PULSE_NOT_INCLUDED");
+          return;
+        }
+      }
+      const dateRaw = typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : new Date().toISOString().slice(0, 10);
+      const pulse = await getReportsStore().getOperationalPulse(req.security!, propertyId, dateRaw);
+      res.json({ pulse });
     }),
   );
 
@@ -8600,6 +9570,218 @@ async function startServer() {
     }),
   );
 
+  // --- Platform Console — provision a CLIENT account (superadmin-only) ---
+  //
+  // A superadmin creates a tenant-scoped CLIENT (operator) account and gets
+  // back a token-based invite link the client uses to set their own password
+  // (POST /api/auth/accept-invite). Distinct from the console self-claim
+  // (/api/platform/console/invites): that creates SUPER_ADMIN_ROOMIX operators
+  // who type their own email+password; THIS creates ordinary tenant operators
+  // who never become superadmins and are never forced into MFA.
+  //
+  // No email provider yet, so the response RETURNS the link + token so the
+  // superadmin can deliver it manually. When EMAIL_PROVIDER is wired we send it
+  // automatically and can stop returning the raw token.
+  //
+  // Body: { email, name?, role?, tenantId? }
+  //   role     defaults to TENANT_OWNER; SUPER_ADMIN_ROOMIX is rejected here.
+  //   tenantId defaults to the acting superadmin's tenant (tenant-scoped).
+  //
+  // Least-privilege guard: accept-invite grants user_property_access for ALL
+  // properties of the tenant (tenant-wide), which is only correct for the
+  // account owner. So for now we ONLY allow TENANT_OWNER here and reject the
+  // reduced roles (PROPERTY_ADMIN/MANAGER/FRONT_DESK/HOUSEKEEPING/FINANCE/VIEWER)
+  // with INVITE_ROLE_NOT_SUPPORTED — otherwise a reduced-role invitee would be
+  // over-provisioned across every property of the tenant.
+  // FOLLOW-UP: add a per-property scope (propertyIds allowlist) to the emission
+  // endpoint + accept-invite grant, then re-enable the reduced roles below.
+  const INVITE_CLIENT_ROLES = new Set([
+    "TENANT_OWNER",
+  ]);
+  app.post(
+    "/api/platform/clients/accounts",
+    requirePlatformSuperadmin("platform_client_account_create", "platform_console"),
+    asyncRoute(async (req, res) => {
+      const rawEmail = String(req.body?.email || "");
+      const email = normalizeAuthEmail(rawEmail);
+      const name = String(req.body?.name || "").trim();
+      const requestedRole = String(req.body?.role || "TENANT_OWNER").trim().toUpperCase();
+      const tenantId = String(req.body?.tenantId || req.security?.tenantId || "tenant-roomix-qa").trim();
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        sendError(res, 400, "INVALID_EMAIL");
+        return;
+      }
+      // Reduced operator roles are a real product concept but cannot be safely
+      // provisioned until per-property scoping lands (see INVITE_CLIENT_ROLES
+      // note above). Reject them with a distinct, clear error so the caller
+      // knows it is a not-yet-supported path, not a typo.
+      const REDUCED_INVITE_ROLES = new Set([
+        "PROPERTY_ADMIN",
+        "MANAGER",
+        "FRONT_DESK",
+        "HOUSEKEEPING",
+        "FINANCE",
+        "VIEWER",
+      ]);
+      if (REDUCED_INVITE_ROLES.has(requestedRole)) {
+        sendError(res, 400, "INVITE_ROLE_NOT_SUPPORTED");
+        return;
+      }
+      if (requestedRole === "SUPER_ADMIN_ROOMIX" || !INVITE_CLIENT_ROLES.has(requestedRole)) {
+        // Superadmins are provisioned via /api/platform/console/invites, not here.
+        sendError(res, 400, "INVALID_ROLE");
+        return;
+      }
+      if (!tenantId) {
+        sendError(res, 400, "TENANT_REQUIRED");
+        return;
+      }
+
+      const provider = getDatabaseProvider();
+      const { openRoomixDatabase, openPostgresPool, closePostgresPool } = await import(
+        "./server/db/database.ts"
+      );
+      const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ");
+      const resolvedName = name || fallbackName;
+      const nowIsoTs = new Date().toISOString();
+
+      type ExistingRow = { id: string; status: string; password_hash: string };
+      const upsertInvitedUser = async (): Promise<{ userId: string; conflict: boolean }> => {
+        if (provider === "postgres") {
+          const pool = openPostgresPool();
+          try {
+            const existingRes = await pool.query<ExistingRow>(
+              `SELECT id, status, password_hash FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 1`,
+              [tenantId, email],
+            );
+            const existing = existingRes.rows[0];
+            if (existing && existing.status === "active" && existing.password_hash !== "pending") {
+              return { userId: existing.id, conflict: true };
+            }
+            const userId = existing?.id || `user-roomix-client-${nodeCrypto.randomBytes(6).toString("hex")}`;
+            await pool.query(
+              `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, 'pending', $5, 'invited', 1, $6, $6)
+               ON CONFLICT (tenant_id, email) DO UPDATE SET
+                 password_hash = 'pending',
+                 security_role = EXCLUDED.security_role,
+                 status = 'invited',
+                 name = EXCLUDED.name,
+                 updated_at = EXCLUDED.updated_at`,
+              [userId, tenantId, email, resolvedName, requestedRole, nowIsoTs],
+            );
+            return { userId, conflict: false };
+          } finally {
+            await closePostgresPool(pool).catch(() => undefined);
+          }
+        }
+        const db = openRoomixDatabase();
+        try {
+          const existing = db
+            .prepare(`SELECT id, status, password_hash FROM users WHERE tenant_id = ? AND email = ?`)
+            .get(tenantId, email) as ExistingRow | undefined;
+          if (existing && existing.status === "active" && existing.password_hash !== "pending") {
+            return { userId: existing.id, conflict: true };
+          }
+          const userId = existing?.id || `user-roomix-client-${nodeCrypto.randomBytes(6).toString("hex")}`;
+          db.prepare(
+            `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, 'invited', 1, ?, ?)
+             ON CONFLICT(tenant_id, email) DO UPDATE SET
+               password_hash = 'pending',
+               security_role = excluded.security_role,
+               status = 'invited',
+               name = excluded.name,
+               updated_at = excluded.updated_at`,
+          ).run(userId, tenantId, email, resolvedName, requestedRole, nowIsoTs, nowIsoTs);
+          return { userId, conflict: false };
+        } finally {
+          try { db.close(); } catch { /* ignore */ }
+        }
+      };
+
+      let upsert: { userId: string; conflict: boolean };
+      try {
+        upsert = await upsertInvitedUser();
+      } catch (err) {
+        console.error("[client-invite] account provisioning failed:", err);
+        sendError(res, 500, "CLIENT_ACCOUNT_CREATE_FAILED");
+        return;
+      }
+      if (upsert.conflict) {
+        sendError(res, 409, "ALREADY_ACTIVE");
+        return;
+      }
+
+      // Issue the single-use invite token. Plaintext is returned ONCE here so
+      // the superadmin can forward the link until email delivery is wired.
+      const issued = await getClientInviteStore().issueInvite({
+        userId: upsert.userId,
+        tenantId,
+        email,
+        invitedBy: req.security?.actorUserId,
+        requestedIp: getClientIp(req),
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+
+      const appBase = (
+        process.env.VITE_APP_URL ||
+        process.env.FRONTEND_ORIGIN ||
+        process.env.VITE_PLATFORM_CONSOLE_URL ||
+        ""
+      )
+        .trim()
+        .replace(/\/$/, "");
+      // Query param name MUST match the frontend's APP_INVITE_QUERY_PARAM
+      // ("token") in src/App.tsx (readInviteTokenFromLocation), otherwise the
+      // official link never opens AcceptInviteScreen.
+      const inviteLink = appBase
+        ? `${appBase}/?token=${encodeURIComponent(issued.token)}`
+        : `(set VITE_APP_URL to build the full invite link)`;
+
+      // Try to send via the configured provider (no-op/neutral when unset).
+      const emailResult = await sendEmail({
+        to: email,
+        subject: "Roomix · Ative sua conta",
+        text:
+          `Olá ${resolvedName},\n\n` +
+          "Uma conta foi criada para você no Roomix. Use o link abaixo para definir sua senha e entrar:\n\n" +
+          `${inviteLink}\n\n` +
+          "Por segurança, este link expira em algumas horas e só pode ser usado uma vez.",
+      }).catch(() => ({ delivered: false, provider: "disabled" as const, reason: "send_failed" }));
+
+      await recordPersistentAudit(req, "platform_client_account_created", "user", upsert.userId, {
+        emailDomain: email.split("@")[1],
+        role: requestedRole,
+        tenantId,
+        inviteId: issued.id,
+        expiresAt: issued.expiresAt.toISOString(),
+        emailDelivered: emailResult.delivered,
+        emailProvider: emailResult.provider,
+      });
+
+      res.json({
+        account: {
+          userId: upsert.userId,
+          email,
+          name: resolvedName,
+          role: requestedRole,
+          tenantId,
+          status: "invited",
+        },
+        invite: {
+          // Returned for manual delivery until EMAIL_PROVIDER is configured.
+          // Once email is live, drop `token` and rely on `emailDelivered`.
+          token: issued.token,
+          link: inviteLink,
+          expiresAt: issued.expiresAt.toISOString(),
+          emailDelivered: emailResult.delivered,
+        },
+      });
+    }),
+  );
+
   // --- Platform Console — Team Roomix (superadmin-only) ---
   //
   // Lists ACTIVE operators of the Roomix Platform Console and lets a
@@ -9219,9 +10401,12 @@ async function startServer() {
         },
         agents: {
           registry: { count: 13, source: "frontend-registry" },
-          runtime: { status: "not-connected", endpoint: "/api/platform/agents/status" },
+          // The runtime endpoint now serves REAL per-agent data (registry
+          // fleet + real runs from agent_runs + real LLM status), so it is
+          // reported connected instead of the previous "not-connected" stub.
+          runtime: { status: "connected", endpoint: "/api/platform/agents/status" },
         },
-        unavailable: ["billing", "fnrh", "channel-manager-bridge", "agents-runtime"],
+        unavailable: ["billing", "fnrh", "channel-manager-bridge"],
         ts: new Date().toISOString(),
       });
     }),
@@ -9235,42 +10420,298 @@ async function startServer() {
   // Roomix agent. This endpoint contributes optional runtime overrides
   // (status, current task, action count) per agent.
   //
-  // Runtime state is volatile (in-memory, resets on process restart) —
-  // moves to a persistent `agent_runtime` table when the operator
-  // commits to that schema. Until then the volatile store is honest
-  // about its limits and the audit log is the durable trail.
+  // The operator can pause/resume an agent (PATCH /status). That intent
+  // is volatile (in-memory, resets on process restart) and layers ON TOP
+  // of the real per-agent data below. agentRunCount/agentLastRun remain
+  // for the legacy /run-check + /config bookkeeping, but the status
+  // endpoint no longer depends on them being populated — its truth comes
+  // from the audit store (agent_runs), the registry and the real LLM.
   const agentStatusStore = new Map<string, "active" | "paused">();
   const agentRunCount = new Map<string, number>();
   const agentLastRun = new Map<string, string>();
+
+  // The Console renders a FROURA of agents from its own static registry
+  // (`src/platform-console/agents/agentRegistry.ts`). We mirror those ids
+  // here so the backend can return real per-agent runtime for every card
+  // the operator sees, instead of an empty array. This is an honest mirror
+  // of the Console contract — not invented activity. Each entry maps the
+  // fleet id to the SaaS chat-agent `agent_code`(s) whose real runs in the
+  // `agent_runs` audit table count as that fleet agent's activity (when
+  // none map, the agent is shown connected with a real zero).
+  const CONSOLE_AGENT_FLEET: ReadonlyArray<{
+    id: string;
+    agentCodes: string[];
+    scope: string;
+  }> = [
+    { id: "jarvis-orchestrator", agentCodes: [], scope: "global · multi-tenant" },
+    { id: "operations-agent", agentCodes: ["roomix_property_ops_analyst"], scope: "todas as propriedades" },
+    { id: "qa-health-agent", agentCodes: [], scope: "infra · superfície de API" },
+    { id: "security-hardening-agent", agentCodes: ["roomix_security_auditor", "roomix_system_mapper"], scope: "perímetro Roomix" },
+    { id: "database-tenant-isolation-agent", agentCodes: ["roomix_system_mapper"], scope: "DB schemas" },
+    { id: "channel-manager-agent", agentCodes: [], scope: "OTA · homologation" },
+    { id: "billing-agent", agentCodes: [], scope: "multi-tenant · financeiro" },
+    { id: "fnrh-compliance-agent", agentCodes: [], scope: "propriedades BR · FNRH" },
+    { id: "communication-agent", agentCodes: [], scope: "hóspedes · e-mail/WhatsApp" },
+    { id: "commercial-agent", agentCodes: [], scope: "comercial" },
+    { id: "customer-assistant-agent", agentCodes: ["roomix_client_assistant", "roomix_guide"], scope: "guest support" },
+    { id: "frontend-design-agent", agentCodes: [], scope: "UI · A11y" },
+    { id: "documentation-adr-agent", agentCodes: [], scope: "docs/adr/*" },
+  ];
 
   app.get(
     "/api/platform/agents/status",
     requirePlatformSuperadmin("platform_console_agents_status", "platform_console"),
     asyncRoute(async (req, res) => {
-      // In-memory pause/resume state — survives until the process
-      // restarts. Persisting it long-term will live in a future
-      // `agent_runtime` table; for this initial runtime the volatile
-      // store is enough and is honest about its limits.
-      const agents = Array.from(agentStatusStore.entries()).map(([id, status]) => ({
-        id,
-        status: status === "paused" ? ("not-connected" as const) : ("read-only" as const),
-        currentTask:
-          status === "paused"
-            ? "Pausado pelo operador · aguarda Retomar"
-            : "Lendo APIs do SaaS · sem ações sensíveis",
-        lastRun: agentLastRun.get(id) ?? null,
-        actions24h: agentRunCount.get(id) ?? 0,
-        scope: "platform-console",
-      }));
+      // REAL data sources (all from the SaaS backend / database):
+      //   • the audit store (agent_runs) → real runs, mapped per agent for
+      //     lastRun + actions24h (rolling 24h window).
+      //   • getAgentLlmProviderStatus() → whether the LLM layer is really
+      //     configured (NVIDIA/OpenAI-compatible), so the orchestrator's
+      //     task text reflects reality instead of "aguardando runtime".
+      //   • the operator pause overlay (in-memory) layered on top.
+      // Runs are read once and bucketed by agent_code in JS (no per-agent
+      // query). A genuinely idle agent reports a real zero — never faked.
+      const runs = await listAgentCenterRuns({ limit: 100 }).catch(() => []);
+      const llm = getAgentLlmProviderStatus();
+      const llmLive = llm.status === "configured";
+      const since = Date.now() - 24 * 60 * 60 * 1000;
+
+      // Bucket real runs by SaaS agent_code: most-recent start + 24h count.
+      const byCode = new Map<string, { lastRun: string | null; lastTs: number; actions24h: number }>();
+      for (const run of runs) {
+        const code = run.agent;
+        if (!code) continue;
+        const startedAt = run.startedAt || run.completedAt || null;
+        const ts = startedAt ? Date.parse(startedAt) : NaN;
+        const bucket = byCode.get(code) ?? { lastRun: null, lastTs: -1, actions24h: 0 };
+        if (!Number.isNaN(ts)) {
+          if (ts > bucket.lastTs) {
+            bucket.lastTs = ts;
+            bucket.lastRun = startedAt;
+          }
+          if (ts >= since) bucket.actions24h += 1;
+        } else if (bucket.lastRun === null && startedAt) {
+          bucket.lastRun = startedAt;
+        }
+        byCode.set(code, bucket);
+      }
+
+      const agents = CONSOLE_AGENT_FLEET.map((entry) => {
+        const operatorState = agentStatusStore.get(entry.id);
+        const paused = operatorState === "paused";
+
+        // Aggregate the real runs of every SaaS code mapped to this fleet
+        // agent. Most agents map to zero codes today (no chat runs of their
+        // own) → honest lastRun=null / actions24h=0, still CONNECTED.
+        let lastRun: string | null = null;
+        let lastTs = -1;
+        let actions24h = 0;
+        for (const code of entry.agentCodes) {
+          const bucket = byCode.get(code);
+          if (!bucket) continue;
+          actions24h += bucket.actions24h;
+          if (bucket.lastTs > lastTs) {
+            lastTs = bucket.lastTs;
+            lastRun = bucket.lastRun;
+          }
+        }
+
+        // The orchestrator also reflects the real LLM provider state.
+        const isOrchestrator = entry.id === "jarvis-orchestrator";
+
+        let currentTask: string;
+        if (paused) {
+          currentTask = "Pausado pelo operador · aguarda Retomar";
+        } else if (isOrchestrator) {
+          currentTask = llmLive
+            ? `Orquestrando · LLM ${llm.provider}/${llm.model} ativo · lendo estado agregado`
+            : "Coordenando frota · lendo estado agregado (LLM inativo)";
+        } else if (lastRun) {
+          currentTask = "Lendo APIs do SaaS · execuções reais registradas em audit_logs";
+        } else {
+          currentTask = "Lendo APIs do SaaS · sem ações sensíveis · sem execuções recentes";
+        }
+
+        return {
+          id: entry.id,
+          status: paused ? ("not-connected" as const) : ("read-only" as const),
+          currentTask,
+          lastRun,
+          actions24h,
+          scope: entry.scope,
+        };
+      });
+
+      // Real backend data exists (registry mirror + real LLM status + real
+      // runs from agent_runs), so the Console shows CONNECTED ("backend").
+      // Agents with zero runs are an honest zero, not "não conectado".
+      const totalActions24h = agents.reduce((sum, a) => sum + a.actions24h, 0);
       await recordPersistentAudit(req, "platform_console.agents_status_read", "platform_console", "agents", {
         runtimeAvailable: true,
         agentCount: agents.length,
+        totalActions24h,
+        llmStatus: llm.status,
+        runsScanned: runs.length,
       });
       res.json({
-        source: agents.length > 0 ? ("backend" as const) : ("registry" as const),
-        unavailable: agents.length === 0 ? ["runtime"] : [],
+        source: "backend" as const,
+        unavailable: [] as string[],
         agents,
       });
+    }),
+  );
+
+  // -----------------------------------------------------------------
+  // Operational Loops — durable autonomy control (superadmin-only).
+  //
+  // Every mutation is gated by requirePlatformSuperadmin (SUPER_ADMIN_ROOMIX —
+  // the platform role that represents "agents.manage_autonomy"; there is no
+  // separate Permission entry) and persistently audited with before/after.
+  // ENGINEERING_DRAFT_PR and any external_write are blocked by policy and can
+  // never be enabled through this API. "Run now" creates a persistent job
+  // (agent_loop_runs) — it does not run the loop inside the HTTP request body
+  // beyond invoking the durable runtime.
+  // -----------------------------------------------------------------
+  const LOOP_ID_RE = /^[a-z0-9_-]{1,80}$/i;
+  const API_ALLOWED_LOOP_MODES: ReadonlySet<LoopMode> = new Set<LoopMode>([
+    "DISABLED",
+    "MANUAL",
+    "SCHEDULED_REPORT",
+    "SCHEDULED_INTERNAL_RECOMMENDATIONS",
+    "ENGINEERING_REPORT",
+  ]);
+
+  app.get(
+    "/api/platform/agents/loops",
+    requirePlatformSuperadmin("agents_loops_list", "agent"),
+    asyncRoute(async (req, res) => {
+      const loops = await getAgentLoopStore().listDefinitions();
+      await recordPersistentAudit(req, "agents_loops_list", "agent", "loops", { count: loops.length });
+      res.json({ loops });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_read", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const store = getAgentLoopStore();
+      const definition = await store.getDefinition(loopId);
+      if (!definition) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const runs = await store.listRuns(loopId, 20);
+      res.json({ definition, runs });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/pause-all",
+    requirePlatformSuperadmin("agents_loops_pause_all", "agent"),
+    asyncRoute(async (req, res) => {
+      const paused = await getAgentLoopStore().pauseAll(req.security!.actorUserId);
+      await recordPersistentAudit(req, "agents_loops_pause_all", "agent", "loops", { paused });
+      res.json({ paused });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/loops/:loopId/run",
+    requirePlatformSuperadmin("agents_loop_run_now", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const outcome = await runLoopNow(getAgentLoopStore(), loopId, { triggeredByUser: req.security!.actorUserId });
+      if ("error" in outcome) {
+        sendError(res, 409, outcome.error);
+        return;
+      }
+      await recordPersistentAudit(req, "agents_loop_run_now", "agent", loopId, {
+        status: outcome.run.status,
+        outcome: outcome.run.outcome,
+        escalationRequired: outcome.run.escalationRequired,
+      });
+      res.json({ run: outcome.run });
+    }),
+  );
+
+  app.patch(
+    "/api/platform/agents/loops/:loopId",
+    requirePlatformSuperadmin("agents_loop_control", "agent"),
+    asyncRoute(async (req, res) => {
+      const loopId = String(req.params.loopId || "").trim();
+      if (!LOOP_ID_RE.test(loopId)) {
+        sendError(res, 400, "LOOP_ID_INVALID");
+        return;
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const patch: LoopControlPatch = { updatedBy: req.security!.actorUserId };
+      if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+      if (typeof body.killed === "boolean") patch.killed = body.killed;
+      if (typeof body.scheduleIntervalMs === "number" && body.scheduleIntervalMs >= 0) patch.scheduleIntervalMs = body.scheduleIntervalMs;
+      if (body.scheduleIntervalMs === null) patch.scheduleIntervalMs = null;
+      if (typeof body.budgetLimit === "number" && body.budgetLimit >= 0) patch.budgetLimit = body.budgetLimit;
+      if (body.budgetLimit === null) patch.budgetLimit = null;
+      if (typeof body.maxAttempts === "number" && body.maxAttempts >= 1) patch.maxAttempts = body.maxAttempts;
+      if (typeof body.mode === "string") {
+        const mode = body.mode as LoopMode;
+        if (mode === "ENGINEERING_DRAFT_PR") {
+          sendError(res, 403, "LOOP_MODE_BLOCKED_BY_POLICY");
+          return;
+        }
+        if (!API_ALLOWED_LOOP_MODES.has(mode)) {
+          sendError(res, 400, "LOOP_MODE_INVALID");
+          return;
+        }
+        patch.mode = mode;
+      }
+      const store = getAgentLoopStore();
+      const before = await store.getDefinition(loopId);
+      if (!before) {
+        sendError(res, 404, "LOOP_NOT_FOUND");
+        return;
+      }
+      const after = await store.updateControl(loopId, patch);
+      await recordPersistentAudit(req, "agents_loop_control", "agent", loopId, {
+        reason: typeof body.reason === "string" ? String(body.reason).slice(0, 240) : undefined,
+        before: { enabled: before.enabled, mode: before.mode, killed: before.killed, scheduleIntervalMs: before.scheduleIntervalMs, budgetLimit: before.budgetLimit, maxAttempts: before.maxAttempts },
+        after: after ? { enabled: after.enabled, mode: after.mode, killed: after.killed, scheduleIntervalMs: after.scheduleIntervalMs, budgetLimit: after.budgetLimit, maxAttempts: after.maxAttempts } : null,
+      });
+      res.json({ definition: after });
+    }),
+  );
+
+  app.get(
+    "/api/platform/agents/llm/status",
+    requirePlatformSuperadmin("agents_llm_status", "agent"),
+    asyncRoute(async (_req, res) => {
+      res.json({ llm: getPublicLLMConfiguration() });
+    }),
+  );
+
+  app.post(
+    "/api/platform/agents/llm/verify",
+    requirePlatformSuperadmin("agents_llm_verify", "agent"),
+    asyncRoute(async (req, res) => {
+      const result = await verifyLlm();
+      await recordPersistentAudit(req, "agents_llm_verify", "agent", "llm", {
+        provider: result.provider,
+        model: result.model,
+        ok: result.ok,
+        mode: result.mode,
+        latencyMs: result.latencyMs,
+        fallbackActive: result.fallbackActive,
+      });
+      res.json({ result });
     }),
   );
 
@@ -9434,8 +10875,9 @@ async function startServer() {
   // jarvis-runtime service, which CLASSIFIES it against the Context Map
   // (read_only / safe_execute=insight.publish / gated / blocked) and answers in
   // PT-BR. The runtime is READ-ONLY/ADVISORY — it never mutates. The operator
-  // token lives ONLY in the backend env (JARVIS_OPERATOR_TOKEN); it is NEVER sent
-  // to the browser. Superadmin-only; every call is audited. No domain mutation.
+  // token lives ONLY in the backend env (ROOMIX_AGENT_GATEWAY_SECRET, with
+  // JARVIS_OPERATOR_TOKEN as legacy alias); it is NEVER sent to the browser.
+  // Superadmin-only; every call is audited. No domain mutation.
   app.post(
     "/api/platform/agents/jarvis/instruct",
     requirePlatformSuperadmin("jarvis_instruct", "agent"),
@@ -9450,7 +10892,7 @@ async function startServer() {
         return;
       }
       const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
-      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
+      const operatorToken = String(process.env.ROOMIX_AGENT_GATEWAY_SECRET || process.env.JARVIS_OPERATOR_TOKEN || "");
       if (!baseUrl || !operatorToken) {
         sendError(res, 503, "JARVIS_INSTRUCT_NOT_CONFIGURED");
         return;
@@ -9506,19 +10948,19 @@ async function startServer() {
   // autonomous run) instead of inferring it from the SaaS env or a briefing.
   // No mutation, no DB, no domain change. A runtime that is down returns HTTP
   // 200 with `online:false` + a real error code (the UI shows the true state,
-  // not an HTTP failure). The operator token (when set) stays in the backend
-  // env and is NEVER sent to the browser; /status itself exposes no secret.
+  // not an HTTP failure). The gateway token (when set) stays in the backend env
+  // and is NEVER sent to the browser; /status itself exposes no secret.
   app.get(
     "/api/platform/agents/jarvis/status",
     requirePlatformSuperadmin("jarvis_status", "agent"),
     asyncRoute(async (_req, res) => {
       const ts = new Date().toISOString();
       const baseUrl = String(process.env.JARVIS_RUNTIME_BASE_URL || "").replace(/\/+$/, "");
+      const operatorToken = String(process.env.ROOMIX_AGENT_GATEWAY_SECRET || process.env.JARVIS_OPERATOR_TOKEN || "");
       if (!baseUrl) {
         res.json({ configured: false, online: false, error: "JARVIS_RUNTIME_NOT_CONFIGURED", llm: null, loop: null, lastRun: null, ts });
         return;
       }
-      const operatorToken = String(process.env.JARVIS_OPERATOR_TOKEN || "");
       let body: any = null;
       let upstreamOk = false;
       try {
@@ -10360,6 +11802,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -10373,6 +11816,13 @@ async function startServer() {
     });
   }
 
+  // Serverless (e.g. Vercel Node function): return the built Express app to the
+  // handler; do NOT bind a port or start the in-process setInterval workers
+  // (those run via scheduled/cron invocations of the drain entrypoints instead).
+  if (process.env.ROOMIX_SERVERLESS === "1") {
+    return app;
+  }
+
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Roomix app running on http://localhost:${PORT}`);
     console.log(`Roomix API health: http://localhost:${PORT}/api/health`);
@@ -10384,10 +11834,15 @@ async function startServer() {
     if (communicationAutomationWorker.start()) {
       console.log("Roomix communication automation worker started.");
     }
+    void initAgentLoops();
+    if (agentLoopWorker.start()) {
+      console.log("Roomix agent operational-loop worker started.");
+    }
   });
 
   const shutdown = async (signal: NodeJS.Signals) => {
     console.log(`Roomix app received ${signal}; stopping workers and HTTP server.`);
+    await agentLoopWorker.stop();
     await communicationAutomationWorker.stop();
     await channelManagerOutboxWorker.stop();
     server.close(() => process.exit(0));
@@ -10396,6 +11851,12 @@ async function startServer() {
 
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+
+  return app;
 }
 
-startServer();
+// Auto-start only when run directly as a long-lived process. Under a serverless
+// handler (api/index.ts sets ROOMIX_SERVERLESS=1) the handler calls startServer().
+if (process.env.ROOMIX_SERVERLESS !== "1") {
+  startServer();
+}

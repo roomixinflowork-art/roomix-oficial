@@ -91,6 +91,7 @@ const PROPERTY_SCOPE_CONTROLS = [
   "getProperty(req.security",
   "getProperty(req.security!",
   "getInventoryStore().getProperty",
+  "getApprovalRequestStore().create",
   "runRoomixAgentChat",
 ];
 
@@ -102,6 +103,7 @@ const PERMISSION_CONTROLS = [
   "hasPermission",
   "securityRole",
   "SUPER_ADMIN_ROOMIX",
+  "authorizeCronRequest",
 ];
 
 const REPOSITORY_SCOPE_CONTROLS = [

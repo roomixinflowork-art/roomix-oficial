@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import {
   closePostgresPool,
   getDatabaseProvider,
-  openPostgresPool,
+  openOwnedPostgresPool,
   openRoomixDatabase,
   type RoomixDatabase,
   type RoomixPostgresPool,
@@ -1793,7 +1793,7 @@ export const seedPostgresQaFoundation = async (pool: RoomixPostgresPool) => {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const provider = getDatabaseProvider();
   if (provider === "postgres") {
-    const pool = openPostgresPool();
+    const pool = openOwnedPostgresPool();
     try {
       await seedPostgresQaFoundation(pool);
     } finally {

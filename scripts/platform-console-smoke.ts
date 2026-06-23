@@ -254,6 +254,47 @@ try {
   assert.equal(auditFiltered.count, 0, "impossible eventType must return zero events");
 
   // -----------------------------------------------------------------
+  // 5b. /api/platform/agents/status — REAL per-agent runtime.
+  //     The endpoint now builds the Console fleet from the static
+  //     registry mirror + real runs (agent_runs) + real LLM status,
+  //     so it must report source:"backend" with no "runtime" gap and
+  //     one entry per fleet agent (each carrying a status field so the
+  //     Console treats it as connected, never "não conectado").
+  // -----------------------------------------------------------------
+  const agentsAnon = await api("/api/platform/agents/status");
+  await expectJson<{ error: string }>(agentsAnon, 401, "unauthenticated agents status");
+
+  const agentsOwner = await api("/api/platform/agents/status", { headers: { cookie: owner.cookie } });
+  const agentsOwnerBody = await expectJson<{ error: string }>(agentsOwner, 403, "owner agents status denied");
+  assert.equal(agentsOwnerBody.error, "SUPERADMIN_REQUIRED", "owner must be blocked on agents status");
+
+  const agentsSuper = await expectJson<{
+    source: string;
+    unavailable: string[];
+    agents: Array<{ id: string; status: string; currentTask: string; lastRun: string | null; actions24h: number; scope: string }>;
+  }>(
+    await api("/api/platform/agents/status", { headers: { cookie: superadmin.cookie } }),
+    200,
+    "superadmin agents status",
+  );
+  assert.equal(agentsSuper.source, "backend", 'agents status source must be "backend" (connected)');
+  assert(Array.isArray(agentsSuper.unavailable), "agents status unavailable must be an array");
+  assert(!agentsSuper.unavailable.includes("runtime"), 'runtime must NOT be flagged unavailable anymore');
+  assert(Array.isArray(agentsSuper.agents) && agentsSuper.agents.length > 0, "agents array must be non-empty (the fleet)");
+  // Every fleet agent must carry a status so the Console marks it connected;
+  // counts must be honest non-negative integers (real zero is acceptable).
+  for (const agent of agentsSuper.agents) {
+    assert(typeof agent.id === "string" && agent.id.length > 0, "agent must have a string id");
+    assert(typeof agent.status === "string" && agent.status.length > 0, `agent ${agent.id} must carry a status`);
+    assert(typeof agent.currentTask === "string", `agent ${agent.id} must carry a currentTask`);
+    assert(Number.isInteger(agent.actions24h) && agent.actions24h >= 0, `agent ${agent.id} actions24h must be a non-negative integer`);
+    assert(agent.lastRun === null || typeof agent.lastRun === "string", `agent ${agent.id} lastRun must be string|null`);
+  }
+  // The orchestrator must always be present in the fleet.
+  assert(agentsSuper.agents.some((a) => a.id === "jarvis-orchestrator"), "fleet must include jarvis-orchestrator");
+  assertNoSensitiveLeak(JSON.stringify(agentsSuper), "agents status payload");
+
+  // -----------------------------------------------------------------
   // 6. /api/platform/commercial-requests — same 401/403/200 contract.
   // -----------------------------------------------------------------
   const crAnon = await api("/api/platform/commercial-requests");
@@ -340,6 +381,7 @@ try {
   appProcess = null;
 
   console.log("[platform:console:test] ✓ platform-console aggregator endpoint passed all checks");
+  console.log("[platform:console:test] ✓ /api/platform/agents/status real per-agent runtime (source:backend) passed");
   console.log("[platform:console:test] ✓ /api/platform/audit-logs 401/403/200 contract passed");
   console.log("[platform:console:test] ✓ /api/platform/commercial-requests 401/403/200 contract passed");
   console.log("[platform:console:test] ✓ /api/platform/team/* 401/403/200 + guards (self / unknown) passed");

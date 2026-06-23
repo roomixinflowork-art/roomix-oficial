@@ -60,22 +60,22 @@ const statusTone = (status?: string) => {
 };
 
 const levelLabel: Record<AgentCenterPropertyHealth["level"], string> = {
-  critical: "Critica",
-  attention: "Atencao",
-  healthy: "Saudavel",
+  critical: "Crítica",
+  attention: "Atenção",
+  healthy: "Saudável",
   excellent: "Excelente",
 };
 
 const priorityLabel: Record<AgentCenterRecommendation["priority"], string> = {
   low: "Baixa",
-  medium: "Media",
+  medium: "Média",
   high: "Alta",
-  critical: "Critica",
+  critical: "Crítica",
 };
 
 const recommendationStatusLabel: Record<string, string> = {
   open: "Aberta",
-  in_review: "Em revisao",
+  in_review: "Em revisão",
   copied: "Copiada",
   resolved: "Resolvida",
   dismissed: "Dispensada",
@@ -120,7 +120,7 @@ const ResponseBlocks = ({ response }: { response?: RoomixAgentChatResponse | nul
       {blocks.slice(0, 6).map((block, index) => (
         <section key={`${block.title || block.type}-${index}`} className="border border-border-subtle rounded-2xl p-4 bg-white">
           <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">
-            {block.title || block.type || "Analise"}
+            {block.title || block.type || "Análise"}
           </p>
           {block.content && <p className="text-xs font-semibold text-text-main leading-relaxed">{block.content}</p>}
           {block.text && <p className="text-xs font-semibold text-text-main leading-relaxed">{block.text}</p>}
@@ -187,11 +187,11 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
 
     const [summaryResponse, healthResponse, runsResponse, auditResponse, moduleCoverageResponse, recommendationResponse] = await Promise.all([
       safeLoad("resumo", () => roomixAgentsService.getAgentCenterSummary(), { summary: null as unknown as AgentCenterSummary }),
-      safeLoad("saude das propriedades", () => roomixAgentsService.getAgentCenterPropertiesHealth(), { properties: [] }),
-      safeLoad("execucoes dos agentes", () => roomixAgentsService.getAgentCenterRuns({ limit: 80 }), { runs: [] }),
-      safeLoad("auditoria de seguranca", () => roomixAgentsService.getAgentCenterAudits(), null),
+      safeLoad("saúde das propriedades", () => roomixAgentsService.getAgentCenterPropertiesHealth(), { properties: [] }),
+      safeLoad("execuções dos agentes", () => roomixAgentsService.getAgentCenterRuns({ limit: 80 }), { runs: [] }),
+      safeLoad("auditoria de segurança", () => roomixAgentsService.getAgentCenterAudits(), null),
       safeLoad(MODULE_COVERAGE_LOAD_LABEL, () => roomixAgentsService.getAgentCenterModuleCoverage(), { coverage: null }),
-      safeLoad("recomendacoes", () => roomixAgentsService.getAgentRecommendations({ limit: 80, status: "active" }), { recommendations: [] }),
+      safeLoad("recomendações", () => roomixAgentsService.getAgentRecommendations({ limit: 80, status: "active" }), { recommendations: [] }),
     ]);
     setSummary(summaryResponse.summary);
     setProperties(Array.isArray(healthResponse.properties) ? healthResponse.properties : []);
@@ -219,13 +219,13 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
     try {
       const errors = await loadAll();
       if (errors.length > 0) {
-        showToast("Agent Center atualizado com pendencias especificas.", "warning");
+        showToast("Agent Center atualizado com pendências específicas.", "warning");
       } else {
         showToast("Agent Center atualizado.", "success");
       }
     } catch {
       setLoadError(true);
-      showToast("Nao foi possivel atualizar o Agent Center.", "error");
+      showToast("Não foi possível atualizar o Agent Center.", "error");
     } finally {
       setRefreshing(false);
     }
@@ -237,9 +237,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
       const response = await roomixAgentsService.runAgentCenterSecurityAudit();
       setLatestAnalysis(response);
       await loadAll();
-      showToast("Auditoria read-only concluida.", "success");
+      showToast("Auditoria read-only concluída.", "success");
     } catch {
-      showToast("Auditoria nao pode ser executada.", "error");
+      showToast("Auditoria não pode ser executada.", "error");
     } finally {
       setRunningAudit(false);
     }
@@ -261,9 +261,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
       setRuns(runsResponse.runs || []);
       setRecommendations(recommendationResponse.recommendations || []);
       setSummary(summaryResponse.summary);
-      showToast("Diagnostico read-only concluido.", "success");
+      showToast("Diagnóstico read-only concluído.", "success");
     } catch {
-      showToast("Nao foi possivel analisar a propriedade.", "error");
+      showToast("Não foi possível analisar a propriedade.", "error");
     } finally {
       setAnalyzingPropertyId(null);
     }
@@ -328,10 +328,10 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
     [audits],
   );
   const securityGate = summary?.securityGate;
-  const securityGateStatus = securityGate?.status === "missing" ? "Nao rodado" : securityGate?.status || "Nao rodado";
+  const securityGateStatus = securityGate?.status === "missing" ? "Não rodado" : securityGate?.status || "Não rodado";
   const securityGateDetail = securityGate?.generatedAt
     ? `${securityGate.activeFindings} achados ativos, ${securityGate.allowlisted} allowlisted`
-    : "Relatorio local/CI ainda nao gerado";
+    : "Relatório local/CI ainda não gerado";
   const llmProvider = summary?.llmProvider;
   const llmProviderValue =
     !llmProvider || llmProvider.provider === "mock" || llmProvider.status !== "configured"
@@ -339,9 +339,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
       : llmProvider.provider;
   const llmProviderDetail =
     !llmProvider
-      ? "Metadata indisponivel"
+      ? "Metadata indisponível"
       : llmProvider.status === "configured"
-        ? `${llmProvider.model || "modelo padrao"} configurado`
+        ? `${llmProvider.model || "modelo padrão"} configurado`
         : `${llmProvider.requestedProvider || "provider"}: ${llmProvider.reason || llmProvider.status}`;
   const coverageSummary = moduleCoverage?.summary;
   const coverageRows = moduleCoverage?.modules || [];
@@ -359,37 +359,37 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
     try {
       const response = await roomixAgentsService.updateAgentRecommendationStatus(id, status);
       patchRecommendation(response.recommendation);
-      showToast("Recomendacao atualizada.", "success");
+      showToast("Recomendação atualizada.", "success");
     } catch {
-      showToast("Nao foi possivel atualizar a recomendacao.", "error");
+      showToast("Não foi possível atualizar a recomendação.", "error");
     } finally {
       setRecommendationBusyId(null);
     }
   }, [patchRecommendation, showToast]);
 
   const resolveRecommendation = useCallback(async (id: string) => {
-    if (!window.confirm("Marcar esta recomendacao como resolvida?")) return;
+    if (!window.confirm("Marcar esta recomendação como resolvida?")) return;
     setRecommendationBusyId(id);
     try {
       const response = await roomixAgentsService.resolveAgentRecommendation(id);
       patchRecommendation(response.recommendation);
-      showToast("Recomendacao resolvida.", "success");
+      showToast("Recomendação resolvida.", "success");
     } catch {
-      showToast("Nao foi possivel resolver a recomendacao.", "error");
+      showToast("Não foi possível resolver a recomendação.", "error");
     } finally {
       setRecommendationBusyId(null);
     }
   }, [patchRecommendation, showToast]);
 
   const dismissRecommendation = useCallback(async (id: string) => {
-    if (!window.confirm("Dispensar esta recomendacao interna?")) return;
+    if (!window.confirm("Dispensar esta recomendação interna?")) return;
     setRecommendationBusyId(id);
     try {
       const response = await roomixAgentsService.dismissAgentRecommendation(id);
       patchRecommendation(response.recommendation);
-      showToast("Recomendacao dispensada.", "success");
+      showToast("Recomendação dispensada.", "success");
     } catch {
-      showToast("Nao foi possivel dispensar a recomendacao.", "error");
+      showToast("Não foi possível dispensar a recomendação.", "error");
     } finally {
       setRecommendationBusyId(null);
     }
@@ -405,7 +405,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
       }
       showToast("Mensagem copiada.", "success");
     } catch {
-      showToast("Nao foi possivel copiar.", "error");
+      showToast("Não foi possível copiar.", "error");
     }
   }, [patchRecommendation, showToast]);
 
@@ -461,14 +461,14 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
           <>
             <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4">
               <StatCard
-                label="Saude operacional"
+                label="Saúde operacional"
                 value={summary?.operationalHealth.averageScore ?? 0}
-                detail={`${summary?.operationalHealth.totalProperties || 0} propriedades, ${summary?.operationalHealth.critical || 0} criticas`}
+                detail={`${summary?.operationalHealth.totalProperties || 0} propriedades, ${summary?.operationalHealth.critical || 0} críticas`}
                 icon={TrendingUp}
                 tone="text-emerald-600"
               />
               <StatCard
-                label="Seguranca"
+                label="Segurança"
                 value={(summary?.security.overallRisk || "unknown").toUpperCase()}
                 detail={`${summary?.security.findingsBySeverity?.high || 0} high, ${summary?.security.findingsBySeverity?.medium || 0} medium`}
                 icon={ShieldCheck}
@@ -496,7 +496,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 tone="text-blue-600"
               />
               <StatCard
-                label="Recomendacoes"
+                label="Recomendações"
                 value={summary?.recommendations.pending ?? 0}
                 detail={`${summary?.recommendations.followUpProperties || 0} propriedades com follow-up`}
                 icon={Database}
@@ -509,12 +509,12 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 <div>
                   <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Cobertura dos Agentes</h2>
                   <p className="text-[10px] font-bold text-text-muted mt-1">
-                    Matriz read-only dos modulos reais que o Roomix Agent consegue enxergar, analisar ou ainda precisa cobrir.
+                    Matriz read-only dos módulos reais que o Roomix Agent consegue enxergar, analisar ou ainda precisa cobrir.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                   <div className="rounded-xl bg-surface-muted/40 p-3">
-                    <p className="text-[9px] font-black uppercase text-text-muted">Modulos</p>
+                    <p className="text-[9px] font-black uppercase text-text-muted">Módulos</p>
                     <p className="text-lg font-black text-text-main">{coverageSummary?.totalModules || 0}</p>
                   </div>
                   <div className="rounded-xl bg-surface-muted/40 p-3">
@@ -542,28 +542,28 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                       <AlertTriangle size={16} className="mt-0.5 text-amber-700" />
                       <div>
                         <p className="text-xs font-black uppercase tracking-widest text-amber-800">
-                          Cobertura dos modulos indisponivel
+                          Cobertura dos módulos indisponível
                         </p>
                         <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-800">
-                          O endpoint de module coverage falhou nesta leitura. As demais secoes permanecem visiveis; atualize novamente depois de verificar o backend.
+                          O endpoint de module coverage falhou nesta leitura. As demais seções permanecem visíveis; atualize novamente depois de verificar o backend.
                         </p>
                       </div>
                     </div>
                   </div>
                 ) : coverageRows.length === 0 ? (
-                  <EmptyState label="Matriz de cobertura ainda nao foi gerada." />
+                  <EmptyState label="Matriz de cobertura ainda não foi gerada." />
                 ) : (
                   <table className="w-full min-w-[1080px] text-left">
                     <thead className="bg-surface-muted/50 text-[9px] font-black uppercase tracking-widest text-text-muted">
                       <tr>
-                        <th className="px-5 py-3">Modulo</th>
+                        <th className="px-5 py-3">Módulo</th>
                         <th className="px-5 py-3">Cobertura</th>
                         <th className="px-5 py-3">Tools</th>
                         <th className="px-5 py-3">Dados reais</th>
                         <th className="px-5 py-3">Teste</th>
                         <th className="px-5 py-3">Tenant guard</th>
-                        <th className="px-5 py-3">Limitacao</th>
-                        <th className="px-5 py-3">Proximo passo</th>
+                        <th className="px-5 py-3">Limitação</th>
+                        <th className="px-5 py-3">Próximo passo</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle">
@@ -581,11 +581,11 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                           <td className="px-5 py-4 text-[10px] font-bold text-text-muted max-w-[220px]">
                             {item.tools.length > 0 ? item.tools.join(", ") : "Sem tool"}
                           </td>
-                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.realData ? "Sim" : "Nao"}</td>
-                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.tested ? "Sim" : "Nao"}</td>
-                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.tenantGuard ? "Sim" : "Nao"}</td>
+                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.realData ? "Sim" : "Não"}</td>
+                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.tested ? "Sim" : "Não"}</td>
+                          <td className="px-5 py-4 text-xs font-black text-text-main">{item.tenantGuard ? "Sim" : "Não"}</td>
                           <td className="px-5 py-4 text-xs font-semibold text-text-muted max-w-xs">
-                            {item.limitations[0] || "Sem limitacao registrada."}
+                            {item.limitations[0] || "Sem limitação registrada."}
                           </td>
                           <td className="px-5 py-4 text-xs font-bold text-text-main">{item.nextToolNeeded}</td>
                         </tr>
@@ -600,8 +600,8 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               <div className="bg-white border border-border-subtle rounded-2xl shadow-sm overflow-hidden">
                 <div className="p-5 border-b border-border-subtle flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div>
-                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Saude das propriedades</h2>
-                    <p className="text-[10px] font-bold text-text-muted mt-1">Diagnostico operacional read-only das propriedades conhecidas.</p>
+                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Saúde das propriedades</h2>
+                    <p className="text-[10px] font-bold text-text-muted mt-1">Diagnóstico operacional read-only das propriedades conhecidas.</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="relative">
@@ -621,9 +621,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                         className="bg-transparent outline-none text-text-main"
                       >
                         <option value="all">Todos</option>
-                        <option value="critical">Criticas</option>
-                        <option value="attention">Atencao</option>
-                        <option value="healthy">Saudaveis</option>
+                        <option value="critical">Críticas</option>
+                        <option value="attention">Atenção</option>
+                        <option value="healthy">Saudáveis</option>
                         <option value="excellent">Excelentes</option>
                       </select>
                     </label>
@@ -645,11 +645,11 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                         <tr>
                           <th className="px-5 py-3">Propriedade</th>
                           <th className="px-5 py-3">Score</th>
-                          <th className="px-5 py-3">Nivel</th>
+                          <th className="px-5 py-3">Nível</th>
                           <th className="px-5 py-3">Reservas futuras</th>
-                          <th className="px-5 py-3">Pendencias</th>
-                          <th className="px-5 py-3">Ultimo diagnostico</th>
-                          <th className="px-5 py-3">Proximo passo</th>
+                          <th className="px-5 py-3">Pendências</th>
+                          <th className="px-5 py-3">Último diagnóstico</th>
+                          <th className="px-5 py-3">Próximo passo</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border-subtle">
@@ -665,7 +665,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                                 className="text-left group"
                               >
                                 <span className="block text-xs font-black text-text-main group-hover:text-text-vibrant">{property.propertyName}</span>
-                                <span className="block text-[10px] font-bold text-text-muted">{property.accountName || property.accountId || "Conta nao informada"}</span>
+                                <span className="block text-[10px] font-bold text-text-muted">{property.accountName || property.accountId || "Conta não informada"}</span>
                               </button>
                             </td>
                             <td className="px-5 py-4 text-sm font-black text-text-main">{property.score}</td>
@@ -690,8 +690,8 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 <section className="bg-white border border-border-subtle rounded-2xl shadow-sm overflow-hidden">
                   <div className="p-5 border-b border-border-subtle flex items-center justify-between">
                     <div>
-                      <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Auditoria de seguranca</h2>
-                      <p className="text-[10px] font-bold text-text-muted mt-1">Ultima leitura: {formatDate(audits?.latestAuditAt, lang)}</p>
+                      <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Auditoria de segurança</h2>
+                      <p className="text-[10px] font-bold text-text-muted mt-1">Última leitura: {formatDate(audits?.latestAuditAt, lang)}</p>
                     </div>
                     <span className={`border px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${statusTone(audits?.report.overallRisk)}`}>
                       {audits?.report.overallRisk || "unknown"}
@@ -721,14 +721,14 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                           <p className="text-[10px] font-bold text-text-muted mt-1">{finding.file}</p>
                         </div>
                       ))}
-                      {highFindings.length === 0 && <EmptyState label="Sem achados critical/high no relatorio atual." />}
+                      {highFindings.length === 0 && <EmptyState label="Sem achados critical/high no relatório atual." />}
                     </div>
                   </div>
                 </section>
 
                 <section className="bg-white border border-border-subtle rounded-2xl shadow-sm overflow-hidden">
                   <div className="p-5 border-b border-border-subtle">
-                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Execucoes recentes</h2>
+                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Execuções recentes</h2>
                   </div>
                   <div className="divide-y divide-border-subtle">
                     {runs.slice(0, 8).map((run) => (
@@ -747,7 +747,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                         <p className="mt-1 text-[10px] font-bold text-text-muted">{formatDate(run.startedAt, lang)} - {run.toolsCalled.length} tools</p>
                       </button>
                     ))}
-                    {runs.length === 0 && <EmptyState label="Nenhuma execucao registrada." />}
+                    {runs.length === 0 && <EmptyState label="Nenhuma execução registrada." />}
                   </div>
                 </section>
               </aside>
@@ -757,8 +757,8 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               <div className="bg-white border border-border-subtle rounded-2xl shadow-sm overflow-hidden">
                 <div className="p-5 border-b border-border-subtle space-y-4">
                   <div>
-                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Recomendacoes</h2>
-                    <p className="text-[10px] font-bold text-text-muted mt-1">Persistencia interna; nenhuma mensagem e enviada.</p>
+                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">Recomendações</h2>
+                    <p className="text-[10px] font-bold text-text-muted mt-1">Persistência interna; nenhuma mensagem é enviada.</p>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
                     <label className="relative">
@@ -766,7 +766,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                       <input
                         value={recommendationQuery}
                         onChange={(event) => setRecommendationQuery(event.target.value)}
-                        placeholder="Buscar recomendacao"
+                        placeholder="Buscar recomendação"
                         className="pl-8 pr-3 py-2 w-full rounded-xl border border-border-subtle bg-surface-muted/30 text-xs font-bold outline-none focus:border-text-vibrant"
                       />
                     </label>
@@ -776,9 +776,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                       className="px-3 py-2 rounded-xl border border-border-subtle bg-white text-xs font-bold text-text-main outline-none"
                     >
                       <option value="all">Todas prioridades</option>
-                      <option value="critical">Criticas</option>
+                      <option value="critical">Críticas</option>
                       <option value="high">Altas</option>
-                      <option value="medium">Medias</option>
+                      <option value="medium">Médias</option>
                       <option value="low">Baixas</option>
                     </select>
                     <select
@@ -788,7 +788,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     >
                       <option value="active">Ativas</option>
                       <option value="open">Abertas</option>
-                      <option value="in_review">Em revisao</option>
+                      <option value="in_review">Em revisão</option>
                       <option value="copied">Copiadas</option>
                       <option value="resolved">Resolvidas</option>
                       <option value="dismissed">Dispensadas</option>
@@ -801,11 +801,11 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     >
                       <option value="all">Todos tipos</option>
                       <option value="customer_success">CS</option>
-                      <option value="operational_health">Saude operacional</option>
-                      <option value="security">Seguranca</option>
-                      <option value="configuration">Configuracao</option>
-                      <option value="automation_opportunity">Automacao</option>
-                      <option value="integration">Integracao</option>
+                      <option value="operational_health">Saúde operacional</option>
+                      <option value="security">Segurança</option>
+                      <option value="configuration">Configuração</option>
+                      <option value="automation_opportunity">Automação</option>
+                      <option value="integration">Integração</option>
                       <option value="billing">Pagamentos/checkout</option>
                       <option value="onboarding">Onboarding</option>
                     </select>
@@ -822,7 +822,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                             className="text-left"
                           >
                             <p className="text-xs font-black text-text-main hover:text-text-vibrant">
-                              {recommendation.title || recommendation.propertyName || recommendation.propertyId || "Recomendacao"}
+                              {recommendation.title || recommendation.propertyName || recommendation.propertyId || "Recomendação"}
                             </p>
                           </button>
                           <p className="text-[10px] font-bold text-text-muted mt-1">
@@ -890,7 +890,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                       </div>
                     </article>
                   ))}
-                  {filteredRecommendations.length === 0 && <EmptyState label="Sem recomendacoes para os filtros atuais." />}
+                  {filteredRecommendations.length === 0 && <EmptyState label="Sem recomendações para os filtros atuais." />}
                 </div>
               </div>
 
@@ -912,7 +912,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     </ul>
                   </div>
                   <div>
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Achados medios/baixos</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Achados médios/baixos</p>
                     <div className="space-y-2">
                       {mediumLowFindings.slice(0, 5).map((finding) => (
                         <div key={finding.id} className="rounded-xl border border-border-subtle p-3">
@@ -920,7 +920,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                           <p className="text-xs font-bold text-text-main mt-1">{finding.title}</p>
                         </div>
                       ))}
-                      {mediumLowFindings.length === 0 && <EmptyState label="Sem achados medios/baixos." />}
+                      {mediumLowFindings.length === 0 && <EmptyState label="Sem achados médios/baixos." />}
                     </div>
                   </div>
                 </div>
@@ -931,7 +931,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               <section className="bg-white border border-border-subtle rounded-2xl shadow-sm p-5 space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">{latestAnalysis.summary || "Ultima analise"}</h2>
+                    <h2 className="text-sm font-black uppercase tracking-tight text-text-main">{latestAnalysis.summary || "Última análise"}</h2>
                     <p className="text-[10px] font-bold text-text-muted mt-1">{latestAnalysis.agent} - {formatDate(latestAnalysis.createdAt, lang)}</p>
                   </div>
                   <span className={`border px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${statusTone(latestAnalysis.status)}`}>
@@ -966,19 +966,19 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
             <div className="flex-1 overflow-auto custom-scrollbar p-5 space-y-4">
               <div className="grid grid-cols-3 gap-3">
                 <StatCard label="Score" value={selectedProperty.score} icon={TrendingUp} />
-                <StatCard label="Nivel" value={levelLabel[selectedProperty.level]} icon={Activity} />
+                <StatCard label="Nível" value={levelLabel[selectedProperty.level]} icon={Activity} />
                 <StatCard label="Futuras" value={selectedProperty.futureReservations} icon={Clock} />
               </div>
               <section className="border border-border-subtle rounded-2xl p-4">
-                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Diagnostico geral</p>
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Diagnóstico geral</p>
                 <p className="text-sm font-semibold text-text-main leading-relaxed">{selectedProperty.nextBestStep}</p>
               </section>
               <section className="border border-border-subtle rounded-2xl p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Inventario e housekeeping</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Inventário e housekeeping</p>
                     <p className="text-xs font-bold text-text-main mt-1">
-                      {selectedProperty.roomInventory?.summary || "Sem leitura de inventario/housekeeping para esta propriedade."}
+                      {selectedProperty.roomInventory?.summary || "Sem leitura de inventário/housekeeping para esta propriedade."}
                     </p>
                   </div>
                   <span className={`border px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest ${statusTone(selectedProperty.roomInventory?.status)}`}>
@@ -1005,7 +1005,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     </p>
                   </div>
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Manutencao</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Manutenção</p>
                     <p className="text-sm font-black text-text-main">
                       {selectedProperty.roomInventory?.housekeeping?.maintenanceCount ?? 0}
                     </p>
@@ -1016,7 +1016,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     Sujas/limpeza: {selectedProperty.roomInventory?.housekeeping?.dirtyCount ?? 0}
                   </span>
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
-                    Fora de servico: {selectedProperty.roomInventory?.housekeeping?.outOfServiceCount ?? 0}
+                    Fora de serviço: {selectedProperty.roomInventory?.housekeeping?.outOfServiceCount ?? 0}
                   </span>
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
                     Tarefas abertas: {selectedProperty.roomInventory?.housekeeping?.openTasksCount ?? 0}
@@ -1043,7 +1043,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     ))}
                   </ul>
                 ) : (
-                  <p className="text-xs font-bold text-text-muted mb-3">Nenhum bloqueio de inventario destacado.</p>
+                  <p className="text-xs font-bold text-text-muted mb-3">Nenhum bloqueio de inventário destacado.</p>
                 )}
                 {selectedProperty.roomInventory?.recommendations?.[0] && (
                   <p className="text-xs font-semibold text-text-main leading-relaxed">
@@ -1054,9 +1054,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               <section className="border border-border-subtle rounded-2xl p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Usuarios e permissoes</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Usuários e permissões</p>
                     <p className="text-xs font-bold text-text-main mt-1">
-                      {selectedProperty.usersPermissions?.summary || "Sem leitura de usuarios/permissoes para esta propriedade."}
+                      {selectedProperty.usersPermissions?.summary || "Sem leitura de usuários/permissões para esta propriedade."}
                     </p>
                   </div>
                   <span className={`border px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest ${statusTone(selectedProperty.usersPermissions?.status)}`}>
@@ -1065,7 +1065,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 </div>
                 <div className="grid grid-cols-2 gap-2 mb-3">
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Usuarios ativos</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Usuários ativos</p>
                     <p className="text-sm font-black text-text-main">{selectedProperty.usersPermissions?.activeUsersCount ?? 0}</p>
                   </div>
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
@@ -1100,7 +1100,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               <section className="border border-border-subtle rounded-2xl p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
-                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Disponibilidade e calendario</p>
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Disponibilidade e calendário</p>
                     <p className="text-xs font-bold text-text-main mt-1">
                       {selectedProperty.availability?.summary || "Sem leitura de disponibilidade para esta propriedade."}
                     </p>
@@ -1194,7 +1194,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                   </div>
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
                     <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Publicado</p>
-                    <p className="text-sm font-black text-text-main">{selectedProperty.bookingEngine?.publicStatus?.published ? "Sim" : "Nao"}</p>
+                    <p className="text-sm font-black text-text-main">{selectedProperty.bookingEngine?.publicStatus?.published ? "Sim" : "Não"}</p>
                   </div>
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
                     <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Link</p>
@@ -1262,7 +1262,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                   <div className="rounded-xl bg-surface-muted/40 px-3 py-2">
                     <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Pagamento direto</p>
                     <p className="text-sm font-black text-text-main">
-                      {selectedProperty.paymentsFinancial?.checkoutReadiness?.canAcceptDirectBookingPayment ? "Sim" : "Nao"}
+                      {selectedProperty.paymentsFinancial?.checkoutReadiness?.canAcceptDirectBookingPayment ? "Sim" : "Não"}
                     </p>
                   </div>
                 </div>
@@ -1303,16 +1303,16 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 </div>
                 <div className="flex flex-wrap gap-2 mb-3">
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
-                    Politica pagamento: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasPaymentPolicy ? "sim" : "nao"}
+                    Política pagamento: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasPaymentPolicy ? "sim" : "não"}
                   </span>
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
-                    Cancelamento: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasCancellationPolicy ? "sim" : "nao"}
+                    Cancelamento: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasCancellationPolicy ? "sim" : "não"}
                   </span>
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
-                    Deposito: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasDepositRule ? "sim" : "nao"}
+                    Depósito: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasDepositRule ? "sim" : "não"}
                   </span>
                   <span className="rounded-full border border-border-subtle px-2.5 py-1 text-[10px] font-bold text-text-main">
-                    Taxas/fees: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasTaxesOrFeesConfig ? "sim" : "nao"}
+                    Taxas/fees: {selectedProperty.paymentsFinancial?.financialConfiguration?.hasTaxesOrFeesConfig ? "sim" : "não"}
                   </span>
                 </div>
                 {(selectedProperty.paymentsFinancial?.blockingIssues?.length || 0) > 0 ? (
@@ -1338,9 +1338,9 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               </section>
               {[
                 ["Pontos bons", selectedProperty.goodSignals],
-                ["Pendencias", selectedProperty.pendingItems],
+                ["Pendências", selectedProperty.pendingItems],
                 ["Riscos", selectedProperty.riskSignals],
-                ["Recomendacoes", selectedProperty.recommendations],
+                ["Recomendações", selectedProperty.recommendations],
               ].map(([title, values]) => (
                 <section key={title as string} className="border border-border-subtle rounded-2xl p-4">
                   <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">{title as string}</p>
@@ -1357,7 +1357,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
               ))}
               <section className="border border-border-subtle rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-3 mb-3">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Historico de runs</p>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">Histórico de runs</p>
                   <button
                     type="button"
                     onClick={() => analyzeProperty(selectedProperty.propertyId)}
@@ -1399,17 +1399,17 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
           <div className="w-full max-w-lg h-full bg-white shadow-2xl flex flex-col">
             <header className="p-5 border-b border-border-subtle flex items-start justify-between gap-4">
               <div>
-                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-muted">Recomendacao interna</p>
-                <h2 className="text-lg font-black text-text-main mt-1">{selectedRecommendation.title || "Recomendacao"}</h2>
+                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-muted">Recomendação interna</p>
+                <h2 className="text-lg font-black text-text-main mt-1">{selectedRecommendation.title || "Recomendação"}</h2>
                 <p className="text-[10px] font-bold text-text-muted mt-1">
-                  {selectedRecommendation.sourceAgent || "agent"} - {selectedRecommendation.sourceTool || "origem nao informada"}
+                  {selectedRecommendation.sourceAgent || "agent"} - {selectedRecommendation.sourceTool || "origem não informada"}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedRecommendation(null)}
                 className="p-2 rounded-xl border border-border-subtle hover:bg-surface-muted"
-                aria-label="Fechar recomendacao"
+                aria-label="Fechar recomendação"
               >
                 <X size={16} />
               </button>
@@ -1433,7 +1433,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 <p className="text-sm font-semibold text-text-main leading-relaxed">{selectedRecommendation.summary || selectedRecommendation.reason}</p>
               </section>
               <section className="border border-border-subtle rounded-2xl p-4">
-                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Acao recomendada</p>
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Ação recomendada</p>
                 <p className="text-sm font-semibold text-text-main leading-relaxed">{selectedRecommendation.recommendedAction}</p>
               </section>
               {selectedRecommendation.messageSuggestion && (
@@ -1451,8 +1451,8 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 </section>
               )}
               {[
-                ["Topicos de treinamento", selectedRecommendation.trainingTopics],
-                ["Oportunidades de automacao", selectedRecommendation.automationOpportunities],
+                ["Tópicos de treinamento", selectedRecommendation.trainingTopics],
+                ["Oportunidades de automação", selectedRecommendation.automationOpportunities],
                 ["Riscos detectados", selectedRecommendation.detectedRisks],
               ].map(([title, values]) => (
                 <section key={title as string} className="border border-border-subtle rounded-2xl p-4">
@@ -1469,7 +1469,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 </section>
               ))}
               <section className="border border-border-subtle rounded-2xl p-4">
-                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Evidencias seguras</p>
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">Evidências seguras</p>
                 <pre className="max-h-52 overflow-auto custom-scrollbar text-[10px] leading-relaxed text-text-muted whitespace-pre-wrap">
                   {JSON.stringify(selectedRecommendation.evidence || {}, null, 2)}
                 </pre>
@@ -1482,7 +1482,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                     onClick={() => updateRecommendationStatus(selectedRecommendation.id, "in_review")}
                     className="px-3 py-1.5 rounded-xl border border-border-subtle text-[9px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted"
                   >
-                    Em revisao
+                    Em revisão
                   </button>
                   <button
                     type="button"
@@ -1513,7 +1513,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
           <div className="w-full max-w-lg h-full bg-white shadow-2xl flex flex-col">
             <header className="p-5 border-b border-border-subtle flex items-start justify-between gap-4">
               <div>
-                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-muted">Execucao do agente</p>
+                <p className="text-[9px] font-black uppercase tracking-[0.22em] text-text-muted">Execução do agente</p>
                 <h2 className="text-lg font-black text-text-main mt-1">{selectedRun.agent}</h2>
                 <p className="text-[10px] font-bold text-text-muted mt-1">{formatDate(selectedRun.startedAt, lang)}</p>
               </div>
@@ -1533,7 +1533,7 @@ export const RoomixAgentCenter = ({ lang, showToast }: AgentCenterProps) => {
                 <div className="mt-3 flex flex-wrap gap-2">
                   <span className={`border px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ${statusTone(selectedRun.status)}`}>{selectedRun.status}</span>
                   <span className="border border-border-subtle px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest text-text-muted">
-                    {selectedRun.readOnly ? "Read-only" : "Nao read-only"}
+                    {selectedRun.readOnly ? "Read-only" : "Não read-only"}
                   </span>
                   <span className="border border-border-subtle px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest text-text-muted">
                     {formatDuration(selectedRun.durationMs)}

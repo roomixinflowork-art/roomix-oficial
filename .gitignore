@@ -7,6 +7,10 @@ build/
 .turbo/
 coverage/
 
+# Serverless function bundle (built by npm run build:server)
+api/index.mjs
+api/_bundled.mjs
+
 # Logs
 logs/
 *.log
@@ -67,3 +71,6 @@ roomix-*.pid
 auth-smoke.log
 security-start-smoke.*
 metadata.json
+.vercel
+.env*
+serverless-build.mjs

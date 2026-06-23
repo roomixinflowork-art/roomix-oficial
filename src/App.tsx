@@ -192,6 +192,16 @@ import {
   type HousekeepingApiTask,
 } from "./services/housekeepingApiService";
 import {
+  fetchReport as reportsFetchReport,
+  fetchOperationalPulse as reportsFetchPulse,
+  buildCsv as reportsBuildCsv,
+  downloadCsv as reportsDownloadCsv,
+  reportToCsvTable as reportsToCsvTable,
+  canUseReportForPlan as reportsCanUseReportForPlan,
+  unlockedAdvancedReportsForPlan as reportsUnlockedAdvanced,
+  type ReportType as ReportsReportType,
+} from "./services/reportsService";
+import {
   romixChannelService,
   type ConnectionIntake,
   type ConnectionIntakeListingPayload,
@@ -316,6 +326,25 @@ type InventorySetupTab = "types" | "rooms" | "beds" | "occupancy" | "channels";
 const APP_ROUTE_STORAGE_KEY = "roomix.routeState";
 const APP_VIEW_QUERY_PARAM = "view";
 const APP_PROPERTY_QUERY_PARAM = "propertyId";
+const APP_INVITE_QUERY_PARAM = "token";
+const APP_INVITE_ROUTE = "/aceitar-convite";
+
+// #12 — extract an invite-acceptance token from the current location. Supports
+// both `?token=...` (any path) and the dedicated `/aceitar-convite?token=...`
+// route. Returns null when no invite is being accepted. Kept dependency-free so
+// it can seed useState lazily on first render (pre-auth).
+const readInviteTokenFromLocation = (): string | null => {
+  if (typeof window === "undefined") return null;
+  const search = new URLSearchParams(window.location.search);
+  const token = search.get(APP_INVITE_QUERY_PARAM);
+  if (token && token.trim()) return token.trim();
+  // Allow a path-only form like /aceitar-convite/<token> as a fallback.
+  if (window.location.pathname.startsWith(APP_INVITE_ROUTE)) {
+    const tail = window.location.pathname.slice(APP_INVITE_ROUTE.length).replace(/^\/+/, "");
+    if (tail) return decodeURIComponent(tail);
+  }
+  return null;
+};
 const APP_VIEWS: View[] = [
   "dashboard",
   "map",
@@ -458,6 +487,22 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "Invalid email or password.",
       rateLimited: "Too many login attempts. Wait a moment and try again.",
       notConfigured: "Authentication is not configured for this environment.",
+      mfa: {
+        challengeTitle: "Two-step verification",
+        challengeSubtitle: "Enter the 6-digit code from your authenticator app to finish signing in.",
+        codeLabel: "Verification code (6 digits)",
+        codePlaceholder: "123456",
+        recoveryHint: "No access to the app? Use one of your recovery codes in this same field.",
+        verify: "Verify and sign in",
+        verifying: "Verifying...",
+        back: "Back to sign in",
+        codeRequired: "Enter the verification code.",
+        challengeInvalid: "Verification session expired. Go back and sign in again.",
+        codeInvalid: "Invalid code. Check your authenticator app (or use a recovery code).",
+        tooManyAttempts: "Too many verification attempts. Wait a few minutes and try again.",
+        enrollTitle: "MFA setup required",
+        enrollBody: "Your account requires two-step verification. Set up MFA in the Platform Console before signing in here.",
+      },
       qaOnly: "Test environment.",
       qaOnlyDesc: "Use only fictional data. Do not enter real guest, document or payment information.",
       stagingEnvironmentNotice: "Controlled access environment",
@@ -465,6 +510,37 @@ const TRANSLATIONS: Record<Language, any> = {
         QA: "QA",
         RECEPTION: "Reception",
         HOUSEKEEPING: "Housekeeping",
+      },
+    },
+    invite: {
+      badge: "Invite",
+      title: "Accept invite",
+      subtitle: "Create your password to activate your Roomix access.",
+      validating: "Validating your invite...",
+      invalid: "This invite is not valid. Ask your account administrator for a new link.",
+      expired: "This invite has expired. Ask your account administrator for a new invite.",
+      emailLabel: "Your account",
+      passwordLabel: "New password",
+      passwordPlaceholder: "Create a strong password",
+      confirmLabel: "Confirm password",
+      confirmPlaceholder: "Repeat the password",
+      togglePassword: "Show or hide password",
+      submit: "Create password and sign in",
+      submitting: "Creating access...",
+      accepted: "Access created! Signing you in...",
+      backToLogin: "Back to sign in",
+      policy: {
+        length: "At least {{min}} characters",
+        uppercase: "One uppercase letter",
+        lowercase: "One lowercase letter",
+        number: "One number",
+        symbol: "One symbol (e.g. !@#$%)",
+      },
+      errors: {
+        weakPassword: "The password does not meet the security policy. Check the requirements below.",
+        mismatch: "Passwords do not match.",
+        generic: "We couldn't finish. Please try again.",
+        network: "Connection failed. Check your internet and try again.",
       },
     },
     sidebar: {
@@ -2105,6 +2181,65 @@ const TRANSLATIONS: Record<Language, any> = {
     "reports.coreReports": "Core reports",
     "reports.moduleReports": "Module reports",
     "reports.reportReady": "Report ready",
+    "reports.export": "Export CSV",
+    "reports.loading": "Loading report…",
+    "reports.error": "Could not load this report.",
+    "reports.retry": "Retry",
+    "reports.locked": "Available on a higher plan",
+    "reports.lockedDesc": "Upgrade your plan to unlock this advanced report.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "ADR",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Received revenue",
+    "reports.metric.pendingRevenue": "Pending revenue",
+    "reports.metric.roomNightsSold": "Room-nights sold",
+    "reports.metric.lostRevenue": "Lost revenue",
+    "reports.metric.cancellationRate": "Cancellation rate",
+    "reports.metric.uniqueGuests": "Unique guests",
+    "reports.metric.returningGuests": "Returning guests",
+    "reports.col.code": "Code",
+    "reports.col.guest": "Guest",
+    "reports.col.roomType": "Room type",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Nights",
+    "reports.col.status": "Status",
+    "reports.col.source": "Source",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Paid",
+    "reports.col.paymentStatus": "Payment",
+    "reports.col.reservations": "Reservations",
+    "reports.col.share": "Share",
+    "reports.col.country": "Country",
+    "reports.col.reason": "Reason",
+    "reports.col.count": "Count",
+    "reports.col.nightsSold": "Nights sold",
+    "reports.col.spent": "Total spent",
+    "reports.section.byRoomType": "By room type",
+    "reports.section.bySource": "By source / channel",
+    "reports.section.byPaymentStatus": "By payment status",
+    "reports.section.topGuests": "Top guests",
+    "reports.section.byCountry": "By country",
+    "reports.section.byReason": "By reason",
+    "pulse.export": "Export CSV",
+    "pulse.loading": "Loading operational pulse…",
+    "pulse.error": "Could not load the operational pulse.",
+    "pulse.occupiedRooms": "Occupied rooms",
+    "pulse.arrivalsToday": "Arrivals today",
+    "pulse.departuresToday": "Departures today",
+    "pulse.pending": "pending",
+    "pulse.checkedIn": "checked in",
+    "pulse.checkedOut": "checked out",
+    "pulse.dirtyRooms": "Rooms to clean",
+    "pulse.pendingTasks": "Pending tasks",
+    "pulse.paymentsPending": "Payments pending",
+    "pulse.missingFnrh": "Check-ins without FNRH",
+    "pulse.alerts": "Operational alerts",
+    "pulse.noAlerts": "No operational alerts right now.",
+    "pulse.alert.overbooking": "Possible overbooking",
+    "pulse.alert.missingFnrh": "Check-ins still without FNRH",
+    "pulse.alert.paymentPending": "Reservations with pending payment",
+    "pulse.alert.dirtyRooms": "Rooms waiting for housekeeping",
     "rates.fixed": "Fixed",
     "setup.roomInventory.inheritBlueprintHelper": "Uses the structure of the selected room type in this property.",
     "setup.roomInventory.activateUnit": "Activate unit",
@@ -2127,20 +2262,67 @@ const TRANSLATIONS: Record<Language, any> = {
       email: "E-mail",
       password: "Senha",
       emailPlaceholder: "maryna.qa@roomix.test",
-      passwordPlaceholder: "Senha temporaria de QA",
+      passwordPlaceholder: "Senha temporária de QA",
       login: "Entrar",
       loading: "Entrando...",
       validationRequired: "Informe e-mail e senha.",
-      invalidCredentials: "E-mail ou senha invalidos.",
+      invalidCredentials: "E-mail ou senha inválidos.",
       rateLimited: "Muitas tentativas de login. Aguarde um pouco e tente novamente.",
-      notConfigured: "A autenticacao nao esta configurada neste ambiente.",
+      notConfigured: "A autenticação não está configurada neste ambiente.",
+      mfa: {
+        challengeTitle: "Verificação em duas etapas",
+        challengeSubtitle: "Digite o código de 6 dígitos do seu app autenticador para concluir o login.",
+        codeLabel: "Código de verificação (6 dígitos)",
+        codePlaceholder: "123456",
+        recoveryHint: "Sem acesso ao app? Use um dos seus códigos de recuperação neste mesmo campo.",
+        verify: "Verificar e entrar",
+        verifying: "Verificando...",
+        back: "Voltar para entrar",
+        codeRequired: "Informe o código de verificação.",
+        challengeInvalid: "Sessão de verificação expirada. Volte e faça login novamente.",
+        codeInvalid: "Código inválido. Confira o app autenticador (ou use um código de recuperação).",
+        tooManyAttempts: "Muitas tentativas de verificação. Aguarde alguns minutos antes de tentar de novo.",
+        enrollTitle: "Configuração de MFA pendente",
+        enrollBody: "Sua conta exige verificação em duas etapas. Configure o MFA no Console de Plataforma antes de entrar.",
+      },
       qaOnly: "Ambiente controlado.",
       qaOnlyDesc: "Use apenas dados operacionais autorizados.",
       stagingEnvironmentNotice: "Ambiente de acesso controlado",
       roles: {
         QA: "QA",
-        RECEPTION: "Recepcao",
-        HOUSEKEEPING: "Governanca",
+        RECEPTION: "Recepção",
+        HOUSEKEEPING: "Governança",
+      },
+    },
+    invite: {
+      badge: "Convite",
+      title: "Aceitar convite",
+      subtitle: "Crie sua senha para ativar seu acesso ao Roomix.",
+      validating: "Validando seu convite...",
+      invalid: "Este convite não é válido. Solicite um novo link ao administrador da sua conta.",
+      expired: "Este convite expirou. Peça um novo convite ao administrador da sua conta.",
+      emailLabel: "Sua conta",
+      passwordLabel: "Nova senha",
+      passwordPlaceholder: "Crie uma senha forte",
+      confirmLabel: "Confirme a senha",
+      confirmPlaceholder: "Repita a senha",
+      togglePassword: "Mostrar ou ocultar senha",
+      submit: "Criar senha e entrar",
+      submitting: "Criando acesso...",
+      accepted: "Acesso criado! Entrando...",
+      backToLogin: "Voltar para o login",
+      policy: {
+        length: "Pelo menos {{min}} caracteres",
+        uppercase: "Uma letra maiúscula",
+        lowercase: "Uma letra minúscula",
+        number: "Um número",
+        symbol: "Um símbolo (ex.: !@#$%)",
+      },
+      errors: {
+        weakPassword: "A senha não atende à política de segurança. Verifique os requisitos abaixo.",
+        mismatch: "As senhas não coincidem.",
+        generic: "Não foi possível concluir. Tente novamente.",
+        network: "Falha de conexão. Verifique sua internet e tente novamente.",
       },
     },
     sidebar: {
@@ -2167,42 +2349,42 @@ const TRANSLATIONS: Record<Language, any> = {
     },
     roomixAgents: {
       title: "Agentes Roomix",
-      subtitle: "Monitore diagnosticos, tarefas e recomendacoes operacionais da plataforma.",
+      subtitle: "Monitore diagnósticos, tarefas e recomendações operacionais da plataforma.",
       tabAgents: "Agentes",
-      tabRuns: "Execucoes",
+      tabRuns: "Execuções",
       tabTasks: "Tarefas",
-      tabIntakes: "Solicitacoes de Conexao",
-      runDiagnostic: "Executar diagnostico",
+      tabIntakes: "Solicitações de Conexão",
+      runDiagnostic: "Executar diagnóstico",
       viewDetails: "Ver detalhes",
       agentDetails: "Detalhes do agente",
       running: "Executando...",
       score: "Score",
       risk: "Risco",
-      riskLevel: "Nivel de risco",
+      riskLevel: "Nível de risco",
       visibility: "Visibilidade",
       category: "Categoria",
       status: "Status",
-      lastRun: "Ultima execucao",
-      requiresHumanApproval: "Exige aprovacao humana",
+      lastRun: "Última execução",
+      requiresHumanApproval: "Exige aprovação humana",
       dataSources: "Fontes de dados",
-      allowedActions: "Acoes permitidas",
-      forbiddenActions: "Acoes proibidas",
-      noAgents: "Nenhum agente disponivel",
-      noRecommendations: "Nenhuma recomendacao",
+      allowedActions: "Ações permitidas",
+      forbiddenActions: "Ações proibidas",
+      noAgents: "Nenhum agente disponível",
+      noRecommendations: "Nenhuma recomendação",
       noEvents: "Nenhum evento",
-      noExecutions: "Nenhuma execucao",
-      noRuns: "Nenhuma execucao",
+      noExecutions: "Nenhuma execução",
+      noRuns: "Nenhuma execução",
       noTasks: "Nenhuma tarefa",
-      noIntakes: "Nenhuma solicitacao de conexao",
+      noIntakes: "Nenhuma solicitação de conexão",
       blockers: "Bloqueadores",
       warnings: "Alertas",
-      recommendations: "Recomendacoes",
+      recommendations: "Recomendações",
       recentEvents: "Eventos recentes",
-      nextAction: "Proxima acao",
-      requiresApproval: "Exige aprovacao interna",
+      nextAction: "Próxima ação",
+      requiresApproval: "Exige aprovação interna",
       agentRunSuccess: "Agente executado com sucesso.",
-      agentRunError: "Nao foi possivel executar o agente.",
-      loadError: "Nao foi possivel carregar dados do Channel Manager",
+      agentRunError: "Não foi possível executar o agente.",
+      loadError: "Não foi possível carregar dados do Channel Manager",
       triggers: "Triggers",
       runTriggers: "Executar triggers",
       runJob: "Executar",
@@ -2210,16 +2392,16 @@ const TRANSLATIONS: Record<Language, any> = {
       triggersSuccess: "Triggers disparados",
       jobSuccess: "Job iniciado",
       created: "Criado",
-      completed: "Concluido",
+      completed: "Concluído",
       summary: "Resumo",
       enabled: "Ativo",
       disabled: "Desativado",
       pending: "Pendente",
       open: "Aberto",
-      analysisInProgress: "Analise em andamento",
+      analysisInProgress: "Análise em andamento",
       prepared: "Preparado",
-      done: "Concluido",
-      awaitingApproval: "Acoes aguardando aprovacao",
+      done: "Concluído",
+      awaitingApproval: "Ações aguardando aprovação",
       tasksCreated: "Tarefas criadas",
       refresh: "Atualizar",
       draft: "Rascunho",
@@ -2228,75 +2410,75 @@ const TRANSLATIONS: Record<Language, any> = {
       customer: "Cliente",
       planGated: "Bloqueado por plano",
       low: "Baixo",
-      medium: "Medio",
+      medium: "Médio",
       high: "Alto",
       failed: "Falhou",
       queued: "Na fila",
-      runningStatus: "Em execucao",
+      runningStatus: "Em execução",
       visibilityInternal: "Interno",
       visibilityCustomer: "Cliente",
       visibilityPlanGated: "Bloqueado por plano",
       categoryPlatformInternal: "Interno da plataforma",
       categoryChannelManager: "Channel Manager",
-      categoryPropertyOperations: "Operacao da propriedade",
+      categoryPropertyOperations: "Operação da propriedade",
       categoryRatesAvailability: "Tarifas e disponibilidade",
       categoryReservations: "Reservas",
-      categoryInventory: "Inventario",
-      categorySecurity: "Seguranca",
+      categoryInventory: "Inventário",
+      categorySecurity: "Segurança",
       categoryCustomerAssistive: "Assistivo para cliente",
       categoryDiagnostics: "Interno da plataforma",
-      categoryRiskAnalysis: "Operacao da propriedade",
-      categoryOperations: "Operacao da propriedade",
+      categoryRiskAnalysis: "Operação da propriedade",
+      categoryOperations: "Operação da propriedade",
       categoryIncidentManagement: "Interno da plataforma",
       categoryIntakeManagement: "Channel Manager",
-      connectedViaBackend: "Operacao protegida pela Roomix.",
-      readRecommendOnly: "Le e recomenda. Acoes criticas exigem aprovacao humana.",
-      noSecrets: "Credenciais sensiveis nao sao exibidas.",
+      connectedViaBackend: "Operação protegida pela Roomix.",
+      readRecommendOnly: "Lê e recomenda. Ações críticas exigem aprovação humana.",
+      noSecrets: "Credenciais sensíveis não são exibidas.",
       sourceChannelManager: "Channel Manager",
-      sourcePropertySetup: "Configuracao da propriedade",
-      sourceInventory: "Inventario",
+      sourcePropertySetup: "Configuração da propriedade",
+      sourceInventory: "Inventário",
       sourceRates: "Tarifas e disponibilidade",
       sourceReservations: "Reservas",
       sourcePayments: "Status de pagamento",
-      sourceSecurity: "Contexto de seguranca",
+      sourceSecurity: "Contexto de segurança",
       allowedReadAnalyze: "Ler, analisar e recomendar",
-      allowedCreateTasks: "Criar recomendacoes e tarefas",
+      allowedCreateTasks: "Criar recomendações e tarefas",
       allowedPrepareMessages: "Preparar mensagens operacionais",
       forbiddenAutonomousWrite: "Alterar reservas, tarifas, canais ou pagamentos automaticamente",
       forbiddenSecretExposure: "Expor credenciais, tokens ou OTPs",
       agentNames: {
         "channel-intake": "Agente de Intake de Canais",
         "channel-mapping": "Agente de Mapeamento de Canais",
-        "preflight-readiness": "Agente de Prontidao de Preflight",
+        "preflight-readiness": "Agente de Prontidão de Preflight",
         "rates-availability": "Agente de Tarifas e Disponibilidade",
         "holiday-events": "Agente de Feriados e Eventos",
-        "inventory-health": "Agente de Saude do Inventario",
+        "inventory-health": "Agente de Saúde do Inventário",
         "reservation-map-monitor": "Agente Monitor do Mapa de Reservas",
         "payment-status": "Agente de Status de Pagamento",
-        "property-setup": "Agente de Configuracao da Propriedade",
-        "security-isolation": "Agente de Seguranca e Isolamento",
+        "property-setup": "Agente de Configuração da Propriedade",
+        "security-isolation": "Agente de Segurança e Isolamento",
         "pricing-assistant": "Assistente de Tarifas",
-        "property-setup-assistant": "Assistente de Configuracao da Propriedade",
+        "property-setup-assistant": "Assistente de Configuração da Propriedade",
         "availability-assistant": "Assistente de Disponibilidade",
         "channel-assistant": "Assistente de Canais",
         "reservation-assistant": "Assistente de Reservas",
       },
       agentDescriptions: {
-        "channel-intake": "Valida solicitacoes de conexao de canais e proximas acoes.",
-        "channel-mapping": "Sugere vinculos entre anuncios dos canais e tipos de quarto ROOMIX.",
-        "preflight-readiness": "Verifica prontidao antes da distribuicao em canais.",
-        "rates-availability": "Analisa tarifas, disponibilidade e prontidao de precos.",
+        "channel-intake": "Valida solicitações de conexão de canais e próximas ações.",
+        "channel-mapping": "Sugere vínculos entre anúncios dos canais e tipos de quarto ROOMIX.",
+        "preflight-readiness": "Verifica prontidão antes da distribuição em canais.",
+        "rates-availability": "Analisa tarifas, disponibilidade e prontidão de preços.",
         "holiday-events": "Revisa feriados, eventos e regras sazonais.",
-        "inventory-health": "Confere tipos de quarto, unidades e saude do inventario.",
+        "inventory-health": "Confere tipos de quarto, unidades e saúde do inventário.",
         "reservation-map-monitor": "Monitora sinais do mapa de reservas e lacunas operacionais.",
         "payment-status": "Revisa sinais de pagamento sem movimentar valores.",
-        "property-setup": "Revisa a completude da configuracao da propriedade.",
+        "property-setup": "Revisa a completude da configuração da propriedade.",
         "security-isolation": "Verifica riscos de isolamento entre tenant, workspace e propriedade.",
         "pricing-assistant": "Assistente futuro para planejamento de tarifas do cliente.",
-        "property-setup-assistant": "Assistente futuro para orientar configuracao da propriedade.",
+        "property-setup-assistant": "Assistente futuro para orientar configuração da propriedade.",
         "availability-assistant": "Assistente futuro para orientar disponibilidade.",
         "channel-assistant": "Assistente futuro para canais.",
-        "reservation-assistant": "Assistente futuro para duvidas de reservas.",
+        "reservation-assistant": "Assistente futuro para dúvidas de reservas.",
       },
     },
     rates: {
@@ -2430,11 +2612,11 @@ const TRANSLATIONS: Record<Language, any> = {
       noNotes: "Sem observações.",
       occupied: "Ocupado",
       vacant: "Vago",
-      pendingTasks: "Pendencias de limpeza",
+      pendingTasks: "Pendências de limpeza",
       taskFromCheckout: "Criada a partir do check-out",
       markClean: "Marcar limpa",
       cleaningTaskCreated: "Tarefa de limpeza criada.",
-      cleaningTaskCompleted: "Tarefa de limpeza concluida.",
+      cleaningTaskCompleted: "Tarefa de limpeza concluída.",
     },
     inventory: {
       title: "Inventário & POS",
@@ -2603,9 +2785,9 @@ const TRANSLATIONS: Record<Language, any> = {
       modules: {
         integratedPayments: "Pagamentos Integrados",
         integratedPaymentsDesc:
-          "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+          "Permite conectar gateways de pagamento da própria propriedade, como Mercado Pago ou InfinitePay.",
         taxFiscal: "Nota Fiscal & Fiscal",
-        taxFiscalDesc: "Modulo fiscal futuro preparado para planejamento comercial.",
+        taxFiscalDesc: "Módulo fiscal futuro preparado para planejamento comercial.",
       },
       paymentMethods: "Métodos de Pagamento",
       systemLanguage: "Idioma do Sistema",
@@ -2771,8 +2953,8 @@ const TRANSLATIONS: Record<Language, any> = {
       commitChanges: "Confirmar Alterações",
       saveSuccess: "Alterações sincronizadas com o SO.",
       deleteSuccess: "Removido com sucesso.",
-      inventoryAccessDenied: "Acesso negado ao inventario desta propriedade.",
-      inventoryFallback: "API de inventario indisponivel. Fallback local mantido.",
+      inventoryAccessDenied: "Acesso negado ao inventário desta propriedade.",
+      inventoryFallback: "API de inventário indisponível. Fallback local mantido.",
       handshake: "Sincronização",
       moduleDesc: "O SO foi projetado para escala. Este módulo foi arquitetado para lidar com dados de alta frequência de canais OTA, terminais financeiros e fluxos automatizados de hóspedes.",
       modulePerformance: "Desempenho do Módulo",
@@ -2913,29 +3095,29 @@ const TRANSLATIONS: Record<Language, any> = {
       paymentExpired: "Pagamento expirado",
       paymentTimeout: "Cancelada por falta de pagamento",
       paymentDueAt: "Prazo de pagamento",
-      alreadyPaid: "Esta reserva ja esta paga.",
+      alreadyPaid: "Esta reserva já está paga.",
       alreadyPaidShort: "Pago",
-      pendingChargeExists: "Ja existe uma cobranca pendente para esta reserva.",
+      pendingChargeExists: "Já existe uma cobrança pendente para esta reserva.",
       paymentConfirmed: "Pagamento confirmado e reserva atualizada.",
       collectOverdue: "Cobrar vencido",
       viewStay: "Ver estadia",
       inStay: "Check-in realizado",
-      checkinAlreadyDone: "Check-in ja realizado para esta reserva.",
+      checkinAlreadyDone: "Check-in já realizado para esta reserva.",
       checkinConfirmed: "Check-in realizado e mapa atualizado.",
       checkedOut: "Check-out realizado",
-      checkoutAlreadyDone: "Check-out ja realizado para esta reserva.",
+      checkoutAlreadyDone: "Check-out já realizado para esta reserva.",
       checkoutRequiresCheckin: "Realize o check-in antes do check-out.",
       checkoutConfirmed: "Check-out realizado. Unidade marcada para limpeza.",
       needsCleaning: "Precisa de limpeza",
-      recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberacao.",
+      recentlyCheckedOutWarning: "Esta unidade foi desocupada recentemente e ainda precisa de limpeza/liberação.",
       mapRateSourceBackend: "Dados da propriedade ativa",
       mapRateSourceMock: "Tarifas estimadas",
       mapRateSourceEmpty: "Sem tarifas",
-      mapRateSourceError: "Tarifas indisponiveis",
+      mapRateSourceError: "Tarifas indisponíveis",
       mapNoRateShort: "Sem tarifa",
       mapSelectCheckout: "Selecione a data de check-out na mesma unidade.",
       mapSelectedNights: "{{count}} noites selecionadas",
-      mapMinNightsWarning: "Este periodo exige minimo de {{count}} noites.",
+      mapMinNightsWarning: "Este período exige mínimo de {{count}} noites.",
       mapAdjustToMinimum: "Ajustar",
       mapMissingRateDates: "{{count}} data(s) sem tarifa.",
       sendToGuest: "Enviar ao hóspede",
@@ -3055,6 +3237,22 @@ const TRANSLATIONS: Record<Language, any> = {
       invalidCredentials: "Correo o contraseña inválidos.",
       rateLimited: "Demasiados intentos de inicio de sesión. Espera un momento e inténtalo de nuevo.",
       notConfigured: "La autenticación no está configurada en este entorno.",
+      mfa: {
+        challengeTitle: "Verificación en dos pasos",
+        challengeSubtitle: "Ingresa el código de 6 dígitos de tu app de autenticación para completar el inicio de sesión.",
+        codeLabel: "Código de verificación (6 dígitos)",
+        codePlaceholder: "123456",
+        recoveryHint: "¿Sin acceso a la app? Usa uno de tus códigos de recuperación en este mismo campo.",
+        verify: "Verificar e ingresar",
+        verifying: "Verificando...",
+        back: "Volver a ingresar",
+        codeRequired: "Ingresa el código de verificación.",
+        challengeInvalid: "La sesión de verificación expiró. Vuelve e inicia sesión nuevamente.",
+        codeInvalid: "Código inválido. Revisa tu app de autenticación (o usa un código de recuperación).",
+        tooManyAttempts: "Demasiados intentos de verificación. Espera unos minutos e inténtalo de nuevo.",
+        enrollTitle: "Configuración de MFA pendiente",
+        enrollBody: "Tu cuenta requiere verificación en dos pasos. Configura el MFA en la Consola de Plataforma antes de ingresar.",
+      },
       qaOnly: "Entorno de prueba.",
       qaOnlyDesc: "Usa solo datos ficticios. No ingreses datos reales de huéspedes, documentos o pagos.",
       stagingEnvironmentNotice: "Entorno de acceso controlado",
@@ -3062,6 +3260,37 @@ const TRANSLATIONS: Record<Language, any> = {
         QA: "QA",
         RECEPTION: "Recepción",
         HOUSEKEEPING: "Gobernanza",
+      },
+    },
+    invite: {
+      badge: "Invitación",
+      title: "Aceptar invitación",
+      subtitle: "Crea tu contraseña para activar tu acceso a Roomix.",
+      validating: "Validando tu invitación...",
+      invalid: "Esta invitación no es válida. Solicita un nuevo enlace al administrador de tu cuenta.",
+      expired: "Esta invitación expiró. Pide una nueva invitación al administrador de tu cuenta.",
+      emailLabel: "Tu cuenta",
+      passwordLabel: "Nueva contraseña",
+      passwordPlaceholder: "Crea una contraseña segura",
+      confirmLabel: "Confirma la contraseña",
+      confirmPlaceholder: "Repite la contraseña",
+      togglePassword: "Mostrar u ocultar contraseña",
+      submit: "Crear contraseña e ingresar",
+      submitting: "Creando acceso...",
+      accepted: "¡Acceso creado! Iniciando sesión...",
+      backToLogin: "Volver al inicio de sesión",
+      policy: {
+        length: "Al menos {{min}} caracteres",
+        uppercase: "Una letra mayúscula",
+        lowercase: "Una letra minúscula",
+        number: "Un número",
+        symbol: "Un símbolo (ej.: !@#$%)",
+      },
+      errors: {
+        weakPassword: "La contraseña no cumple la política de seguridad. Revisa los requisitos abajo.",
+        mismatch: "Las contraseñas no coinciden.",
+        generic: "No pudimos completar. Inténtalo de nuevo.",
+        network: "Fallo de conexión. Revisa tu internet e inténtalo de nuevo.",
       },
     },
     sidebar: {
@@ -5073,9 +5302,9 @@ const MISSING_KEY_FALLBACKS: Record<
     "messages.enabledTemplatesAuto": "Modelos ativos disparam automaticamente",
     "messages.protocolId": "ID do protocolo",
     "messages.discardPlans": "Descartar alterações",
-    "messages.dispatchTest": "Enviar previa",
+    "messages.dispatchTest": "Enviar prévia",
     "messages.commitProtocol": "Salvar protocolo",
-    "messages.testDispatched": "Previa enviada.",
+    "messages.testDispatched": "Prévia enviada.",
     "messages.systemUpdated": "Sistema atualizado com o novo protocolo.",
     "messages.logExportStarted": "Exportação de logs iniciada...",
     "messages.saveRule": "Salvar regra",
@@ -5511,7 +5740,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "romixChannel.optionalServicesStrategy": "Estratégia de serviços opcionais selecionada",
     "romixChannel.minStayConfigured": "Regras de estadia mínima configuradas",
     "romixChannel.extraGuestFeesAcknowledged": "Acréscimos de hóspede configurados ou reconhecidos",
-    "romixChannel.testConnectionPassed": "Ultima verificacao de conexao aprovada",
+    "romixChannel.testConnectionPassed": "Última verificação de conexão aprovada",
     "romixChannel.noBlockingAlerts": "Sem alertas bloqueantes",
     "romixChannel.blockingAlerts": "Alertas bloqueantes",
     "romixChannel.notApplicable": "Não aplicável",
@@ -5572,119 +5801,119 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.readOnlyViolation": "Violação do modo somente leitura",
     "platform.remove": "Remover",
     "platform.newNodeProvisioning": "Protocolo da plataforma: novo provisionamento",
-    "platform.sections.identityLocation": "01. Identidade e localizacao da propriedade",
-    "platform.sections.infrastructure": "02. Infraestrutura e padroes locais",
-    "platform.sections.planEntitlements": "03. Plano e permissoes",
+    "platform.sections.identityLocation": "01. Identidade e localização da propriedade",
+    "platform.sections.infrastructure": "02. Infraestrutura e padrões locais",
+    "platform.sections.planEntitlements": "03. Plano e permissões",
     "platform.sections.channelsBilling": "04. Canais e estimativa",
-    "platform.responsibleName": "Nome do responsavel",
-    "platform.responsibleEmail": "E-mail do responsavel",
+    "platform.responsibleName": "Nome do responsável",
+    "platform.responsibleEmail": "E-mail do responsável",
     "platform.propertyType": "Tipo / categoria da propriedade",
     "platform.unitCapacity": "Capacidade inicial de unidades",
     "platform.initialStatus": "Status inicial",
     "platform.accountPlan": "Plano da conta",
     "platform.contractedChannels": "Quantidade de canais contratados",
     "platform.channelAddOns": "Add-ons de canais",
-    "platform.channelAddOnsDesc": "Canais do Channel Manager sao add-ons fora do plano PMS.",
+    "platform.channelAddOnsDesc": "Canais do Channel Manager são add-ons fora do plano PMS.",
     "platform.internalNotes": "Notas internas",
     "platform.monthlyEstimate": "Estimativa mensal",
     "platform.selectedPlan": "Plano selecionado",
     "platform.planMonthly": "Mensalidade do plano",
     "platform.selectedChannels": "Canais selecionados",
-    "platform.channelUnitPrice": "Preco por canal",
+    "platform.channelUnitPrice": "Preço por canal",
     "platform.channelAddOnTotal": "Total de add-ons de canais",
     "platform.estimatedMonthlyTotal": "Total mensal estimado",
-    "platform.entitlementSync": "Sincronizacao de permissoes",
+    "platform.entitlementSync": "Sincronização de permissões",
     "platform.plan": "Plano",
-    "platform.modules": "Modulos",
+    "platform.modules": "Módulos",
     "platform.channels": "Canais",
-    "platform.upToUnits": "{{count}} unidades incluidas",
-    "platform.defaultModulesForPlan": "Modulos padrao do plano",
-    "platform.channelCapacityLogic": "Logica de capacidade de canais",
-    "platform.syncEntitlements": "Sincronizar permissoes",
+    "platform.upToUnits": "{{count}} unidades incluídas",
+    "platform.defaultModulesForPlan": "Módulos padrão do plano",
+    "platform.channelCapacityLogic": "Lógica de capacidade de canais",
+    "platform.syncEntitlements": "Sincronizar permissões",
     "platform.openWorkspace": "Abrir workspace",
-    "platform.openWorkspaceAsPlatformOwner": "Abrir como superusuario",
-    "platform.previewAsAccountOwner": "Pre-visualizar como proprietario",
-    "platform.returnToPlatformOwner": "Voltar para superusuario",
-    "platform.returnedToPlatformOwner": "Retornando para superusuario.",
-    "platform.configurePlanModules": "Plano e modulos",
+    "platform.openWorkspaceAsPlatformOwner": "Abrir como superusuário",
+    "platform.previewAsAccountOwner": "Pré-visualizar como proprietário",
+    "platform.returnToPlatformOwner": "Voltar para superusuário",
+    "platform.returnedToPlatformOwner": "Retornando para superusuário.",
+    "platform.configurePlanModules": "Plano e módulos",
     "platform.configureChannels": "Canais",
-    "platform.ownerUser": "Usuario responsavel",
-    "platform.viewOwner": "Acesso do proprietario",
-    "platform.ownerAccess": "Acesso do responsavel",
-    "platform.accountOwner": "Responsavel da conta",
+    "platform.ownerUser": "Usuário responsável",
+    "platform.viewOwner": "Acesso do proprietário",
+    "platform.ownerAccess": "Acesso do responsável",
+    "platform.accountOwner": "Responsável da conta",
     "platform.copyInviteLink": "Copiar link de convite",
     "platform.resendInvite": "Reenviar convite",
     "platform.invitePending": "Convite pendente",
-    "platform.ownerInviteStatus": "Status do convite do proprietario",
+    "platform.ownerInviteStatus": "Status do convite do proprietário",
     "platform.inviteCreatedAt": "Convite criado em",
     "platform.inviteAcceptedAt": "Convite aceito em",
     "platform.activateAccount": "Ativar conta",
     "platform.createPassword": "Criar senha",
     "platform.confirmPassword": "Confirmar senha",
-    "platform.passwordRequired": "Senha obrigatoria.",
-    "platform.passwordsDoNotMatch": "As senhas nao conferem.",
+    "platform.passwordRequired": "Senha obrigatória.",
+    "platform.passwordsDoNotMatch": "As senhas não conferem.",
     "platform.accountActivated": "Conta ativada.",
     "platform.mockInviteLink": "Link de convite",
     "platform.developmentOnly": "Somente desenvolvimento",
     "platform.copyInviteSuccess": "Link de convite copiado.",
-    "platform.copyInviteFallback": "Copia indisponivel. Use o link abaixo.",
+    "platform.copyInviteFallback": "Cópia indisponível. Use o link abaixo.",
     "platform.inviteResent": "Convite reenviado.",
-    "platform.ownerSuspended": "Acesso do responsavel suspenso.",
-    "platform.ownerReactivated": "Acesso do responsavel reativado.",
-    "platform.lastLogin": "Ultimo login",
+    "platform.ownerSuspended": "Acesso do responsável suspenso.",
+    "platform.ownerReactivated": "Acesso do responsável reativado.",
+    "platform.lastLogin": "Último login",
     "platform.language": "Idioma",
-    "platform.enabledModulesSummary": "{{count}} modulos ativos",
+    "platform.enabledModulesSummary": "{{count}} módulos ativos",
     "platform.activateViaInvite": "Ativar convite",
-    "platform.suspendOwner": "Suspender acesso do responsavel",
-    "platform.reactivateOwner": "Reativar acesso do responsavel",
+    "platform.suspendOwner": "Suspender acesso do responsável",
+    "platform.reactivateOwner": "Reativar acesso do responsável",
     "platform.tenantId": "Tenant ID",
     "platform.workspaceId": "Workspace ID",
     "platform.workspaceOpened": "Workspace aberto: {{propertyName}}",
-    "platform.workspaceOpenedAsPlatformOwner": "Workspace aberto como superusuario: {{propertyName}}",
-    "platform.previewingAsAccountOwner": "Previsualizando como responsavel da conta: {{propertyName}}",
-    "platform.workspaceMissing": "Workspace indisponivel. Tente novamente.",
-    "platform.restrictedPlatformAdmin": "Acesso restrito: apenas administracao da plataforma.",
+    "platform.workspaceOpenedAsPlatformOwner": "Workspace aberto como superusuário: {{propertyName}}",
+    "platform.previewingAsAccountOwner": "Previsualizando como responsável da conta: {{propertyName}}",
+    "platform.workspaceMissing": "Workspace indisponível. Tente novamente.",
+    "platform.restrictedPlatformAdmin": "Acesso restrito: apenas administração da plataforma.",
     "network.mode": "Modo Rede",
     "network.accountGroup": "Conta / Grupo",
-    "network.organization": "Organizacao",
-    "network.organizationName": "Nome da organizacao",
+    "network.organization": "Organização",
+    "network.organizationName": "Nome da organização",
     "network.accountProperties": "Propriedades da conta",
-    "network.addPropertyToAccount": "Adicionar propriedade a conta",
-    "network.addPropertyToNetwork": "Adicionar propriedade a rede",
+    "network.addPropertyToAccount": "Adicionar propriedade à conta",
+    "network.addPropertyToNetwork": "Adicionar propriedade à rede",
     "network.createNewAccount": "Criar conta individual",
     "network.createNetworkAccount": "Criar conta rede",
     "network.createNetwork": "Criar rede",
-    "network.linkExistingAccount": "Adicionar propriedade a rede existente",
+    "network.linkExistingAccount": "Adicionar propriedade à rede existente",
     "network.convertToNetwork": "Converter em rede",
     "network.networkName": "Nome da rede",
     "network.networkProperties": "Propriedades da rede",
     "network.standaloneAccount": "Conta individual",
     "network.networkAccount": "Conta rede",
     "network.networkPrefix": "Rede",
-    "network.noNetworkProperties": "Esta rede ainda nao possui propriedades.",
-    "network.selectPropertyForConfiguration": "Selecione uma propriedade para configurar este modulo.",
+    "network.noNetworkProperties": "Esta rede ainda não possui propriedades.",
+    "network.selectPropertyForConfiguration": "Selecione uma propriedade para configurar este módulo.",
     "network.propertyLimit": "Limite de propriedades",
     "network.primaryProperty": "Propriedade principal",
     "network.allProperties": "Todas as propriedades",
     "network.allPropertiesShort": "TOD",
-    "network.allPropertiesComingSoon": "A visao de todas as propriedades esta preparada para o Modo Rede e ainda nao agrega dados.",
-    "network.previewBadge": "Previa do Modo Rede",
-    "network.placeholderHelper": "Esta visao consolidada reunira reservas, ocupacao, receita e alertas da conta selecionada. Os dados continuam isolados por propriedade ate a consolidacao ser ativada.",
+    "network.allPropertiesComingSoon": "A visão de todas as propriedades está preparada para o Modo Rede e ainda não agrega dados.",
+    "network.previewBadge": "Prévia do Modo Rede",
+    "network.placeholderHelper": "Esta visão consolidada reunirá reservas, ocupação, receita e alertas da conta selecionada. Os dados continuam isolados por propriedade até a consolidação ser ativada.",
     "network.consolidatedReservations": "Reservas consolidadas",
-    "network.consolidatedOccupancy": "Ocupacao consolidada",
+    "network.consolidatedOccupancy": "Ocupação consolidada",
     "network.consolidatedRevenue": "Receita consolidada",
     "network.networkAlerts": "Alertas da rede",
-    "network.preparing": "Em preparacao",
+    "network.preparing": "Em preparação",
     "network.selectProperty": "Selecionar propriedade",
     "network.accountScope": "Escopo da conta",
-    "network.notIncluded": "Modo Rede nao incluido no plano atual.",
+    "network.notIncluded": "Modo Rede não incluído no plano atual.",
     "network.planAllowsSingleProperty": "Seu plano atual permite apenas uma propriedade.",
-    "network.upgradeToActivate": "Faca upgrade para ativar o Modo Rede.",
+    "network.upgradeToActivate": "Faça upgrade para ativar o Modo Rede.",
     "network.propertyColor": "Cor da propriedade",
     "network.propertyTag": "Etiqueta da propriedade",
-    "network.propertyCode": "Codigo da propriedade",
+    "network.propertyCode": "Código da propriedade",
     "network.property": "Propriedade",
-    "network.code": "Codigo",
+    "network.code": "Código",
     "network.tag": "Etiqueta",
     "network.propertyFilter": "Filtro de propriedades",
     "network.propertySelector": "Seletor de propriedade",
@@ -5696,24 +5925,24 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.propertyScope": "Escopo da propriedade",
     "network.selectedScope": "Escopo selecionado",
     "network.searchProperties": "Buscar propriedades...",
-    "network.selectPropertyForModule": "Selecione uma propriedade para acessar este modulo.",
-    "network.allPropertiesStillPreparing": "A visao Todas as propriedades ainda esta em preparacao.",
-    "network.integrationsPropertyScoped": "Integracoes sao configuradas por propriedade.",
-    "network.currentPropertyConfiguration": "Configuracao da propriedade atual",
+    "network.selectPropertyForModule": "Selecione uma propriedade para acessar este módulo.",
+    "network.allPropertiesStillPreparing": "A visão Todas as propriedades ainda está em preparação.",
+    "network.integrationsPropertyScoped": "Integrações são configuradas por propriedade.",
+    "network.currentPropertyConfiguration": "Configuração da propriedade atual",
     "network.consolidatedMap": "Mapa consolidado",
-    "network.consolidatedReports": "Relatorios consolidados",
+    "network.consolidatedReports": "Relatórios consolidados",
     "network.map": "Mapa da rede",
     "network.grid": "Grade da rede",
     "network.readOnlyPreview": "Prévia somente leitura",
     "network.selectedProperties": "Propriedades selecionadas",
     "network.noRoomsConfigured": "Nenhum quarto configurado nesta propriedade.",
-    "network.noReservationsInPeriod": "Nenhuma reserva no periodo selecionado.",
+    "network.noReservationsInPeriod": "Nenhuma reserva no período selecionado.",
     "network.openPropertyToEditReservation": "Abra a propriedade para editar esta reserva.",
     "network.openProperty": "Abrir propriedade",
     "network.viewPropertyReservations": "Ver reservas da propriedade",
     "network.editInPropertyContext": "Editar no contexto da propriedade",
     "network.reservationDetails": "Detalhes da reserva",
-    "network.period": "Periodo da rede",
+    "network.period": "Período da rede",
     "network.period.today": "Hoje",
     "network.period.7": "7 dias",
     "network.period.14": "14 dias",
@@ -5723,7 +5952,7 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.mapHelper": "Prévia somente leitura das propriedades selecionadas.",
     "network.roomsCount": "{{count}} quartos",
     "network.reservationsCount": "{{count}} reservas",
-    "network.includedProperties": "Propriedades incluidas",
+    "network.includedProperties": "Propriedades incluídas",
     "network.additionalProperties": "Propriedades adicionais",
     "network.additionalProperty": "Propriedade adicional",
     "network.additionalPropertyPriceMonthly": "Valor por propriedade adicional",
@@ -5735,75 +5964,75 @@ const MISSING_KEY_FALLBACKS: Record<
     "network.additionalPropertiesAllowed": "Propriedades adicionais permitidas",
     "network.enabled": "Ativado",
     "network.disabled": "Desativado",
-    "network.entitlement.included": "Incluido",
+    "network.entitlement.included": "Incluído",
     "network.entitlement.add-on-ready": "Pronto para add-on",
-    "network.entitlement.not-included": "Nao incluido",
+    "network.entitlement.not-included": "Não incluído",
     "platform.totalUnitsRooms": "Total de unidades/quartos",
     "platform.sharedBeds": "Camas em quartos compartilhados",
-    "platform.billingBasis": "Base de cobranca",
+    "platform.billingBasis": "Base de cobrança",
     "platform.billingBasis.perRoomUnit": "Por quarto/unidade",
     "platform.billingBasis.perBed": "Por cama",
     "platform.billingBasis.mixed": "Mista",
-    "platform.capacityBilling": "Capacidade / cobranca",
-    "platform.requiredCoreModules": "Modulos essenciais obrigatorios do PMS",
-    "platform.optionalModules": "Modulos opcionais",
-    "platform.coreModuleRequiredHint": "Modulo essencial do PMS, necessario para o funcionamento do sistema.",
-    "platform.basicMessages": "Mensagens basicas",
-    "platform.advancedMessages": "Mensagens avancadas",
+    "platform.capacityBilling": "Capacidade / cobrança",
+    "platform.requiredCoreModules": "Módulos essenciais obrigatórios do PMS",
+    "platform.optionalModules": "Módulos opcionais",
+    "platform.coreModuleRequiredHint": "Módulo essencial do PMS, necessário para o funcionamento do sistema.",
+    "platform.basicMessages": "Mensagens básicas",
+    "platform.advancedMessages": "Mensagens avançadas",
     "platform.featureLimits": "Limites de recursos",
     "platform.messageTemplateLimit": "Limite de modelos de mensagem",
     "platform.automationRuleLimit": "Limite de regras de automação",
-    "platform.staffUserLimit": "Limite de usuarios da equipe",
+    "platform.staffUserLimit": "Limite de usuários da equipe",
     "platform.propertyLimit": "Limite de propriedades",
-    "platform.channelConnectionCapacity": "Capacidade de conexoes de canais",
-    "platform.advancedReportLimit": "Limite de relatorios avancados",
-    "platform.inventoryItemLimit": "Limite de itens de inventario",
-    "platform.includedUnits": "Unidades incluidas",
-    "platform.setupFee": "Taxa de implantacao",
-    "platform.customPricing": "Preco personalizado",
+    "platform.channelConnectionCapacity": "Capacidade de conexões de canais",
+    "platform.advancedReportLimit": "Limite de relatórios avançados",
+    "platform.inventoryItemLimit": "Limite de itens de inventário",
+    "platform.includedUnits": "Unidades incluídas",
+    "platform.setupFee": "Taxa de implantação",
+    "platform.customPricing": "Preço personalizado",
     "platform.unlimited": "Ilimitado",
     "platform.addOnBased": "Baseado em add-on",
     "platform.locked": "Bloqueado",
     "platform.optional": "Opcional",
     "platform.comingSoon": "Em breve",
     "platform.modules.integratedPayments": "Pagamentos Integrados",
-    "platform.modules.integratedPaymentsDesc": "Permite conectar gateways de pagamento da propria propriedade, como Mercado Pago ou InfinitePay.",
+    "platform.modules.integratedPaymentsDesc": "Permite conectar gateways de pagamento da própria propriedade, como Mercado Pago ou InfinitePay.",
     "platform.modules.taxFiscal": "Nota Fiscal & Fiscal",
-    "platform.modules.taxFiscalDesc": "Modulo fiscal futuro preparado para planejamento comercial.",
-    "platform.planPrice": "Preco do plano",
+    "platform.modules.taxFiscalDesc": "Módulo fiscal futuro preparado para planejamento comercial.",
+    "platform.planPrice": "Preço do plano",
     "platform.pmsPlan": "Plano PMS",
-    "platform.billingCycle": "Ciclo de cobranca",
+    "platform.billingCycle": "Ciclo de cobrança",
     "platform.billingCycle.monthly": "Mensal",
-    "platform.modules.basicReservationDetails": "Detalhes basicos da reserva / fatura",
-    "platform.modules.basicCheckinCheckout": "Check-in / checkout basico",
-    "platform.defaultModulesFromPlan": "Modulos padrao do plano selecionado",
-    "platform.platformOwnerOverride": "Sobrescrita do superusuario",
-    "platform.activeInactiveToggles": "Alternancias ativo / inativo",
+    "platform.modules.basicReservationDetails": "Detalhes básicos da reserva / fatura",
+    "platform.modules.basicCheckinCheckout": "Check-in / checkout básico",
+    "platform.defaultModulesFromPlan": "Módulos padrão do plano selecionado",
+    "platform.platformOwnerOverride": "Sobrescrita do superusuário",
+    "platform.activeInactiveToggles": "Alternâncias ativo / inativo",
     "platform.channelStatusMock": "Status do canal",
     "platform.selectedChannelsList": "Canais selecionados",
-    "platform.billableUnits": "Unidades faturaveis",
-    "platform.baseIncludedUnits": "Unidades base incluidas",
+    "platform.billableUnits": "Unidades faturáveis",
+    "platform.baseIncludedUnits": "Unidades base incluídas",
     "platform.unitCapacityAddOn": "Adicional por unidade/capacidade",
-    "platform.extraUnitPrice": "Preco por unidade extra",
+    "platform.extraUnitPrice": "Preço por unidade extra",
     "platform.extraUnits": "unidades extras",
     "platform.firstInvoiceEstimate": "Estimativa da primeira fatura",
     "platform.subscriptionStatus": "Status da assinatura",
-    "platform.nextBillingDate": "Proxima cobranca",
-    "platform.billableUnitsHelper": "As unidades faturaveis sao calculadas conforme a base de cobranca selecionada.",
-    "platform.hostelBillingHelper": "Para hostels, camas compartilhadas podem ser usadas como capacidade faturavel quando aplicavel.",
-    "platform.propertyCategoryHelper": "Esta categoria ajuda a orientar inventario, cobranca e mapeamento futuro com canais de venda.",
+    "platform.nextBillingDate": "Próxima cobrança",
+    "platform.billableUnitsHelper": "As unidades faturáveis são calculadas conforme a base de cobrança selecionada.",
+    "platform.hostelBillingHelper": "Para hostels, camas compartilhadas podem ser usadas como capacidade faturável quando aplicável.",
+    "platform.propertyCategoryHelper": "Esta categoria ajuda a orientar inventário, cobrança e mapeamento futuro com canais de venda.",
     "platform.propertyEmail": "E-mail da propriedade",
     "platform.propertyPhone": "Telefone da propriedade",
-    "platform.billingEmail": "E-mail de cobranca",
+    "platform.billingEmail": "E-mail de cobrança",
     "platform.legalDocument": "Documento legal",
     "platform.legalDocumentType": "Tipo de documento",
-    "platform.legalDocumentNumber": "Numero do documento",
-    "platform.legalCompanyName": "Razao social",
-    "platform.billingLegalName": "Nome legal para cobranca",
+    "platform.legalDocumentNumber": "Número do documento",
+    "platform.legalCompanyName": "Razão social",
+    "platform.billingLegalName": "Nome legal para cobrança",
     "platform.legalDocumentTypes.cpf": "CPF",
     "platform.legalDocumentTypes.cnpj": "CNPJ",
     "platform.legalDocumentTypes.other": "Outro / internacional",
-    "platform.managedPropertiesSearchPlaceholder": "Buscar propriedade, responsavel, e-mail ou documento...",
+    "platform.managedPropertiesSearchPlaceholder": "Buscar propriedade, responsável, e-mail ou documento...",
     "platform.subscription.status.TRIAL": "Teste",
     "platform.subscription.status.ACTIVE": "Ativa",
     "platform.subscription.status.PAST_DUE": "Em atraso",
@@ -5811,21 +6040,21 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.subscription.status.CANCELLED": "Cancelada",
     "topNav.searchProperty": "Buscar propriedade...",
     "topNav.noPropertyFound": "Nenhuma propriedade encontrada",
-    "topNav.globalSearchPlaceholder": "Buscar reservas, hospedes, tarefas ou relatorios...",
-    "topNav.notificationCenterPreparing": "Central de notificacoes em preparacao.",
+    "topNav.globalSearchPlaceholder": "Buscar reservas, hóspedes, tarefas ou relatórios...",
+    "topNav.notificationCenterPreparing": "Central de notificações em preparação.",
     "rates.strategy.roomOnly": "Somente hospedagem",
-    "rates.strategy.breakfastIncluded": "Cafe da manha incluido",
-    "rates.strategy.breakfastOptional": "Cafe da manha opcional",
+    "rates.strategy.breakfastIncluded": "Café da manhã incluído",
+    "rates.strategy.breakfastOptional": "Café da manhã opcional",
     "rates.strategy.package": "Pacote",
-    "rates.strategy.flexibleRate": "Tarifa flexivel",
-    "rates.strategy.nonRefundable": "Nao reembolsavel",
+    "rates.strategy.flexibleRate": "Tarifa flexível",
+    "rates.strategy.nonRefundable": "Não reembolsável",
     "rates.strategy.directOnly": "Apenas motor direto",
-    "rates.strategy.otaCompatible": "Compativel com OTAs",
-    "rates.strategyPlacementHint": "Cafe da manha incluido pertence a Planos tarifarios ou Pacotes. Cafe opcional e add-ons pertencem a Produtos e Servicos / Roomix Direct; taxas de limpeza e servico pertencem a Taxas e Servicos.",
+    "rates.strategy.otaCompatible": "Compatível com OTAs",
+    "rates.strategyPlacementHint": "Café da manhã incluído pertence a Planos tarifários ou Pacotes. Café opcional e add-ons pertencem a Produtos e Serviços / Roomix Direct; taxas de limpeza e serviço pertencem a Taxas e Serviços.",
     "rates.multiSource": "Multifonte",
     "rates.bookingApi": "API Booking.com",
-    "rates.airbnbConnection": "Conexao Airbnb",
-    "common.included": "incluidas",
+    "rates.airbnbConnection": "Conexão Airbnb",
+    "common.included": "incluídas",
     "common.yes": "Sim",
     "common.no": "Não",
     "platform.status.active": "Ativo",
@@ -5837,21 +6066,21 @@ const MISSING_KEY_FALLBACKS: Record<
     "platform.propertyTypes.guestHouse": "Guest House",
     "platform.propertyTypes.vacationRental": "Aluguel por temporada",
     "platform.propertyTypes.apartmentsRooms": "Apartamentos / Quartos",
-    "platform.propertyTypes.multiAddress": "Estadia multiendereco",
+    "platform.propertyTypes.multiAddress": "Estadia multiendereço",
     "platform.placeholders.propertyName": "Ex.: Romix Grand Hotel",
     "platform.placeholders.responsibleName": "Ex.: Eduardo Muniz",
     "platform.placeholders.responsibleEmail": "responsavel@propriedade.com",
     "platform.placeholders.propertyEmail": "propriedade@email.com",
     "platform.placeholders.propertyPhone": "+55 11 90000-0000",
     "platform.placeholders.billingEmail": "cobranca@email.com",
-    "platform.placeholders.legalDocument": "Numero do documento",
-    "platform.placeholders.legalCompanyName": "Razao social ou nome legal",
-    "platform.placeholders.billingLegalName": "Nome legal do destinatario da cobranca",
+    "platform.placeholders.legalDocument": "Número do documento",
+    "platform.placeholders.legalCompanyName": "Razão social ou nome legal",
+    "platform.placeholders.billingLegalName": "Nome legal do destinatário da cobrança",
     "platform.placeholders.internalNotes": "Notas internas de provisionamento...",
-    "platform.planDescriptions.Starter": "Operacao basica para anfitrioes independentes.",
-    "platform.planDescriptions.Growth": "Escala com governanca, mensagens e tarifas.",
-    "platform.planDescriptions.Evolution": "Suite operacional completa com inventario e analises.",
-    "platform.planDescriptions.Enterprise": "Todos os modulos com controles empresariais avancados preparados.",
+    "platform.planDescriptions.Starter": "Operação básica para anfitriões independentes.",
+    "platform.planDescriptions.Growth": "Escala com governança, mensagens e tarifas.",
+    "platform.planDescriptions.Evolution": "Suíte operacional completa com inventário e análises.",
+    "platform.planDescriptions.Enterprise": "Todos os módulos com controles empresariais avançados preparados.",
     "platform.removeWarning": "Esta ação remove o acesso no registro interno.",
     "platform.upgradeDesc": "Este módulo não está disponível no plano atual.",
     "platform.initialSupportReason": "Sequência de verificação de reforço da camada 5C",
@@ -5867,8 +6096,8 @@ const MISSING_KEY_FALLBACKS: Record<
     "rates.ratePlans": "Planos tarifários",
     "reservation.createReservation": "Criar reserva",
     "reservation.invoice": "Fatura",
-    "reservation.missingPropertyContext": "O contexto da propriedade nÃ£o estÃ¡ disponÃ­vel. Selecione uma propriedade e tente novamente.",
-    "reservation.missingReservationData": "Os dados da reserva estÃ£o incompletos. Atualize e tente novamente.",
+    "reservation.missingPropertyContext": "O contexto da propriedade não está disponível. Selecione uma propriedade e tente novamente.",
+    "reservation.missingReservationData": "Os dados da reserva estão incompletos. Atualize e tente novamente.",
     "reservation.payments": "Pagamentos",
     "reservation.print": "Imprimir",
     "reservation.sendEmail": "Enviar por e-mail",
@@ -5943,6 +6172,65 @@ const MISSING_KEY_FALLBACKS: Record<
     "reports.coreReports": "Relatórios básicos",
     "reports.moduleReports": "Relatórios por módulo",
     "reports.reportReady": "Relatório disponível",
+    "reports.export": "Exportar CSV",
+    "reports.loading": "Carregando relatório…",
+    "reports.error": "Não foi possível carregar este relatório.",
+    "reports.retry": "Tentar novamente",
+    "reports.locked": "Disponível em um plano superior",
+    "reports.lockedDesc": "Faça upgrade do plano para desbloquear este relatório avançado.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "Diária média (ADR)",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Receita recebida",
+    "reports.metric.pendingRevenue": "Receita pendente",
+    "reports.metric.roomNightsSold": "Diárias vendidas",
+    "reports.metric.lostRevenue": "Receita perdida",
+    "reports.metric.cancellationRate": "Taxa de cancelamento",
+    "reports.metric.uniqueGuests": "Hóspedes únicos",
+    "reports.metric.returningGuests": "Hóspedes recorrentes",
+    "reports.col.code": "Código",
+    "reports.col.guest": "Hóspede",
+    "reports.col.roomType": "Categoria",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Diárias",
+    "reports.col.status": "Status",
+    "reports.col.source": "Origem",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Pago",
+    "reports.col.paymentStatus": "Pagamento",
+    "reports.col.reservations": "Reservas",
+    "reports.col.share": "Participação",
+    "reports.col.country": "País",
+    "reports.col.reason": "Motivo",
+    "reports.col.count": "Quantidade",
+    "reports.col.nightsSold": "Diárias vendidas",
+    "reports.col.spent": "Total gasto",
+    "reports.section.byRoomType": "Por categoria",
+    "reports.section.bySource": "Por origem / canal",
+    "reports.section.byPaymentStatus": "Por status de pagamento",
+    "reports.section.topGuests": "Principais hóspedes",
+    "reports.section.byCountry": "Por país",
+    "reports.section.byReason": "Por motivo",
+    "pulse.export": "Exportar CSV",
+    "pulse.loading": "Carregando pulso operacional…",
+    "pulse.error": "Não foi possível carregar o pulso operacional.",
+    "pulse.occupiedRooms": "Quartos ocupados",
+    "pulse.arrivalsToday": "Chegadas de hoje",
+    "pulse.departuresToday": "Saídas de hoje",
+    "pulse.pending": "pendentes",
+    "pulse.checkedIn": "em check-in",
+    "pulse.checkedOut": "em check-out",
+    "pulse.dirtyRooms": "Quartos a limpar",
+    "pulse.pendingTasks": "Tarefas pendentes",
+    "pulse.paymentsPending": "Pagamentos pendentes",
+    "pulse.missingFnrh": "Check-ins sem FNRH",
+    "pulse.alerts": "Alertas operacionais",
+    "pulse.noAlerts": "Nenhum alerta operacional no momento.",
+    "pulse.alert.overbooking": "Possível overbooking",
+    "pulse.alert.missingFnrh": "Check-ins ainda sem FNRH",
+    "pulse.alert.paymentPending": "Reservas com pagamento pendente",
+    "pulse.alert.dirtyRooms": "Quartos aguardando governança",
     "rates.fixed": "Fixo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa a estrutura do tipo de quarto selecionado nesta propriedade.",
     "setup.roomInventory.activateUnit": "Ativar unidade",
@@ -6991,6 +7279,65 @@ const MISSING_KEY_FALLBACKS: Record<
     "reports.coreReports": "Informes básicos",
     "reports.moduleReports": "Informes por módulo",
     "reports.reportReady": "Informe disponible",
+    "reports.export": "Exportar CSV",
+    "reports.loading": "Cargando informe…",
+    "reports.error": "No se pudo cargar este informe.",
+    "reports.retry": "Reintentar",
+    "reports.locked": "Disponible en un plan superior",
+    "reports.lockedDesc": "Mejora tu plan para desbloquear este informe avanzado.",
+    "reports.premium": "Premium",
+    "reports.metric.adr": "Tarifa media (ADR)",
+    "reports.metric.revpar": "RevPAR",
+    "reports.metric.receivedRevenue": "Ingresos recibidos",
+    "reports.metric.pendingRevenue": "Ingresos pendientes",
+    "reports.metric.roomNightsSold": "Noches vendidas",
+    "reports.metric.lostRevenue": "Ingresos perdidos",
+    "reports.metric.cancellationRate": "Tasa de cancelación",
+    "reports.metric.uniqueGuests": "Huéspedes únicos",
+    "reports.metric.returningGuests": "Huéspedes recurrentes",
+    "reports.col.code": "Código",
+    "reports.col.guest": "Huésped",
+    "reports.col.roomType": "Categoría",
+    "reports.col.checkIn": "Check-in",
+    "reports.col.checkOut": "Check-out",
+    "reports.col.nights": "Noches",
+    "reports.col.status": "Estado",
+    "reports.col.source": "Origen",
+    "reports.col.amount": "Total",
+    "reports.col.paid": "Pagado",
+    "reports.col.paymentStatus": "Pago",
+    "reports.col.reservations": "Reservas",
+    "reports.col.share": "Participación",
+    "reports.col.country": "País",
+    "reports.col.reason": "Motivo",
+    "reports.col.count": "Cantidad",
+    "reports.col.nightsSold": "Noches vendidas",
+    "reports.col.spent": "Total gastado",
+    "reports.section.byRoomType": "Por categoría",
+    "reports.section.bySource": "Por origen / canal",
+    "reports.section.byPaymentStatus": "Por estado de pago",
+    "reports.section.topGuests": "Principales huéspedes",
+    "reports.section.byCountry": "Por país",
+    "reports.section.byReason": "Por motivo",
+    "pulse.export": "Exportar CSV",
+    "pulse.loading": "Cargando pulso operativo…",
+    "pulse.error": "No se pudo cargar el pulso operativo.",
+    "pulse.occupiedRooms": "Habitaciones ocupadas",
+    "pulse.arrivalsToday": "Llegadas de hoy",
+    "pulse.departuresToday": "Salidas de hoy",
+    "pulse.pending": "pendientes",
+    "pulse.checkedIn": "en check-in",
+    "pulse.checkedOut": "en check-out",
+    "pulse.dirtyRooms": "Habitaciones por limpiar",
+    "pulse.pendingTasks": "Tareas pendientes",
+    "pulse.paymentsPending": "Pagos pendientes",
+    "pulse.missingFnrh": "Check-ins sin FNRH",
+    "pulse.alerts": "Alertas operativas",
+    "pulse.noAlerts": "No hay alertas operativas en este momento.",
+    "pulse.alert.overbooking": "Posible overbooking",
+    "pulse.alert.missingFnrh": "Check-ins aún sin FNRH",
+    "pulse.alert.paymentPending": "Reservas con pago pendiente",
+    "pulse.alert.dirtyRooms": "Habitaciones esperando limpieza",
     "rates.fixed": "Fijo",
     "setup.roomInventory.inheritBlueprintHelper": "Usa la estructura del tipo de habitación seleccionado en esta propiedad.",
     "setup.roomInventory.activateUnit": "Activar unidad",
@@ -8080,8 +8427,8 @@ const STATIC_UI_COPY: Record<Language, Record<string, string>> = {
     "Enabled templates fire automatically": "Modelos ativos disparam automaticamente",
     "Protocol ID": "ID do protocolo",
     "Discard Plans": "Descartar planos",
-    "Test instance dispatched.": "Previa enviada.",
-    "Dispatch Test": "Enviar previa",
+    "Test instance dispatched.": "Prévia enviada.",
+    "Dispatch Test": "Enviar prévia",
     "System updated with new protocol.": "Sistema atualizado com novo protocolo.",
     "Commit Protocol": "Salvar protocolo",
     "DEPLOY ACCESS RULES": "APLICAR REGRAS DE ACESSO",
@@ -8729,6 +9076,10 @@ interface StaffUser {
   organizationId?: string;
   organizationIds?: string[];
   isPlatformUser?: boolean;
+  // Previous (penultimate) successful login, ISO 8601, served by the backend
+  // session payload. Shown read-only in Profile settings (#13). Absent until
+  // the user has logged in at least twice.
+  lastLoginAt?: string;
 }
 
 interface AuthSessionUser {
@@ -8752,6 +9103,8 @@ interface AuthSessionUser {
   activePropertyId?: string;
   preferredLanguage?: Language;
   isPlatformUser?: boolean;
+  // Previous (penultimate) login timestamp, ISO 8601, from /api/auth/me (#13).
+  lastLoginAt?: string;
 }
 
 interface GlobalPreferences {
@@ -10293,6 +10646,7 @@ const buildStaffUserFromAuthSession = (
       ),
     ) as string[],
     isPlatformUser,
+    lastLoginAt: authUser.lastLoginAt,
   };
 };
 
@@ -10317,6 +10671,7 @@ const buildOwnerSessionUser = (
   organizationId: property.organizationId,
   organizationIds: property.organizationId ? [property.organizationId] : [],
   isPlatformUser: false,
+  lastLoginAt: property.ownerUser?.lastLoginAt,
 });
 
 interface Booking {
@@ -11012,23 +11367,44 @@ const ACTIVE_ORGANIZATION_STORAGE_KEY = "roomix.activeOrganizationId";
 const SELECTED_NETWORK_PROPERTY_IDS_STORAGE_KEY = "roomix.selectedNetworkPropertyIds";
 const PLATFORM_OWNER_PREVIEW_STORAGE_KEY = "roomix.platformOwnerPreview";
 
+// Snapshot of the platform-operator state captured the instant they enter an
+// owner preview. Restoring this on "Voltar para Super Usuário" returns the
+// operator to EXACTLY where they were (org/scope/view/property) instead of
+// deriving a bogus state from the previewed owner's property.
+type PlatformOwnerPreviewSnapshot = {
+  activeOrganizationId: string | null;
+  activeScope: ActiveScope;
+  view: View;
+  activePropertyId: string;
+};
+
 const readPlatformOwnerPreview = () => {
   if (typeof window === "undefined") return null;
   try {
     const stored = window.localStorage.getItem(PLATFORM_OWNER_PREVIEW_STORAGE_KEY);
     if (!stored) return null;
-    const parsed = JSON.parse(stored) as { propertyId?: string };
+    const parsed = JSON.parse(stored) as {
+      propertyId?: string;
+      snapshot?: PlatformOwnerPreviewSnapshot;
+    };
     return parsed.propertyId ? parsed : null;
   } catch {
     return null;
   }
 };
 
-const writePlatformOwnerPreview = (propertyId: string) => {
+const writePlatformOwnerPreview = (
+  propertyId: string,
+  snapshot?: PlatformOwnerPreviewSnapshot,
+) => {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(
     PLATFORM_OWNER_PREVIEW_STORAGE_KEY,
-    JSON.stringify({ propertyId, startedAt: new Date().toISOString() }),
+    JSON.stringify({
+      propertyId,
+      startedAt: new Date().toISOString(),
+      ...(snapshot ? { snapshot } : {}),
+    }),
   );
 };
 
@@ -11453,11 +11829,11 @@ const INITIAL_ADJUSTMENT_PRESETS: AdjustmentPreset[] = [
 const INITIAL_TEMPLATES: MessageTemplate[] = [
   {
     id: "tpl-reservation-confirmed",
-    title: "Confirmacao de reserva",
+    title: "Confirmação de reserva",
     type: "new-reservation",
     lang: "pt-BR",
     subject: "Reserva confirmada - {{property_name}}",
-    body: "Ola {{guest_name}},\n\nSua reserva {{booking_id}} esta confirmada em {{property_name}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nAcomodacao: {{room_type_name}} - {{room_name}}\nTotal: {{total_amount}}\n\nPolitica: {{cancellation_policy}}\nContato: {{property_email}} {{property_whatsapp}}\n\nAte breve.",
+    body: "Olá {{guest_name}},\n\nSua reserva {{booking_id}} está confirmada em {{property_name}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nAcomodação: {{room_type_name}} - {{room_name}}\nTotal: {{total_amount}}\n\nPolítica: {{cancellation_policy}}\nContato: {{property_email}} {{property_whatsapp}}\n\nAté breve.",
     active: true,
     variables: ["guest_name", "booking_id", "property_name", "check_in_date", "check_out_date", "total_amount"],
     eventType: "reservation.confirmed",
@@ -11468,7 +11844,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "payment-declined",
     lang: "pt-BR",
     subject: "Pagamento pendente da reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nRecebemos sua reserva {{booking_id}} em {{property_name}} e ela aguarda pagamento.\n\nPrazo: {{payment_due_at}}\nPix/instrucoes: {{pix_key}}\nLink de pagamento: {{payment_link}}\nSaldo: {{balance_due}}\n\nSe precisar de ajuda, fale com {{property_email}} {{property_whatsapp}}.",
+    body: "Olá {{guest_name}},\n\nRecebemos sua reserva {{booking_id}} em {{property_name}} e ela aguarda pagamento.\n\nPrazo: {{payment_due_at}}\nPix/instruções: {{pix_key}}\nLink de pagamento: {{payment_link}}\nSaldo: {{balance_due}}\n\nSe precisar de ajuda, fale com {{property_email}} {{property_whatsapp}}.",
     active: true,
     variables: ["guest_name", "booking_id", "property_name", "payment_due_at", "payment_link", "pix_key", "balance_due"],
     eventType: "reservation.payment_pending",
@@ -11479,7 +11855,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "new-reservation",
     lang: "pt-BR",
     subject: "Pagamento confirmado - reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nConfirmamos o recebimento do pagamento da reserva {{booking_id}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nTotal: {{total_amount}}\nPago: {{paid_amount}}\n\nObrigado por escolher {{property_name}}.",
+    body: "Olá {{guest_name}},\n\nConfirmamos o recebimento do pagamento da reserva {{booking_id}}.\n\nCheck-in: {{check_in_date}}\nCheck-out: {{check_out_date}}\nTotal: {{total_amount}}\nPago: {{paid_amount}}\n\nObrigado por escolher {{property_name}}.",
     active: true,
     variables: ["guest_name", "booking_id", "check_in_date", "check_out_date", "total_amount", "paid_amount", "property_name"],
     eventType: "reservation.payment_confirmed",
@@ -11490,7 +11866,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "payment-declined",
     lang: "pt-BR",
     subject: "Reserva {{booking_id}} cancelada",
-    body: "Ola {{guest_name}},\n\nA reserva {{booking_id}} foi cancelada porque o pagamento nao foi confirmado ate {{payment_due_at}}.\n\nVoce pode fazer uma nova reserva com {{property_name}} quando desejar.\n\nContato: {{property_email}} {{property_whatsapp}}.",
+    body: "Olá {{guest_name}},\n\nA reserva {{booking_id}} foi cancelada porque o pagamento não foi confirmado até {{payment_due_at}}.\n\nVocê pode fazer uma nova reserva com {{property_name}} quando desejar.\n\nContato: {{property_email}} {{property_whatsapp}}.",
     active: true,
     variables: ["guest_name", "booking_id", "payment_due_at", "property_name", "property_email", "property_whatsapp"],
     eventType: "reservation.payment_timeout",
@@ -11501,7 +11877,7 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "welcome",
     lang: "pt-BR",
     subject: "Seu check-in em {{property_name}}",
-    body: "Ola {{guest_name}},\n\nSeu check-in esta previsto para {{check_in_date}}.\n\nInstrucoes: {{checkin_instructions}}\nAcomodacao: {{room_type_name}} - {{room_name}}\n\nEstamos esperando voce.",
+    body: "Olá {{guest_name}},\n\nSeu check-in está previsto para {{check_in_date}}.\n\nInstruções: {{checkin_instructions}}\nAcomodação: {{room_type_name}} - {{room_name}}\n\nEstamos esperando você.",
     active: true,
     variables: ["guest_name", "property_name", "check_in_date", "checkin_instructions", "room_type_name", "room_name"],
     eventType: "reservation.checkin_due",
@@ -11512,18 +11888,18 @@ const INITIAL_TEMPLATES: MessageTemplate[] = [
     type: "goodbye",
     lang: "pt-BR",
     subject: "Check-out da reserva {{booking_id}}",
-    body: "Ola {{guest_name}},\n\nSeu check-out esta previsto para {{check_out_date}}.\n\nInstrucoes: {{checkout_instructions}}\n\nObrigado por se hospedar em {{property_name}}.",
+    body: "Olá {{guest_name}},\n\nSeu check-out está previsto para {{check_out_date}}.\n\nInstruções: {{checkout_instructions}}\n\nObrigado por se hospedar em {{property_name}}.",
     active: true,
     variables: ["guest_name", "booking_id", "check_out_date", "checkout_instructions", "property_name"],
     eventType: "reservation.checkout_due",
   },
   {
     id: "tpl-post-stay",
-    title: "Pos-estadia",
+    title: "Pós-estadia",
     type: "goodbye",
     lang: "pt-BR",
     subject: "Obrigado pela estadia em {{property_name}}",
-    body: "Ola {{guest_name}},\n\nObrigado por escolher {{property_name}}. Esperamos que sua estadia da reserva {{booking_id}} tenha sido excelente.\n\nEm breve poderemos enviar um convite de avaliacao.\n\nAte a proxima.",
+    body: "Olá {{guest_name}},\n\nObrigado por escolher {{property_name}}. Esperamos que sua estadia da reserva {{booking_id}} tenha sido excelente.\n\nEm breve poderemos enviar um convite de avaliação.\n\nAté a próxima.",
     active: true,
     variables: ["guest_name", "property_name", "booking_id"],
     eventType: "reservation.checked_out",
@@ -13275,7 +13651,7 @@ const mapCommunicationOutboxToDeliveryLog = (
       {
         id: item.id,
         reservationId: item.reservationId || "-",
-        guestName: item.recipientType === "guest" ? "Hospede" : item.recipientType,
+        guestName: item.recipientType === "guest" ? "Hóspede" : item.recipientType,
         templateName: templates.find((template) => template.id === item.templateId)?.title || item.eventType,
         recipient: item.recipientEmail || item.recipientPhone || item.recipientType,
         status: item.status === "sent" ? "sent" : item.status === "failed" ? "failed" : item.status === "disabled_provider" ? "failed" : "sent",
@@ -18378,12 +18754,12 @@ const RomixChannel = ({
     },
   ];
   const workspaceTabs = [
-    { id: "overview", label: "Visao geral", description: "Status e proximos passos" },
-    { id: "requests", label: "CC - Solicitacoes", description: "Conexao de canais" },
-    { id: "checklist", label: "Checklist", description: "Preflight por area" },
-    { id: "mapping", label: "Mapeamento", description: "Canais, anuncios e quartos" },
+    { id: "overview", label: "Visão geral", description: "Status e próximos passos" },
+    { id: "requests", label: "CC - Solicitações", description: "Conexão de canais" },
+    { id: "checklist", label: "Checklist", description: "Preflight por área" },
+    { id: "mapping", label: "Mapeamento", description: "Canais, anúncios e quartos" },
     ...(isInternal
-      ? [{ id: "internal", label: "Operacao interna", description: "Agentes e diagnostico" }]
+      ? [{ id: "internal", label: "Operação interna", description: "Agentes e diagnóstico" }]
       : []),
   ] as Array<{ id: typeof channelWorkspaceView; label: string; description: string }>;
   const directChannelReady =
@@ -18409,28 +18785,28 @@ const RomixChannel = ({
   }).length;
   const workflowShortcuts = [
     {
-      label: "CC - Solicitacoes",
-      description: "Criar e acompanhar conexoes de canais",
+      label: "CC - Solicitações",
+      description: "Criar e acompanhar conexões de canais",
       view: "requests",
       icon: ClipboardList,
     },
     {
       label: "Checklist",
-      description: "Preparar a propriedade por area",
+      description: "Preparar a propriedade por área",
       view: "checklist",
       icon: ClipboardCheck,
     },
     {
       label: "Mapeamento",
-      description: "Relacionar canais, anuncios e quartos",
+      description: "Relacionar canais, anúncios e quartos",
       view: "mapping",
       icon: Layers,
     },
     ...(isInternal
       ? [
           {
-            label: "Operacao interna",
-            description: "Agentes e diagnostico restritos",
+            label: "Operação interna",
+            description: "Agentes e diagnóstico restritos",
             view: "internal",
             icon: ShieldCheck,
           },
@@ -18444,29 +18820,29 @@ const RomixChannel = ({
   }>;
   const getPreflightGuide = (item: any) => {
     const base: Record<string, string> = {
-      provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configuracoes por propriedade.",
-      direct: "Ativa o ROOMIX Direct como canal nativo da distribuicao, separado dos canais externos que exigem credenciais.",
+      provisioned: "Confirma que a propriedade existe no ROOMIX Channel Manager e pode receber configurações por propriedade.",
+      direct: "Ativa o ROOMIX Direct como canal nativo da distribuição, separado dos canais externos que exigem credenciais.",
       rooms: "Relaciona quartos e tipos de quarto cadastrados na ROOMIX com a estrutura usada pelos canais.",
-      capacity: "Garante que ocupacao padrao, maxima e base de venda estejam coerentes antes da distribuicao.",
-      shared: "Evita divergencia em quartos compartilhados, principalmente onde o canal vende por cama ou hospede.",
+      capacity: "Garante que ocupação padrão, máxima e base de venda estejam coerentes antes da distribuição.",
+      shared: "Evita divergência em quartos compartilhados, principalmente onde o canal vende por cama ou hóspede.",
       virtual: "Indica quando um tipo de quarto precisa de estrutura virtual para ser entendido corretamente pelo canal.",
-      rates: "Valida que existem planos tarifarios ativos para alimentar disponibilidade e precos.",
-      rateMapping: "Relaciona planos tarifarios da ROOMIX com planos dos canais para evitar precos soltos.",
-      cancellation: "Prepara politicas comerciais para que o canal receba regras de cancelamento coerentes.",
-      meal: "Organiza cafe, refeicoes e codigos de plano alimentar quando o canal exigir.",
-      optional: "Define como servicos opcionais devem ser tratados antes da conexao.",
-      minStay: "Valida regras de estadia minima e restricoes antes de abrir distribuicao.",
-      futureReservations: "Ajuda a testar com seguranca sem abrir disponibilidade publica indevida.",
-      availability: "Confirma que a disponibilidade usada para testes esta controlada.",
-      extraGuestFees: "Prepara acrescimos de hospede para evitar diferenca entre ROOMIX e canal.",
-      connection: "Registra se o ultimo teste tecnico de conexao foi aprovado.",
-      alerts: "Mostra pendencias reais sem expor logs ou payloads tecnicos ao cliente.",
+      rates: "Valida que existem planos tarifários ativos para alimentar disponibilidade e preços.",
+      rateMapping: "Relaciona planos tarifários da ROOMIX com planos dos canais para evitar preços soltos.",
+      cancellation: "Prepara políticas comerciais para que o canal receba regras de cancelamento coerentes.",
+      meal: "Organiza café, refeições e códigos de plano alimentar quando o canal exigir.",
+      optional: "Define como serviços opcionais devem ser tratados antes da conexão.",
+      minStay: "Valida regras de estadia mínima e restrições antes de abrir distribuição.",
+      futureReservations: "Ajuda a testar com segurança sem abrir disponibilidade pública indevida.",
+      availability: "Confirma que a disponibilidade usada para testes está controlada.",
+      extraGuestFees: "Prepara acréscimos de hóspede para evitar diferença entre ROOMIX e canal.",
+      connection: "Registra se o último teste técnico de conexão foi aprovado.",
+      alerts: "Mostra pendências reais sem expor logs ou payloads técnicos ao cliente.",
     };
     return {
       what: base[item.id] || item.explanation,
-      why: "Essa etapa reduz erro de mapeamento, preco ou disponibilidade quando a solicitacao chegar aos agentes.",
-      impact: "Os agentes usam estes dados para diagnosticar lacunas, gerar sugestoes e orientar a ativacao sem expor segredos.",
-      data: "Dados esperados: propriedade ativa, quartos/tipos, canal, status, observacoes e vinculos relevantes.",
+      why: "Essa etapa reduz erro de mapeamento, preço ou disponibilidade quando a solicitação chegar aos agentes.",
+      impact: "Os agentes usam estes dados para diagnosticar lacunas, gerar sugestões e orientar a ativação sem expor segredos.",
+      data: "Dados esperados: propriedade ativa, quartos/tipos, canal, status, observações e vínculos relevantes.",
     };
   };
 
@@ -18536,10 +18912,10 @@ const RomixChannel = ({
               </span>
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-widest text-text-vibrant">
-                  Configuracao da propriedade
+                  Configuração da propriedade
                 </p>
                 <h3 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                  Integracao Roomix
+                  Integração Roomix
                 </h3>
               </div>
               {isInternal && (
@@ -18550,7 +18926,7 @@ const RomixChannel = ({
               )}
             </div>
             <p className="mt-3 text-sm font-bold text-text-muted max-w-3xl leading-relaxed">
-              Conecte canais externos, organize solicitacoes e prepare mapeamentos desta propriedade sem expor credenciais ou dados tecnicos sensiveis no frontend.
+              Conecte canais externos, organize solicitações e prepare mapeamentos desta propriedade sem expor credenciais ou dados técnicos sensíveis no frontend.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 xl:justify-end">
@@ -18604,7 +18980,7 @@ const RomixChannel = ({
         </div>
         <div className="p-4 bg-white border border-border-subtle rounded-2xl shadow-sm">
           <p className="text-xs font-black uppercase text-text-muted tracking-widest mb-2">
-            Solicitacoes
+            Solicitações
           </p>
           <p className="text-2xl font-black text-text-main">{connectionIntakes.length}</p>
           <p className="text-xs font-bold text-text-muted mt-1">{openIntakesCount} em acompanhamento</p>
@@ -18630,7 +19006,7 @@ const RomixChannel = ({
         </button>
       </section>
 
-      <div role="tablist" aria-label="Fluxos de integracao Roomix" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
+      <div role="tablist" aria-label="Fluxos de integração Roomix" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2 rounded-2xl bg-white border border-border-subtle p-2 shadow-sm">
         {workspaceTabs.map((tab) => {
           const active = channelWorkspaceView === tab.id;
           return (
@@ -18665,11 +19041,11 @@ const RomixChannel = ({
                   {property.name || t("common.none")}
                 </h4>
                 <p className="text-sm font-bold text-text-muted leading-relaxed max-w-3xl mt-2">
-                  A distribuicao abaixo pertence somente a esta propriedade. Solicitacoes, checklist e mapeamento usam quartos e tipos cadastrados nela.
+                  A distribuição abaixo pertence somente a esta propriedade. Solicitações, checklist e mapeamento usam quartos e tipos cadastrados nela.
                 </p>
               </div>
               <div className="rounded-2xl bg-text-main text-white p-4 min-w-[180px]">
-                <p className="text-xs font-black uppercase tracking-widest text-white/60">Prontidao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-white/60">Prontidão</p>
                 <div className="flex items-end gap-2 mt-1">
                   <span className="text-4xl font-black leading-none">{visualReadinessScore}</span>
                   <span className="text-xs font-black text-white/55 mb-1">/100</span>
@@ -18684,7 +19060,7 @@ const RomixChannel = ({
               <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
                 <p className="text-xs font-black uppercase tracking-widest text-text-muted">ROOMIX Direct</p>
                 <p className="text-base font-black text-text-main mt-2">
-                  {directChannelReady ? "Modulo nativo ativo" : "Modulo nativo pendente"}
+                  {directChannelReady ? "Módulo nativo ativo" : "Módulo nativo pendente"}
                 </p>
                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
                   Canal direto da propriedade dentro da ROOMIX, separado dos canais externos.
@@ -18698,7 +19074,7 @@ const RomixChannel = ({
                 </p>
               </div>
               <div className="rounded-xl bg-surface-muted/20 p-4 border border-border-subtle/50">
-                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Proxima acao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Próxima ação</p>
                 <p className="text-base font-black text-text-main mt-2 line-clamp-2">
                   {primaryNextAction}
                 </p>
@@ -18726,14 +19102,14 @@ const RomixChannel = ({
 
           <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 lg:p-6 space-y-4">
             <div>
-              <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico recente</p>
+              <p className="text-xs font-black uppercase tracking-widest text-text-main">Histórico recente</p>
               <p className="text-sm font-bold text-text-muted mt-1">
-                Ultimas solicitacoes desta propriedade, sem dados sensiveis.
+                Últimas solicitações desta propriedade, sem dados sensíveis.
               </p>
             </div>
             {connectionIntakes.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border-subtle p-6 text-center">
-                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao enviada</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitação enviada</p>
                 <button
                   type="button"
                   onClick={() => setChannelWorkspaceView("requests")}
@@ -18762,7 +19138,7 @@ const RomixChannel = ({
                       </span>
                     </div>
                     <p className="text-sm font-bold text-text-muted mt-2 truncate">
-                      {(intake.desiredChannels || []).join(", ") || "Canais nao informados"} - {formatIntakeDate(intake.createdAt)}
+                      {(intake.desiredChannels || []).join(", ") || "Canais não informados"} - {formatIntakeDate(intake.createdAt)}
                     </p>
                   </button>
                 ))}
@@ -18778,7 +19154,7 @@ const RomixChannel = ({
           <div className="min-w-0 max-w-4xl">
             <div className="flex flex-wrap items-center gap-3">
               <h4 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                CC - Solicitacoes de conexao
+                CC - Solicitações de conexão
               </h4>
               {selectedIntake && (
                 <span className={`max-w-full truncate px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest ${statusVisual(selectedIntake.status)}`}>
@@ -18787,18 +19163,18 @@ const RomixChannel = ({
               )}
             </div>
             <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
-              Solicite conexao de canais, organize anuncios por canal e acompanhe o fluxo sem expor senhas, OTPs, tokens ou payloads tecnicos para usuarios comuns.
+              Solicite conexão de canais, organize anúncios por canal e acompanhe o fluxo sem expor senhas, OTPs, tokens ou payloads técnicos para usuários comuns.
             </p>
           </div>
           <div className="flex flex-col items-start 2xl:items-end gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={handleStartNewIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-text-main text-white text-[11px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all active:scale-95">
-                <Plus size={14} /> Nova solicitacao
+                <Plus size={14} /> Nova solicitação
               </button>
               <button type="button" onClick={handleDuplicateSelectedIntake} disabled={!selectedIntake} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface-muted/40 text-text-main text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-45 disabled:cursor-not-allowed transition-all">
                 <Copy size={14} /> Duplicar / refazer
               </button>
-              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edicao direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
+              <button type="button" onClick={() => handleUnavailableIntakeAction("Editar envio")} title="Edição direta depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
                 Editar envio
               </button>
               <button type="button" onClick={() => handleUnavailableIntakeAction("Cancelar envio")} title="Cancelar ou excluir depende de endpoint do Channel Manager." className="px-4 py-2.5 rounded-xl bg-surface-muted/30 text-text-muted text-[11px] font-black uppercase tracking-widest hover:bg-surface-muted transition-all">
@@ -18809,7 +19185,7 @@ const RomixChannel = ({
               </button>
             </div>
             <p className="text-xs font-bold text-text-muted max-w-xl 2xl:text-right">
-              Para alterar um envio ja submetido, use Duplicar / refazer e reenvie os dados revisados.
+              Para alterar um envio já submetido, use Duplicar / refazer e reenvie os dados revisados.
             </p>
           </div>
         </div>
@@ -18818,9 +19194,9 @@ const RomixChannel = ({
           <div className="min-w-0 rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-xs font-black uppercase tracking-widest text-text-main">Nova solicitacao</p>
+                <p className="text-xs font-black uppercase tracking-widest text-text-main">Nova solicitação</p>
                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                  Informe o responsavel, selecione canais e vincule os anuncios publicos aos quartos Roomix quando possivel.
+                  Informe o responsável, selecione canais e vincule os anúncios públicos aos quartos Roomix quando possível.
                 </p>
               </div>
               <Shield size={18} className="text-text-vibrant shrink-0 opacity-70" />
@@ -18832,7 +19208,7 @@ const RomixChannel = ({
               </label>
               <label className="min-w-0 block">
                 <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">WhatsApp</span>
-                <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="DDD + numero" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
+                <input value={intakeDraft.requesterWhatsapp} onChange={(event) => setIntakeDraft((current) => ({ ...current, requesterWhatsapp: event.target.value }))} placeholder="DDD + número" className="w-full min-w-0 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30" />
               </label>
               <label className="min-w-0 block md:col-span-2">
                 <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">E-mail</span>
@@ -18854,18 +19230,18 @@ const RomixChannel = ({
               </div>
             </div>
             <label className="block">
-              <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Observacoes</span>
-              <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Contexto operacional da conexao, sem senhas ou tokens" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
+              <span className="block text-xs font-black uppercase tracking-widest text-text-muted mb-1.5">Observações</span>
+              <textarea value={intakeDraft.observations} onChange={(event) => setIntakeDraft((current) => ({ ...current, observations: event.target.value }))} placeholder="Contexto operacional da conexão, sem senhas ou tokens" className="w-full min-h-24 px-4 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30 resize-none" />
             </label>
             <div className="space-y-4">
               {intakeDraft.desiredChannels.map((channelCode) => {
                 const drafts = listingDrafts[channelCode] || [createBlankListingDraft(channelCode)];
                 const helper =
                   channelCode === "BOOKING"
-                    ? "Informe apenas o hotel ID/listing ID ou dados publicos do anuncio. Nao envie login ou senha de OTA neste piloto."
+                    ? "Informe apenas o hotel ID/listing ID ou dados públicos do anúncio. Não envie login ou senha de OTA neste piloto."
                     : channelCode === "AIRBNB"
-                      ? "No Airbnb, use a URL publica do anuncio quando o ID nao estiver evidente."
-                      : "Informe nome, ID externo, URL e vinculo ROOMIX quando disponivel.";
+                      ? "No Airbnb, use a URL pública do anúncio quando o ID não estiver evidente."
+                      : "Informe nome, ID externo, URL e vínculo ROOMIX quando disponível.";
                 return (
                   <div key={channelCode} className="rounded-2xl bg-surface-muted/15 border border-border-subtle p-4 lg:p-5 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -18877,31 +19253,31 @@ const RomixChannel = ({
                         <p className="text-sm font-bold text-text-muted leading-relaxed mt-1 max-w-2xl">{helper}</p>
                       </div>
                       <button type="button" onClick={() => addListingDraft(channelCode)} className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-border-subtle text-[11px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant transition-all">
-                        <Plus size={12} /> Adicionar anuncio
+                        <Plus size={12} /> Adicionar anúncio
                       </button>
                     </div>
                     <div className="rounded-xl border border-state-pending/20 bg-state-pending/10 px-4 py-3 text-sm font-bold text-text-main leading-relaxed">
-                      Piloto seguro: o SaaS envia inventario, tarifas, prontidao e dados do listing para o Channel Manager. Credenciais de OTA ficam fora deste envio.
+                      Piloto seguro: o SaaS envia inventário, tarifas, prontidão e dados do listing para o Channel Manager. Credenciais de OTA ficam fora deste envio.
                     </div>
                     <div className="space-y-3">
                       {drafts.map((draft, index) => (
                         <div key={`${channelCode}-${index}`} className="rounded-xl bg-white border border-border-subtle p-4 space-y-4">
                           <div className="flex items-center justify-between gap-3">
-                            <span className="text-xs font-black uppercase tracking-widest text-text-muted">Anuncio {index + 1}</span>
+                            <span className="text-xs font-black uppercase tracking-widest text-text-muted">Anúncio {index + 1}</span>
                             <div className="flex items-center gap-2">
-                              <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anuncio">
+                              <button type="button" onClick={() => duplicateListingDraft(channelCode, index)} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-text-vibrant" title="Duplicar este anúncio">
                                 <Copy size={12} />
                               </button>
-                              <button type="button" onClick={() => removeListingDraft(channelCode, index)} disabled={drafts.length <= 1} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-state-unpaid disabled:opacity-35 disabled:cursor-not-allowed" title="Remover anuncio">
+                              <button type="button" onClick={() => removeListingDraft(channelCode, index)} disabled={drafts.length <= 1} className="p-2 rounded-xl bg-white border border-border-subtle text-text-muted hover:text-state-unpaid disabled:opacity-35 disabled:cursor-not-allowed" title="Remover anúncio">
                                 <Trash2 size={12} />
                               </button>
                             </div>
                           </div>
                           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anuncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingName || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingName", event.target.value)} placeholder="Nome do anúncio/listing" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
                             <input value={draft.externalListingId || ""} onChange={(event) => updateListingDraft(channelCode, index, "externalListingId", event.target.value)} placeholder={channelCode === "BOOKING" ? "ID(s) do Booking" : "ID externo"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anuncio Airbnb" : "URL do anuncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
-                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observacoes do anuncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.listingUrl || ""} onChange={(event) => updateListingDraft(channelCode, index, "listingUrl", event.target.value)} placeholder={channelCode === "AIRBNB" ? "URL do anúncio Airbnb" : "URL do anúncio"} className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
+                            <input value={draft.notes || ""} onChange={(event) => updateListingDraft(channelCode, index, "notes", event.target.value)} placeholder="Observações do anúncio" className="min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20" />
                             <label className="block min-w-0">
                               <span className="text-xs font-black uppercase tracking-widest text-text-muted mb-1.5 block">Tipo de quarto ROOMIX</span>
                               <select value={draft.roomTypeId || ""} onChange={(event) => updateListingDraft(channelCode, index, "roomTypeId", event.target.value)} className="w-full min-w-0 px-3 py-3 bg-white border border-border-subtle rounded-xl text-sm font-black text-text-main outline-none focus:ring-2 focus:ring-text-vibrant/20 focus:border-text-vibrant/30">
@@ -18930,10 +19306,10 @@ const RomixChannel = ({
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className={`px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-widest ${draft.roomTypeId || draft.roomId ? "bg-state-paid/10 text-state-paid border-state-paid/20" : "bg-state-pending/10 text-state-pending border-state-pending/20"}`}>
-                              {draft.roomTypeId || draft.roomId ? "Vinculo informado" : "Vinculo pendente"}
+                              {draft.roomTypeId || draft.roomId ? "Vínculo informado" : "Vínculo pendente"}
                             </span>
                             <button type="button" onClick={() => showToast("Revise o tipo de quarto ou unidade selecionada antes de enviar.", "info")} className="px-3 py-1.5 rounded-lg bg-white border border-border-subtle text-[10px] font-black uppercase tracking-widest text-text-main hover:border-text-vibrant">
-                              Revisar vinculo
+                              Revisar vínculo
                             </button>
                           </div>
                         </div>
@@ -18945,11 +19321,11 @@ const RomixChannel = ({
             </div>
             {roomTypes.length === 0 && rooms.length === 0 && (
               <div className="p-4 rounded-xl border border-dashed border-border-subtle bg-white text-sm font-bold text-text-muted leading-relaxed">
-                Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitacao pode ser enviada, mas o mapeamento precisara ser complementado depois.
+                Nenhum quarto ou tipo de quarto cadastrado para esta propriedade. A solicitação pode ser enviada, mas o mapeamento precisará ser complementado depois.
               </div>
             )}
             <button type="button" onClick={handleSubmitConnectionIntake} disabled={submittingIntake} className="w-full py-4 bg-text-vibrant text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:bg-text-main active:scale-95 disabled:opacity-60 shadow-sm">
-              {submittingIntake ? t("common.loading") : "Enviar solicitacao"}
+              {submittingIntake ? t("common.loading") : "Enviar solicitação"}
             </button>
           </div>
 
@@ -18957,12 +19333,12 @@ const RomixChannel = ({
             <div className="rounded-2xl bg-white border border-border-subtle shadow-sm p-5 lg:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-black uppercase tracking-widest text-text-main">Historico de CC</p>
-                  <p className="text-sm font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e proximas acoes.</p>
+                  <p className="text-xs font-black uppercase tracking-widest text-text-main">Histórico de CC</p>
+                  <p className="text-sm font-bold text-text-muted mt-1">Cada envio fica listado aqui com status, data, canais e próximas ações.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {connectionIntakes.length === 0 ? (
-                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitacao</span>
+                    <span className="px-3 py-2 rounded-xl bg-surface-muted text-xs font-black uppercase tracking-widest text-text-muted">Nenhuma solicitação</span>
                   ) : (
                     connectionIntakes.map((intake, index) => (
                       <button key={intake.id} type="button" onClick={() => setSelectedIntakeId(intake.id)} className={`max-w-[240px] px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all truncate ${selectedIntake?.id === intake.id ? "bg-text-main text-white" : "bg-surface-muted/40 text-text-muted hover:bg-surface-muted hover:text-text-main"}`} title={safeStatusText(intake.status)}>
@@ -18993,16 +19369,16 @@ const RomixChannel = ({
                   </div>
                   <div className="p-4 rounded-xl bg-text-main text-white flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-xs font-black uppercase tracking-widest text-white/60">Proxima acao</p>
-                      <p className="text-sm font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Analise em andamento"}>
-                        {selectedIntake.nextBestAction || "Analise em andamento"}
+                      <p className="text-xs font-black uppercase tracking-widest text-white/60">Próxima ação</p>
+                      <p className="text-sm font-black leading-snug line-clamp-2" title={selectedIntake.nextBestAction || "Análise em andamento"}>
+                        {selectedIntake.nextBestAction || "Análise em andamento"}
                       </p>
                     </div>
                     {canUseInternalChannelTools && (
                       <div className="flex flex-wrap gap-2 shrink-0">
                         <button type="button" onClick={handleExtractListingIds} className="px-3 py-2 rounded-lg bg-white/10 text-[10px] font-black uppercase tracking-widest hover:bg-white/20">Extrair IDs</button>
                         <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-white text-text-main text-[10px] font-black uppercase tracking-widest hover:bg-surface-muted disabled:opacity-60">
-                          {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                          {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestões"}
                         </button>
                       </div>
                     )}
@@ -19011,7 +19387,7 @@ const RomixChannel = ({
               ) : (
                 <div className="min-h-56 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-subtle bg-surface-muted/20 text-center p-8">
                   <ClipboardList size={24} className="text-text-muted mb-3" />
-                  <p className="text-sm font-black uppercase tracking-widest text-text-main">Crie uma solicitacao para iniciar o acompanhamento.</p>
+                  <p className="text-sm font-black uppercase tracking-widest text-text-main">Crie uma solicitação para iniciar o acompanhamento.</p>
                 </div>
               )}
             </div>
@@ -19032,7 +19408,7 @@ const RomixChannel = ({
                             <Globe size={18} className="text-text-vibrant shrink-0" />
                             <div className="min-w-0">
                               <p className="text-sm font-black uppercase tracking-widest text-text-main truncate">{channelCode}</p>
-                              <p className="text-sm font-bold text-text-muted truncate">{channelListings.length} anuncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestao(oes)</p>
+                              <p className="text-sm font-bold text-text-muted truncate">{channelListings.length} anúncio(s) / {channelCredentialsList.length} credencial(is) / {suggestions.length} sugestão(ões)</p>
                             </div>
                           </div>
                         </div>
@@ -19044,9 +19420,9 @@ const RomixChannel = ({
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                           {[
                             ["Credenciais", channelCredentialsList.length ? "Recebidas" : "Pendentes"],
-                            ["IDs extraidos", String(extractedIds.length)],
+                            ["IDs extraídos", String(extractedIds.length)],
                             ["Listings", String(channelListings.length)],
-                            ["OTP", challenges.length ? "Pendente" : "Sem pendencia"],
+                            ["OTP", challenges.length ? "Pendente" : "Sem pendência"],
                           ].map(([label, value]) => (
                             <div key={label} className="min-w-0 p-3 rounded-xl bg-surface-muted/20">
                               <p className="text-xs font-black uppercase tracking-widest text-text-muted">{label}</p>
@@ -19057,16 +19433,16 @@ const RomixChannel = ({
                         <div>
                           <div className="flex items-center justify-between gap-3 mb-3">
                             <div className="min-w-0">
-                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Anuncios do canal</p>
-                              <p className="text-sm font-bold text-text-muted mt-1">Listings enviados nesta solicitacao e o vinculo com quartos ROOMIX.</p>
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Anúncios do canal</p>
+                              <p className="text-sm font-bold text-text-muted mt-1">Listings enviados nesta solicitação e o vínculo com quartos ROOMIX.</p>
                             </div>
                             <button type="button" onClick={handleDuplicateSelectedIntake} className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-muted/30 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-surface-muted">
-                              <Plus size={12} /> Novo envio com anuncio
+                              <Plus size={12} /> Novo envio com anúncio
                             </button>
                           </div>
                           {channelListings.length === 0 ? (
                             <div className="p-4 rounded-xl bg-surface-muted/20 text-sm font-bold text-text-muted leading-relaxed">
-                              Nenhum anuncio foi registrado para este canal nesta solicitacao. Use um novo envio para complementar os dados com seguranca.
+                              Nenhum anúncio foi registrado para este canal nesta solicitação. Use um novo envio para complementar os dados com segurança.
                             </div>
                           ) : (
                             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -19090,12 +19466,12 @@ const RomixChannel = ({
                                     </div>
                                     <div className="flex items-center gap-2 text-sm font-bold text-text-muted min-w-0">
                                       <Bed size={12} className="text-text-vibrant shrink-0" />
-                                      <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vinculo Roomix"}</span>
+                                      <span className="truncate">{roomTypeName || roomName || listing.roomixUnitName || "Sem vínculo Roomix"}</span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
-                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anuncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vinculo</button>
+                                      <button type="button" onClick={() => { handleDuplicateSelectedIntake(); showToast("Rascunho criado para revisar este anúncio antes de reenviar.", "info"); }} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant">Revisar vínculo</button>
                                       <button type="button" onClick={handleDuplicateSelectedIntake} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main hover:bg-white">Usar em novo envio</button>
-                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anuncio")} title="Remocao de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
+                                      <button type="button" onClick={() => handleUnavailableIntakeAction("Remover anúncio")} title="Remoção de listing enviado depende do Channel Manager." className="px-3 py-2 rounded-lg bg-surface-muted/40 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-surface-muted">Remover</button>
                                     </div>
                                   </div>
                                 );
@@ -19106,23 +19482,23 @@ const RomixChannel = ({
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                           <div className="rounded-xl bg-surface-muted/10 p-4">
                             <div className="mb-3">
-                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Sugestoes de vinculo</p>
+                              <p className="text-sm font-black uppercase tracking-widest text-text-main">Sugestões de vínculo</p>
                               <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                O Channel Manager compara o anuncio do canal com quartos/tipos ROOMIX e sugere o melhor vinculo.
+                                O Channel Manager compara o anúncio do canal com quartos/tipos ROOMIX e sugere o melhor vínculo.
                               </p>
                             </div>
                             <div className="space-y-3">
                               {suggestions.length === 0 ? (
                                 <div className="rounded-xl border border-dashed border-border-subtle bg-white/60 p-4 space-y-3">
                                   <p className="text-sm font-bold text-text-muted leading-relaxed">
-                                    Nenhuma sugestao foi gerada ainda para este canal.
+                                    Nenhuma sugestão foi gerada ainda para este canal.
                                     {canUseInternalChannelTools
-                                      ? " Use Gerar sugestoes para acionar os agentes de mapeamento."
-                                      : " A equipe ROOMIX gera e revisa estas sugestoes durante a analise."}
+                                      ? " Use Gerar sugestões para acionar os agentes de mapeamento."
+                                      : " A equipe ROOMIX gera e revisa estas sugestões durante a análise."}
                                   </p>
                                   {canUseInternalChannelTools && (
                                     <button type="button" onClick={handleGenerateMappingSuggestions} disabled={mappingSuggestionLoading} className="px-3 py-2 rounded-lg bg-text-main text-white text-[10px] font-black uppercase tracking-widest hover:bg-text-vibrant disabled:opacity-60">
-                                      {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestoes"}
+                                      {mappingSuggestionLoading ? "Gerando..." : "Gerar sugestões"}
                                     </button>
                                   )}
                                 </div>
@@ -19152,7 +19528,7 @@ const RomixChannel = ({
                                         {canUseInternalChannelTools && suggestion.status !== "rejected" && (
                                           <button type="button" onClick={() => handleMappingDecision(suggestion.id, "reject")} className="px-3 py-2 rounded-lg bg-state-unpaid text-white text-[10px] font-black uppercase tracking-widest">Rejeitar</button>
                                         )}
-                                        <button type="button" onClick={() => showToast("Solicite revisao pela equipe ROOMIX no acompanhamento da solicitacao.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main">Pedir revisao</button>
+                                        <button type="button" onClick={() => showToast("Solicite revisão pela equipe ROOMIX no acompanhamento da solicitação.", "info")} className="px-3 py-2 rounded-lg bg-white/70 text-[10px] font-black uppercase tracking-widest text-text-main">Pedir revisão</button>
                                       </div>
                                     </div>
                                   </div>
@@ -19165,7 +19541,7 @@ const RomixChannel = ({
                               <div className="mb-3">
                                 <p className="text-sm font-black uppercase tracking-widest text-text-main">Mensagens para o cliente</p>
                                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                  Textos preparados para copiar e enviar ao responsavel quando a analise precisar de informacao adicional.
+                                  Textos preparados para copiar e enviar ao responsável quando a análise precisar de informação adicional.
                                 </p>
                               </div>
                               <div className="space-y-3">
@@ -19195,7 +19571,7 @@ const RomixChannel = ({
                               <div className="mb-3">
                                 <p className="text-sm font-black uppercase tracking-widest text-text-main">Acesso e OTP</p>
                                 <p className="text-sm font-bold text-text-muted leading-relaxed mt-1">
-                                  Use apenas quando o canal solicitar codigo temporario. O codigo nao aparece em logs nem fica visivel depois do envio.
+                                  Use apenas quando o canal solicitar código temporário. O código não aparece em logs nem fica visível depois do envio.
                                 </p>
                               </div>
                               <div className="space-y-3">
@@ -19206,11 +19582,11 @@ const RomixChannel = ({
                                     <div key={challenge.id} className="rounded-xl bg-white/70 p-3">
                                       <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm font-black uppercase text-text-main truncate">{safeStatusText(challenge.type || "OTP_REQUIRED")}</p>
-                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[10px] font-black uppercase">Acao necessaria</span>
+                                        <span className="px-2 py-1 rounded-lg bg-state-pending/10 text-state-pending border border-state-pending/20 text-[10px] font-black uppercase">Ação necessária</span>
                                       </div>
-                                      <p className="text-sm font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o codigo recebido pelo cliente."}</p>
+                                      <p className="text-sm font-bold text-text-muted my-2 leading-relaxed">{challenge.prompt || "Informe o código recebido pelo cliente."}</p>
                                       <div className="flex gap-2">
-                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Codigo recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-sm font-bold outline-none" />
+                                        <input value={otpDrafts[challenge.id] || ""} onChange={(event) => setOtpDrafts((current) => ({ ...current, [challenge.id]: event.target.value }))} type="password" inputMode="numeric" placeholder="Código recebido" className="min-w-0 flex-1 px-3 py-2 bg-surface-muted/30 border border-border-subtle rounded-xl text-sm font-bold outline-none" />
                                         <button type="button" onClick={() => handleSubmitOtp(challenge.id)} disabled={!otpDrafts[challenge.id]?.trim()} className="px-3 py-2 rounded-xl bg-text-vibrant text-white text-[10px] font-black uppercase tracking-widest disabled:opacity-45">Enviar OTP</button>
                                       </div>
                                     </div>
@@ -19232,17 +19608,17 @@ const RomixChannel = ({
                           ROOMIX Agents
                         </p>
                         <p className="text-sm font-black uppercase tracking-widest text-white">
-                          Operacao interna da solicitacao
+                          Operação interna da solicitação
                         </p>
                         <p className="text-[10px] font-bold text-white/60 leading-relaxed mt-1 max-w-3xl">
-                          Acoes de diagnostico e reanalise continuam restritas ao superadmin e chamam os agentes do Channel Manager pelo backend do SaaS.
+                          Ações de diagnóstico e reanálise continuam restritas ao superadmin e chamam os agentes do Channel Manager pelo backend do SaaS.
                         </p>
                       </div>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 w-full xl:w-auto">
                         {[
-                          ["INTAKE_DIAGNOSTIC", "Diagnostico"],
+                          ["INTAKE_DIAGNOSTIC", "Diagnóstico"],
                           ["MAPPING_REANALYSIS", "Reanalisar"],
-                          ["PRICING_FEES_ANALYSIS", "Preco / taxas"],
+                          ["PRICING_FEES_ANALYSIS", "Preço / taxas"],
                           ["PREPARED_MESSAGES", "Mensagens"],
                         ].map(([agentCode, label]) => (
                           <button
@@ -19261,10 +19637,10 @@ const RomixChannel = ({
                     </div>
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 p-5 lg:p-6">
                       <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Ultimas execucoes</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Últimas execuções</p>
                         <div className="space-y-3">
                           {agentRuns.length === 0 ? (
-                            <p className="text-[10px] font-bold text-white/55">Nenhuma execucao recente.</p>
+                            <p className="text-[10px] font-bold text-white/55">Nenhuma execução recente.</p>
                           ) : (
                             agentRuns.slice(0, 3).map((run: any) => (
                               <div key={run.id || `${run.agentCode}-${run.createdAt}`} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
@@ -19292,7 +19668,7 @@ const RomixChannel = ({
                                   {task.title || task.label || "Tarefa do agente"}
                                 </p>
                                 <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={task.description || task.reason || ""}>
-                                  {task.description || task.reason || "Aguardando revisao operacional."}
+                                  {task.description || task.reason || "Aguardando revisão operacional."}
                                 </p>
                               </div>
                             ))
@@ -19300,16 +19676,16 @@ const RomixChannel = ({
                         </div>
                       </div>
                       <div className="rounded-3xl bg-white/8 border border-white/10 p-4 min-w-0">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Proximas acoes</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-white/55 mb-3">Próximas ações</p>
                         <div className="space-y-3">
                           {pendingAgentActions.length === 0 ? (
-                            <p className="text-[10px] font-bold text-white/55">Sem acao pendente.</p>
+                            <p className="text-[10px] font-bold text-white/55">Sem ação pendente.</p>
                           ) : (
                             pendingAgentActions.slice(0, 3).map((action: any) => (
                               <div key={action.id || action.code || action.title} className="min-w-0 rounded-2xl bg-white/10 border border-white/10 p-3">
                                 <div className="flex items-start justify-between gap-2">
                                   <p className="text-[9px] font-black uppercase text-white truncate" title={action.title || action.nextBestAction || ""}>
-                                    {action.title || action.nextBestAction || "Acao recomendada"}
+                                    {action.title || action.nextBestAction || "Ação recomendada"}
                                   </p>
                                   {typeof action.score === "number" && (
                                     <span className="shrink-0 px-2 py-1 rounded-lg bg-text-vibrant text-white text-[7px] font-black">
@@ -19318,7 +19694,7 @@ const RomixChannel = ({
                                   )}
                                 </div>
                                 <p className="text-[8px] font-bold text-white/45 mt-1 line-clamp-2" title={action.warning || action.blocker || action.description || ""}>
-                                  {action.warning || action.blocker || action.description || "Monitorar solicitacao."}
+                                  {action.warning || action.blocker || action.description || "Monitorar solicitação."}
                                 </p>
                               </div>
                             ))
@@ -19347,7 +19723,7 @@ const RomixChannel = ({
               {t("romixChannel.preflightChecklist")}
             </h4>
             <p className="text-sm font-bold text-text-muted max-w-3xl leading-relaxed mt-2">
-              Checklist operacional agrupado por area para preparar a propriedade antes da distribuicao nos canais.
+              Checklist operacional agrupado por área para preparar a propriedade antes da distribuição nos canais.
             </p>
           </div>
           <div className="rounded-2xl bg-text-main text-white p-5 shadow-sm">
@@ -19364,9 +19740,9 @@ const RomixChannel = ({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ["Concluidos", readyPreflightCount, "bg-state-paid/10 text-state-paid border-state-paid/20"],
+            ["Concluídos", readyPreflightCount, "bg-state-paid/10 text-state-paid border-state-paid/20"],
             ["Com alerta", warningPreflightCount, "bg-state-pending/10 text-state-pending border-state-pending/20"],
-            ["Nao configurados", notConfiguredPreflightCount, "bg-surface-muted text-text-muted border-border-subtle"],
+            ["Não configurados", notConfiguredPreflightCount, "bg-surface-muted text-text-muted border-border-subtle"],
             ["Bloqueadores", blockedPreflightCount, "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"],
           ].map(([label, value, style]) => (
             <div key={label as string} className={`p-4 rounded-xl ${style}`}>
@@ -19491,10 +19867,10 @@ const RomixChannel = ({
               return (
                 <div className="space-y-4">
                   {[
-                    ["O que e", guide.what],
+                    ["O que é", guide.what],
                     ["Por que configurar", guide.why],
-                    ["Impacto na distribuicao", guide.impact],
-                    ["Dados necessarios", guide.data],
+                    ["Impacto na distribuição", guide.impact],
+                    ["Dados necessários", guide.data],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-2xl bg-surface-muted/20 p-4">
                       <p className="text-[8px] font-black uppercase tracking-widest text-text-muted">{label}</p>
@@ -19517,7 +19893,7 @@ const RomixChannel = ({
                 }}
                 className="flex-1 min-w-[180px] px-5 py-3 rounded-2xl bg-text-main text-white text-[9px] font-black uppercase tracking-widest hover:bg-text-vibrant transition-all"
               >
-                Abrir configuracao
+                Abrir configuração
               </button>
               <button
                 type="button"
@@ -19537,9 +19913,9 @@ const RomixChannel = ({
             <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-6">
               <div className="min-w-0">
                 <p className="text-xs font-black uppercase tracking-widest text-white/55 mb-2">Superadmin ROOMIX</p>
-                <h4 className="text-xl font-black uppercase tracking-tight">Operacao interna</h4>
+                <h4 className="text-xl font-black uppercase tracking-tight">Operação interna</h4>
                 <p className="text-sm font-bold text-white/60 leading-relaxed max-w-3xl mt-2">
-                  Diagnostico, agentes, preflight tecnico e painel avancado ficam separados da experiencia do cliente.
+                  Diagnóstico, agentes, preflight técnico e painel avançado ficam separados da experiência do cliente.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -19556,9 +19932,9 @@ const RomixChannel = ({
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-6">
               {[
-                ["DIAGNOSTIC", "Diagnostico"],
+                ["DIAGNOSTIC", "Diagnóstico"],
                 ["MAPPING_ANALYZER", "Reanalisar mapeamento"],
-                ["PRICING_AUDITOR", "Preco e taxas"],
+                ["PRICING_AUDITOR", "Preço e taxas"],
                 ["PREPARED_MESSAGES", "Mensagens"],
               ].map(([agentCode, label]) => (
                 <button
@@ -19594,9 +19970,9 @@ const RomixChannel = ({
           )}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
             {[
-              ["Ultimas execucoes", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],
-              ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisao"],
-              ["Acoes pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Acao recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitacao"],
+              ["Últimas execuções", agentRuns, (run: any) => run.agentCode || run.agentName || "Agent", (run: any) => safeStatusText(run.status || "pending")],
+              ["Tarefas abertas", agentTasks, (task: any) => task.title || task.label || "Tarefa do agente", (task: any) => task.description || task.reason || "Aguardando revisão"],
+              ["Ações pendentes", pendingAgentActions, (action: any) => action.title || action.nextBestAction || "Ação recomendada", (action: any) => action.warning || action.blocker || action.description || "Monitorar solicitação"],
             ].map(([title, items, getTitle, getDetail]: any) => (
               <div key={title} className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 space-y-4">
                 <p className="text-xs font-black uppercase tracking-widest text-text-main">{title}</p>
@@ -19618,7 +19994,7 @@ const RomixChannel = ({
           <div className="bg-white rounded-2xl border border-border-subtle shadow-sm p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="text-xs font-black uppercase tracking-widest text-text-muted">Brain status</p>
-              <p className="text-sm font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Nao informado"}</p>
+              <p className="text-sm font-black text-text-main mt-1">{agentBrainStatus?.mode || agentBrainStatus?.provider || "Não informado"}</p>
             </div>
             <div>
               <p className="text-xs font-black uppercase tracking-widest text-text-muted">Uso de IA</p>
@@ -19643,7 +20019,7 @@ const RomixChannel = ({
             {t("romixChannel.contractedChannel")}
           </h4>
           <p className="text-sm font-bold text-text-muted leading-relaxed mt-2">
-            Veja canais contratados, prontidao, sincronizacao e o vinculo com quartos desta propriedade.
+            Veja canais contratados, prontidão, sincronização e o vínculo com quartos desta propriedade.
           </p>
         </div>
         {visibleEntitlements.length === 0 && (
@@ -20612,7 +20988,7 @@ const PropertySetup = ({
             showToast(
               isInventoryAccessError(error)
                 ? t("common.inventoryAccessDenied")
-                : "Nao foi possivel atualizar esta unidade no banco. Tente novamente.",
+                : "Não foi possível atualizar esta unidade no banco. Tente novamente.",
               "warning",
             );
             return;
@@ -21057,7 +21433,7 @@ const PropertySetup = ({
       showToast(
         isInventoryAccessError(error)
           ? t("common.inventoryAccessDenied")
-          : "Nao foi possivel salvar esta unidade no banco. Tente novamente.",
+          : "Não foi possível salvar esta unidade no banco. Tente novamente.",
         "warning",
       );
     }
@@ -26656,11 +27032,11 @@ const SecureModuleLoader = ({
                 Acesso ou carregamento bloqueado
               </p>
               <h3 className="mt-1 text-xl font-black uppercase tracking-tight text-text-main">
-                {title} indisponivel para esta propriedade
+                {title} indisponível para esta propriedade
               </h3>
               <p className="mt-2 text-sm font-bold leading-relaxed text-text-muted">
                 {blockingState?.message ||
-                  "A resposta segura do backend impediu a renderizacao de dados locais para evitar vazamento entre propriedades."}
+                  "A resposta segura do backend impediu a renderização de dados locais para evitar vazamento entre propriedades."}
               </p>
             </div>
           </div>
@@ -27042,7 +27418,7 @@ const RateAutomationWorkspace = ({
     { value: "holiday-package", label: "Feriado / pacote" },
     { value: "availability", label: "Disponibilidade" },
     { value: "partial-block", label: "Bloqueio parcial" },
-    { value: "minimum-only", label: "Somente minimo de noites" },
+    { value: "minimum-only", label: "Somente mínimo de noites" },
   ];
   const minStayOptions = [1, 2, 3, 4, 5, 7].map((value) => ({
     value: String(value),
@@ -29148,7 +29524,7 @@ const RateAutomationWorkspace = ({
                   lang={lang}
                 />
                 <RateModuleDateField
-                  label="Destino inicio"
+                  label="Destino início"
                   value={copyDraft.targetStart}
                   onChange={(value) => setCopyDraft((current) => ({ ...current, targetStart: value }))}
                   lang={lang}
@@ -29162,7 +29538,7 @@ const RateAutomationWorkspace = ({
               </div>
               <div className="flex flex-wrap gap-2">
                 {[
-                  ["preserve-exceptions", "Preservar excecoes"],
+                  ["preserve-exceptions", "Preservar exceções"],
                   ["replace-all", "Substituir tudo"],
                   ["empty-only", "Somente datas vazias"],
                 ].map(([value, label]) => (
@@ -29173,8 +29549,8 @@ const RateAutomationWorkspace = ({
                 <p className="text-[11px] font-black uppercase tracking-wider text-text-muted mb-3">O que copiar junto</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    ["rate", "Copiar tarifa", "Preco e origem do modelo"],
-                    ["minStay", "Copiar minimo de noites", "Ex.: minimo 3 noites"],
+                    ["rate", "Copiar tarifa", "Preço e origem do modelo"],
+                    ["minStay", "Copiar mínimo de noites", "Ex.: mínimo 3 noites"],
                     ["restrictions", "Copiar restrições", "Chegada, saída, canal"],
                     ["packageRule", "Copiar pacote/feriado", "Nome e regra especial"],
                   ].map(([key, label, helper]) => {
@@ -29734,7 +30110,7 @@ const RateAutomationWorkspace = ({
                         <span className="rounded-lg bg-white border border-border-subtle px-3 py-2">
                           Mín {detailDraft.minStay} {Number(detailDraft.minStay) === 1 ? "noite" : "noites"}
                         </span>
-                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatorio antes de aplicar em massa.</span>
+                        <span className="rounded-lg bg-white border border-border-subtle px-3 py-2 col-span-2">Preview continua obrigatório antes de aplicar em massa.</span>
                       </div>
                     </div>
 
@@ -32876,7 +33252,7 @@ const NewReservationFlow: React.FC<{
                   <input
                     value={documentId}
                     onChange={(e) => setDocumentId(e.target.value)}
-                    placeholder="Numero do documento"
+                    placeholder="Número do documento"
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-4 px-6 text-sm font-bold focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white"
                 />
               </div>
@@ -33332,7 +33708,7 @@ const NewReservationFlow: React.FC<{
                   <textarea
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Ex.: hospede solicita andar alto e quarto silencioso."
+                    placeholder="Ex.: hóspede solicita andar alto e quarto silencioso."
                   className="w-full bg-surface-muted border border-border-subtle rounded-2xl py-3 px-6 text-sm font-medium focus:ring-2 focus:ring-text-vibrant/20 outline-none transition-all focus:bg-white h-[44px] resize-none"
                 />
               </div>
@@ -33400,7 +33776,7 @@ const NewReservationFlow: React.FC<{
                    <input
                       value={adjustmentReason}
                       onChange={(e) => setAdjustmentReason(e.target.value)}
-                       placeholder="Ex.: promocao antecipada, VIP..."
+                       placeholder="Ex.: promoção antecipada, VIP..."
                       className="w-full bg-white border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 transition-all"
                    />
                 </div>
@@ -35286,76 +35662,116 @@ const OperationalPulse = ({
     [formatCurrency, property],
   );
   const [activeTab, setActiveTab] = useState("general");
-  const scopedRooms = useMemo(
-    () => (Array.isArray(rooms) ? rooms.filter((room: Room) => isItemForProperty(room, property)) : []),
-    [rooms, property.id, property.workspaceId],
-  );
-  const scopedBookings = useMemo(
-    () =>
-      Array.isArray(bookings)
-        ? bookings.filter((booking: Booking) => isItemForProperty(booking, property))
-        : [],
-    [bookings, property.id, property.workspaceId],
-  );
-  const pulseMetrics = useMemo(() => {
-    const parseBookingDate = (value: Date | string | number | null | undefined) => {
-      const date = value instanceof Date ? value : value ? new Date(value) : null;
-      return date && !Number.isNaN(date.getTime()) ? date : null;
-    };
-    const today = new Date();
-    const todayTime = getDateOnlyTime(today);
-    const revenueBookings = scopedBookings.filter((booking: Booking) => {
-      if (booking.status === "cancelled") return false;
-      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
-      return Number.isFinite(total) && total > 0;
-    });
-    const revenue = revenueBookings.reduce((sum: number, booking: Booking) => {
-      const total = Number(booking.totalPrice ?? Number(booking.price || 0) * Math.max(1, Number(booking.duration || 1)));
-      return sum + (Number.isFinite(total) ? total : 0);
-    }, 0);
-    const soldNights = revenueBookings.reduce(
-      (sum: number, booking: Booking) => sum + Math.max(1, Number(booking.duration || 1)),
-      0,
-    );
-    const coveredNights = new Set<string>();
-    revenueBookings.forEach((booking: Booking) => {
-      const start = parseBookingDate(booking.start);
-      if (!start) return;
-      const duration = Math.max(1, Number(booking.duration || 1));
-      for (let offset = 0; offset < duration; offset += 1) {
-        coveredNights.add(ADD_DAYS(start, offset).toISOString().slice(0, 10));
-      }
-    });
-    const availableRoomNights = scopedRooms.length * coveredNights.size;
-    const expectedCheckins = scopedBookings.filter((booking: Booking) => {
-      if (booking.status === "cancelled") return false;
-      const checkIn = parseBookingDate(booking.start);
-      return checkIn ? getDateOnlyTime(checkIn) === todayTime : false;
-    });
+  const [pulse, setPulse] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
-    return {
-      adr: soldNights > 0 ? revenue / soldNights : null,
-      revpar: availableRoomNights > 0 ? revenue / availableRoomNights : null,
-      activeBookings: scopedBookings.filter(
-        (booking: Booking) => booking.status !== "cancelled" && booking.status !== "checked_out",
-      ).length,
-      expectedCheckins: expectedCheckins.length,
-      pendingCheckins: expectedCheckins.filter((booking: Booking) => {
-        const status = booking.fnrhStatus?.status;
-        return !booking.documentId || status === "not_ready" || status === "pending_guest_data" || status === "rejected" || status === "failed";
-      }).length,
+  // Fetch the real, tenant/property-scoped operational pulse for today.
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    reportsFetchPulse(property.id, today)
+      .then((data) => {
+        if (!cancelled) setPulse(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.code || "pulse.error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [scopedBookings, scopedRooms]);
+  }, [property.id, today]);
+
+  const occupancy = pulse?.occupancy ?? { occupiedRooms: 0, activeRooms: 0, occupancyRate: 0 };
+  const arrivals = pulse?.arrivals ?? { total: 0, pending: 0, checkedIn: 0 };
+  const departures = pulse?.departures ?? { total: 0, pending: 0, checkedOut: 0 };
+  const housekeeping = pulse?.housekeeping ?? { dirtyRooms: 0, pendingTasks: 0, inProgressTasks: 0 };
+  const payments = pulse?.payments ?? { pendingReservations: 0, pendingAmount: 0 };
+  const fnrh = pulse?.fnrh ?? { missingFnrh: 0 };
+  const alerts: any[] = Array.isArray(pulse?.alerts) ? pulse.alerts : [];
+
+  const handleExport = useCallback(() => {
+    if (!pulse) return;
+    const headers = ["metric", "value"];
+    const rows: Array<Array<unknown>> = [
+      ["date", pulse.date],
+      ["occupiedRooms", occupancy.occupiedRooms],
+      ["activeRooms", occupancy.activeRooms],
+      ["occupancyRate", occupancy.occupancyRate],
+      ["arrivalsTotal", arrivals.total],
+      ["arrivalsPending", arrivals.pending],
+      ["departuresTotal", departures.total],
+      ["departuresPending", departures.pending],
+      ["dirtyRooms", housekeeping.dirtyRooms],
+      ["housekeepingPendingTasks", housekeeping.pendingTasks],
+      ["paymentsPendingReservations", payments.pendingReservations],
+      ["paymentsPendingAmount", payments.pendingAmount],
+      ["missingFnrh", fnrh.missingFnrh],
+    ];
+    reportsDownloadCsv(`roomix-operational-pulse-${today}.csv`, reportsBuildCsv(headers, rows));
+  }, [pulse, occupancy, arrivals, departures, housekeeping, payments, fnrh, today]);
 
   const tabs = [
     { id: "general", label: t("analytics.tabs.general"), icon: LayoutDashboard },
     { id: "occupancy", label: t("analytics.tabs.occupancy"), icon: TrendingUp },
     { id: "bookings", label: t("analytics.tabs.bookings"), icon: Calendar },
-    { id: "revenue", label: t("analytics.tabs.revenue"), icon: DollarSign },
     { id: "housekeeping", label: t("analytics.tabs.housekeeping"), icon: Home },
-    { id: "channels", label: t("analytics.tabs.channels"), icon: Layers },
     { id: "alerts", label: t("analytics.tabs.alerts"), icon: AlertTriangle },
   ];
+
+  const metricCard = (
+    icon: any,
+    label: string,
+    value: React.ReactNode,
+    sub?: React.ReactNode,
+    accent = "text-text-vibrant",
+  ) => {
+    const Icon = icon;
+    return (
+      <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all">
+        <div className="flex items-center gap-2 text-text-muted mb-2">
+          <Icon size={14} className={accent} />
+          <span className="text-[10px] font-black uppercase tracking-widest">{label}</span>
+        </div>
+        <h3 className="text-2xl font-black text-text-main tracking-tighter tabular-nums">{value}</h3>
+        {sub !== undefined && <div className="mt-2 text-[10px] font-bold text-text-muted">{sub}</div>}
+      </div>
+    );
+  };
+
+  const severityClass = (severity: string) =>
+    severity === "critical"
+      ? "border-state-unpaid/40 bg-state-unpaid/5 text-state-unpaid"
+      : severity === "warning"
+      ? "border-amber-300 bg-amber-50 text-amber-700"
+      : "border-border-subtle bg-surface-muted/40 text-text-muted";
+
+  const renderAlerts = () => (
+    <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm space-y-3">
+      <h3 className="text-sm font-black uppercase tracking-widest text-text-main mb-2">{t("pulse.alerts")}</h3>
+      {alerts.length === 0 ? (
+        <p className="text-xs font-bold text-text-muted">{t("pulse.noAlerts")}</p>
+      ) : (
+        alerts.map((alert) => (
+          <div
+            key={alert.id}
+            className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border ${severityClass(alert.severity)}`}
+          >
+            <span className="text-xs font-black uppercase tracking-wide flex items-center gap-2">
+              <AlertTriangle size={14} />
+              {t(alert.code)}
+            </span>
+            <span className="text-sm font-black tabular-nums">{alert.count}</span>
+          </div>
+        ))
+      )}
+    </div>
+  );
 
   return (
     <div className="h-full flex flex-col bg-surface-muted/10 selection:bg-text-vibrant/10">
@@ -35390,122 +35806,157 @@ const OperationalPulse = ({
           </div>
           <button
             type="button"
-            disabled
-            title={t("analytics.exportPreparing")}
-            className="px-4 py-2 bg-surface-muted text-text-muted rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 opacity-60 cursor-not-allowed"
+            onClick={handleExport}
+            disabled={!pulse || loading}
+            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${
+              !pulse || loading
+                ? "bg-surface-muted text-text-muted opacity-60 cursor-not-allowed"
+                : "bg-text-main text-white hover:opacity-90"
+            }`}
           >
             <Printer size={14} />
-            {t("common.export")}
+            {t("pulse.export")}
           </button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto custom-scrollbar p-8">
         <div className="max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-          {activeTab === "general" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <TrendingUp size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.adr")}
-                  </span>
-                </div>
-                <h3
-                  className={`font-black tracking-tighter ${
-                    pulseMetrics.adr === null ? "text-base text-text-muted" : "text-2xl text-text-main"
-                  }`}
-                >
-                  {pulseMetrics.adr === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.adr)}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  Sem base comparativa validada
-                </div>
-              </div>
-              {/* More cards... */}
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <BarChart3 size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.revpar")}
-                  </span>
-                </div>
-                <h3
-                  className={`font-black tracking-tighter ${
-                    pulseMetrics.revpar === null ? "text-base text-text-muted" : "text-2xl text-text-main"
-                  }`}
-                >
-                  {pulseMetrics.revpar === null ? "Sem dados suficientes" : formatPropertyCurrency(pulseMetrics.revpar)}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  Sem base comparativa validada
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <Calendar size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.activeBookings")}
-                  </span>
-                </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {pulseMetrics.activeBookings}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-text-muted">
-                  {t("analytics.metrics.currentlyActive")}
-                </div>
-              </div>
-              <div className="bg-white p-6 rounded-[32px] border border-border-subtle shadow-sm hover:shadow-md transition-all group">
-                <div className="flex items-center gap-2 text-text-muted mb-2">
-                  <UserCheck size={14} className="text-text-vibrant" />
-                  <span className="text-[10px] font-black uppercase tracking-widest">
-                    {t("analytics.metrics.expectedCheckins")}
-                  </span>
-                </div>
-                <h3 className="text-2xl font-black text-text-main tracking-tighter">
-                  {pulseMetrics.expectedCheckins}
-                </h3>
-                <div className="mt-2 text-[10px] font-bold text-state-unpaid">
-                  {pulseMetrics.pendingCheckins} {t("analytics.metrics.checkinsPending")}
-                </div>
-              </div>
+          {loading ? (
+            <div className="p-12 text-center text-xs font-bold text-text-muted">{t("pulse.loading")}</div>
+          ) : error ? (
+            <div className="p-12 border border-dashed border-border-subtle rounded-[32px] bg-white text-center">
+              <AlertTriangle size={28} className="mx-auto mb-3 text-state-unpaid" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("pulse.error")}</p>
             </div>
-          )}
-
-          {activeTab === "occupancy" && (
-            <div className="bg-white p-8 rounded-[40px] border border-border-subtle shadow-xl">
-              <h3 className="text-sm font-black uppercase tracking-widest text-text-main mb-6">
-                {t("analytics.metrics.occupancyAnalysis")}
-               </h3>
-               <div className="h-[400px] flex items-center justify-center border-2 border-dashed border-border-subtle rounded-3xl bg-surface-muted/30">
-                  <div className="text-center">
-                    <TrendingUp size={48} className="mx-auto mb-4 text-text-muted opacity-20" />
-                    <p className="text-xs font-bold text-text-muted">
-                      {t("analytics.occupancyTrendsVisualization")}
-                    </p>
+          ) : (
+            <>
+              {activeTab === "general" && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                    {metricCard(
+                      Home,
+                      t("pulse.occupiedRooms"),
+                      `${occupancy.occupiedRooms}/${occupancy.activeRooms}`,
+                      `${Math.round(occupancy.occupancyRate)}%`,
+                      "text-state-inhouse",
+                    )}
+                    {metricCard(
+                      UserCheck,
+                      t("pulse.arrivalsToday"),
+                      arrivals.total,
+                      `${arrivals.pending} ${t("pulse.pending")}`,
+                    )}
+                    {metricCard(
+                      DoorOpen,
+                      t("pulse.departuresToday"),
+                      departures.total,
+                      `${departures.pending} ${t("pulse.pending")}`,
+                      "text-text-muted",
+                    )}
+                    {metricCard(
+                      DollarSign,
+                      t("pulse.paymentsPending"),
+                      payments.pendingReservations,
+                      formatPropertyCurrency(payments.pendingAmount),
+                      "text-state-unpaid",
+                    )}
                   </div>
-               </div>
-            </div>
-          )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                    {metricCard(Home, t("pulse.dirtyRooms"), housekeeping.dirtyRooms, undefined, "text-amber-500")}
+                    {metricCard(ClipboardList, t("pulse.pendingTasks"), housekeeping.pendingTasks, undefined, "text-text-main")}
+                    {metricCard(FileText, t("pulse.missingFnrh"), fnrh.missingFnrh, undefined, "text-state-unpaid")}
+                    {metricCard(AlertTriangle, t("pulse.alerts"), alerts.length, undefined, "text-amber-500")}
+                  </div>
+                  {renderAlerts()}
+                </div>
+              )}
 
-          {/* Fallback for other tabs */}
-          {activeTab !== "general" && activeTab !== "occupancy" && (
-            <div className="bg-white p-20 rounded-[40px] border border-border-subtle shadow-xl text-center">
-              <div className="w-16 h-16 bg-surface-muted rounded-2xl flex items-center justify-center mx-auto mb-6 text-text-muted">
-                <Database size={32} />
-              </div>
-              <h3 className="text-xl font-black text-text-main uppercase tracking-tighter mb-2">
-                {t("analytics.underConstruction")}
-              </h3>
-              <p className="text-sm text-text-muted max-w-sm mx-auto font-medium">
-                {t("analytics.underConstructionDesc", {
-                  section: tabs.find((tab) => tab.id === activeTab)?.label || activeTab,
-                })}
-              </p>
-            </div>
+              {activeTab === "occupancy" && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {metricCard(
+                    Home,
+                    t("pulse.occupiedRooms"),
+                    `${occupancy.occupiedRooms}/${occupancy.activeRooms}`,
+                    `${Math.round(occupancy.occupancyRate)}%`,
+                    "text-state-inhouse",
+                  )}
+                  {metricCard(UserCheck, t("pulse.arrivalsToday"), arrivals.total, `${arrivals.checkedIn} ${t("pulse.checkedIn")}`)}
+                  {metricCard(DoorOpen, t("pulse.departuresToday"), departures.total, `${departures.checkedOut} ${t("pulse.checkedOut")}`, "text-text-muted")}
+                </div>
+              )}
+
+              {activeTab === "bookings" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {metricCard(UserCheck, t("pulse.arrivalsToday"), arrivals.total, `${arrivals.pending} ${t("pulse.pending")} • ${arrivals.checkedIn} ${t("pulse.checkedIn")}`)}
+                  {metricCard(DoorOpen, t("pulse.departuresToday"), departures.total, `${departures.pending} ${t("pulse.pending")} • ${departures.checkedOut} ${t("pulse.checkedOut")}`, "text-text-muted")}
+                  {metricCard(DollarSign, t("pulse.paymentsPending"), payments.pendingReservations, formatPropertyCurrency(payments.pendingAmount), "text-state-unpaid")}
+                  {metricCard(FileText, t("pulse.missingFnrh"), fnrh.missingFnrh, undefined, "text-state-unpaid")}
+                </div>
+              )}
+
+              {activeTab === "housekeeping" && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {metricCard(Home, t("pulse.dirtyRooms"), housekeeping.dirtyRooms, undefined, "text-amber-500")}
+                  {metricCard(ClipboardList, t("pulse.pendingTasks"), housekeeping.pendingTasks, undefined, "text-text-main")}
+                  {metricCard(TrendingUp, t("analytics.tabs.housekeeping"), housekeeping.inProgressTasks, undefined, "text-state-inhouse")}
+                </div>
+              )}
+
+              {activeTab === "alerts" && renderAlerts()}
+            </>
           )}
         </div>
       </div>
+    </div>
+  );
+};
+
+const computeReportRange = (period: string): { from: string; to: string; days: number } => {
+  const now = new Date();
+  const toUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  let from = new Date(toUtc);
+  if (period === "today") {
+    // single day
+  } else if (period === "7d") {
+    from.setUTCDate(from.getUTCDate() - 6);
+  } else if (period === "month") {
+    from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  } else {
+    from.setUTCDate(from.getUTCDate() - 29);
+  }
+  const days = Math.max(1, Math.round((toUtc.getTime() - from.getTime()) / 86400000) + 1);
+  return { from: from.toISOString().slice(0, 10), to: toUtc.toISOString().slice(0, 10), days };
+};
+
+// Lightweight inline horizontal bar chart (no chart dependency).
+const ReportBarChart = ({
+  data,
+  formatValue,
+}: {
+  data: Array<{ label: string; value: number }>;
+  formatValue?: (value: number) => string;
+}) => {
+  const max = Math.max(1, ...data.map((d) => d.value));
+  if (data.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {data.map((d) => (
+        <div key={d.label} className="flex items-center gap-3">
+          <span className="w-40 shrink-0 truncate text-[11px] font-bold text-text-muted" title={d.label}>
+            {d.label}
+          </span>
+          <div className="flex-1 h-5 rounded-full bg-surface-muted overflow-hidden">
+            <div
+              className="h-full rounded-full bg-text-vibrant/80"
+              style={{ width: `${Math.max(2, Math.round((d.value / max) * 100))}%` }}
+            />
+          </div>
+          <span className="w-24 shrink-0 text-right text-[11px] font-black tabular-nums text-text-main">
+            {formatValue ? formatValue(d.value) : d.value}
+          </span>
+        </div>
+      ))}
     </div>
   );
 };
@@ -35523,167 +35974,75 @@ const ReportsView = ({
 }) => {
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
-  const [activeReport, setActiveReport] = useState("reservations");
+  const [activeReport, setActiveReport] = useState<ReportsReportType>("summary");
+  const [report, setReport] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const currency = getPropertyCurrency(property);
   const enabledModules = getEnabledModulesForProperty(property);
-  const today = useMemo(() => new Date(), []);
+  const planTier = String(property.planTier || "Starter");
 
-  const periodRange = useMemo(() => {
-    const startOfDay = (date: Date) =>
-      new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const endOfDay = (date: Date) => {
-      const end = startOfDay(date);
-      end.setDate(end.getDate() + 1);
-      end.setMilliseconds(end.getMilliseconds() - 1);
-      return end;
-    };
-    if (activePeriod === "today") {
-      return { start: startOfDay(today), end: endOfDay(today), days: 1 };
-    }
-    if (activePeriod === "7d") {
-      return { start: ADD_DAYS(startOfDay(today), -6), end: endOfDay(today), days: 7 };
-    }
-    if (activePeriod === "month") {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start, end: endOfDay(today), days: Math.max(1, today.getDate()) };
-    }
-    return { start: ADD_DAYS(startOfDay(today), -29), end: endOfDay(today), days: 30 };
-  }, [activePeriod, today]);
-
-  const scopedRooms = useMemo(
-    () => (Array.isArray(rooms) ? rooms.filter((room) => isItemForProperty(room, property)) : []),
-    [rooms, property.id, property.workspaceId],
-  );
-  const scopedBookings = useMemo(
-    () =>
-      (Array.isArray(bookings) ? bookings : []).filter((booking) =>
-        isItemForProperty(booking, property),
-      ),
-    [bookings, property.id, property.workspaceId],
-  );
-
-  const overlapsPeriod = useCallback(
-    (booking: Booking) => {
-      const start = toSafeDate(booking.start, periodRange.start);
-      const end = ADD_DAYS(start, Math.max(1, Number(booking.duration) || 1));
-      return start.getTime() <= periodRange.end.getTime() && end.getTime() > periodRange.start.getTime();
-    },
-    [periodRange.end, periodRange.start],
-  );
-
-  const periodBookings = useMemo(
-    () => scopedBookings.filter((booking) => overlapsPeriod(booking)),
-    [overlapsPeriod, scopedBookings],
-  );
-
-  const isDateInPeriod = useCallback(
-    (date: Date) =>
-      date.getTime() >= periodRange.start.getTime() &&
-      date.getTime() <= periodRange.end.getTime(),
-    [periodRange.end, periodRange.start],
-  );
-
-  const metrics = useMemo(() => {
-    // Source of truth for dashboard finance: src/utils/bookingFinance.ts.
-    // aggregateDashboardFinance already excludes cancelled/no_show, derives
-    // received/expected/pending from the canonical paidAmount field, and falls
-    // back to zero when paidAmount is missing (no 50% guess — see P0.6).
-    const financeSummary = financeAggregateDashboard(periodBookings);
-    const activeBookings = periodBookings.filter((booking) => booking.status !== "cancelled");
-    const bookedRoomNights = activeBookings.reduce((total, booking) => {
-      const bookingStart = Math.max(
-        getDateOnlyTime(toSafeDate(booking.start, periodRange.start)),
-        getDateOnlyTime(periodRange.start),
-      );
-      const bookingEnd = Math.min(
-        getDateOnlyTime(ADD_DAYS(toSafeDate(booking.start, periodRange.start), Math.max(1, booking.duration || 1))),
-        getDateOnlyTime(ADD_DAYS(periodRange.end, 1)),
-      );
-      return total + Math.max(0, Math.round((bookingEnd - bookingStart) / 86400000));
-    }, 0);
-    const availableRoomNights = Math.max(1, scopedRooms.filter((room) => room.active !== false).length * periodRange.days);
-    return {
-      totalReservations: periodBookings.length,
-      occupancy: Math.round((bookedRoomNights / availableRoomNights) * 100),
-      revenue: financeSummary.expectedRevenue,
-      receivedRevenue: financeSummary.receivedRevenue,
-      pendingRevenue: financeSummary.pendingAmount,
-      activeReservations: financeSummary.activeCount,
-      checkIns: periodBookings.filter((booking) => isDateInPeriod(toSafeDate(booking.start))).length,
-      checkOuts: periodBookings.filter((booking) =>
-        isDateInPeriod(ADD_DAYS(toSafeDate(booking.start), Math.max(1, booking.duration || 1))),
-      ).length,
-      cancellations: financeSummary.cancelledCount,
-      noShows: periodBookings.filter((booking) =>
-        `${booking.status} ${booking.notes || ""}`.toLowerCase().includes("no-show"),
-      ).length,
-    };
-  }, [isDateInPeriod, periodBookings, periodRange.days, periodRange.end, periodRange.start, scopedRooms]);
+  const range = useMemo(() => computeReportRange(activePeriod), [activePeriod]);
+  const fmt = useCallback((value: number) => formatCurrency(value, currency), [formatCurrency, currency]);
+  const fmtPct = useCallback((value: number) => `${(Math.round(value * 10) / 10).toLocaleString(lang)}%`, [lang]);
 
   const reportSections = useMemo(() => {
-    const core = [
+    const all: Array<{ id: ReportsReportType; label: string; icon: any }> = [
+      { id: "summary", label: t("reports.coreReports"), icon: BarChart3 },
       { id: "reservations", label: t("reports.reservationReports"), icon: ClipboardList },
-      { id: "guests", label: t("reports.guestReports"), icon: Users },
-      { id: "checkin", label: t("reports.checkInOutReports"), icon: Key },
       { id: "occupancy", label: t("reports.occupancyReports"), icon: Home },
       { id: "financial", label: t("reports.financialReport"), icon: DollarSign },
+      { id: "channels", label: t("reports.channelReports"), icon: Globe },
+      { id: "guests", label: t("reports.guestReports"), icon: Users },
       { id: "cancellations", label: t("reports.cancellationsNoShow"), icon: XCircle },
     ];
-    const optional = [
-      enabledModules.includes("housekeeping") && {
-        id: "governance",
-        label: t("reports.governanceReports"),
-        icon: Home,
-      },
-      enabledModules.includes("inventory") && {
-        id: "inventory",
-        label: t("reports.inventoryReports"),
-        icon: Package,
-      },
-      enabledModules.includes("integrations") && {
-        id: "channels",
-        label: t("reports.channelReports"),
-        icon: Globe,
-      },
-      enabledModules.includes("analytics") && {
-        id: "pulse",
-        label: t("reports.pulseReports"),
-        icon: Activity,
-      },
-    ].filter(Boolean) as { id: string; label: string; icon: any }[];
-    return [...core, ...optional];
-  }, [enabledModules, t]);
+    return all;
+  }, [t]);
 
+  const isLocked = useCallback(
+    (id: ReportsReportType) => !reportsCanUseReportForPlan(id, planTier),
+    [planTier],
+  );
+
+  // Keep the active report on something the plan unlocks.
   useEffect(() => {
-    if (!reportSections.some((section) => section.id === activeReport)) {
-      setActiveReport(reportSections[0]?.id || "reservations");
-    }
-  }, [activeReport, reportSections]);
+    if (isLocked(activeReport)) setActiveReport("summary");
+  }, [activeReport, isLocked]);
 
-  const summaryCards = [
-    {
-      label: t("reports.totalReservations"),
-      value: metrics.totalReservations,
-      icon: ClipboardList,
-      accent: "text-text-vibrant",
-    },
-    {
-      label: t("reports.averageOccupancy"),
-      value: `${metrics.occupancy}%`,
-      icon: Home,
-      accent: "text-state-inhouse",
-    },
-    {
-      label: t("reports.estimatedRevenue"),
-      value: formatCurrency(metrics.revenue, currency),
-      icon: DollarSign,
-      accent: "text-state-paid",
-    },
-    { label: t("reports.checkIns"), value: metrics.checkIns, icon: LogOut, accent: "text-text-main" },
-    { label: t("reports.checkOuts"), value: metrics.checkOuts, icon: DoorOpen, accent: "text-text-muted" },
-    { label: t("reports.cancellations"), value: metrics.cancellations, icon: XCircle, accent: "text-state-unpaid" },
-    { label: t("reports.noShows"), value: metrics.noShows, icon: AlertTriangle, accent: "text-amber-500" },
-  ];
+  // Fetch the active report from the tenant-scoped backend whenever the report
+  // type or period changes. The backend re-enforces plan gating + isolation.
+  useEffect(() => {
+    if (isLocked(activeReport)) {
+      setReport(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    reportsFetchReport(property.id, activeReport, { from: range.from, to: range.to })
+      .then((data) => {
+        if (!cancelled) setReport(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.code || "reports.error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeReport, property.id, range.from, range.to, isLocked]);
+
+  const handleExport = useCallback(() => {
+    if (!report) return;
+    const table = reportsToCsvTable(report);
+    const csv = reportsBuildCsv(table.headers, table.rows);
+    const filename = `roomix-${activeReport}-${range.from}_${range.to}.csv`;
+    reportsDownloadCsv(filename, csv);
+  }, [report, activeReport, range.from, range.to]);
 
   const periodOptions = [
     { id: "today", label: t("reports.today") },
@@ -35691,7 +36050,172 @@ const ReportsView = ({
     { id: "30d", label: t("reports.thirtyDays") },
     { id: "month", label: t("reports.thisMonth") },
   ] as const;
-  const activeSection = reportSections.find((section) => section.id === activeReport);
+
+  const totals = report?.totals ?? {};
+  const summaryCards: Array<{ label: string; value: string | number; icon: any; accent: string }> = [];
+  if (report?.type === "summary") {
+    summaryCards.push(
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" },
+      { label: t("reports.averageOccupancy"), value: fmtPct(totals.occupancyRate ?? 0), icon: Home, accent: "text-state-inhouse" },
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.receivedRevenue"), value: fmt(totals.receivedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.pendingRevenue"), value: fmt(totals.pendingRevenue ?? 0), icon: AlertTriangle, accent: "text-state-unpaid" },
+      { label: t("reports.metric.adr"), value: fmt(totals.adr ?? 0), icon: TrendingUp, accent: "text-text-main" },
+      { label: t("reports.metric.revpar"), value: fmt(totals.revpar ?? 0), icon: BarChart3, accent: "text-text-muted" },
+    );
+  } else if (report?.type === "financial") {
+    summaryCards.push(
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.receivedRevenue"), value: fmt(totals.receivedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+      { label: t("reports.metric.pendingRevenue"), value: fmt(totals.pendingRevenue ?? 0), icon: AlertTriangle, accent: "text-state-unpaid" },
+      { label: t("reports.metric.adr"), value: fmt(totals.adr ?? 0), icon: TrendingUp, accent: "text-text-main" },
+      { label: t("reports.metric.revpar"), value: fmt(totals.revpar ?? 0), icon: BarChart3, accent: "text-text-muted" },
+    );
+  } else if (report?.type === "occupancy") {
+    summaryCards.push(
+      { label: t("reports.averageOccupancy"), value: fmtPct(totals.occupancyRate ?? 0), icon: Home, accent: "text-state-inhouse" },
+      { label: t("reports.metric.roomNightsSold"), value: totals.roomNightsSold ?? 0, icon: BarChart3, accent: "text-text-vibrant" },
+    );
+  } else if (report?.type === "channels") {
+    summaryCards.push(
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" },
+      { label: t("reports.estimatedRevenue"), value: fmt(totals.expectedRevenue ?? 0), icon: DollarSign, accent: "text-state-paid" },
+    );
+  } else if (report?.type === "guests") {
+    summaryCards.push(
+      { label: t("reports.metric.uniqueGuests"), value: totals.uniqueGuests ?? 0, icon: Users, accent: "text-text-vibrant" },
+      { label: t("reports.metric.returningGuests"), value: totals.returningGuests ?? 0, icon: UserCheck, accent: "text-state-inhouse" },
+      { label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-main" },
+    );
+  } else if (report?.type === "reservations") {
+    summaryCards.push({ label: t("reports.totalReservations"), value: totals.reservations ?? 0, icon: ClipboardList, accent: "text-text-vibrant" });
+  } else if (report?.type === "cancellations") {
+    summaryCards.push(
+      { label: t("reports.cancellations"), value: totals.cancellations ?? 0, icon: XCircle, accent: "text-state-unpaid" },
+      { label: t("reports.noShows"), value: totals.noShows ?? 0, icon: AlertTriangle, accent: "text-amber-500" },
+      { label: t("reports.metric.lostRevenue"), value: fmt(totals.lostRevenue ?? 0), icon: DollarSign, accent: "text-state-unpaid" },
+      { label: t("reports.metric.cancellationRate"), value: fmtPct(totals.cancellationRate ?? 0), icon: TrendingUp, accent: "text-text-muted" },
+    );
+  }
+
+  const rows: any[] = Array.isArray(report?.rows) ? report.rows : [];
+  const statusLabel = (status: string) => t(`status.${status}`) || status;
+
+  const renderTable = () => {
+    if (report?.type === "reservations" || report?.type === "cancellations") {
+      if (rows.length === 0) return null;
+      return (
+        <div className="overflow-x-auto custom-scrollbar rounded-2xl border border-border-subtle">
+          <table className="w-full text-left text-[12px]">
+            <thead className="bg-surface-muted/60 text-[9px] uppercase tracking-widest text-text-muted">
+              <tr>
+                <th className="px-3 py-2 font-black">{t("reports.col.code")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.guest")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.roomType")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.checkIn")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.checkOut")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.nights")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.status")}</th>
+                <th className="px-3 py-2 font-black">{t("reports.col.source")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.amount")}</th>
+                <th className="px-3 py-2 font-black text-right">{t("reports.col.paid")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              {rows.map((r) => (
+                <tr key={r.id} className="hover:bg-surface-muted/40">
+                  <td className="px-3 py-2 font-bold text-text-main">{r.reservationCode}</td>
+                  <td className="px-3 py-2 text-text-main">{r.guestName || "—"}</td>
+                  <td className="px-3 py-2 text-text-muted">{r.roomTypeName || "—"}</td>
+                  <td className="px-3 py-2 text-text-muted tabular-nums">{r.checkInDate}</td>
+                  <td className="px-3 py-2 text-text-muted tabular-nums">{r.checkOutDate}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{r.nights}</td>
+                  <td className="px-3 py-2 text-text-muted">{statusLabel(r.status)}</td>
+                  <td className="px-3 py-2 text-text-muted">{r.source}</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-bold">{fmt(r.totalAmount)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{fmt(r.paidAmount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const renderChart = () => {
+    if (report?.type === "occupancy" && Array.isArray(report.byRoomType) && report.byRoomType.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byRoomType")}</p>
+          <ReportBarChart
+            data={report.byRoomType.map((r: any) => ({ label: r.roomTypeName || "—", value: r.roomNightsSold }))}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "channels" && Array.isArray(report.bySource) && report.bySource.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.bySource")}</p>
+          <ReportBarChart
+            data={report.bySource.map((r: any) => ({ label: r.source, value: r.reservations }))}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "financial" && Array.isArray(report.byStatus) && report.byStatus.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byPaymentStatus")}</p>
+          <ReportBarChart
+            data={report.byStatus.map((r: any) => ({ label: r.paymentStatus, value: r.expected }))}
+            formatValue={fmt}
+          />
+        </div>
+      );
+    }
+    if (report?.type === "guests") {
+      const top = Array.isArray(report.topGuests) ? report.topGuests : [];
+      const byCountry = Array.isArray(report.byCountry) ? report.byCountry : [];
+      if (top.length === 0 && byCountry.length === 0) return null;
+      return (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {top.length > 0 && (
+            <div className="rounded-2xl border border-border-subtle p-5">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.topGuests")}</p>
+              <ReportBarChart data={top.slice(0, 8).map((g: any) => ({ label: g.guestName || "—", value: g.totalSpent }))} formatValue={fmt} />
+            </div>
+          )}
+          {byCountry.length > 0 && (
+            <div className="rounded-2xl border border-border-subtle p-5">
+              <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byCountry")}</p>
+              <ReportBarChart data={byCountry.slice(0, 8).map((cnt: any) => ({ label: cnt.country, value: cnt.reservations }))} />
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (report?.type === "cancellations" && Array.isArray(report.byReason) && report.byReason.length > 0) {
+      return (
+        <div className="rounded-2xl border border-border-subtle p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-4">{t("reports.section.byReason")}</p>
+          <ReportBarChart data={report.byReason.map((r: any) => ({ label: r.reason, value: r.count }))} />
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const activeSection = reportSections.find((s) => s.id === activeReport);
+  const hasContent =
+    !!report &&
+    (summaryCards.length > 0 ||
+      rows.length > 0 ||
+      (Array.isArray(report.byRoomType) && report.byRoomType.length > 0) ||
+      (Array.isArray(report.bySource) && report.bySource.length > 0) ||
+      (Array.isArray(report.topGuests) && report.topGuests.length > 0));
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/30 p-8 space-y-8">
@@ -35702,19 +36226,13 @@ const ReportsView = ({
               <ClipboardList size={20} />
             </div>
             <div>
-              <h2 className="text-2xl font-black uppercase tracking-tight text-text-main">
-                {t("reports.title")}
-              </h2>
-              <p className="text-xs font-bold text-text-muted">
-                {t("reports.subtitle")}
-              </p>
+              <h2 className="text-2xl font-black uppercase tracking-tight text-text-main">{t("reports.title")}</h2>
+              <p className="text-xs font-bold text-text-muted">{t("reports.subtitle")}</p>
             </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">
-            {t("reports.period")}
-          </span>
+          <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">{t("reports.period")}</span>
           {periodOptions.map((option) => (
             <button
               key={option.id}
@@ -35731,57 +36249,60 @@ const ReportsView = ({
           ))}
           <button
             type="button"
-            disabled
-            title={t("reports.exportPreparing")}
-            className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border border-border-subtle bg-surface-muted text-text-muted opacity-60 cursor-not-allowed flex items-center gap-2"
+            onClick={handleExport}
+            disabled={!report || loading}
+            className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest border flex items-center gap-2 transition-all ${
+              !report || loading
+                ? "border-border-subtle bg-surface-muted text-text-muted opacity-60 cursor-not-allowed"
+                : "border-text-main bg-text-main text-white hover:opacity-90"
+            }`}
           >
             <Download size={14} />
-            {t("reports.exportPreparing")}
+            {t("reports.export")}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
-        {summaryCards.map((card) => (
-          <div key={card.label} className="bg-white rounded-[24px] border border-border-subtle p-5 shadow-sm">
-            <div className={`w-9 h-9 rounded-2xl bg-surface-muted flex items-center justify-center mb-4 ${card.accent}`}>
-              <card.icon size={18} />
-            </div>
-            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-text-muted mb-1">
-              {card.label}
-            </p>
-            <p className="text-xl font-black text-text-main tabular-nums">{card.value}</p>
-          </div>
-        ))}
-      </div>
-
       <div className="bg-white rounded-[32px] border border-border-subtle shadow-sm overflow-hidden">
         <div className="p-5 border-b border-border-subtle flex flex-wrap gap-2">
-          {reportSections.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              onClick={() => setActiveReport(section.id)}
-              className={`px-4 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
-                activeReport === section.id
-                  ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20"
-                  : "bg-surface-muted/70 text-text-muted hover:text-text-main"
-              }`}
-            >
-              <section.icon size={14} />
-              {section.label}
-            </button>
-          ))}
+          {reportSections.map((section) => {
+            const locked = isLocked(section.id);
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => !locked && setActiveReport(section.id)}
+                disabled={locked}
+                title={locked ? t("reports.locked") : undefined}
+                className={`px-4 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all ${
+                  activeReport === section.id && !locked
+                    ? "bg-text-vibrant text-white shadow-lg shadow-text-vibrant/20"
+                    : locked
+                    ? "bg-surface-muted/40 text-text-muted/60 cursor-not-allowed"
+                    : "bg-surface-muted/70 text-text-muted hover:text-text-main"
+                }`}
+              >
+                <section.icon size={14} />
+                {section.label}
+                {locked && (
+                  <span className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[8px]">
+                    <Lock size={9} />
+                    {t("reports.premium")}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="p-8">
-          <div className="flex items-center justify-between gap-4 mb-6">
+        <div className="p-8 space-y-6">
+          <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-vibrant mb-1">
-                {periodBookings.length > 0 ? t("reports.reportReady") : t("reports.noDataForPeriod")}
+                {loading ? t("reports.loading") : hasContent ? t("reports.reportReady") : t("reports.noDataForPeriod")}
               </p>
               <h3 className="text-xl font-black uppercase tracking-tight text-text-main">
-                {activeSection?.label || t("reports.reservationReports")}
+                {activeSection?.label || t("reports.title")}
               </h3>
             </div>
             <span className="px-3 py-1 rounded-full bg-surface-muted text-[9px] font-black uppercase tracking-widest text-text-muted">
@@ -35789,31 +36310,43 @@ const ReportsView = ({
             </span>
           </div>
 
-          {periodBookings.length === 0 ? (
+          {isLocked(activeReport) ? (
+            <div className="p-10 border border-dashed border-amber-300 rounded-[28px] bg-amber-50/40 text-center">
+              <Lock size={28} className="mx-auto mb-3 text-amber-500" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.locked")}</p>
+              <p className="text-xs font-bold text-text-muted mt-2">{t("reports.lockedDesc")}</p>
+            </div>
+          ) : loading ? (
+            <div className="p-10 text-center text-xs font-bold text-text-muted">{t("reports.loading")}</div>
+          ) : error ? (
+            <div className="p-10 border border-dashed border-border-subtle rounded-[28px] bg-surface-muted/30 text-center">
+              <AlertTriangle size={24} className="mx-auto mb-3 text-state-unpaid" />
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.error")}</p>
+            </div>
+          ) : !hasContent ? (
             <div className="p-10 border border-dashed border-border-subtle rounded-[28px] bg-surface-muted/30 text-center">
               <Database size={28} className="mx-auto mb-3 text-text-muted opacity-50" />
-              <p className="text-sm font-black uppercase tracking-widest text-text-main">
-                {t("reports.noDataForPeriod")}
-              </p>
-              <p className="text-xs font-bold text-text-muted mt-2">
-                {t("reports.insufficientData")}
-              </p>
+              <p className="text-sm font-black uppercase tracking-widest text-text-main">{t("reports.noDataForPeriod")}</p>
+              <p className="text-xs font-bold text-text-muted mt-2">{t("reports.insufficientData")}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {[
-                [t("reports.totalReservations"), metrics.totalReservations],
-                [t("reports.estimatedRevenue"), formatCurrency(metrics.revenue, currency)],
-                [t("reports.averageOccupancy"), `${metrics.occupancy}%`],
-              ].map(([label, value]) => (
-                <div key={label} className="p-5 bg-surface-muted/40 rounded-3xl border border-border-subtle">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1">
-                    {label}
-                  </p>
-                  <p className="text-2xl font-black text-text-main">{value}</p>
+            <>
+              {summaryCards.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {summaryCards.map((card) => (
+                    <div key={card.label} className="bg-surface-muted/40 rounded-[24px] border border-border-subtle p-5">
+                      <div className={`w-9 h-9 rounded-2xl bg-white flex items-center justify-center mb-3 ${card.accent}`}>
+                        <card.icon size={18} />
+                      </div>
+                      <p className="text-[9px] font-black uppercase tracking-[0.18em] text-text-muted mb-1">{card.label}</p>
+                      <p className="text-xl font-black text-text-main tabular-nums">{card.value}</p>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+              {renderChart()}
+              {renderTable()}
+            </>
           )}
         </div>
       </div>
@@ -37748,16 +38281,16 @@ const ReservationMap = ({
         );
       } catch (error) {
         if (isInventoryAccessError(error)) {
-          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          showToast("Acesso negado ao atualizar a governança desta unidade.", "error");
           throw error;
         }
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado ao persistir tarefa de governanca.", "error");
+          showToast("Acesso negado ao persistir tarefa de governança.", "error");
           throw error;
         }
-        showToast("Unidade marcada para limpeza. Sincronizacao de governanca pendente.", "warning");
+        showToast("Unidade marcada para limpeza. Sincronização de governança pendente.", "warning");
       }
-      onLogAudit?.("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      onLogAudit?.("update", "housekeeping", `Unidade ${room.id} marcada para limpeza após check-out.`);
       recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
         propertyId: property.id,
         reservationId: booking.id,
@@ -38957,7 +39490,7 @@ const MessagesView = ({
       .catch((error) => {
         if (cancelled) return;
         if (error instanceof CommunicationAutomationApiError && error.status === 403) {
-          showToast("Acesso negado as automacoes de comunicacao desta propriedade.", "error");
+          showToast("Acesso negado às automações de comunicação desta propriedade.", "error");
         }
       })
       .finally(() => {
@@ -39102,11 +39635,11 @@ const MessagesView = ({
       });
       setTemplatePreview(preview);
       showToast(
-        preview.warnings.length > 0 ? "Preview gerado com alertas de variaveis." : t("messages.previewGenerated"),
+        preview.warnings.length > 0 ? "Preview gerado com alertas de variáveis." : t("messages.previewGenerated"),
         preview.warnings.length > 0 ? "warning" : "info",
       );
     } catch {
-      showToast("Nao foi possivel gerar o preview do template.", "error");
+      showToast("Não foi possível gerar o preview do template.", "error");
     }
   }, [editingTemplate, property?.id, showToast, t]);
 
@@ -39130,14 +39663,14 @@ const MessagesView = ({
         lastDrainResult: summary,
       });
       showToast(
-        `Verificacao concluida: ${summary.emitted} eventos, ${summary.duplicates} duplicados, ${summary.failed} falhas.`,
+        `Verificação concluída: ${summary.emitted} eventos, ${summary.duplicates} duplicados, ${summary.failed} falhas.`,
         summary.failed > 0 ? "warning" : "success",
       );
     } catch (error) {
       if (error instanceof CommunicationAutomationApiError && error.status === 403) {
-        showToast("Apenas superadmin pode executar a verificacao agora.", "error");
+        showToast("Apenas superadmin pode executar a verificação agora.", "error");
       } else {
-        showToast("Nao foi possivel executar a verificacao das automacoes.", "error");
+        showToast("Não foi possível executar a verificação das automações.", "error");
       }
     } finally {
       setDrainRunning(false);
@@ -39247,7 +39780,7 @@ const MessagesView = ({
       officialVariables.length > 0
         ? officialVariables
         : [
-            { key: "guest_name", label: "Hospede", description: "", category: "guest" },
+            { key: "guest_name", label: "Hóspede", description: "", category: "guest" },
             { key: "booking_id", label: "Reserva", description: "", category: "reservation" },
             { key: "reservation_id", label: "ID da reserva", description: "", category: "reservation" },
             { key: "property_name", label: "Propriedade", description: "", category: "property" },
@@ -40250,12 +40783,12 @@ const MessagesView = ({
                           {templatePreview?.subject || editingTemplate.subject || "Assunto"}
                         </p>
                         <pre className="min-h-[260px] max-h-[44vh] whitespace-pre-wrap overflow-auto custom-scrollbar rounded-xl border border-border-subtle bg-white p-4 text-xs font-medium leading-relaxed text-text-muted">
-                          {templatePreview?.body || "Gere o preview para ver as variaveis resolvidas pelo backend."}
+                          {templatePreview?.body || "Gere o preview para ver as variáveis resolvidas pelo backend."}
                         </pre>
                       </div>
                       <div className="p-4 bg-white border border-border-subtle rounded-2xl">
                         <p className="text-[11px] font-bold uppercase tracking-wide text-text-muted mb-3">
-                          Alertas de variaveis
+                          Alertas de variáveis
                         </p>
                         {templatePreview?.warnings?.length ? (
                           <div className="space-y-2">
@@ -40269,7 +40802,7 @@ const MessagesView = ({
                           </div>
                         ) : (
                           <p className="text-xs font-medium text-text-muted leading-relaxed">
-                            Variaveis desconhecidas aparecem aqui no preview e nao bloqueiam a reserva.
+                            Variáveis desconhecidas aparecem aqui no preview e não bloqueiam a reserva.
                           </p>
                         )}
                       </div>
@@ -40454,7 +40987,7 @@ const MessagesView = ({
                                   showToast(t("common.readOnlyWarning"), "warning");
                                   return;
                                 }
-                                showToast("Nao foi possivel salvar o template.", "error");
+                                showToast("Não foi possível salvar o template.", "error");
                               });
                           },
                         );
@@ -40710,7 +41243,7 @@ const MessagesView = ({
                             showToast(t("common.readOnlyWarning"), "warning");
                             return;
                           }
-                          showToast("Nao foi possivel salvar a regra.", "error");
+                          showToast("Não foi possível salvar a regra.", "error");
                         });
                     },
                   );
@@ -40888,10 +41421,10 @@ const HousekeepingView = ({
             );
           } catch (error) {
             if (isInventoryAccessError(error) || isHousekeepingAccessError(error)) {
-              showToast("Acesso negado ao atualizar governanca desta unidade.", "error");
+              showToast("Acesso negado ao atualizar governança desta unidade.", "error");
               return;
             }
-            showToast("Nao foi possivel atualizar governanca desta unidade.", "error");
+            showToast("Não foi possível atualizar governança desta unidade.", "error");
           }
         })();
       },
@@ -45818,6 +46351,7 @@ const TopNav = ({
   currentUser,
   supportMode,
   setSupportMode,
+  onLaunchSupport,
   logAction,
   internalUser,
   handleProfileClick,
@@ -45836,6 +46370,7 @@ const TopNav = ({
   currentUser: StaffUser;
   supportMode: any;
   setSupportMode: any;
+  onLaunchSupport: (mode: "read-only" | "elevated") => void;
   logAction: (a: string, c?: any) => void;
   internalUser: any;
   handleProfileClick: () => void;
@@ -46266,9 +46801,7 @@ const TopNav = ({
                         <div className="space-y-1 mt-1">
                           <button
                             onClick={() => {
-                              (window as any).setShowSupportLauncher({
-                                mode: "read-only",
-                              });
+                              onLaunchSupport("read-only");
                               setShowProfileMenu(false);
                             }}
                             className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[10px] font-bold text-text-muted hover:bg-white hover:text-text-vibrant transition-all border border-transparent hover:border-border-subtle group"
@@ -46284,9 +46817,7 @@ const TopNav = ({
                           </button>
                           <button
                             onClick={() => {
-                              (window as any).setShowSupportLauncher({
-                                mode: "elevated",
-                              });
+                              onLaunchSupport("elevated");
                               setShowProfileMenu(false);
                             }}
                             className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[10px] font-bold text-text-muted hover:bg-state-unpaid/5 hover:text-state-unpaid transition-all border border-transparent hover:border-state-unpaid/10 group"
@@ -46434,19 +46965,19 @@ const UpgradeRequestModal = ({
       const request = await commercialRequestService.create(property.id, {
         requestedModule: "upgrade",
         requestedPlan: "Evolution",
-        message: "Solicitacao de upgrade enviada pelo bloqueio de modulo/plano.",
+        message: "Solicitação de upgrade enviada pelo bloqueio de módulo/plano.",
         sourcePage: "module_plan_gate",
       });
       setRequests((current) =>
         current.some((item) => item.id === request.id) ? current : [request, ...current],
       );
-      showToast(`Solicitacao enviada. Status: ${getCommercialRequestStatusLabel(request.status)}.`, "success");
+      showToast(`Solicitação enviada. Status: ${getCommercialRequestStatusLabel(request.status)}.`, "success");
       onClose();
     } catch (error) {
       if (error instanceof CommercialRequestApiError && error.status === 403) {
-        showToast("Seu perfil nao permite solicitar upgrade nesta propriedade.", "error");
+        showToast("Seu perfil não permite solicitar upgrade nesta propriedade.", "error");
       } else {
-        showToast("Nao foi possivel registrar a solicitacao agora.", "error");
+        showToast("Não foi possível registrar a solicitação agora.", "error");
       }
     } finally {
       setIsSubmitting(false);
@@ -46489,7 +47020,7 @@ const UpgradeRequestModal = ({
           <div className="p-5 bg-white rounded-3xl border border-border-subtle mb-8 text-left">
             <div className="flex items-center justify-between gap-3 mb-4">
               <p className="text-[10px] font-black uppercase text-text-muted tracking-widest">
-                Status das solicitacoes
+                Status das solicitações
               </p>
               {isLoadingRequests && (
                 <RefreshCw size={14} className="animate-spin text-text-muted" />
@@ -46497,7 +47028,7 @@ const UpgradeRequestModal = ({
             </div>
             {requests.length === 0 ? (
               <p className="text-xs font-bold text-text-muted">
-                Nenhuma solicitacao comercial aberta para esta propriedade.
+                Nenhuma solicitação comercial aberta para esta propriedade.
               </p>
             ) : (
               <div className="space-y-2">
@@ -47568,12 +48099,20 @@ const ProfileSettingsModal = ({
   lang: Language;
   showToast: (m: string, t: any) => void;
 }) => {
-  const { t } = useRoomixTranslation(lang);
+  const { t, formatDate } = useRoomixTranslation(lang);
   const [editedName, setEditedName] = useState(user.name);
   const [editedEmail, setEditedEmail] = useState(user.email);
   const [pendingVerification, setPendingVerification] = useState(false);
 
   const isPlatformOwner = isPlatformRole(user.role);
+
+  // Real previous-login timestamp from the session payload (#13). The backend
+  // exposes the PENULTIMATE login (the one before the current session), so a
+  // user logging in for the first time has no value yet — show a neutral
+  // placeholder instead of a fabricated time.
+  const lastLoginDisplay = user.lastLoginAt
+    ? formatDate(user.lastLoginAt, { dateStyle: "medium", timeStyle: "short" })
+    : t("common.none");
 
   const handleSave = () => {
     onSave({
@@ -47745,7 +48284,7 @@ const ProfileSettingsModal = ({
                   {t("topNav.profileSettings.lastLogin")}
                 </span>
                 <span className="text-[10px] font-bold text-text-main">
-                  Today, 10:32 AM
+                  {lastLoginDisplay}
                 </span>
               </div>
             </div>
@@ -47792,11 +48331,50 @@ const AuthLoadingScreen = () => {
   );
 };
 
+// Login step shown inside <LoginScreen>. "credentials" is the default
+// email + password form; the MFA steps appear only after the SaaS
+// challenges the login with a 403.
+type LoginStep = "credentials" | "mfa-challenge" | "mfa-enroll-required";
+
+// Structured outcome the credentials submit hands back to <LoginScreen>.
+// On a plain success the parent flips the app to "authenticated" and this
+// screen unmounts; on an MFA challenge it stays mounted and switches step.
+// We deliberately carry only non-secret metadata (the opaque challengeId),
+// never the typed code.
+type MfaLoginSignal =
+  | { kind: "mfa-required"; challengeId: string }
+  | { kind: "mfa-enroll-required" };
+
+// Thrown by onMfaVerify when the SaaS rejects the 6-digit code. `errorKey`
+// is a translation key (auth.mfa.*) so <LoginScreen> renders a localized,
+// inline message without ever touching the code the operator typed.
+class MfaVerifyError extends Error {
+  errorKey: string;
+  // When the challenge itself is gone (expired/invalid), the screen drops
+  // back to the credentials step instead of letting the operator keep
+  // retyping codes against a dead challenge.
+  resetToCredentials: boolean;
+  constructor(errorKey: string, resetToCredentials = false) {
+    super(errorKey);
+    this.errorKey = errorKey;
+    this.resetToCredentials = resetToCredentials;
+  }
+}
+
 const LoginScreen = ({
   onLogin,
+  onMfaVerify,
   error,
 }: {
-  onLogin: (email: string, password: string) => Promise<void>;
+  // Resolves to a signal: `null` means the login already succeeded (parent
+  // established the session and will unmount this screen). A non-null signal
+  // means the SaaS challenged the login and this screen must advance to the
+  // matching MFA step. Throwing keeps the legacy behavior (parent owns the
+  // localized credential error).
+  onLogin: (email: string, password: string) => Promise<MfaLoginSignal | null>;
+  // Completes an MFA-challenged login. Resolves on success (parent unmounts
+  // the screen) or throws MfaVerifyError with a localized error key.
+  onMfaVerify: (challengeId: string, code: string) => Promise<void>;
   error: string | null;
 }) => {
   const initialLanguage = useMemo(() => {
@@ -47808,6 +48386,31 @@ const LoginScreen = ({
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [step, setStep] = useState<LoginStep>("credentials");
+  // MFA challenge metadata + the code the operator types. The challengeId is
+  // opaque, non-secret; the code is held only in component state and is never
+  // logged, persisted, or sent anywhere except verify-login.
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const mfaCodeRef = useRef<HTMLInputElement | null>(null);
+
+  // Focus the code field as soon as the challenge step appears so the
+  // operator can paste/type immediately.
+  useEffect(() => {
+    if (step === "mfa-challenge") {
+      const timer = setTimeout(() => mfaCodeRef.current?.focus(), 30);
+      return () => clearTimeout(timer);
+    }
+  }, [step]);
+
+  // Returns to the credentials form, dropping any challenge state defensively
+  // so a stale code/challengeId never lingers.
+  const backToCredentials = () => {
+    setStep("credentials");
+    setChallengeId(null);
+    setMfaCode("");
+    setLocalError(null);
+  };
 
   const submitLogin = async () => {
     if (isSubmitting) return;
@@ -47818,7 +48421,21 @@ const LoginScreen = ({
     }
     setIsSubmitting(true);
     try {
-      await onLogin(email.trim(), password);
+      const signal = await onLogin(email.trim(), password);
+      if (signal?.kind === "mfa-required") {
+        // SaaS issued a challenge instead of a session — advance to the
+        // 6-digit verification step. Keep the challengeId in state only.
+        setChallengeId(signal.challengeId);
+        setMfaCode("");
+        setStep("mfa-challenge");
+        setLocalError(null);
+      } else if (signal?.kind === "mfa-enroll-required") {
+        // Enforcement is on and this account has no MFA configured yet —
+        // route to the enrollment guidance notice (no session was issued).
+        setStep("mfa-enroll-required");
+        setLocalError(null);
+      }
+      // signal === null → login already succeeded; parent unmounts this screen.
     } catch {
       // Parent state owns the localized authentication error.
     } finally {
@@ -47826,9 +48443,49 @@ const LoginScreen = ({
     }
   };
 
+  const submitMfa = async () => {
+    if (isSubmitting) return;
+    setLocalError(null);
+    if (!challengeId) {
+      backToCredentials();
+      setLocalError(t("auth.mfa.challengeInvalid"));
+      return;
+    }
+    const code = mfaCode.trim();
+    if (!code) {
+      setLocalError(t("auth.mfa.codeRequired"));
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await onMfaVerify(challengeId, code);
+      // Success — parent flips to authenticated and unmounts this screen.
+      // Drop the challenge/code from memory defensively.
+      setChallengeId(null);
+      setMfaCode("");
+    } catch (err) {
+      if (err instanceof MfaVerifyError) {
+        setLocalError(t(err.errorKey));
+        if (err.resetToCredentials) {
+          setChallengeId(null);
+          setMfaCode("");
+          setStep("credentials");
+        }
+      } else {
+        setLocalError(t("auth.invalidCredentials"));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    void submitLogin();
+    if (step === "mfa-challenge") {
+      void submitMfa();
+    } else if (step === "credentials") {
+      void submitLogin();
+    }
   };
 
   return (
@@ -47850,74 +48507,459 @@ const LoginScreen = ({
           </div>
           <div>
             <h1 className="text-3xl font-black uppercase tracking-tight italic text-text-main">
-              {t("auth.title")}
+              {step === "mfa-challenge"
+                ? t("auth.mfa.challengeTitle")
+                : step === "mfa-enroll-required"
+                  ? t("auth.mfa.enrollTitle")
+                  : t("auth.title")}
             </h1>
             <p className="mt-2 text-sm font-bold text-text-muted leading-relaxed">
-              {t("auth.subtitle")}
+              {step === "mfa-challenge"
+                ? t("auth.mfa.challengeSubtitle")
+                : step === "mfa-enroll-required"
+                  ? t("auth.mfa.enrollBody")
+                  : t("auth.subtitle")}
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <label className="block space-y-2">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
-              {t("auth.email")}
-            </span>
-            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
-              <Mail size={16} className="text-text-muted" />
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                autoComplete="email"
-                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
-                placeholder={t("auth.emailPlaceholder")}
-              />
-            </div>
-          </label>
+          {step === "credentials" && (
+            <>
+              <label className="block space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                  {t("auth.email")}
+                </span>
+                <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                  <Mail size={16} className="text-text-muted" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                    placeholder={t("auth.emailPlaceholder")}
+                  />
+                </div>
+              </label>
 
-          <label className="block space-y-2">
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
-              {t("auth.password")}
-            </span>
-            <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
-              <Lock size={16} className="text-text-muted" />
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password"
-                className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
-                placeholder={t("auth.passwordPlaceholder")}
-              />
-            </div>
-          </label>
+              <label className="block space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                  {t("auth.password")}
+                </span>
+                <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                  <Lock size={16} className="text-text-muted" />
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                    placeholder={t("auth.passwordPlaceholder")}
+                  />
+                </div>
+              </label>
+            </>
+          )}
 
-          {(localError || error) && (
+          {step === "mfa-challenge" && (
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("auth.mfa.codeLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <ShieldCheck size={16} className="text-text-muted" />
+                <input
+                  ref={mfaCodeRef}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  // Accept a 6-digit TOTP OR a recovery code (longer, may have
+                  // letters/dashes). We do not force digits-only so recovery
+                  // codes work in the same field.
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  aria-label={t("auth.mfa.codeLabel")}
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted tracking-[0.3em]"
+                  placeholder={t("auth.mfa.codePlaceholder")}
+                  autoFocus
+                />
+              </div>
+              <span className="block text-[11px] font-bold text-text-muted leading-relaxed">
+                {t("auth.mfa.recoveryHint")}
+              </span>
+            </label>
+          )}
+
+          {step === "mfa-enroll-required" && (
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
+              <ShieldAlert size={18} className="text-amber-600 shrink-0" />
+              <span>{t("auth.mfa.enrollBody")}</span>
+            </div>
+          )}
+
+          {(localError || (step === "credentials" && error)) && (
             <div className="rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 px-4 py-3 text-xs font-bold text-state-unpaid">
               {localError || (error ? t(error) : null)}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            onClick={(event) => {
-              event.preventDefault();
-              void submitLogin();
-            }}
-            className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
-          >
-            {isSubmitting ? t("auth.loading") : t("auth.login")}
-          </button>
+          {step !== "mfa-enroll-required" && (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              onClick={(event) => {
+                event.preventDefault();
+                if (step === "mfa-challenge") {
+                  void submitMfa();
+                } else {
+                  void submitLogin();
+                }
+              }}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-60 disabled:translate-y-0"
+            >
+              {isSubmitting
+                ? step === "mfa-challenge"
+                  ? t("auth.mfa.verifying")
+                  : t("auth.loading")
+                : step === "mfa-challenge"
+                  ? t("auth.mfa.verify")
+                  : t("auth.login")}
+            </button>
+          )}
+
+          {(step === "mfa-challenge" || step === "mfa-enroll-required") && (
+            <button
+              type="button"
+              onClick={backToCredentials}
+              disabled={isSubmitting}
+              className="w-full text-[11px] font-black uppercase tracking-[0.2em] text-text-muted hover:text-text-main transition-colors disabled:opacity-60"
+            >
+              {t("auth.mfa.back")}
+            </button>
+          )}
         </form>
 
-        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
-          <span className="text-amber-600 font-black uppercase tracking-widest">
-            {t("auth.qaOnly")}
-          </span>{" "}
-          {t("auth.qaOnlyDesc")}
+        {step === "credentials" && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 p-4 text-[11px] font-bold text-text-muted leading-relaxed">
+            <span className="text-amber-600 font-black uppercase tracking-widest">
+              {t("auth.qaOnly")}
+            </span>{" "}
+            {t("auth.qaOnlyDesc")}
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+};
+
+// Frontend-only mirror of server/security.ts validatePasswordPolicy used for
+// live UX hints while typing. The backend remains the source of truth and a
+// 422 response (PASSWORD_WEAK) is always honored. We cannot read
+// ROOMIX_PASSWORD_MIN_LENGTH from the browser, so we default to 12 (the server
+// default). A weaker server min only means the server accepts more than the UI
+// hints — never less, so we never block a server-valid password incorrectly
+// because the submit defers to the server's verdict.
+const INVITE_PASSWORD_MIN_LENGTH = 12;
+const evaluateInvitePasswordPolicy = (password: string) => {
+  const checks = {
+    length: password.length >= INVITE_PASSWORD_MIN_LENGTH,
+    uppercase: /[A-Z]/.test(password),
+    lowercase: /[a-z]/.test(password),
+    number: /[0-9]/.test(password),
+    symbol: /[^A-Za-z0-9]/.test(password),
+  };
+  return {
+    checks,
+    ok: Object.values(checks).every(Boolean),
+  };
+};
+
+type AcceptInviteStatus =
+  | { kind: "validating" }
+  | { kind: "invalid"; reason: "INVITE_INVALID" | "INVITE_EXPIRED" | "GENERIC" }
+  | { kind: "ready"; email: string }
+  | { kind: "accepted" };
+
+// #12 — Accept-invite screen. Reached while UNAUTHENTICATED with `?token=...`
+// or via the /aceitar-convite route. Validates the token against
+// GET /api/auth/invite/:token, shows the invited e-mail, collects a new
+// password under policy, then POSTs /api/auth/accept-invite to create the
+// session (the server Set-Cookie logs the user straight in). On success the
+// parent flips to authenticated and unmounts this screen.
+const AcceptInviteScreen = ({
+  token,
+  onAccepted,
+  onBackToLogin,
+}: {
+  token: string;
+  onAccepted: () => void | Promise<void>;
+  onBackToLogin: () => void;
+}) => {
+  const initialLanguage = useMemo(() => {
+    if (typeof navigator === "undefined") return "pt-BR";
+    return normalizeLanguage(navigator.language);
+  }, []);
+  const { t } = useRoomixTranslation(initialLanguage);
+
+  const [status, setStatus] = useState<AcceptInviteStatus>({ kind: "validating" });
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Validate the token on mount. Maps the contract's 400 error codes to a
+  // friendly, terminal "invalid/expired" state; anything else is GENERIC.
+  useEffect(() => {
+    let cancelled = false;
+    const validate = async () => {
+      try {
+        const response = await fetch(
+          `/api/auth/invite/${encodeURIComponent(token)}`,
+          { credentials: "include", headers: { Accept: "application/json" } },
+        );
+        const body = await response.json().catch(() => ({}));
+        if (cancelled) return;
+        if (response.ok && body?.valid && typeof body?.email === "string") {
+          setStatus({ kind: "ready", email: body.email });
+          return;
+        }
+        const code = typeof body?.error === "string" ? body.error : "";
+        setStatus({
+          kind: "invalid",
+          reason:
+            code === "INVITE_EXPIRED"
+              ? "INVITE_EXPIRED"
+              : code === "INVITE_INVALID"
+                ? "INVITE_INVALID"
+                : "GENERIC",
+        });
+      } catch {
+        if (!cancelled) setStatus({ kind: "invalid", reason: "GENERIC" });
+      }
+    };
+    void validate();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const policy = evaluateInvitePasswordPolicy(password);
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
+  const canSubmit = policy.ok && passwordsMatch && !isSubmitting;
+
+  const handleAccept = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (status.kind !== "ready" || isSubmitting) return;
+    setSubmitError(null);
+    if (!policy.ok) {
+      setSubmitError(t("invite.errors.weakPassword"));
+      return;
+    }
+    if (!passwordsMatch) {
+      setSubmitError(t("invite.errors.mismatch"));
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/auth/accept-invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ token, password }),
+      });
+      if (response.ok) {
+        setStatus({ kind: "accepted" });
+        // The server issued the session cookie — hand control back so the app
+        // re-checks /api/auth/me and lands the user logged in.
+        await onAccepted();
+        return;
+      }
+      const body = await response.json().catch(() => ({}));
+      const code = typeof body?.error === "string" ? body.error : "";
+      if (response.status === 422) {
+        setSubmitError(t("invite.errors.weakPassword"));
+      } else if (code === "INVITE_EXPIRED") {
+        setStatus({ kind: "invalid", reason: "INVITE_EXPIRED" });
+      } else if (code === "INVITE_INVALID") {
+        setStatus({ kind: "invalid", reason: "INVITE_INVALID" });
+      } else {
+        setSubmitError(t("invite.errors.generic"));
+      }
+    } catch {
+      setSubmitError(t("invite.errors.network"));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const policyRow = (met: boolean, label: string) => (
+    <li className="flex items-center gap-2">
+      <span
+        className={`flex h-4 w-4 items-center justify-center rounded-full ${
+          met ? "bg-state-paid/15 text-state-paid" : "bg-surface-muted text-text-muted"
+        }`}
+      >
+        {met ? <Check size={10} /> : <span className="block h-1 w-1 rounded-full bg-current" />}
+      </span>
+      <span className={met ? "text-text-main" : "text-text-muted"}>{label}</span>
+    </li>
+  );
+
+  return (
+    <div className="min-h-screen w-full bg-surface-base text-text-main flex items-center justify-center p-6">
+      <div className="absolute inset-x-0 top-0 h-1 bg-text-vibrant" />
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="w-full max-w-md bg-surface-raised border border-border-subtle rounded-[2rem] shadow-2xl shadow-black/10 p-8 space-y-8"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="w-12 h-12 rounded-2xl bg-text-main text-white flex items-center justify-center shadow-xl shadow-black/20">
+              <ShieldCheck size={22} />
+            </div>
+            <span className="px-3 py-1.5 rounded-full bg-text-vibrant/10 text-text-vibrant border border-text-vibrant/20 text-[9px] font-black uppercase tracking-[0.2em]">
+              {t("invite.badge")}
+            </span>
+          </div>
+          <div>
+            <h1 className="text-3xl font-black uppercase tracking-tight italic text-text-main">
+              {t("invite.title")}
+            </h1>
+            <p className="mt-2 text-sm font-bold text-text-muted leading-relaxed">
+              {t("invite.subtitle")}
+            </p>
+          </div>
         </div>
+
+        {status.kind === "validating" && (
+          <div className="flex flex-col items-center gap-4 py-6">
+            <div className="w-10 h-10 border-4 border-text-vibrant/20 border-t-text-vibrant rounded-full animate-spin" />
+            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-text-muted">
+              {t("invite.validating")}
+            </p>
+          </div>
+        )}
+
+        {status.kind === "invalid" && (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3 rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 p-4 text-xs font-bold text-state-unpaid leading-relaxed">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>
+                {status.reason === "INVITE_EXPIRED"
+                  ? t("invite.expired")
+                  : status.reason === "INVITE_INVALID"
+                    ? t("invite.invalid")
+                    : t("invite.errors.generic")}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onBackToLogin}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all"
+            >
+              {t("invite.backToLogin")}
+            </button>
+          </div>
+        )}
+
+        {status.kind === "ready" && (
+          <form onSubmit={handleAccept} className="space-y-5">
+            <div className="rounded-2xl border border-border-subtle bg-surface-muted/40 px-4 py-3">
+              <span className="block text-[9px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.emailLabel")}
+              </span>
+              <div className="mt-1 flex items-center gap-2">
+                <Mail size={14} className="text-text-muted" />
+                <span className="text-sm font-black text-text-main break-all">
+                  {status.email}
+                </span>
+              </div>
+            </div>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.passwordLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <Lock size={16} className="text-text-muted" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                  placeholder={t("invite.passwordPlaceholder")}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  aria-label={t("invite.togglePassword")}
+                  className="text-text-muted hover:text-text-main transition-colors"
+                >
+                  <Eye size={16} />
+                </button>
+              </div>
+            </label>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">
+                {t("invite.confirmLabel")}
+              </span>
+              <div className="flex items-center gap-3 rounded-2xl border border-border-subtle bg-surface-muted/50 px-4 py-3 focus-within:ring-2 focus-within:ring-text-vibrant/25">
+                <Lock size={16} className="text-text-muted" />
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  autoComplete="new-password"
+                  className="w-full bg-transparent outline-none text-sm font-bold text-text-main placeholder:text-text-muted"
+                  placeholder={t("invite.confirmPlaceholder")}
+                />
+              </div>
+              {confirmPassword.length > 0 && !passwordsMatch && (
+                <span className="block text-[11px] font-bold text-state-unpaid">
+                  {t("invite.errors.mismatch")}
+                </span>
+              )}
+            </label>
+
+            <ul className="space-y-1.5 text-[11px] font-bold">
+              {policyRow(policy.checks.length, t("invite.policy.length", { min: INVITE_PASSWORD_MIN_LENGTH }))}
+              {policyRow(policy.checks.uppercase, t("invite.policy.uppercase"))}
+              {policyRow(policy.checks.lowercase, t("invite.policy.lowercase"))}
+              {policyRow(policy.checks.number, t("invite.policy.number"))}
+              {policyRow(policy.checks.symbol, t("invite.policy.symbol"))}
+            </ul>
+
+            {submitError && (
+              <div className="rounded-2xl border border-state-unpaid/20 bg-state-unpaid/10 px-4 py-3 text-xs font-bold text-state-unpaid">
+                {submitError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="w-full h-12 rounded-2xl bg-text-main text-white text-xs font-black uppercase tracking-[0.2em] shadow-xl shadow-black/20 hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:translate-y-0 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? t("invite.submitting") : t("invite.submit")}
+            </button>
+          </form>
+        )}
+
+        {status.kind === "accepted" && (
+          <div className="flex flex-col items-center gap-4 py-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-state-paid/15 text-state-paid flex items-center justify-center">
+              <CheckCircle2 size={26} />
+            </div>
+            <p className="text-sm font-black text-text-main">{t("invite.accepted")}</p>
+            <div className="w-8 h-8 border-4 border-text-vibrant/20 border-t-text-vibrant rounded-full animate-spin" />
+          </div>
+        )}
       </motion.div>
     </div>
   );
@@ -47931,11 +48973,23 @@ export default function App() {
     return nonPlatformUser || INITIAL_STAFF[0];
   });
   const [platformPreviewUser, setPlatformPreviewUser] = useState<StaffUser | null>(null);
+  // Captured at preview-entry; consumed by handleReturnToPlatformOwner to
+  // restore the operator's exact pre-preview platform state (#10).
+  const [platformPreviewSnapshot, setPlatformPreviewSnapshot] =
+    useState<PlatformOwnerPreviewSnapshot | null>(null);
   const [authStatus, setAuthStatus] = useState<
     "checking" | "authenticated" | "unauthenticated"
   >("checking");
   const [authError, setAuthError] = useState<string | null>(null);
   const [routeRestoreNotice, setRouteRestoreNotice] = useState<string | null>(null);
+
+  // #12 — invite-acceptance token detected from the URL. Present when the user
+  // opens an invite link (`?token=...`) or the /aceitar-convite route. While
+  // set, the top-level gate renders <AcceptInviteScreen> instead of login so a
+  // brand-new owner can set their password and log straight in.
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    readInviteTokenFromLocation(),
+  );
 
   // Lifted State
   const [properties, setProperties] =
@@ -48319,13 +49373,13 @@ export default function App() {
       }
       const normalized = normalizePropertyProvisioning(targetProperty);
       if ((routeState.propertyId && !canUseProperty(routeProperty)) || (storedPropertyId && !canUseProperty(storedProperty))) {
-        setRouteRestoreNotice("A propriedade salva nao esta disponivel para este usuario. Abrimos a primeira propriedade permitida.");
+        setRouteRestoreNotice("A propriedade salva não está disponível para este usuário. Abrimos a primeira propriedade permitida.");
       }
       const resolveInitialView = (user: StaffUser, target: PropertyConfig) => {
         const allowedViews = getAllowedViewsForUser(target, user);
         if (routeState.view && allowedViews.includes(routeState.view)) return routeState.view;
         if (routeState.view && !allowedViews.includes(routeState.view)) {
-          setRouteRestoreNotice("O modulo salvo nao esta disponivel para este usuario. Abrimos uma area permitida.");
+          setRouteRestoreNotice("O módulo salvo não está disponível para este usuário. Abrimos uma área permitida.");
         }
         return getDefaultViewForUser(user, target);
       };
@@ -48346,6 +49400,12 @@ export default function App() {
           ownerAccessibleProperties,
         );
         setPlatformPreviewUser(sessionUser);
+        // Rehydrate the pre-preview snapshot persisted on entry so that, after
+        // a refresh while previewing, "Voltar para Super Usuário" still
+        // restores the operator's original state (#10). May be absent for
+        // previews started before this field existed — the return handler
+        // falls back to a safe platform-admin default in that case.
+        setPlatformPreviewSnapshot(storedOwnerPreview?.snapshot ?? null);
         setCurrentUser(ownerSessionUser);
         setActivePropertyId(normalizedPreviewProperty.id);
         setPropertyState(normalizedPreviewProperty);
@@ -48364,10 +49424,27 @@ export default function App() {
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
       setView(resolveInitialView(sessionUser, normalized));
       setPlatformPreviewUser(null);
+      setPlatformPreviewSnapshot(null);
       clearPlatformOwnerPreview();
     },
     [organizations, properties, property],
   );
+
+  // Re-checks the current session against /api/auth/me and syncs auth state.
+  // Reused by the initial mount and by the invite-acceptance flow (#12), which
+  // needs to re-evaluate the session right after the server sets its cookie.
+  const refreshAuthSession = useCallback(async () => {
+    try {
+      const response = await fetch("/api/auth/me", { credentials: "include" });
+      if (!response.ok) throw new Error("UNAUTHENTICATED");
+      const data = await response.json();
+      await applyAuthSession(data.user);
+      setAuthStatus("authenticated");
+      setAuthError(null);
+    } catch {
+      setAuthStatus("unauthenticated");
+    }
+  }, [applyAuthSession]);
 
   useEffect(() => {
     let isMounted = true;
@@ -48395,7 +49472,7 @@ export default function App() {
   }, []);
 
   const handleLogin = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string): Promise<MfaLoginSignal | null> => {
       setAuthError(null);
       const response = await fetch("/api/auth/login", {
         method: "POST",
@@ -48405,6 +49482,23 @@ export default function App() {
       });
 
       if (!response.ok) {
+        // A 403 from /api/auth/login is the MFA gate, not a credential
+        // failure: either the account has MFA and the SaaS issued a login
+        // challenge (no cookie yet), or enforcement is on and a privileged
+        // account still has to enroll. In both cases we hand a signal back to
+        // <LoginScreen> instead of showing "invalid credentials". The 6-digit
+        // code is never read here — that happens in handleMfaVerify against
+        // /api/auth/mfa/verify-login.
+        if (response.status === 403) {
+          const body = await response.json().catch(() => ({}));
+          const errorCode = typeof body?.error === "string" ? body.error : null;
+          if (errorCode === "MFA_REQUIRED" && typeof body?.challengeId === "string") {
+            return { kind: "mfa-required", challengeId: body.challengeId };
+          }
+          if (errorCode === "MFA_ENROLLMENT_REQUIRED") {
+            return { kind: "mfa-enroll-required" };
+          }
+        }
         const message =
           response.status === 503
             ? "auth.notConfigured"
@@ -48413,6 +49507,44 @@ export default function App() {
               : "auth.invalidCredentials";
         setAuthError(message);
         throw new Error(message);
+      }
+
+      const data = await response.json();
+      await applyAuthSession(data.user);
+      setAuthStatus("authenticated");
+      setAuthError(null);
+      return null;
+    },
+    [applyAuthSession],
+  );
+
+  const handleMfaVerify = useCallback(
+    async (challengeId: string, code: string) => {
+      // Completes a login the SaaS challenged with 403 MFA_REQUIRED. The body
+      // carries the opaque challengeId plus the operator's 6-digit TOTP OR a
+      // recovery code. We never log, persist, or otherwise expose `code`.
+      setAuthError(null);
+      const response = await fetch("/api/auth/mfa/verify-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ challengeId, code }),
+      });
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const errorCode = typeof body?.error === "string" ? body.error : null;
+        // Map the SaaS error codes to localized, inline messages on the MFA
+        // step. An invalid/expired challenge bounces back to the credentials
+        // form; an invalid code keeps the operator on the challenge step.
+        if (errorCode === "MFA_CHALLENGE_INVALID") {
+          throw new MfaVerifyError("auth.mfa.challengeInvalid", true);
+        }
+        if (errorCode === "MFA_TOO_MANY_ATTEMPTS" || response.status === 429) {
+          throw new MfaVerifyError("auth.mfa.tooManyAttempts");
+        }
+        // MFA_CODE_INVALID (401) and any other rejection land here.
+        throw new MfaVerifyError("auth.mfa.codeInvalid");
       }
 
       const data = await response.json();
@@ -48431,6 +49563,7 @@ export default function App() {
     setAuthStatus("unauthenticated");
     setAuthError(null);
     setPlatformPreviewUser(null);
+    setPlatformPreviewSnapshot(null);
     clearPlatformOwnerPreview();
   }, []);
 
@@ -48620,7 +49753,7 @@ export default function App() {
               setInventoryDataState({
                 propertyId: materialized.id,
                 status: "loading",
-                message: "Propriedade criada no backend. Recarregando inventario.",
+                message: "Propriedade criada no backend. Recarregando inventário.",
               });
             })
             .catch(() => {
@@ -48630,7 +49763,7 @@ export default function App() {
               setInventoryDataState({
                 propertyId: property.id,
                 status: "error",
-                message: "Nao foi possivel preparar esta propriedade para inventario.",
+                message: "Não foi possível preparar esta propriedade para inventário.",
               });
             });
           return;
@@ -48641,7 +49774,7 @@ export default function App() {
         setInventoryDataState({
           propertyId: property.id,
           status: "access-error",
-          message: "Acesso negado ao inventario desta propriedade.",
+          message: "Acesso negado ao inventário desta propriedade.",
         });
         return;
       }
@@ -48649,7 +49782,7 @@ export default function App() {
         setInventoryDataState({
           propertyId: property.id,
           status: "fallback",
-          message: "Inventario local mantido temporariamente.",
+          message: "Inventário local mantido temporariamente.",
         });
         return;
       }
@@ -48658,7 +49791,7 @@ export default function App() {
       setInventoryDataState({
         propertyId: property.id,
         status: "error",
-        message: "Nao foi possivel carregar o inventario desta propriedade.",
+        message: "Não foi possível carregar o inventário desta propriedade.",
       });
       });
 
@@ -49288,10 +50421,6 @@ export default function App() {
     showToast(`Support session active (${mode})`, "success");
   };
 
-  useEffect(() => {
-    (window as any).setShowSupportLauncher = setShowSupportLauncher;
-  }, [setShowSupportLauncher]);
-
   const logAudit = (
     operation: AuditRecord["operation"],
     type: AuditRecord["entityType"],
@@ -49446,6 +50575,7 @@ export default function App() {
       setAuthStatus("unauthenticated");
       setAuthError(null);
       setPlatformPreviewUser(null);
+      setPlatformPreviewSnapshot(null);
       clearPlatformOwnerPreview();
       const allowedViews = getAllowedViewsForUser(property, currentUser);
       setView(allowedViews.includes(view) ? view : getDefaultViewForUser(currentUser, property));
@@ -49609,7 +50739,7 @@ export default function App() {
                 label: "Abrir mapa",
                 onClick: () => {
                   if (activePropertyIdRef.current !== newest.propertyId) {
-                    showToast("A notificacao pertence a outra propriedade ativa.", "warning");
+                    showToast("A notificação pertence a outra propriedade ativa.", "warning");
                     return;
                   }
                   setView("map");
@@ -49690,7 +50820,7 @@ export default function App() {
           setReservationDataState({
             propertyId: property.id,
             status: "access-error",
-            message: "Acesso negado as reservas desta propriedade.",
+            message: "Acesso negado às reservas desta propriedade.",
           });
           showToast(t("reservation.backendAccessDenied"), "error");
           return;
@@ -49754,10 +50884,10 @@ export default function App() {
           previous.filter((task) => !isItemForProperty(task, property)),
         );
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado as tarefas de governanca desta propriedade.", "error");
+          showToast("Acesso negado às tarefas de governança desta propriedade.", "error");
           return;
         }
-        showToast("Nao foi possivel carregar tarefas de governanca desta propriedade.", "warning");
+        showToast("Não foi possível carregar tarefas de governança desta propriedade.", "warning");
       });
 
     return () => {
@@ -49850,8 +50980,19 @@ export default function App() {
       }
       const normalized = normalizePropertyProvisioning(next);
       if (isPlatformRole(currentUser.role)) {
+        // Snapshot where the operator is RIGHT NOW so "Voltar para Super
+        // Usuário" restores this exact state instead of deriving it from the
+        // previewed owner's property (#10). Persist it alongside the preview
+        // marker so a page refresh while previewing can still restore.
+        const snapshot: PlatformOwnerPreviewSnapshot = {
+          activeOrganizationId,
+          activeScope,
+          view,
+          activePropertyId,
+        };
         setPlatformPreviewUser(currentUser);
-        writePlatformOwnerPreview(normalized.id);
+        setPlatformPreviewSnapshot(snapshot);
+        writePlatformOwnerPreview(normalized.id, snapshot);
       }
       const ownerAccessibleProperties = getAccountOwnerAccessibleProperties(
         normalized,
@@ -49869,7 +51010,16 @@ export default function App() {
         "success",
       );
     },
-    [currentUser, organizations, properties, t],
+    [
+      activeOrganizationId,
+      activePropertyId,
+      activeScope,
+      currentUser,
+      organizations,
+      properties,
+      t,
+      view,
+    ],
   );
 
   const handleReturnToPlatformOwner = useCallback(() => {
@@ -49877,12 +51027,33 @@ export default function App() {
     setCurrentUser(platformPreviewUser);
     setPlatformPreviewUser(null);
     clearPlatformOwnerPreview();
-    setActiveScope("PROPERTY");
     setNetworkScopeNoticeView(null);
-    setActiveOrganizationId(getOrganizationIdForProperty(property));
-    setView("platform-admin");
+    // Restore the operator's EXACT pre-preview state (#10). Prefer the
+    // in-memory snapshot captured on entry; fall back to the persisted one
+    // (covers refresh-while-previewing); only as a last resort derive a safe
+    // default so the operator always lands back in the platform console.
+    const snapshot =
+      platformPreviewSnapshot ?? readPlatformOwnerPreview()?.snapshot ?? null;
+    if (snapshot) {
+      const restoredProperty = properties.find(
+        (item) => item.id === snapshot.activePropertyId,
+      );
+      if (restoredProperty) {
+        const normalizedRestored = normalizePropertyProvisioning(restoredProperty);
+        setActivePropertyId(normalizedRestored.id);
+        setPropertyState(normalizedRestored);
+      }
+      setActiveScope(snapshot.activeScope);
+      setActiveOrganizationId(snapshot.activeOrganizationId);
+      setView(snapshot.view);
+    } else {
+      setActiveScope("PROPERTY");
+      setActiveOrganizationId(getOrganizationIdForProperty(property));
+      setView("platform-admin");
+    }
+    setPlatformPreviewSnapshot(null);
     showToast(t("platform.returnedToPlatformOwner"), "success");
-  }, [platformPreviewUser, property, t]);
+  }, [platformPreviewSnapshot, platformPreviewUser, properties, property, t]);
 
   // Console → SaaS impersonation entry point. When the operator clicks
   // "Entrar como superadmin" in the Platform Console, the Console opens
@@ -49943,7 +51114,11 @@ export default function App() {
         }),
         status: "ACTIVE",
         inviteAcceptedAt: activationProperty.ownerUser?.inviteAcceptedAt || now,
-        lastLoginAt: now,
+        // Do NOT fabricate lastLoginAt at activation time — the owner has not
+        // logged in yet. Leave any pre-existing real value untouched; a genuine
+        // login is what populates it (#13). Fabricating `now` here would render
+        // a fake "último login" in Profile settings.
+        lastLoginAt: activationProperty.ownerUser?.lastLoginAt,
       };
       const next = normalizePropertyProvisioning({
         ...activationProperty,
@@ -49971,6 +51146,10 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    // Defer to the real invite-acceptance flow (#12): when an invite token is
+    // being handled by <AcceptInviteScreen> for an unauthenticated user, this
+    // legacy local-provisioning matcher must not consume/strip the token.
+    if (inviteToken && authStatus !== "authenticated") return;
     const token = new URLSearchParams(window.location.search).get("token");
     if (!token) return;
     const match = properties.find(
@@ -49979,7 +51158,7 @@ export default function App() {
     if (!match) return;
     setActivatingOwnerProperty(normalizePropertyProvisioning(match));
     window.history.replaceState(null, "", window.location.pathname);
-  }, [properties]);
+  }, [authStatus, inviteToken, properties]);
 
   const handleSaveProperty = () => {
     guardAction("Update Property Identity", "setup", "structural", () => {
@@ -50402,8 +51581,8 @@ export default function App() {
           type: "housekeeping_cleaning",
           status: "pending",
           priority: "normal",
-          title: `Limpeza apos check-out - ${roomName}`,
-          description: "Gerada automaticamente apos check-out operacional.",
+          title: `Limpeza após check-out - ${roomName}`,
+          description: "Gerada automaticamente após check-out operacional.",
           guestName: booking.guest,
           createdFrom: "checkout",
           metadata: {
@@ -50420,10 +51599,10 @@ export default function App() {
         return task;
       } catch (error) {
         if (isHousekeepingAccessError(error)) {
-          showToast("Acesso negado ao criar tarefa de governanca.", "error");
+          showToast("Acesso negado ao criar tarefa de governança.", "error");
           throw error;
         }
-        showToast("Unidade marcada para limpeza, mas a tarefa de governanca nao foi persistida.", "warning");
+        showToast("Unidade marcada para limpeza, mas a tarefa de governança não foi persistida.", "warning");
         return null;
       }
     },
@@ -50458,12 +51637,12 @@ export default function App() {
         await createCheckoutCleaningTask(booking, dirtyRoom);
       } catch (error) {
         if (isInventoryAccessError(error)) {
-          showToast("Acesso negado ao atualizar a governanca desta unidade.", "error");
+          showToast("Acesso negado ao atualizar a governança desta unidade.", "error");
           throw error;
         }
-        showToast("Unidade marcada localmente para limpeza. Sincronizacao de governanca pendente.", "warning");
+        showToast("Unidade marcada localmente para limpeza. Sincronização de governança pendente.", "warning");
       }
-      logAudit("update", "housekeeping", `Unidade ${room.id} marcada para limpeza apos check-out.`);
+      logAudit("update", "housekeeping", `Unidade ${room.id} marcada para limpeza após check-out.`);
       recordReservationMapAgentEvent("reservation_map_room_marked_dirty", {
         propertyId: property.id,
         reservationId: booking.id,
@@ -50781,12 +51960,56 @@ export default function App() {
     view,
   ]);
 
+  // #12 — invite acceptance takes precedence over login while the user is not
+  // yet authenticated. Rendered even during the initial auth check so an invite
+  // link never flashes the loading/login screen first. Once accepted, the
+  // server cookie is set, we strip the token and re-check the session — landing
+  // the user authenticated.
+  if (inviteToken && authStatus !== "authenticated") {
+    return (
+      <AcceptInviteScreen
+        token={inviteToken}
+        onAccepted={async () => {
+          // Drop the token from the URL so a reload doesn't re-open the flow,
+          // then revalidate the freshly-issued session.
+          if (typeof window !== "undefined") {
+            const url = new URL(window.location.href);
+            url.searchParams.delete(APP_INVITE_QUERY_PARAM);
+            const cleanedPath = url.pathname.startsWith(APP_INVITE_ROUTE)
+              ? "/"
+              : url.pathname;
+            window.history.replaceState(null, "", `${cleanedPath}${url.search}${url.hash}`);
+          }
+          setInviteToken(null);
+          await refreshAuthSession();
+        }}
+        onBackToLogin={() => {
+          if (typeof window !== "undefined") {
+            const url = new URL(window.location.href);
+            url.searchParams.delete(APP_INVITE_QUERY_PARAM);
+            const cleanedPath = url.pathname.startsWith(APP_INVITE_ROUTE)
+              ? "/"
+              : url.pathname;
+            window.history.replaceState(null, "", `${cleanedPath}${url.search}${url.hash}`);
+          }
+          setInviteToken(null);
+        }}
+      />
+    );
+  }
+
   if (authStatus === "checking") {
     return <AuthLoadingScreen />;
   }
 
   if (authStatus === "unauthenticated") {
-    return <LoginScreen onLogin={handleLogin} error={authError} />;
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        onMfaVerify={handleMfaVerify}
+        error={authError}
+      />
+    );
   }
 
   if (bookingEnginePreviewPropertyId) {
@@ -50891,6 +52114,7 @@ export default function App() {
           currentUser={currentUser}
           supportMode={supportMode}
           setSupportMode={setSupportMode}
+          onLaunchSupport={(mode) => setShowSupportLauncher({ mode })}
           logAction={logPlatformAction}
           handleProfileClick={() => setIsProfileSettingsOpen(true)}
           internalUser={internalUser}
@@ -50975,7 +52199,7 @@ export default function App() {
                   {view === "reports" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Relatorios"
+                      title="Relatórios"
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">
@@ -51008,7 +52232,7 @@ export default function App() {
                   {view === "inventory" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Inventario"
+                      title="Inventário"
                       states={[inventoryDataState]}
                     >
                       <InventoryView
@@ -51470,7 +52694,7 @@ export default function App() {
                   {view === "housekeeping" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Governanca"
+                      title="Governança"
                       states={[inventoryDataState]}
                     >
                       <HousekeepingView
@@ -51659,7 +52883,7 @@ export default function App() {
                   {view === "setup" && (
                     <SecureModuleLoader
                       propertyId={property.id}
-                      title="Configuracao da Propriedade"
+                      title="Configuração da Propriedade"
                       states={[inventoryDataState, reservationDataState]}
                     >
                       <div className="roomix-standardized h-full min-h-0">

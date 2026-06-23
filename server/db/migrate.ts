@@ -4,12 +4,18 @@ import { fileURLToPath } from "node:url";
 import {
   closePostgresPool,
   getDatabaseProvider,
-  openPostgresPool,
+  getMigrationDatabaseUrl,
+  openOwnedPostgresPool,
   openRoomixDatabase,
   type DatabaseProvider,
   type RoomixDatabase,
   type RoomixPostgresPool,
 } from "./database.ts";
+
+// Stable, app-wide advisory-lock key that serializes concurrent migrators
+// (e.g. parallel CI/deploy jobs) so they cannot race check-then-apply into a
+// partial schema. Requires a session connection (not a transaction pooler).
+const POSTGRES_MIGRATION_LOCK_KEY = 462048190;
 
 export type MigrationResult = {
   applied: string[];
@@ -94,39 +100,56 @@ export const getAppliedPostgresMigrations = async (pool: RoomixPostgresPool) => 
   return new Set(result.rows.map((row) => row.version));
 };
 
-export const runPostgresMigrations = async (pool = openPostgresPool()): Promise<MigrationResult> => {
-  await ensurePostgresMigrationTable(pool);
-  const appliedVersions = await getAppliedPostgresMigrations(pool);
-  const result: MigrationResult = { applied: [], skipped: [] };
-  const migrationDir = getMigrationsDir("postgres");
+export const runPostgresMigrations = async (
+  pool = openOwnedPostgresPool(getMigrationDatabaseUrl()),
+): Promise<MigrationResult> => {
+  // Hold a session-scoped advisory lock across the whole run so a second migrator
+  // blocks here instead of racing into a partial/duplicate schema state.
+  const lockClient = await pool.connect();
+  try {
+    await lockClient.query("SELECT pg_advisory_lock($1)", [POSTGRES_MIGRATION_LOCK_KEY]);
 
-  for (const file of listMigrationFiles("postgres")) {
-    if (appliedVersions.has(file)) {
-      result.skipped.push(file);
-      continue;
+    await ensurePostgresMigrationTable(pool);
+    const appliedVersions = await getAppliedPostgresMigrations(pool);
+    const result: MigrationResult = { applied: [], skipped: [] };
+    const migrationDir = getMigrationsDir("postgres");
+
+    for (const file of listMigrationFiles("postgres")) {
+      if (appliedVersions.has(file)) {
+        result.skipped.push(file);
+        continue;
+      }
+
+      const sql = fs.readFileSync(path.join(migrationDir, file), "utf8");
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(sql);
+        await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [file]);
+        await client.query("COMMIT");
+        result.applied.push(file);
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
     }
 
-    const sql = fs.readFileSync(path.join(migrationDir, file), "utf8");
-    const client = await pool.connect();
+    return result;
+  } finally {
     try {
-      await client.query("BEGIN");
-      await client.query(sql);
-      await client.query("INSERT INTO schema_migrations (version) VALUES ($1)", [file]);
-      await client.query("COMMIT");
-      result.applied.push(file);
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
+      await lockClient.query("SELECT pg_advisory_unlock($1)", [POSTGRES_MIGRATION_LOCK_KEY]);
+    } catch {
+      // Best-effort unlock; the lock is also released when this session ends.
     }
+    lockClient.release();
   }
-
-  return result;
 };
 
 export const runConfiguredMigrations = async (): Promise<MigrationResult> => {
-  const provider = getDatabaseProvider();
+  const migrationUrl = getMigrationDatabaseUrl();
+  const provider = getDatabaseProvider(process.env, migrationUrl);
   if (provider === "sqlite") {
     const db = openRoomixDatabase();
     try {
@@ -136,7 +159,7 @@ export const runConfiguredMigrations = async (): Promise<MigrationResult> => {
     }
   }
 
-  const pool = openPostgresPool();
+  const pool = openOwnedPostgresPool(migrationUrl);
   try {
     return await runPostgresMigrations(pool);
   } finally {

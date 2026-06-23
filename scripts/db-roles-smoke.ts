@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Pool, PoolClient } from "pg";
-import { closePostgresPool, getDatabaseProvider, getDatabaseUrl, openPostgresPool } from "../server/db/database.ts";
+import { closePostgresPool, getDatabaseProvider, getDatabaseUrl, openOwnedPostgresPool } from "../server/db/database.ts";
 import { runPostgresMigrations } from "../server/db/migrate.ts";
 import { seedPostgresQaFoundation } from "./db-seed.ts";
 
@@ -442,7 +442,7 @@ const assertNoTemporaryRolesLeft = async (pool: Pool) => {
 
 const main = async () => {
   assertLocalPostgresOnly();
-  const pool = openPostgresPool();
+  const pool = openOwnedPostgresPool();
 
   try {
     await pool.query("SELECT 1");

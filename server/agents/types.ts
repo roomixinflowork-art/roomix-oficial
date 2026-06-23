@@ -16,7 +16,8 @@ export type RoomixAgentCode =
   | "roomix_property_ops_analyst"
   | "roomix_security_auditor"
   | "roomix_system_mapper"
-  | "roomix_client_assistant";
+  | "roomix_client_assistant"
+  | "roomix_guide";
 
 export type RoomixAgentToolName =
   | "getPropertyOverview"

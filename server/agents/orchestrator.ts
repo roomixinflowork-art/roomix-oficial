@@ -1,7 +1,17 @@
 import { SecurityError, type AuthContext } from "../security.ts";
-import { canUseAgentTool, selectRoomixAgent } from "./agentRegistry.ts";
-import { createAgentLlmProvider } from "./providers.ts";
-import { executeAgentTool } from "./tools.ts";
+import { selectRoomixAgent } from "./agentRegistry.ts";
+import { createLLMProvider } from "./llm/index.ts";
+import {
+  buildGuideFallbackAnswer,
+  describeScreenContext,
+  getGuideDefaultAnswer,
+} from "./roomixKnowledge.ts";
+import { runAgentToolViaGateway } from "./toolGateway.ts";
+import {
+  buildAgentExecutionContext,
+  type AgentExecutionContext,
+  type AgentRequestMeta,
+} from "./executionContext.ts";
 import type {
   AgentActionProposal,
   AgentActionSuggestion,
@@ -16,6 +26,12 @@ import type {
   AgentToolResult,
   RoomixAgentToolName,
 } from "./types.ts";
+
+// Belt-and-suspenders hard cap on the single LLM generate() call. The provider
+// already aborts its own fetch (fetchJsonWithTimeout in providers.ts), but this
+// guarantees the orchestrator never holds the serverless function on a slow LLM:
+// on timeout the race resolves null and we fall back to the deterministic blocks.
+const LLM_HARD_CAP_MS = Number(process.env.ROOMIX_AGENT_LLM_HARD_CAP_MS || 25000);
 
 const MAX_MESSAGE_LENGTH = Number(process.env.ROOMIX_AGENT_MAX_MESSAGE_LENGTH || 4000);
 const MAX_CONTEXT_JSON_LENGTH = Number(process.env.ROOMIX_AGENT_MAX_CONTEXT_JSON_LENGTH || 8000);
@@ -139,63 +155,57 @@ const toolInputFor = (toolName: RoomixAgentToolName, propertyId?: string) =>
     ? { scope: "codebase" }
     : { propertyId };
 
-const shouldRunTool = (
-  agent: AgentDefinition,
-  toolName: RoomixAgentToolName,
-  authContext: AuthContext,
-  propertyId?: string,
-) => {
-  return agent.allowedTools.includes(toolName) && canUseAgentTool({
-    agentCode: agent.code,
-    toolName,
-    authContext,
-    propertyId,
-  });
-};
-
 const runAllowedTools = async ({
   agent,
   stores,
-  authContext,
+  exec,
   clientContext,
   runId,
 }: {
   agent: AgentDefinition;
   stores: AgentStoreDependencies;
-  authContext: AuthContext;
+  exec: AgentExecutionContext;
   clientContext: AgentChatContext;
   runId: string;
 }) => {
-  const results: AgentToolResult[] = [];
-  for (const toolName of agent.allowedTools) {
-    if (!shouldRunTool(agent, toolName, authContext, clientContext.propertyId)) continue;
-    try {
-      results.push(
-        await executeAgentTool(
-          {
-            authContext,
-            runId,
-            agentCode: agent.code,
-            propertyId: clientContext.propertyId,
-            stores,
-          },
-          toolName,
-          toolInputFor(toolName, clientContext.propertyId),
-        ),
-      );
-    } catch (error) {
-      if (error instanceof SecurityError) throw error;
-      results.push({
-        toolName,
-        title: toolName,
-        status: "warning",
-        summary: "A tool read-only falhou e foi omitida da analise principal.",
-        data: {},
-        goodPoints: [],
-        pendingItems: [error instanceof Error ? error.message : "TOOL_FAILED"],
-        recommendations: ["Tente novamente ou verifique logs do backend."],
+  // Every tool call goes through the central Tool Gateway. A shared coreCache
+  // memoizes loadPropertyCore across concurrent tools, so the trusted gateway
+  // path keeps the serverless DB-query reduction from the Vercel branch.
+  const coreCache = new Map<string, Promise<any>>();
+  const settled = await Promise.allSettled(
+    agent.allowedTools.map(async (toolName) => {
+      const { result } = await runAgentToolViaGateway({
+        exec,
+        agentCode: agent.code,
+        tool: toolName,
+        input: toolInputFor(toolName, clientContext.propertyId),
+        stores,
+        runId,
+        coreCache,
       });
+      return result;
+    }),
+  );
+  const results: AgentToolResult[] = [];
+  for (let index = 0; index < settled.length; index += 1) {
+    const outcome = settled[index];
+    const toolName = agent.allowedTools[index];
+    if (outcome.status === "fulfilled") {
+      if (outcome.value) results.push(outcome.value);
+      continue;
     }
+    const error = outcome.reason;
+    if (error instanceof SecurityError) throw error;
+    results.push({
+      toolName,
+      title: toolName,
+      status: "warning",
+      summary: "A tool read-only falhou e foi omitida da analise principal.",
+      data: {},
+      goodPoints: [],
+      pendingItems: [error instanceof Error ? error.message : "TOOL_FAILED"],
+      recommendations: ["Tente novamente ou verifique logs do backend."],
+    });
   }
   return results;
 };
@@ -209,15 +219,65 @@ const deriveStatus = (toolResults: AgentToolResult[]): AgentResponseStatus => {
   return "ok";
 };
 
+const buildGuideBlocks = ({
+  message,
+  clientContext,
+}: {
+  message: string;
+  clientContext?: AgentChatContext;
+}): AgentResponseBlock[] => {
+  // Deterministic GUIDE fallback (LLM off/failed): keyword-match the message to
+  // a curated topic, else a friendly default. Grounded in the current screen
+  // when we recognize it. Zero LLM/DB calls.
+  const language = clientContext?.language;
+  const screenLine = clientContext
+    ? describeScreenContext(language, clientContext.view, clientContext.route)
+    : null;
+  const matched = buildGuideFallbackAnswer(message, language);
+  const answer = matched || getGuideDefaultAnswer(language);
+  const blocks: AgentResponseBlock[] = [
+    {
+      type: "status",
+      kind: "status",
+      title: "Guia Roomix",
+      text: answer.summary,
+      items: screenLine ? [screenLine] : undefined,
+      severity: "info",
+    },
+    {
+      type: "recommendations",
+      kind: "recommendations",
+      title: "Passo a passo",
+      items: answer.steps,
+      severity: "info",
+    },
+    {
+      type: "suggested_actions",
+      kind: "suggested_actions",
+      title: "Perguntas rapidas",
+      items: buildSuggestedPrompts("roomix_guide"),
+      severity: "info",
+    },
+  ];
+  return blocks;
+};
+
 const buildDeterministicBlocks = ({
   agent,
   toolResults,
   status,
+  message,
+  clientContext,
 }: {
   agent: AgentDefinition;
   toolResults: AgentToolResult[];
   status: AgentResponseStatus;
+  message?: string;
+  clientContext?: AgentChatContext;
 }): AgentResponseBlock[] => {
+  if (agent.code === "roomix_guide") {
+    return buildGuideBlocks({ message: message || "", clientContext });
+  }
   const goodPoints = unique(toolResults.flatMap((result) => result.goodPoints)).slice(0, 10);
   const pendingItems = unique(toolResults.flatMap((result) => result.pendingItems)).slice(0, 12);
   const riskSignals = unique(toolResults.flatMap((result) => result.riskSignals || [])).slice(0, 10);
@@ -521,6 +581,16 @@ const buildSuggestedPrompts = (agentCode: AgentDefinition["code"], toolResults: 
       "Ha risco de dados sensiveis no retorno?",
     ];
   }
+  if (agentCode === "roomix_guide") {
+    // How-to oriented chips so the user discovers and learns features.
+    return [
+      "O que posso fazer nesta tela?",
+      "Como publico minhas tarifas?",
+      "Como funciona o Channel Manager?",
+      "Como ativo a venda direta (Booking Engine)?",
+      "Por onde comeco a configurar a propriedade?",
+    ];
+  }
   return [
     "Como esta esta tela?",
     "O que falta configurar?",
@@ -599,6 +669,14 @@ const buildActionSuggestions = ({
       message: "Crie um plano de configuracao read-only com os proximos passos para esta propriedade.",
       requiresApproval: false,
     });
+    if (rateCoverage) {
+      push({
+        label: "Revisar tarifas 90 dias",
+        type: "analysis",
+        message: "Revise a cobertura de tarifas dos proximos 90 dias e confirme se ha datas sem tarifa.",
+        requiresApproval: false,
+      });
+    }
     if (hasPaymentRisks) {
       push({
         label: "Analisar checkout",
@@ -907,8 +985,20 @@ const buildActionProposals = ({
   return proposals.slice(0, 3);
 };
 
-const buildSummary = (agent: AgentDefinition, toolResults: AgentToolResult[], status: AgentResponseStatus) => {
+const buildSummary = (
+  agent: AgentDefinition,
+  toolResults: AgentToolResult[],
+  status: AgentResponseStatus,
+  guideContext?: { message: string; clientContext: AgentChatContext },
+) => {
   const pendingCount = toolResults.reduce((sum, result) => sum + result.pendingItems.length, 0);
+  if (agent.code === "roomix_guide") {
+    const language = guideContext?.clientContext.language;
+    const matched = guideContext
+      ? buildGuideFallbackAnswer(guideContext.message, language)
+      : null;
+    return (matched || getGuideDefaultAnswer(language)).summary;
+  }
   if (agent.code === "roomix_property_ops_analyst") {
     const usageScore = toolResults.find((result) => result.toolName === "getPropertyUsageScore");
     const score = Number((usageScore?.data as Record<string, unknown> | undefined)?.overallScore || 0);
@@ -923,10 +1013,12 @@ export const runRoomixAgentChat = async ({
   body,
   authContext,
   stores,
+  requestMeta,
 }: {
   body: AgentChatRequestBody;
   authContext: AuthContext;
   stores: AgentStoreDependencies;
+  requestMeta?: AgentRequestMeta;
 }): Promise<AgentChatResponse> => {
   const message = validateMessage(body);
   validateSafeIntent(message, authContext);
@@ -941,6 +1033,14 @@ export const runRoomixAgentChat = async ({
     authContext: scopedAuthContext,
   });
 
+  // Trusted, immutable execution context. Scope comes from the server-resolved
+  // AuthContext (assertUserPropertyAccess already ran) — never from the body.
+  const exec = buildAgentExecutionContext(scopedAuthContext, {
+    agentCode: agent.code,
+    hotelId: clientContext.propertyId,
+    ...(requestMeta || {}),
+  });
+
   const ids = await stores.auditStore.startRun({
     context: scopedAuthContext,
     agentCode: agent.code,
@@ -953,27 +1053,46 @@ export const runRoomixAgentChat = async ({
   const toolResults = await runAllowedTools({
     agent,
     stores,
-    authContext: scopedAuthContext,
+    exec,
     clientContext,
     runId: ids.runId,
   });
-  const provider = createAgentLlmProvider();
+  const provider = createLLMProvider();
   const deterministicStatus = deriveStatus(toolResults);
-  const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus);
+  const deterministicSummary = buildSummary(agent, toolResults, deterministicStatus, {
+    message,
+    clientContext,
+  });
   const deterministicBlocks = buildDeterministicBlocks({
     agent,
     toolResults,
     status: deterministicStatus,
+    message,
+    clientContext,
   });
 
   let providerResponse: Partial<AgentChatResponse> | null = null;
   try {
-    providerResponse = await provider.generate({
-      agent,
-      message,
-      context: clientContext,
-      toolResults,
+    // Race the LLM call against a hard timeout so a slow/hanging provider can
+    // never hold the function past LLM_HARD_CAP_MS; on timeout we resolve null
+    // and fall through to the deterministic blocks below.
+    let capTimer: ReturnType<typeof setTimeout> | undefined;
+    const hardCap = new Promise<null>((resolve) => {
+      capTimer = setTimeout(() => resolve(null), LLM_HARD_CAP_MS);
     });
+    try {
+      providerResponse = await Promise.race([
+        provider.generate({
+          agent,
+          message,
+          context: clientContext,
+          toolResults,
+        }),
+        hardCap,
+      ]);
+    } finally {
+      if (capTimer) clearTimeout(capTimer);
+    }
   } catch {
     providerResponse = null;
   }
@@ -986,7 +1105,13 @@ export const runRoomixAgentChat = async ({
     agent: agent.code,
     readOnly: true,
     status: providerResponse?.status || deterministicStatus,
-    title: providerResponse?.title || (agent.code === "roomix_property_ops_analyst" ? "Diagnostico da propriedade" : agent.name),
+    title:
+      providerResponse?.title ||
+      (agent.code === "roomix_property_ops_analyst"
+        ? "Diagnostico da propriedade"
+        : agent.code === "roomix_guide"
+          ? "Guia Roomix"
+          : agent.name),
     summary: providerResponse?.summary || deterministicSummary,
     blocks:
       Array.isArray(providerResponse?.blocks) && providerResponse.blocks.length > 0

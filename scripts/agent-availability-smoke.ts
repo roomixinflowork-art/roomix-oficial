@@ -249,11 +249,12 @@ try {
   assert(alphaHealth?.availability, "Agent Center property detail payload must include availability");
   assert(alphaHealth.availability.coverage && typeof alphaHealth.availability.coverage.next90Days === "number", "availability must include coverage");
   assert(Array.isArray(alphaHealth.availability.rateGapsImpact), "availability must include rate gap impact");
-  assert(alphaHealth.availability.rateGapsImpact.length > 0, "seeded local data should expose rate gaps impacting sellable availability");
+  assert.equal(alphaHealth.availability.status, "healthy", "seeded local data should expose healthy sellable availability");
+  assert.equal(alphaHealth.availability.rateGapsImpact.length, 0, "complete rate coverage should not create sellable availability rate gaps");
   assert(alphaHealth?.bookingEngine, "Agent Center property detail payload must include bookingEngine");
   const availabilityRequirement = alphaHealth.bookingEngine.requirements.find((item: any) => item.key === "availability");
   assert(availabilityRequirement, "bookingEngine requirements must include dedicated availability");
-  assert.notEqual(availabilityRequirement.status, "complete", "availability gaps must affect booking engine readiness");
+  assert.equal(availabilityRequirement.status, "complete", "healthy availability must satisfy booking engine availability readiness");
 
   await expectJson<any>(
     await api("/api/agents/center/properties/prop-qa-alpha/analyze", {
@@ -301,7 +302,7 @@ try {
   const availabilityRecommendations = recommendations.recommendations.filter(
     (item: any) => item.propertyId === "prop-qa-alpha" && item.sourceTool === "getAvailabilityCoverageHealth",
   );
-  assert.equal(availabilityRecommendations.length, 1, "availability recommendation must be deduplicated");
+  assert.equal(availabilityRecommendations.length, 0, "healthy availability should not create corrective availability recommendations");
 
   const gate = spawnSync(process.execPath, [tsxCli, "scripts/agent-security-gate.ts"], {
     cwd: root,

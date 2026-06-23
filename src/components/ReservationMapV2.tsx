@@ -1596,7 +1596,7 @@ const RmvCalendarPopover: React.FC<{
         <button
           type="button"
           className="rmv2-calendar-popover__nav"
-          aria-label="Periodo anterior"
+          aria-label="Período anterior"
           onClick={() =>
             setViewDate((current) => shiftReservationMapCalendarViewDate(current, calendarMode, -1))
           }
@@ -1648,7 +1648,7 @@ const RmvCalendarPopover: React.FC<{
         <button
           type="button"
           className="rmv2-calendar-popover__nav"
-          aria-label="Proximo periodo"
+          aria-label="Próximo período"
           onClick={() =>
             setViewDate((current) => shiftReservationMapCalendarViewDate(current, calendarMode, 1))
           }

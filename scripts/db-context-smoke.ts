@@ -7,7 +7,7 @@ process.env.NODE_ENV = process.env.NODE_ENV || "test";
 const {
   closePostgresPool,
   getDatabaseProvider,
-  openPostgresPool,
+  openOwnedPostgresPool,
 } = await import("../server/db/database.ts");
 const {
   DB_CONTEXT_SETTING_NAMES,
@@ -79,7 +79,7 @@ const assertSqliteNoop = async () => {
   assert.equal(result, "sqlite-ok");
 };
 
-const readCurrentSetting = async (pool: ReturnType<typeof openPostgresPool>, settingName: string) => {
+const readCurrentSetting = async (pool: ReturnType<typeof openOwnedPostgresPool>, settingName: string) => {
   const result = await pool.query<{ value: string | null }>(
     "SELECT current_setting($1, true) AS value",
     [settingName],
@@ -88,7 +88,7 @@ const readCurrentSetting = async (pool: ReturnType<typeof openPostgresPool>, set
 };
 
 const assertPostgresContext = async () => {
-  const pool = openPostgresPool();
+  const pool = openOwnedPostgresPool();
 
   try {
     await pool.query("SELECT 1");

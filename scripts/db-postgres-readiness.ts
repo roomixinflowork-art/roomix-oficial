@@ -7,7 +7,7 @@ process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH = `scrypt:${seedHashSalt}:${crypto
   .scryptSync("db-security-smoke-password", seedHashSalt, 64)
   .toString("hex")}`;
 
-const { closePostgresPool, getDatabaseProvider, openPostgresPool } = await import("../server/db/database.ts");
+const { closePostgresPool, getDatabaseProvider, openOwnedPostgresPool } = await import("../server/db/database.ts");
 const { runPostgresMigrations } = await import("../server/db/migrate.ts");
 const { seedPostgresQaFoundation } = await import("./db-seed.ts");
 const { createPostgresAuthStore, hashSessionToken } = await import("../server/db/authRepository.ts");
@@ -21,7 +21,7 @@ if (getDatabaseProvider() !== "postgres") {
   process.exit(0);
 }
 
-const pool = openPostgresPool();
+const pool = openOwnedPostgresPool();
 const dateOffset = (days: number) => {
   const date = new Date();
   date.setUTCHours(0, 0, 0, 0);

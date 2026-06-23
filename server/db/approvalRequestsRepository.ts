@@ -359,7 +359,7 @@ export const createSqliteApprovalRequestStore = (db: RoomixDatabase = openRoomix
         createdAt,
         createdAt,
       );
-      const inserted = db.prepare("SELECT * FROM approval_requests WHERE id = ?").get(id) as ApprovalRequestRow;
+      const inserted = db.prepare("SELECT * FROM approval_requests WHERE id = ? AND tenant_id = ?").get(id, context.tenantId) as ApprovalRequestRow;
       return fromRow(inserted);
     },
 

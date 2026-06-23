@@ -51,7 +51,7 @@ const STATUS_LABELS: Record<string, string> = {
   expired: "Expirado",
   failed: "Falhou",
   in_process: "Em processamento",
-  in_mediation: "Em mediacao",
+  in_mediation: "Em mediação",
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -108,7 +108,7 @@ export const ReservationPaymentBlock: React.FC<Props> = ({
   const handleCreatePayment = async () => {
     const amount = Number(formAmount);
     if (!amount || amount <= 0) {
-      showToast("Informe um valor valido.", "error");
+      showToast("Informe um valor válido.", "error");
       return;
     }
     setCreating(true);
@@ -125,9 +125,9 @@ export const ReservationPaymentBlock: React.FC<Props> = ({
       setShowForm(false);
       setFormAmount("");
       setFormDescription("");
-      showToast("Cobranca criada com sucesso.", "success");
+      showToast("Cobrança criada com sucesso.", "success");
     } catch (err: any) {
-      showToast(err?.message || "Erro ao criar cobranca.", "error");
+      showToast(err?.message || "Erro ao criar cobrança.", "error");
     } finally {
       setCreating(false);
     }
@@ -277,7 +277,7 @@ export const ReservationPaymentBlock: React.FC<Props> = ({
           }}
           className="w-full py-2 rounded-lg border border-dashed border-border-subtle text-text-muted text-[10px] font-bold uppercase tracking-widest hover:bg-surface-muted hover:border-text-vibrant/30 hover:text-text-vibrant transition-all flex items-center justify-center gap-2"
         >
-          <Plus size={12} /> Criar cobranca
+          <Plus size={12} /> Criar cobrança
         </button>
       )}
 
@@ -317,7 +317,7 @@ export const ReservationPaymentBlock: React.FC<Props> = ({
           </div>
           <div>
             <label className="block text-[9px] font-bold uppercase tracking-widest text-text-muted mb-1">
-              Descricao (opcional)
+              Descrição (opcional)
             </label>
             <input
               type="text"

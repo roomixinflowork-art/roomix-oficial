@@ -2,6 +2,7 @@ import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import {
   closePostgresPool,
   getDatabaseProvider,
+  isRecoverablePostgresConnectionError,
   openPostgresPool,
   type DatabaseProvider,
   type RoomixPostgresPool,
@@ -158,33 +159,64 @@ export const withDbContext = async <T>(
 
   const pool = options.postgresPool || openPostgresPool();
   const shouldClosePool = !options.postgresPool;
-  const client = await pool.connect();
-  let transactionStarted = false;
+  // The Supavisor transaction pooler can hand back a client whose upstream
+  // connection it already recycled. If that surfaces BEFORE the transaction
+  // commits, the server never applied any writes, so re-running the whole unit of
+  // work on a fresh client is safe and turns a hard 500 into a transparent retry.
+  const maxAttempts = Math.max(1, Number(process.env.ROOMIX_DATABASE_QUERY_RETRIES || 2));
 
-  try {
-    await client.query("BEGIN");
-    transactionStarted = true;
-    await setPostgresDbContext(client, normalized);
-    const value = await fn({
-      provider,
-      context: normalized,
-      client,
-      query: (sql, params) => client.query(sql, params ? [...params] : undefined),
-    });
-    await client.query("COMMIT");
-    transactionStarted = false;
-    return value;
-  } catch (error) {
-    if (transactionStarted) {
-      await client.query("ROLLBACK");
-    }
-    throw error;
-  } finally {
-    client.release();
-    if (shouldClosePool) {
-      await closePostgresPool(pool);
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const client = await pool.connect();
+    let transactionStarted = false;
+    let committed = false;
+    // A client whose connection died must be removed from the pool, not returned
+    // to it; releasing with an error tells pg to destroy it.
+    let clientIsBroken = false;
+
+    try {
+      await client.query("BEGIN");
+      transactionStarted = true;
+      await setPostgresDbContext(client, normalized);
+      const value = await fn({
+        provider,
+        context: normalized,
+        client,
+        query: (sql, params) => client.query(sql, params ? [...params] : undefined),
+      });
+      await client.query("COMMIT");
+      transactionStarted = false;
+      committed = true;
+      return value;
+    } catch (error) {
+      lastError = error;
+      const recoverable = isRecoverablePostgresConnectionError(error);
+      if (recoverable) clientIsBroken = true;
+      if (transactionStarted && !recoverable) {
+        // Only attempt ROLLBACK on a live connection; a dead socket would throw.
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          clientIsBroken = true;
+        }
+      }
+      // Retry only a pre-commit connection failure; real SQL/app errors and any
+      // post-commit failure propagate immediately.
+      if (recoverable && !committed && attempt < maxAttempts) {
+        console.warn(
+          `[db] withDbContext hit a recycled connection (attempt ${attempt}/${maxAttempts}); retrying on a fresh client`,
+        );
+        continue;
+      }
+      throw error;
+    } finally {
+      client.release(clientIsBroken ? (lastError instanceof Error ? lastError : new Error("broken pg client")) : undefined);
+      if (shouldClosePool) {
+        await closePostgresPool(pool);
+      }
     }
   }
+  throw lastError;
 };
 
 export const readPostgresDbContextSettingsForTest = async (client: PoolClient) => {

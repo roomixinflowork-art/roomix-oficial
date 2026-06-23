@@ -6,6 +6,8 @@ data
 *.log
 .env
 .env.*
+.tmp
+supabase/.temp
 
 # Built serverless bundle — Vercel rebuilds it via buildCommand (npm run
 # build:server). Uploading the local copy made Vercel register a duplicate

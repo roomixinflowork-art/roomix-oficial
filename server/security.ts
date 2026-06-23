@@ -13,6 +13,59 @@ export type SecurityRole =
   | "FINANCE"
   | "VIEWER";
 
+/**
+ * Principal type, orthogonal to SecurityRole.
+ *
+ * security_role answers what a user can do. account_type answers who the user
+ * is for commercial-entitlement purposes. Internal Roomix principals are
+ * exempt from commercial gates, while customers and demo accounts remain gated.
+ */
+export type AccountType = "CUSTOMER" | "DEMO" | "EMPLOYEE" | "SUPER_ADMIN" | "OWNER";
+
+export const ACCOUNT_TYPES: readonly AccountType[] = [
+  "CUSTOMER",
+  "DEMO",
+  "EMPLOYEE",
+  "SUPER_ADMIN",
+  "OWNER",
+];
+
+const INTERNAL_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set(["EMPLOYEE", "SUPER_ADMIN", "OWNER"]);
+
+export const isInternalAccountType = (accountType: AccountType): boolean =>
+  INTERNAL_ACCOUNT_TYPES.has(accountType);
+
+export const normalizeAccountType = (
+  value: string | null | undefined,
+  securityRole?: SecurityRole,
+): AccountType => {
+  const normalized = String(value || "").trim().toUpperCase();
+  const known = (ACCOUNT_TYPES as readonly string[]).includes(normalized)
+    ? (normalized as AccountType)
+    : null;
+
+  if (securityRole === "SUPER_ADMIN_ROOMIX") {
+    return known && isInternalAccountType(known) ? known : "SUPER_ADMIN";
+  }
+  if (known) return known;
+  return "CUSTOMER";
+};
+
+export interface EntitlementDecision {
+  accountType: AccountType;
+  isInternal: boolean;
+  commercialGatesApply: boolean;
+}
+
+export const resolveEntitlement = (input: { accountType: AccountType }): EntitlementDecision => {
+  const isInternal = isInternalAccountType(input.accountType);
+  return {
+    accountType: input.accountType,
+    isInternal,
+    commercialGatesApply: !isInternal,
+  };
+};
+
 export type Permission =
   | "properties:create"
   | "reservations:read"
@@ -56,6 +109,7 @@ export interface QaAuthUser {
   email: string;
   role: LegacyAuthRole | SecurityRole;
   securityRole: SecurityRole;
+  accountType?: AccountType;
   passwordHash: string;
   mfaEnabled?: boolean;
   mfaMethod?: string;
@@ -90,6 +144,8 @@ export interface AuthContext {
   workspaceId: string;
   role: LegacyAuthRole | SecurityRole;
   securityRole: SecurityRole;
+  accountType?: AccountType;
+  entitlement?: EntitlementDecision;
   permissions: Permission[];
   allowedPropertyIds: string[];
   activePropertyId?: string;
@@ -464,6 +520,7 @@ export const buildAuthUsersFromEnv = (env: NodeJS.ProcessEnv = process.env): QaA
           ? parseListEnv(env[`${prefix}_PROPERTY_IDS`])
           : definition.defaultPropertyIds;
       const securityRole = toSecurityRole(env[`${prefix}_SECURITY_ROLE`] || definition.role);
+      const accountType = normalizeAccountType(env[`${prefix}_ACCOUNT_TYPE`], securityRole);
       const tenantId = env[`${prefix}_TENANT_ID`] || defaultTenantId;
       const organizationId = env[`${prefix}_ORGANIZATION_ID`] || defaultOrganizationId;
       const workspaceId = env[`${prefix}_WORKSPACE_ID`] || defaultWorkspaceId;
@@ -474,6 +531,7 @@ export const buildAuthUsersFromEnv = (env: NodeJS.ProcessEnv = process.env): QaA
         email: (env[`${prefix}_EMAIL`] || definition.defaultEmail).toLowerCase(),
         role: definition.role,
         securityRole,
+        accountType,
         passwordHash,
         mfaEnabled: env[`${prefix}_MFA_ENABLED`] === "true",
         mfaMethod: env[`${prefix}_MFA_METHOD`] || undefined,
@@ -489,24 +547,31 @@ export const buildAuthUsersFromEnv = (env: NodeJS.ProcessEnv = process.env): QaA
     .filter((user): user is QaAuthUser => Boolean(user));
 };
 
-export const safeAuthUser = (user: QaAuthUser) => ({
-  id: user.id,
-  name: user.name,
-  email: user.email,
-  role: user.role,
-  securityRole: user.securityRole,
-  mfaEnabled: Boolean(user.mfaEnabled),
-  mfaMethod: user.mfaMethod,
-  tenantId: user.tenantId,
-  organizationId: user.organizationId,
-  workspaceId: user.workspaceId,
-  propertyIds: user.propertyIds,
-  activePropertyId: user.activePropertyId,
-  preferredLanguage: user.preferredLanguage,
-  isPlatformUser: user.securityRole === "SUPER_ADMIN_ROOMIX",
-  // Previous login (penultimate), not the current session. null until 2nd login.
-  lastLoginAt: user.lastLoginAt ?? null,
-});
+export const safeAuthUser = (user: QaAuthUser) => {
+  const accountType = normalizeAccountType(user.accountType, user.securityRole);
+  const entitlement = resolveEntitlement({ accountType });
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    securityRole: user.securityRole,
+    accountType,
+    isInternalAccount: entitlement.isInternal,
+    commercialGatesApply: entitlement.commercialGatesApply,
+    mfaEnabled: Boolean(user.mfaEnabled),
+    mfaMethod: user.mfaMethod,
+    tenantId: user.tenantId,
+    organizationId: user.organizationId,
+    workspaceId: user.workspaceId,
+    propertyIds: user.propertyIds,
+    activePropertyId: user.activePropertyId,
+    preferredLanguage: user.preferredLanguage,
+    isPlatformUser: user.securityRole === "SUPER_ADMIN_ROOMIX",
+    // Previous login (penultimate), not the current session. null until 2nd login.
+    lastLoginAt: user.lastLoginAt ?? null,
+  };
+};
 
 const scryptAsync = (password: string, salt: string) =>
   new Promise<Buffer>((resolve, reject) => {
@@ -591,6 +656,8 @@ export const createSessionForUser = (user: QaAuthUser, secret = getAuthRuntimeSe
 
 export const buildAuthContext = (user: QaAuthUser): AuthContext => {
   const securityRole = user.securityRole || toSecurityRole(String(user.role));
+  const accountType = normalizeAccountType(user.accountType, securityRole);
+  const entitlement = resolveEntitlement({ accountType });
   const canAccessAllProperties = securityRole === "SUPER_ADMIN_ROOMIX";
   return {
     user,
@@ -600,6 +667,8 @@ export const buildAuthContext = (user: QaAuthUser): AuthContext => {
     workspaceId: user.workspaceId,
     role: user.role,
     securityRole,
+    accountType,
+    entitlement,
     permissions: permissionsForRole(securityRole),
     allowedPropertyIds: user.propertyIds,
     activePropertyId: user.activePropertyId,

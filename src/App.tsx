@@ -9080,6 +9080,7 @@ interface StaffUser {
   // session payload. Shown read-only in Profile settings (#13). Absent until
   // the user has logged in at least twice.
   lastLoginAt?: string;
+  commercialGatesExempt?: boolean;
 }
 
 interface AuthSessionUser {
@@ -9105,6 +9106,9 @@ interface AuthSessionUser {
   isPlatformUser?: boolean;
   // Previous (penultimate) login timestamp, ISO 8601, from /api/auth/me (#13).
   lastLoginAt?: string;
+  accountType?: "CUSTOMER" | "DEMO" | "EMPLOYEE" | "SUPER_ADMIN" | "OWNER";
+  isInternalAccount?: boolean;
+  commercialGatesApply?: boolean;
 }
 
 interface GlobalPreferences {
@@ -9793,6 +9797,11 @@ const INTERNAL_ONLY_MODULES = new Set<View>(["platform-admin", "agent-center", "
 const sanitizePropertyModules = (views: View[] = []) =>
   uniqueViews(views).filter((view) => !INTERNAL_ONLY_MODULES.has(view));
 
+const ALL_NON_INTERNAL_MODULES: View[] = sanitizePropertyModules([
+  ...CORE_REQUIRED_MODULES,
+  ...Object.values(MODULE_ENTITLEMENTS).flat(),
+]);
+
 const isCoreRequiredModule = (moduleId: View) =>
   CORE_REQUIRED_MODULES.includes(moduleId);
 
@@ -10432,6 +10441,13 @@ const isPlatformRole = (role?: AppRole) =>
   role === "QA" ||
   Boolean(role?.startsWith("Platform"));
 
+const isCommercialGatesExempt = (
+  user: Pick<StaffUser, "role" | "isPlatformUser" | "commercialGatesExempt">,
+) =>
+  user.commercialGatesExempt === true ||
+  user.isPlatformUser === true ||
+  isPlatformRole(user.role);
+
 const canUseInternalRoomixModules = (user: Pick<StaffUser, "role">) =>
   user.role === "SUPER_ADMIN" || user.role === "SUPER_ADMIN_ROOMIX";
 
@@ -10564,13 +10580,11 @@ const getRoleTranslationKey = (role?: AppRole) => {
 
 const getAllowedViewsForUser = (property: PropertyConfig, user: StaffUser): View[] => {
   const propertyViews = getEnabledModulesForProperty(property);
-  if (isPlatformRole(user.role)) {
+  if (isCommercialGatesExempt(user)) {
     // Internal Roomix modules (platform-admin, agent-center,
     // roomix-agents) now live in the standalone Roomix Platform
-    // Console app. Even for SUPER_ADMIN_ROOMIX we no longer
-    // surface them here — direct-URL access hits the "moved"
-    // placeholder rendered by the switch below.
-    return uniqueViews(propertyViews.filter((view) => !INTERNAL_ONLY_MODULES.has(view)));
+    // Console app, but internal principals are not plan-clamped.
+    return uniqueViews(ALL_NON_INTERNAL_MODULES);
   }
   const customerSafeViews = propertyViews.filter((view) => view !== "roomix-agents").filter((view) => !INTERNAL_ONLY_MODULES.has(view));
 
@@ -10647,12 +10661,15 @@ const buildStaffUserFromAuthSession = (
     ) as string[],
     isPlatformUser,
     lastLoginAt: authUser.lastLoginAt,
+    commercialGatesExempt:
+      authUser.commercialGatesApply === false || Boolean(authUser.isInternalAccount) || isPlatformUser,
   };
 };
 
 const buildOwnerSessionUser = (
   property: PropertyConfig,
   accessibleProperties: PropertyConfig[] = [property],
+  options: { commercialGatesExempt?: boolean } = {},
 ): StaffUser => ({
   id: property.ownerUser?.id || `owner-${property.id}`,
   name: property.ownerUser?.name || property.responsibleName || property.name,
@@ -10672,6 +10689,7 @@ const buildOwnerSessionUser = (
   organizationIds: property.organizationId ? [property.organizationId] : [],
   isPlatformUser: false,
   lastLoginAt: property.ownerUser?.lastLoginAt,
+  commercialGatesExempt: options.commercialGatesExempt === true,
 });
 
 interface Booking {
@@ -35966,11 +35984,13 @@ const ReportsView = ({
   bookings,
   property,
   lang,
+  currentUser,
 }: {
   rooms: Room[];
   bookings: Booking[];
   property: PropertyConfig;
   lang: Language;
+  currentUser?: StaffUser;
 }) => {
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
@@ -35979,7 +35999,7 @@ const ReportsView = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const currency = getPropertyCurrency(property);
-  const enabledModules = getEnabledModulesForProperty(property);
+  const commercialGatesExempt = Boolean(currentUser && isCommercialGatesExempt(currentUser));
   const planTier = String(property.planTier || "Starter");
 
   const range = useMemo(() => computeReportRange(activePeriod), [activePeriod]);
@@ -36000,8 +36020,9 @@ const ReportsView = ({
   }, [t]);
 
   const isLocked = useCallback(
-    (id: ReportsReportType) => !reportsCanUseReportForPlan(id, planTier),
-    [planTier],
+    (id: ReportsReportType) =>
+      commercialGatesExempt ? false : !reportsCanUseReportForPlan(id, planTier),
+    [commercialGatesExempt, planTier],
   );
 
   // Keep the active report on something the plan unlocks.
@@ -49398,6 +49419,7 @@ export default function App() {
         const ownerSessionUser = buildOwnerSessionUser(
           normalizedPreviewProperty,
           ownerAccessibleProperties,
+          { commercialGatesExempt: isPlatformRole(sessionUser.role) },
         );
         setPlatformPreviewUser(sessionUser);
         // Rehydrate the pre-preview snapshot persisted on entry so that, after
@@ -51003,7 +51025,11 @@ export default function App() {
       setPropertyState(normalized);
       setActiveScope("PROPERTY");
       setActiveOrganizationId(getOrganizationIdForProperty(normalized));
-      setCurrentUser(buildOwnerSessionUser(normalized, ownerAccessibleProperties));
+      setCurrentUser(
+        buildOwnerSessionUser(normalized, ownerAccessibleProperties, {
+          commercialGatesExempt: isPlatformRole(currentUser.role),
+        }),
+      );
       setView(getEnabledModulesForProperty(normalized).includes("dashboard") ? "dashboard" : "map");
       showToast(
         t("platform.previewingAsAccountOwner", { propertyName: normalized.name }),
@@ -52208,6 +52234,7 @@ export default function App() {
                           bookings={bookings}
                           property={property}
                           lang={lang}
+                          currentUser={currentUser}
                         />
                       </div>
                     </SecureModuleLoader>

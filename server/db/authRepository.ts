@@ -14,6 +14,7 @@ import {
   getRetryAfterSeconds,
   hashAuthThrottleKey,
   normalizeAuthEmail,
+  normalizeAccountType,
   SecurityError,
   permissionsForRole,
   sanitizeAuditDetails,
@@ -30,6 +31,7 @@ export type PersistentUserRow = {
   name: string;
   password_hash: string;
   security_role: string;
+  account_type?: string | null;
   status: string;
   session_version: number;
   mfa_enabled?: boolean | number;
@@ -365,6 +367,7 @@ const normalizeAuthUser = (user: PersistentUserRow, properties: PersistentProper
     email: user.email.toLowerCase(),
     role: securityRole,
     securityRole,
+    accountType: normalizeAccountType(user.account_type, securityRole),
     passwordHash: user.password_hash,
     mfaEnabled: user.mfa_enabled === true || Number(user.mfa_enabled || 0) === 1,
     mfaMethod: user.mfa_method || undefined,
@@ -584,7 +587,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
   const getUserById = async (userId: string) =>
     (db
       .prepare(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
+        `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
          FROM users
          WHERE id = ? AND status = 'active' AND deleted_at IS NULL
          LIMIT 1`,
@@ -913,7 +916,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
     async findActiveUserByEmail(email: string) {
       const rows = db
         .prepare(
-          `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
+          `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
            FROM users
            WHERE lower(email) = lower(?) AND status = 'active' AND deleted_at IS NULL`,
         )
@@ -990,7 +993,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
 export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAuthStore => {
   const getUserById = async (userId: string) => {
     const result = await pool.query<PersistentUserRow>(
-      `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method,
+      `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method,
               last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at
        FROM users
        WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
@@ -1411,7 +1414,7 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
     },
     async findActiveUserByEmail(email: string) {
       const result = await pool.query<PersistentUserRow>(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, status, session_version, mfa_enabled, mfa_method,
+        `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method,
                 last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at
          FROM users
          WHERE lower(email) = lower($1) AND status = 'active' AND deleted_at IS NULL`,

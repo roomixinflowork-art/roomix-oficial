@@ -252,7 +252,13 @@ try {
   assert(["partially_ready", "not_ready"].includes(alphaHealth.bookingEngine.status), "rate gaps/publication should keep readiness below ready");
   const rateRequirement = alphaHealth.bookingEngine.requirements.find((item: any) => item.key === "rate_coverage");
   assert(rateRequirement, "bookingEngine requirements must include rate_coverage");
-  assert.notEqual(rateRequirement.status, "complete", "rate gaps must affect readiness");
+  assert.equal(rateRequirement.status, "complete", "complete rate coverage must satisfy the rate requirement");
+  assert(
+    alphaHealth.bookingEngine.requirements.some((item: any) =>
+      ["public_content", "payment", "public_link", "publication"].includes(item.key) && item.status !== "complete",
+    ),
+    "non-rate booking engine blockers must keep readiness below ready",
+  );
 
   await expectJson<any>(
     await api("/api/agents/center/properties/prop-qa-alpha/analyze", {

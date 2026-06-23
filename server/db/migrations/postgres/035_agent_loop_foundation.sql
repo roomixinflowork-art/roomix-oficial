@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS agent_loop_definitions (
 
 CREATE INDEX IF NOT EXISTS idx_agent_loop_due ON agent_loop_definitions (enabled, next_run_at);
 CREATE INDEX IF NOT EXISTS idx_agent_loop_lock ON agent_loop_definitions (status, locked_at);
+ALTER TABLE agent_loop_definitions ENABLE ROW LEVEL SECURITY;
 
 CREATE TABLE IF NOT EXISTS agent_loop_runs (
   id TEXT PRIMARY KEY,
@@ -67,3 +68,4 @@ CREATE TABLE IF NOT EXISTS agent_loop_runs (
 
 CREATE INDEX IF NOT EXISTS idx_agent_loop_runs_loop ON agent_loop_runs (loop_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_loop_runs_escalation ON agent_loop_runs (escalation_required, started_at DESC);
+ALTER TABLE agent_loop_runs ENABLE ROW LEVEL SECURITY;

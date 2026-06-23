@@ -322,7 +322,7 @@ const createChannelManagerServer = () => {
 
       assert.equal(req.headers["x-roomix-service-token"], serviceToken);
       assert.equal(req.headers["x-roomix-tenant-id"], "tenant-roomix-qa");
-      assert.equal(req.headers["x-roomix-workspace-id"], "ws-prop-qa-alpha");
+      assert.equal(req.headers["x-roomix-workspace-id"], "ws-tenant-roomix-qa");
       assert.equal(req.headers["x-roomix-actor-id"], "roomix-saas");
       assert(String(req.headers["x-roomix-permissions"] || "").includes("preflight"));
       assert(!req.headers.authorization, "Channel Manager requests must not use Authorization");

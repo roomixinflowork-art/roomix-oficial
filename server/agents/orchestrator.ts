@@ -669,6 +669,14 @@ const buildActionSuggestions = ({
       message: "Crie um plano de configuracao read-only com os proximos passos para esta propriedade.",
       requiresApproval: false,
     });
+    if (rateCoverage) {
+      push({
+        label: "Revisar tarifas 90 dias",
+        type: "analysis",
+        message: "Revise a cobertura de tarifas dos proximos 90 dias e confirme se ha datas sem tarifa.",
+        requiresApproval: false,
+      });
+    }
     if (hasPaymentRisks) {
       push({
         label: "Analisar checkout",

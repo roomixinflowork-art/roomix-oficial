@@ -146,7 +146,13 @@ import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.t
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
-import { closeAllPostgresPools, getDatabaseProvider } from "./server/db/database.ts";
+import {
+  closeAllPostgresPools,
+  closePostgresPool,
+  getDatabaseProvider,
+  getMigrationDatabaseUrl,
+  openOwnedPostgresPool,
+} from "./server/db/database.ts";
 import {
   getPasswordResetStore,
   makeScryptHash as makePasswordHash,
@@ -204,6 +210,11 @@ import {
   getBlockedRoomixDirectAdvancedIntegrationFields,
   unlockedAdvancedReportsForPlan,
 } from "./server/planGates.ts";
+import {
+  PreviewOnboardingOperationError,
+  applyPreviewOnboardingMigration,
+  inspectPreviewOnboardingReadiness,
+} from "./server/customerOnboarding/previewOnboardingOps.ts";
 import {
   extractServiceToken,
   resolveAgentServicePrincipal,
@@ -3405,6 +3416,73 @@ export async function startServer() {
           );
         }
         sendError(res, 500, "CUSTOMER_ACTIVATION_FAILED");
+      }
+    }),
+  );
+
+  app.get(
+    "/api/internal/preview/customer-onboarding/readiness",
+    asyncRoute(async (_req, res) => {
+      if (process.env.VERCEL_ENV !== "preview") {
+        sendError(res, 404, "API_ROUTE_NOT_FOUND");
+        return;
+      }
+      const pool = openOwnedPostgresPool(getMigrationDatabaseUrl());
+      try {
+        res.json({
+          ok: true,
+          readiness: await inspectPreviewOnboardingReadiness(pool, process.env),
+        });
+      } catch (error) {
+        if (error instanceof PreviewOnboardingOperationError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        console.error(
+          "[PREVIEW_ONBOARDING_READINESS_ERROR]",
+          error instanceof Error ? error.name : "unknown",
+        );
+        sendError(res, 500, "PREVIEW_ONBOARDING_READINESS_FAILED");
+      } finally {
+        await closePostgresPool(pool);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/internal/preview/customer-onboarding/migrate",
+    asyncRoute(async (req, res) => {
+      if (process.env.VERCEL_ENV !== "preview") {
+        sendError(res, 404, "API_ROUTE_NOT_FOUND");
+        return;
+      }
+      const pool = openOwnedPostgresPool(getMigrationDatabaseUrl());
+      try {
+        const migrationPath = path.join(
+          process.cwd(),
+          "supabase",
+          "migrations",
+          "20260624114119_044_customer_account_onboarding.sql",
+        );
+        const result = await applyPreviewOnboardingMigration(
+          pool,
+          process.env,
+          String(req.get("x-roomix-preview-onboarding-secret") || ""),
+          fs.readFileSync(migrationPath, "utf8"),
+        );
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        if (error instanceof PreviewOnboardingOperationError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        console.error(
+          "[PREVIEW_ONBOARDING_MIGRATION_ERROR]",
+          error instanceof Error ? error.name : "unknown",
+        );
+        sendError(res, 500, "PREVIEW_ONBOARDING_MIGRATION_FAILED");
+      } finally {
+        await closePostgresPool(pool);
       }
     }),
   );

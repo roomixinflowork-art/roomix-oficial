@@ -69,6 +69,8 @@
     "branding:test": "tsx scripts/property-branding-smoke.ts",
     "platform:provisioning:test": "tsx scripts/platform-provisioning-smoke.ts",
     "platform:customer-onboarding:test": "tsx scripts/customer-onboarding-smoke.ts",
+    "platform:customer-onboarding:staging:audit": "tsx scripts/customer-onboarding-staging-audit.ts",
+    "platform:customer-onboarding:preview-ops:test": "tsx scripts/customer-onboarding-preview-ops-smoke.ts",
     "platform:console:test": "tsx scripts/platform-console-smoke.ts",
     "internal-users:test": "tsx scripts/internal-users-management-smoke.ts",
     "platform:console:e2e": "tsx scripts/platform-console-internal-users-e2e.ts",

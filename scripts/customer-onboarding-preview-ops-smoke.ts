@@ -3,6 +3,7 @@ import {
   assertPreviewOnboardingOperation,
   buildPreviewDatabaseFingerprint,
   classifyOnboardingMigrationState,
+  hasBtgCredential,
 } from "../server/customerOnboarding/previewOnboardingOps.ts";
 
 const databaseUrl =
@@ -84,6 +85,21 @@ assert.throws(
       existingOnboardingTables: ["customer_contracts"],
     }),
   /ONBOARDING_MIGRATION_PARTIAL_STATE/,
+);
+
+assert.equal(
+  hasBtgCredential({
+    ROOMIX_BTG_ENABLED: "false",
+    BTG_ENABLED: "false",
+  }),
+  false,
+);
+assert.equal(
+  hasBtgCredential({
+    ROOMIX_BTG_ENABLED: "false",
+    BTG_CLIENT_ID: "sandbox-client",
+  }),
+  true,
 );
 
 console.log("customer-onboarding-preview-ops-smoke: ok");

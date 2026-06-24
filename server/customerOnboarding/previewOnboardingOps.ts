@@ -100,6 +100,14 @@ export const classifyOnboardingMigrationState = ({
   throw new PreviewOnboardingOperationError("ONBOARDING_MIGRATION_PARTIAL_STATE");
 };
 
+export const hasBtgCredential = (env: NodeJS.ProcessEnv) =>
+  Object.keys(env).some(
+    (key) =>
+      /^(BTG_|ROOMIX_BTG_)/.test(key) &&
+      !/ENABLED$/.test(key) &&
+      Boolean(env[key]),
+  );
+
 const queryRows = async <Row extends Record<string, unknown>>(
   queryable: Queryable,
   sql: string,
@@ -271,9 +279,7 @@ export const inspectPreviewOnboardingReadiness = async (
       stripeCredentialIsTest:
         Boolean(env.STRIPE_SECRET_KEY) && String(env.STRIPE_SECRET_KEY).startsWith("sk_test_"),
       btgEnabled: env.ROOMIX_BTG_ENABLED === "true",
-      btgCredentialPresent: Object.keys(env).some(
-        (key) => /^(BTG_|ROOMIX_BTG_)/.test(key) && key !== "ROOMIX_BTG_ENABLED" && Boolean(env[key]),
-      ),
+      btgCredentialPresent: hasBtgCredential(env),
       mercadoPagoEnabled: env.ROOMIX_MERCADOPAGO_ENABLED === "true",
       mercadoPagoCredentialPresent: Object.keys(env).some(
         (key) => /^MERCADO_PAGO_/.test(key) && Boolean(env[key]),

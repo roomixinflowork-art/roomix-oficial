@@ -212,6 +212,14 @@ import {
   dispatchApprovedAction,
   listApprovalActionCatalog,
 } from "./server/approvalDispatcher.ts";
+import {
+  createCustomerOnboardingService,
+  type CustomerOnboardingService,
+} from "./server/customerOnboarding/customerOnboardingService.ts";
+import {
+  CustomerOnboardingError,
+  type CustomerOnboardingInput,
+} from "./server/customerOnboarding/customerOnboardingContract.ts";
 
 dotenv.config();
 
@@ -239,6 +247,7 @@ let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
 let agentRecommendationsStore: AgentRecommendationsStore | null = null;
+let customerOnboardingService: CustomerOnboardingService | null = null;
 
 // Lifetime of a login MFA challenge. Short by design: the operator should have
 // their authenticator app open. Configurable but clamped (>=30s) in the store.
@@ -347,6 +356,11 @@ const getAgentAuditStore = () => {
 const getAgentRecommendationsStore = () => {
   agentRecommendationsStore ||= createConfiguredAgentRecommendationsStore();
   return agentRecommendationsStore;
+};
+
+const getCustomerOnboardingService = () => {
+  customerOnboardingService ||= createCustomerOnboardingService();
+  return customerOnboardingService;
 };
 
 const getAgentStoreDependencies = (): AgentStoreDependencies => ({
@@ -1275,6 +1289,12 @@ const closeAgentRecommendationsStore = async () => {
   agentRecommendationsStore = null;
 };
 
+const closeCustomerOnboardingService = async () => {
+  if (!customerOnboardingService) return;
+  await customerOnboardingService.close();
+  customerOnboardingService = null;
+};
+
 const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
@@ -1290,6 +1310,7 @@ const closeStores = async () => {
   await closeUsersPermissionsStore();
   await closeAgentAuditStore();
   await closeAgentRecommendationsStore();
+  await closeCustomerOnboardingService();
   // End the shared Postgres pool(s) last, after every store released its clients.
   await closeAllPostgresPools();
 };
@@ -3350,6 +3371,44 @@ export async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/auth/customer-activation/confirm",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.body?.token || "").trim();
+      const password = String(req.body?.password || "");
+      const policyError = validatePasswordPolicy(password);
+      if (policyError) {
+        sendError(res, 400, policyError);
+        return;
+      }
+      try {
+        const activated = await getCustomerOnboardingService().confirmActivation(
+          token,
+          makePasswordHash(password),
+        );
+        const authUser = await getAuthStore().buildAuthUser(activated.userId);
+        if (!authUser) {
+          sendError(res, 500, "CUSTOMER_ACTIVATION_CONTEXT_FAILED");
+          return;
+        }
+        res.json({ ok: true, user: safeAuthUser(authUser) });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        if (process.env.NODE_ENV !== "test") {
+          console.error(
+            "[CUSTOMER_ACTIVATION_ERROR]",
+            error instanceof Error ? error.name : "unknown",
+          );
+        }
+        sendError(res, 500, "CUSTOMER_ACTIVATION_FAILED");
+      }
+    }),
+  );
+
   app.get("/api/health", asyncRoute(async (_req, res) => {
     res.json({
       ok: true,
@@ -4514,6 +4573,96 @@ export async function startServer() {
         previousMfaEnabled: target.mfaEnabled,
       });
       res.json({ userId: targetUserId, mfaEnabled: false, reset: true });
+    }),
+  );
+
+  const customerOnboardingActor = (req: express.Request) => ({
+    userId: req.security!.actorUserId,
+    role: req.security!.securityRole,
+    ip: getClientIp(req),
+    userAgent: String(req.headers["user-agent"] || ""),
+  });
+
+  app.post(
+    "/api/platform/customer-onboarding",
+    requirePlatformSuperadmin("customer_account_create", "customer_onboarding"),
+    asyncRoute(async (req, res) => {
+      const idempotencyHeader = req.headers["idempotency-key"];
+      const idempotencyKey = Array.isArray(idempotencyHeader)
+        ? idempotencyHeader[0]
+        : String(idempotencyHeader || "");
+      try {
+        const result = await getCustomerOnboardingService().create(
+          (req.body || {}) as CustomerOnboardingInput,
+          idempotencyKey,
+          customerOnboardingActor(req),
+        );
+        recordAuditEvent(
+          req,
+          result.replayed ? "customer_account_create_replayed" : "customer_account_created",
+          "customer_onboarding",
+          result.onboarding.contract.id,
+          {
+            tenantId: result.onboarding.tenant.id,
+            propertyId: result.onboarding.property.id,
+            replayed: result.replayed,
+          },
+        );
+        res.status(result.replayed ? 200 : 201).json({ ok: true, onboarding: result.onboarding });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        if (process.env.NODE_ENV !== "test") {
+          console.error(
+            "[CUSTOMER_ONBOARDING_ERROR]",
+            error instanceof Error ? error.name : "unknown",
+          );
+        }
+        sendError(res, 500, "CUSTOMER_ONBOARDING_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/customer-onboarding/invites/:inviteId/resend",
+    requirePlatformSuperadmin("customer_invite_resend", "customer_activation_invite"),
+    asyncRoute(async (req, res) => {
+      try {
+        const invite = await getCustomerOnboardingService().resendInvite(
+          String(req.params.inviteId || ""),
+          customerOnboardingActor(req),
+          req.body?.expiresInHours,
+        );
+        res.status(201).json({ ok: true, invite });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendError(res, 500, "CUSTOMER_INVITE_RESEND_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/customer-onboarding/invites/:inviteId/revoke",
+    requirePlatformSuperadmin("customer_invite_revoke", "customer_activation_invite"),
+    asyncRoute(async (req, res) => {
+      try {
+        const invite = await getCustomerOnboardingService().revokeInvite(
+          String(req.params.inviteId || ""),
+          customerOnboardingActor(req),
+        );
+        res.json({ ok: true, invite });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendError(res, 500, "CUSTOMER_INVITE_REVOKE_FAILED");
+      }
     }),
   );
 

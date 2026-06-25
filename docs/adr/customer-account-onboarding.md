@@ -66,6 +66,11 @@ Account creation does not call Stripe or BTG and never charges automatically.
 The local subscription, billing account and invoice are created with external
 financial status `pending_external_provider`; the invoice remains `draft`.
 
+The onboarding migration carries only the additive billing schema used by this
+transaction: `billing_accounts`, `subscriptions.billing_account_id`,
+`billing_invoices.subscription_id` and `invoice_lines`. It does not include
+provider routes, credentials, webhooks, reconciliation workers or billing UI.
+
 Existing Stripe webhook verification, idempotency and reconciliation remain
 the integration path when external billing is explicitly enabled. BTG
 capabilities remain gated by their existing feature and credential checks.

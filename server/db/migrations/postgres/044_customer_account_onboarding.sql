@@ -1,32 +1,55 @@
 -- Customer account onboarding foundation.
--- Additive only: no destructive changes, no backfill beyond account_type labels.
+-- Additive only. Migration 043 owns users.account_type.
+--
+-- Onboarding persists the initial subscription, billing account and invoice in
+-- the same transaction. These are the only billing schema dependencies needed;
+-- no Stripe, BTG or payment-provider tables are required.
+CREATE TABLE IF NOT EXISTS billing_accounts (
+  id              TEXT PRIMARY KEY,
+  tenant_id       TEXT,
+  organization_id TEXT,
+  legal_name      TEXT,
+  tax_id          TEXT,
+  currency        TEXT NOT NULL DEFAULT 'BRL',
+  status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+  metadata_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at      TIMESTAMPTZ
+);
 
-ALTER TABLE users ADD COLUMN IF NOT EXISTS account_type TEXT;
+CREATE INDEX IF NOT EXISTS idx_billing_accounts_tenant
+  ON billing_accounts (tenant_id);
 
-UPDATE users
-   SET account_type = CASE
-     WHEN security_role = 'SUPER_ADMIN_ROOMIX' THEN 'SUPER_ADMIN'
-     WHEN security_role = 'TENANT_OWNER' THEN 'OWNER'
-     ELSE 'CUSTOMER'
-   END
- WHERE account_type IS NULL;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_account_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_subscriptions_billing_account
+  ON subscriptions (billing_account_id);
 
-ALTER TABLE users ALTER COLUMN account_type SET DEFAULT 'CUSTOMER';
-ALTER TABLE users ALTER COLUMN account_type SET NOT NULL;
+ALTER TABLE billing_invoices ADD COLUMN IF NOT EXISTS subscription_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_billing_invoices_subscription
+  ON billing_invoices (subscription_id);
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-      FROM pg_constraint
-     WHERE conname = 'users_account_type_check'
-       AND conrelid = 'users'::regclass
-  ) THEN
-    ALTER TABLE users
-      ADD CONSTRAINT users_account_type_check
-      CHECK (account_type IN ('CUSTOMER', 'DEMO', 'EMPLOYEE', 'SUPER_ADMIN', 'OWNER'));
-  END IF;
-END $$;
+CREATE TABLE IF NOT EXISTS invoice_lines (
+  id              TEXT PRIMARY KEY,
+  invoice_id      TEXT NOT NULL,
+  tenant_id       TEXT NOT NULL,
+  organization_id TEXT,
+  property_id     TEXT,
+  kind            TEXT NOT NULL DEFAULT 'plan'
+    CHECK (kind IN ('plan', 'addon', 'adjustment', 'discount')),
+  description     TEXT NOT NULL,
+  quantity        NUMERIC(12, 2) NOT NULL DEFAULT 1,
+  unit_amount     NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  amount          NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  currency        TEXT NOT NULL DEFAULT 'BRL',
+  metadata_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_lines_invoice
+  ON invoice_lines (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_lines_tenant
+  ON invoice_lines (tenant_id);
 
 -- Login is email-based before tenant context exists. Ambiguous active emails
 -- are therefore unsafe across tenants and are rejected at schema level.

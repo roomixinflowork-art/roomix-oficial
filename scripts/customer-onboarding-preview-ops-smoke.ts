@@ -72,6 +72,8 @@ assert.equal(
       "customer_contracts",
       "customer_onboarding_operations",
       "subscription_items",
+      "billing_accounts",
+      "invoice_lines",
     ],
   }),
   "applied",

@@ -13,16 +13,27 @@ const ONBOARDING_TABLES = [
   "customer_onboarding_operations",
   "subscription_items",
 ] as const;
-const PREREQUISITE_TABLES = [
+const MIGRATION_TABLES = [
+  ...ONBOARDING_TABLES,
   "billing_accounts",
-  "billing_invoices",
   "invoice_lines",
+] as const;
+const PREREQUISITE_TABLES = [
+  "billing_invoices",
   "organizations",
   "properties",
   "subscriptions",
   "tenants",
   "user_property_access",
   "users",
+] as const;
+const PREREQUISITE_COLUMNS = [
+  { tableName: "users", columnName: "account_type" },
+] as const;
+const MIGRATION_COLUMNS = [
+  ...PREREQUISITE_COLUMNS,
+  { tableName: "subscriptions", columnName: "billing_account_id" },
+  { tableName: "billing_invoices", columnName: "subscription_id" },
 ] as const;
 
 type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
@@ -90,7 +101,7 @@ export const classifyOnboardingMigrationState = ({
   supabaseLedgerApplied,
   existingOnboardingTables,
 }: MigrationStateInput): "pending" | "applied" => {
-  const allTablesExist = ONBOARDING_TABLES.every((table) =>
+  const allTablesExist = MIGRATION_TABLES.every((table) =>
     existingOnboardingTables.includes(table),
   );
   const anyTableExists = existingOnboardingTables.length > 0;
@@ -134,11 +145,30 @@ const readMigrationState = async (queryable: Queryable) => {
          AND relation.relname = ANY($1::text[])
        ORDER BY relation.relname
     `,
-    [[...ONBOARDING_TABLES, ...PREREQUISITE_TABLES]],
+    [[...MIGRATION_TABLES, ...PREREQUISITE_TABLES]],
   );
   const existingTables = tables.map((row) => row.table_name);
   const existingOnboardingTables = existingTables.filter((table) =>
-    ONBOARDING_TABLES.includes(table as (typeof ONBOARDING_TABLES)[number]),
+    MIGRATION_TABLES.includes(table as (typeof MIGRATION_TABLES)[number]),
+  );
+  const columns = await queryRows<{ table_name: string; column_name: string }>(
+    queryable,
+    `
+      SELECT table_name, column_name
+        FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND (table_name, column_name) IN (
+           SELECT * FROM unnest($1::text[], $2::text[])
+         )
+       ORDER BY table_name, column_name
+    `,
+    [
+      MIGRATION_COLUMNS.map((column) => column.tableName),
+      MIGRATION_COLUMNS.map((column) => column.columnName),
+    ],
+  );
+  const existingColumns = columns.map(
+    (column) => `${column.table_name}.${column.column_name}`,
   );
 
   const appLedgerApplied = appMigrations.some(
@@ -152,10 +182,14 @@ const readMigrationState = async (queryable: Queryable) => {
     appMigrations: appMigrations.map((migration) => migration.version),
     supabaseMigrations,
     existingTables,
+    existingColumns,
     existingOnboardingTables,
     prerequisiteTablesMissing: PREREQUISITE_TABLES.filter(
       (table) => !existingTables.includes(table),
     ),
+    prerequisiteColumnsMissing: PREREQUISITE_COLUMNS.filter(
+      (column) => !existingColumns.includes(`${column.tableName}.${column.columnName}`),
+    ).map((column) => `${column.tableName}.${column.columnName}`),
     appLedgerApplied,
     supabaseLedgerApplied,
     state: classifyOnboardingMigrationState({
@@ -222,7 +256,7 @@ export const inspectPreviewOnboardingReadiness = async (
        GROUP BY relation.relname, relation.relrowsecurity, relation.relforcerowsecurity
        ORDER BY relation.relname
     `,
-    [[...ONBOARDING_TABLES]],
+    [[...MIGRATION_TABLES]],
   );
   const constraints = await queryRows<{
     table_name: string;
@@ -238,7 +272,7 @@ export const inspectPreviewOnboardingReadiness = async (
          AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE', 'CHECK')
        ORDER BY table_name, constraint_type, constraint_name
     `,
-    [[...ONBOARDING_TABLES]],
+    [[...MIGRATION_TABLES]],
   );
   const indexes = await queryRows<{ table_name: string; index_name: string }>(
     pool,
@@ -249,11 +283,16 @@ export const inspectPreviewOnboardingReadiness = async (
          AND tablename = ANY($1::text[])
        ORDER BY tablename, indexname
     `,
-    [[...ONBOARDING_TABLES]],
+    [[...MIGRATION_TABLES]],
   );
 
   return {
     environment: "preview",
+    runtime: {
+      vercelEnvironment: env.VERCEL_ENV || "local",
+      nodeEnvironment: env.NODE_ENV || "development",
+      databaseProvider: env.ROOMIX_DATABASE_PROVIDER || "unconfigured",
+    },
     database: buildPreviewDatabaseFingerprint(databaseUrl),
     role: {
       fingerprint: fingerprint(role.current_user),
@@ -307,7 +346,10 @@ export const applyPreviewOnboardingMigration = async (
       readiness: before,
     };
   }
-  if (before.migration.prerequisiteTablesMissing.length > 0) {
+  if (
+    before.migration.prerequisiteTablesMissing.length > 0 ||
+    before.migration.prerequisiteColumnsMissing.length > 0
+  ) {
     throw new PreviewOnboardingOperationError("ONBOARDING_MIGRATION_PREREQUISITES_MISSING");
   }
 

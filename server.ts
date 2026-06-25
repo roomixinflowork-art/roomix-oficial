@@ -3492,6 +3492,7 @@ export async function startServer() {
       ok: true,
       status: "ok",
       mode: process.env.NODE_ENV || "development",
+      vercelEnvironment: process.env.VERCEL_ENV || "local",
       channelMode: process.env.CHANNEL_MANAGER_MODE || "mock",
       databaseProvider: getSafeDatabaseProvider(),
       timestamp: new Date().toISOString(),

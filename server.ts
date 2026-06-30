@@ -147,6 +147,7 @@ import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
 import { closeAllPostgresPools, getDatabaseProvider } from "./server/db/database.ts";
+import { createRuntimeDbFingerprintHandler } from "./server/runtimeDbFingerprintDiagnostic.ts";
 import {
   getPasswordResetStore,
   makeScryptHash as makePasswordHash,
@@ -3361,6 +3362,13 @@ export async function startServer() {
       outbox: await directChannelOutbox.getStats(),
     });
   }));
+
+  app.get(
+    "/api/internal/runtime-db-fingerprint",
+    createRuntimeDbFingerprintHandler({
+      audit: (req) => recordAuditEvent(req, "runtime_diagnostic_accessed", "runtime_diagnostic"),
+    }),
+  );
 
   // --- Internal cron endpoints (Vercel Cron) ----------------------------------
   // In serverless mode the in-process setInterval workers do NOT run (see the

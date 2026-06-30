@@ -77,6 +77,7 @@
     "internal-access:test": "tsx scripts/internal-access-entitlement-smoke.ts",
     "platform:console:bootstrap": "tsx scripts/platform-console-bootstrap.ts",
     "operational:hardening:test": "tsx scripts/operational-hardening-smoke.ts",
+    "runtime:diagnostic:test": "tsx scripts/runtime-db-fingerprint-diagnostic-smoke.ts",
     "fnrh:test": "tsx scripts/fnrh-smoke.ts",
     "fnrh:staging:qa-user": "tsx scripts/fnrh-staging-qa-user.ts",
     "db:postgres:test": "tsx scripts/db-postgres-readiness.ts",

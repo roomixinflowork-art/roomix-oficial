@@ -14,7 +14,7 @@ export type RuntimeDiagnosticEnvironment = Partial<Pick<
 
 type RuntimeDiagnosticOptions = {
   environment?: RuntimeDiagnosticEnvironment;
-  audit: (request: Request) => void;
+  audit: (request: Request) => Promise<void> | void;
   rateLimit?: {
     windowMs: number;
     max: number;
@@ -43,8 +43,8 @@ export const buildRuntimeDatabaseFingerprint = (databaseUrl: string) => {
 
   const hostname = parsed.hostname.toLowerCase();
   const port = parsed.port || "5432";
-  const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
   const username = decodeURIComponent(parsed.username);
+  const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, "")) || username;
   const projectIdentity = extractProjectIdentity(username, hostname);
   const canonicalIdentity = JSON.stringify({
     protocol: "postgresql",
@@ -63,12 +63,9 @@ const requestKey = (request: Request) =>
     .trim();
 
 const constantTimeMatch = (candidate: string, reference: string) => {
-  const candidateBuffer = Buffer.from(candidate);
-  const referenceBuffer = Buffer.from(reference);
-  return (
-    candidateBuffer.length === referenceBuffer.length &&
-    crypto.timingSafeEqual(candidateBuffer, referenceBuffer)
-  );
+  const candidateDigest = crypto.createHash("sha256").update(candidate).digest();
+  const referenceDigest = crypto.createHash("sha256").update(reference).digest();
+  return crypto.timingSafeEqual(candidateDigest, referenceDigest);
 };
 
 export const createRuntimeDbFingerprintHandler = ({
@@ -78,7 +75,7 @@ export const createRuntimeDbFingerprintHandler = ({
 }: RuntimeDiagnosticOptions): RequestHandler => {
   const buckets = new Map<string, RateBucket>();
 
-  return (request, response) => {
+  return async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
 
     const now = Date.now();
@@ -101,11 +98,8 @@ export const createRuntimeDbFingerprintHandler = ({
     const configuredSecret = String(environment.ROOMIX_RUNTIME_DIAGNOSTIC_SECRET || "");
     const authorization = String(request.headers.authorization || "");
     const candidate = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-    if (
-      !enabled ||
-      configuredSecret.length < 32 ||
-      !constantTimeMatch(candidate, configuredSecret)
-    ) {
+    const secretMatches = constantTimeMatch(candidate, configuredSecret);
+    if (!enabled || configuredSecret.length < 32 || !secretMatches) {
       response.status(404).json({ error: "NOT_FOUND" });
       return;
     }
@@ -113,7 +107,7 @@ export const createRuntimeDbFingerprintHandler = ({
     try {
       const databaseUrl = String(environment.DATABASE_URL || "");
       const databaseFingerprint = buildRuntimeDatabaseFingerprint(databaseUrl);
-      audit(request);
+      await audit(request);
       response.json({
         vercelEnvironment: ["preview", "production", "development"].includes(
           String(environment.VERCEL_ENV || ""),

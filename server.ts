@@ -3366,7 +3366,10 @@ export async function startServer() {
   app.get(
     "/api/internal/runtime-db-fingerprint",
     createRuntimeDbFingerprintHandler({
-      audit: (req) => recordAuditEvent(req, "runtime_diagnostic_accessed", "runtime_diagnostic"),
+      audit: async (req) => {
+        await recordPersistentAudit(req, "runtime_diagnostic_accessed", "runtime_diagnostic");
+        recordAuditEvent(req, "runtime_diagnostic_accessed", "runtime_diagnostic");
+      },
     }),
   );
 

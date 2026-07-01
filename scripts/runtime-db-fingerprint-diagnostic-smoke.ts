@@ -17,6 +17,12 @@ assert.equal(
   "passwords and connection parameters must not affect the canonical database identity",
 );
 
+assert.notEqual(
+  buildRuntimeDatabaseFingerprint("postgresql://first_user:secret@shared.invalid"),
+  buildRuntimeDatabaseFingerprint("postgresql://second_user:secret@shared.invalid"),
+  "a missing pathname must use PostgreSQL's username database default",
+);
+
 const buildEnvironment = (
   overrides: Partial<RuntimeDiagnosticEnvironment> = {},
 ): RuntimeDiagnosticEnvironment => ({
@@ -39,7 +45,9 @@ const withServer = async (
     "/api/internal/runtime-db-fingerprint",
     createRuntimeDbFingerprintHandler({
       environment,
-      audit: () => auditEvents.push("runtime_diagnostic_accessed"),
+      audit: () => {
+        auditEvents.push("runtime_diagnostic_accessed");
+      },
       rateLimit: { windowMs: 60_000, max: 5 },
     }),
   );

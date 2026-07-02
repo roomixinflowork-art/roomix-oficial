@@ -146,8 +146,13 @@ import { buildAgentModuleCoverageReport } from "./server/agents/moduleCoverage.t
 import { runRoomixAgentChat } from "./server/agents/orchestrator.ts";
 import { getPublicLlmConfig, runAgentReasoning } from "./server/agents/llmProvider.ts";
 import type { AgentAuditStore, AgentStoreDependencies } from "./server/agents/types.ts";
-import { closeAllPostgresPools, getDatabaseProvider } from "./server/db/database.ts";
-import { createRuntimeDbFingerprintHandler } from "./server/runtimeDbFingerprintDiagnostic.ts";
+import {
+  closeAllPostgresPools,
+  closePostgresPool,
+  getDatabaseProvider,
+  getMigrationDatabaseUrl,
+  openOwnedPostgresPool,
+} from "./server/db/database.ts";
 import {
   getPasswordResetStore,
   makeScryptHash as makePasswordHash,
@@ -206,6 +211,11 @@ import {
   unlockedAdvancedReportsForPlan,
 } from "./server/planGates.ts";
 import {
+  PreviewOnboardingOperationError,
+  applyPreviewOnboardingMigration,
+  inspectPreviewOnboardingReadiness,
+} from "./server/customerOnboarding/previewOnboardingOps.ts";
+import {
   extractServiceToken,
   resolveAgentServicePrincipal,
 } from "./server/agentServicePrincipal.ts";
@@ -213,6 +223,14 @@ import {
   dispatchApprovedAction,
   listApprovalActionCatalog,
 } from "./server/approvalDispatcher.ts";
+import {
+  createCustomerOnboardingService,
+  type CustomerOnboardingService,
+} from "./server/customerOnboarding/customerOnboardingService.ts";
+import {
+  CustomerOnboardingError,
+  type CustomerOnboardingInput,
+} from "./server/customerOnboarding/customerOnboardingContract.ts";
 
 dotenv.config();
 
@@ -240,6 +258,7 @@ let usersPermissionsStore: UsersPermissionsStore | null = null;
 let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
 let agentRecommendationsStore: AgentRecommendationsStore | null = null;
+let customerOnboardingService: CustomerOnboardingService | null = null;
 
 // Lifetime of a login MFA challenge. Short by design: the operator should have
 // their authenticator app open. Configurable but clamped (>=30s) in the store.
@@ -348,6 +367,11 @@ const getAgentAuditStore = () => {
 const getAgentRecommendationsStore = () => {
   agentRecommendationsStore ||= createConfiguredAgentRecommendationsStore();
   return agentRecommendationsStore;
+};
+
+const getCustomerOnboardingService = () => {
+  customerOnboardingService ||= createCustomerOnboardingService();
+  return customerOnboardingService;
 };
 
 const getAgentStoreDependencies = (): AgentStoreDependencies => ({
@@ -1276,6 +1300,12 @@ const closeAgentRecommendationsStore = async () => {
   agentRecommendationsStore = null;
 };
 
+const closeCustomerOnboardingService = async () => {
+  if (!customerOnboardingService) return;
+  await customerOnboardingService.close();
+  customerOnboardingService = null;
+};
+
 const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
@@ -1291,6 +1321,7 @@ const closeStores = async () => {
   await closeUsersPermissionsStore();
   await closeAgentAuditStore();
   await closeAgentRecommendationsStore();
+  await closeCustomerOnboardingService();
   // End the shared Postgres pool(s) last, after every store released its clients.
   await closeAllPostgresPools();
 };
@@ -3351,27 +3382,123 @@ export async function startServer() {
     }),
   );
 
+  app.post(
+    "/api/auth/customer-activation/confirm",
+    loginRateLimiter,
+    asyncRoute(async (req, res) => {
+      const token = String(req.body?.token || "").trim();
+      const password = String(req.body?.password || "");
+      const policyError = validatePasswordPolicy(password);
+      if (policyError) {
+        sendError(res, 400, policyError);
+        return;
+      }
+      try {
+        const activated = await getCustomerOnboardingService().confirmActivation(
+          token,
+          makePasswordHash(password),
+        );
+        const authUser = await getAuthStore().buildAuthUser(activated.userId);
+        if (!authUser) {
+          sendError(res, 500, "CUSTOMER_ACTIVATION_CONTEXT_FAILED");
+          return;
+        }
+        res.json({ ok: true, user: safeAuthUser(authUser) });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        if (process.env.NODE_ENV !== "test") {
+          console.error(
+            "[CUSTOMER_ACTIVATION_ERROR]",
+            error instanceof Error ? error.name : "unknown",
+          );
+        }
+        sendError(res, 500, "CUSTOMER_ACTIVATION_FAILED");
+      }
+    }),
+  );
+
+  app.get(
+    "/api/internal/preview/customer-onboarding/readiness",
+    asyncRoute(async (_req, res) => {
+      if (process.env.VERCEL_ENV !== "preview") {
+        sendError(res, 404, "API_ROUTE_NOT_FOUND");
+        return;
+      }
+      const pool = openOwnedPostgresPool(getMigrationDatabaseUrl());
+      try {
+        res.json({
+          ok: true,
+          readiness: await inspectPreviewOnboardingReadiness(pool, process.env),
+        });
+      } catch (error) {
+        if (error instanceof PreviewOnboardingOperationError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        console.error(
+          "[PREVIEW_ONBOARDING_READINESS_ERROR]",
+          error instanceof Error ? error.name : "unknown",
+        );
+        sendError(res, 500, "PREVIEW_ONBOARDING_READINESS_FAILED");
+      } finally {
+        await closePostgresPool(pool);
+      }
+    }),
+  );
+
+  app.post(
+    "/api/internal/preview/customer-onboarding/migrate",
+    asyncRoute(async (req, res) => {
+      if (process.env.VERCEL_ENV !== "preview") {
+        sendError(res, 404, "API_ROUTE_NOT_FOUND");
+        return;
+      }
+      const pool = openOwnedPostgresPool(getMigrationDatabaseUrl());
+      try {
+        const migrationPath = path.join(
+          process.cwd(),
+          "supabase",
+          "migrations",
+          "20260624114119_044_customer_account_onboarding.sql",
+        );
+        const result = await applyPreviewOnboardingMigration(
+          pool,
+          process.env,
+          String(req.get("x-roomix-preview-onboarding-secret") || ""),
+          fs.readFileSync(migrationPath, "utf8"),
+        );
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        if (error instanceof PreviewOnboardingOperationError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        console.error(
+          "[PREVIEW_ONBOARDING_MIGRATION_ERROR]",
+          error instanceof Error ? error.name : "unknown",
+        );
+        sendError(res, 500, "PREVIEW_ONBOARDING_MIGRATION_FAILED");
+      } finally {
+        await closePostgresPool(pool);
+      }
+    }),
+  );
+
   app.get("/api/health", asyncRoute(async (_req, res) => {
     res.json({
       ok: true,
       status: "ok",
       mode: process.env.NODE_ENV || "development",
+      vercelEnvironment: process.env.VERCEL_ENV || "local",
       channelMode: process.env.CHANNEL_MANAGER_MODE || "mock",
       databaseProvider: getSafeDatabaseProvider(),
       timestamp: new Date().toISOString(),
       outbox: await directChannelOutbox.getStats(),
     });
   }));
-
-  app.get(
-    "/api/internal/runtime-db-fingerprint",
-    createRuntimeDbFingerprintHandler({
-      audit: async (req) => {
-        await recordPersistentAudit(req, "runtime_diagnostic_accessed", "runtime_diagnostic");
-        recordAuditEvent(req, "runtime_diagnostic_accessed", "runtime_diagnostic");
-      },
-    }),
-  );
 
   // --- Internal cron endpoints (Vercel Cron) ----------------------------------
   // In serverless mode the in-process setInterval workers do NOT run (see the
@@ -4525,6 +4652,96 @@ export async function startServer() {
         previousMfaEnabled: target.mfaEnabled,
       });
       res.json({ userId: targetUserId, mfaEnabled: false, reset: true });
+    }),
+  );
+
+  const customerOnboardingActor = (req: express.Request) => ({
+    userId: req.security!.actorUserId,
+    role: req.security!.securityRole,
+    ip: getClientIp(req),
+    userAgent: String(req.headers["user-agent"] || ""),
+  });
+
+  app.post(
+    "/api/platform/customer-onboarding",
+    requirePlatformSuperadmin("customer_account_create", "customer_onboarding"),
+    asyncRoute(async (req, res) => {
+      const idempotencyHeader = req.headers["idempotency-key"];
+      const idempotencyKey = Array.isArray(idempotencyHeader)
+        ? idempotencyHeader[0]
+        : String(idempotencyHeader || "");
+      try {
+        const result = await getCustomerOnboardingService().create(
+          (req.body || {}) as CustomerOnboardingInput,
+          idempotencyKey,
+          customerOnboardingActor(req),
+        );
+        recordAuditEvent(
+          req,
+          result.replayed ? "customer_account_create_replayed" : "customer_account_created",
+          "customer_onboarding",
+          result.onboarding.contract.id,
+          {
+            tenantId: result.onboarding.tenant.id,
+            propertyId: result.onboarding.property.id,
+            replayed: result.replayed,
+          },
+        );
+        res.status(result.replayed ? 200 : 201).json({ ok: true, onboarding: result.onboarding });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        if (process.env.NODE_ENV !== "test") {
+          console.error(
+            "[CUSTOMER_ONBOARDING_ERROR]",
+            error instanceof Error ? error.name : "unknown",
+          );
+        }
+        sendError(res, 500, "CUSTOMER_ONBOARDING_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/customer-onboarding/invites/:inviteId/resend",
+    requirePlatformSuperadmin("customer_invite_resend", "customer_activation_invite"),
+    asyncRoute(async (req, res) => {
+      try {
+        const invite = await getCustomerOnboardingService().resendInvite(
+          String(req.params.inviteId || ""),
+          customerOnboardingActor(req),
+          req.body?.expiresInHours,
+        );
+        res.status(201).json({ ok: true, invite });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendError(res, 500, "CUSTOMER_INVITE_RESEND_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/platform/customer-onboarding/invites/:inviteId/revoke",
+    requirePlatformSuperadmin("customer_invite_revoke", "customer_activation_invite"),
+    asyncRoute(async (req, res) => {
+      try {
+        const invite = await getCustomerOnboardingService().revokeInvite(
+          String(req.params.inviteId || ""),
+          customerOnboardingActor(req),
+        );
+        res.json({ ok: true, invite });
+      } catch (error) {
+        if (error instanceof CustomerOnboardingError) {
+          sendError(res, error.status, error.code);
+          return;
+        }
+        sendError(res, 500, "CUSTOMER_INVITE_REVOKE_FAILED");
+      }
     }),
   );
 

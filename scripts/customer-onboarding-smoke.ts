@@ -255,7 +255,7 @@ try {
     "idempotency-key": idempotencyKey,
   };
 
-  const created = await expectJson<{ ok: true; onboarding: any }>(
+  const created = await expectJson<{ ok: true; onboarding: any; channelManagerProvisioning: any }>(
     await api("/api/platform/customer-onboarding", {
       method: "POST",
       headers: createHeaders,
@@ -275,6 +275,8 @@ try {
     created.onboarding.billing.contractedChannels.map((channel: any) => channel.code),
     ["booking", "decolar"],
   );
+  assert.equal(created.channelManagerProvisioning.status, "synced");
+  assert.deepEqual(created.channelManagerProvisioning.enabledChannels, ["BOOKING"]);
   assert.equal(created.onboarding.billing.recurringDiscountTotal, 50);
   assert.equal(created.onboarding.billing.recurringTotal, 881);
   assert.equal(created.onboarding.billing.firstInvoiceTotal, 2381);
@@ -285,7 +287,7 @@ try {
   assert(created.onboarding.invite.activationLink.includes("activation-token="), "activation link must contain one-time token param");
   assert(!created.onboarding.invite.activationTokenHash, "token hash must not be returned");
 
-  const retried = await expectJson<{ ok: true; onboarding: any }>(
+  const retried = await expectJson<{ ok: true; onboarding: any; channelManagerProvisioning: any }>(
     await api("/api/platform/customer-onboarding", {
       method: "POST",
       headers: createHeaders,
@@ -297,6 +299,7 @@ try {
   assert.equal(retried.onboarding.tenant.id, created.onboarding.tenant.id, "same idempotency key must return same tenant");
   assert.equal(retried.onboarding.property.id, created.onboarding.property.id, "same idempotency key must return same property");
   assert.equal(retried.onboarding.invite.activationLink, created.onboarding.invite.activationLink, "same idempotency key must preserve activation link");
+  assert.equal(retried.channelManagerProvisioning.status, "skipped", "idempotent replay must not reprovision Channel Manager");
 
   await expectJson(
     await api("/api/platform/customer-onboarding", {

@@ -4928,6 +4928,32 @@ export async function startServer() {
     userAgent: String(req.headers["user-agent"] || ""),
   });
 
+  const CUSTOMER_ONBOARDING_CM_CHANNELS: Record<string, string> = {
+    booking: "BOOKING",
+    airbnb: "AIRBNB",
+    expedia: "EXPEDIA",
+    hostelworld: "HOSTELWORLD",
+  };
+
+  const recordCustomerOnboardingCmAudit = async (
+    req: express.Request,
+    eventType: string,
+    propertyId: string,
+    metadata: Record<string, unknown>,
+  ) => {
+    try {
+      await recordPersistentAudit(req, eventType, "property", propertyId, metadata);
+      recordAuditEvent(req, eventType, "property", propertyId, metadata);
+    } catch (error) {
+      if (process.env.NODE_ENV !== "test") {
+        console.error(
+          "[CUSTOMER_ONBOARDING_CM_AUDIT_ERROR]",
+          error instanceof Error ? error.name : "unknown",
+        );
+      }
+    }
+  };
+
   app.post(
     "/api/platform/customer-onboarding",
     requirePlatformSuperadmin("customer_account_create", "customer_onboarding"),
@@ -4953,7 +4979,107 @@ export async function startServer() {
             replayed: result.replayed,
           },
         );
-        res.status(result.replayed ? 200 : 201).json({ ok: true, onboarding: result.onboarding });
+
+        let channelManagerProvisioning:
+          | {
+              status: "synced" | "failed" | "skipped";
+              at: string;
+              externalPropertyId: string;
+              enabledChannels: string[];
+              error?: string;
+            }
+          | null = null;
+
+        const externalPropertyId = `ROOMIX-${result.onboarding.property.id.toUpperCase()}`;
+        const enabledChannels = Array.from(
+          new Set(
+            (result.onboarding.billing.contractedChannels || [])
+              .filter((channel) => channel.externalIntegration)
+              .map((channel) => CUSTOMER_ONBOARDING_CM_CHANNELS[channel.code])
+              .filter((channel): channel is string => Boolean(channel)),
+          ),
+        );
+
+        if (result.replayed) {
+          channelManagerProvisioning = {
+            status: "skipped",
+            at: new Date().toISOString(),
+            externalPropertyId,
+            enabledChannels,
+          };
+        } else {
+          try {
+            await channelManagerClient.provisionProperty({
+              tenantId: result.onboarding.tenant.id,
+              externalWorkspaceId: buildChannelManagerExternalWorkspaceId(result.onboarding.tenant.id),
+              externalAccountId: result.onboarding.organization.id,
+              externalPropertyId,
+              internalPropertyCode: result.onboarding.property.code || result.onboarding.property.id,
+              propertyName: result.onboarding.property.name,
+              ownerName: result.onboarding.adminUser.name,
+              city: String((req.body?.property?.city || req.body?.organization?.city || "") as string),
+              state: String((req.body?.property?.state || "") as string),
+              country: String((req.body?.property?.country || req.body?.organization?.country || "") as string),
+              propertyType: String((req.body?.organization?.propertyType || "ROOMIX SaaS Property") as string),
+              units: [],
+              enabledChannels,
+              metadata: {
+                source: "customer_onboarding",
+                onboardingContractId: result.onboarding.contract.id,
+                billingSubscriptionId: result.onboarding.billing.subscriptionId,
+                contractedChannels: result.onboarding.billing.contractedChannels.map((channel) => ({
+                  code: channel.code,
+                  label: channel.label,
+                  externalIntegration: channel.externalIntegration,
+                })),
+              },
+            });
+            channelManagerProvisioning = {
+              status: "synced",
+              at: new Date().toISOString(),
+              externalPropertyId,
+              enabledChannels,
+            };
+            await recordCustomerOnboardingCmAudit(
+              req,
+              "customer_account_channel_manager_provisioned",
+              result.onboarding.property.id,
+              {
+                tenantId: result.onboarding.tenant.id,
+                propertyId: result.onboarding.property.id,
+                externalPropertyId,
+                enabledChannels,
+              },
+            );
+          } catch (error) {
+            const cmError = error instanceof Error ? error.message : "CHANNEL_MANAGER_UNAVAILABLE";
+            channelManagerProvisioning = {
+              status: "failed",
+              at: new Date().toISOString(),
+              externalPropertyId,
+              enabledChannels,
+              error: cmError,
+            };
+            await recordCustomerOnboardingCmAudit(
+              req,
+              "customer_account_channel_manager_delayed",
+              result.onboarding.property.id,
+              {
+                tenantId: result.onboarding.tenant.id,
+                propertyId: result.onboarding.property.id,
+                externalPropertyId,
+                enabledChannels,
+                cmError,
+              },
+            );
+          }
+        }
+
+        res.status(result.replayed ? 200 : 201).json({
+          ok: true,
+          onboarding: result.onboarding,
+          channelManagerProvisioning,
+        });
       } catch (error) {
         if (error instanceof CustomerOnboardingError) {
           sendError(res, error.status, error.code);

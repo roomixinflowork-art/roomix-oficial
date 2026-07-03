@@ -263,6 +263,7 @@ let customerOnboardingService: CustomerOnboardingService | null = null;
 // Lifetime of a login MFA challenge. Short by design: the operator should have
 // their authenticator app open. Configurable but clamped (>=30s) in the store.
 const MFA_LOGIN_CHALLENGE_TTL_SECONDS = Number(process.env.ROOMIX_MFA_CHALLENGE_TTL_SECONDS || 5 * 60);
+const MFA_ENROLLMENT_CHALLENGE_METHOD = "totp_enroll";
 
 const getAuthStore = () => {
   authStore ||= createConfiguredAuthStore();
@@ -2372,6 +2373,12 @@ export async function startServer() {
         return;
       }
       if (mfaRequirement === "enroll") {
+        const challenge = await store.createMfaChallenge({
+          userId: authUser.id,
+          tenantId: authUser.tenantId,
+          method: MFA_ENROLLMENT_CHALLENGE_METHOD,
+          ttlSeconds: MFA_LOGIN_CHALLENGE_TTL_SECONDS,
+        });
         await store.recordAudit({
           actorUserId: authUser.id,
           actorRole: authUser.securityRole,
@@ -2385,9 +2392,14 @@ export async function startServer() {
           ip,
           userAgent: String(req.headers["user-agent"] || ""),
         });
-        // Distinct code so the UI routes to enrollment instead of a dead-end.
-        // Still NOT a session — the operator must enroll first.
-        sendError(res, 403, "MFA_ENROLLMENT_REQUIRED");
+        // Distinct code so the UI routes to login-bound enrollment. Still NOT a
+        // session: only the setup/challenge endpoints accept this challenge, and
+        // the Console is mounted only after verify-setup succeeds.
+        res.status(403).json({
+          error: "MFA_ENROLLMENT_REQUIRED",
+          challengeId: challenge.id,
+          expiresAt: challenge.expiresAt.toISOString(),
+        });
         return;
       }
 
@@ -2611,6 +2623,260 @@ export async function startServer() {
         entityType: "auth",
         entityId: loggedInUser.id,
         metadata: { sessionId: session.sessionId, usedRecoveryCode },
+        ip,
+        userAgent,
+      });
+      res.json({ user: safeAuthUser(loggedInUser) });
+    }),
+  );
+
+  // --- MFA — setup required during login (PUBLIC, password-bound challenge) ---
+  //
+  // When ROOMIX_MFA_REQUIRED=true and a SUPER_ADMIN_ROOMIX has not enrolled
+  // yet, /api/auth/login cannot issue a full session. Instead it creates a
+  // short-lived `totp_enroll` challenge. The two endpoints below are the only
+  // public path that accepts that challenge: first to render setup material,
+  // then to confirm the operator's TOTP and issue the real session.
+  app.post(
+    "/api/auth/mfa/enroll-login",
+    mfaVerifyRateLimiter,
+    asyncRoute(async (req, res) => {
+      const challengeId = String(req.body?.challengeId || "").trim();
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+      if (!challengeId) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const challenge = await store.getMfaChallenge(challengeId);
+      if (
+        !challenge ||
+        challenge.method !== MFA_ENROLLMENT_CHALLENGE_METHOD ||
+        challenge.status !== "pending" ||
+        challenge.consumedAt
+      ) {
+        await store.recordAudit({
+          action: "mfa_enroll_login_failed",
+          entityType: "auth_mfa_challenge",
+          severity: "warning",
+          metadata: { reason: "challenge_invalid" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.expiresAt.getTime() <= Date.now()) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_enroll_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "challenge_expired" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      const authUser = await store.buildAuthUser(challenge.userId);
+      if (!authUser || authUser.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      const currentSecret = await store.getMfaSecret(challenge.userId);
+      if (currentSecret?.mfaEnabled) {
+        sendError(res, 409, "MFA_ALREADY_ENABLED");
+        return;
+      }
+
+      const secret = generateTotpSecret();
+      const otpauthUri = buildOtpAuthUri({ email: authUser.email, secret });
+      const recovery = generateRecoveryCodes(10);
+      await store.setPendingMfaSecret(authUser.id, encryptField(secret));
+      await store.recordAudit({
+        actorUserId: authUser.id,
+        actorRole: authUser.securityRole,
+        tenantId: authUser.tenantId,
+        organizationId: authUser.organizationId,
+        propertyId: authUser.activePropertyId,
+        action: "mfa_enroll_started",
+        entityType: "auth_mfa",
+        entityId: authUser.id,
+        metadata: { method: "totp", flow: "login_enforcement" },
+        ip,
+        userAgent,
+      });
+
+      res.json({
+        method: "totp",
+        secret,
+        otpauthUri,
+        recoveryCodes: recovery.plain,
+        recoveryCodeHashes: recovery.hashes,
+        challengeId: challenge.id,
+        expiresAt: challenge.expiresAt.toISOString(),
+      });
+    }),
+  );
+
+  app.post(
+    "/api/auth/mfa/verify-setup-login",
+    mfaVerifyRateLimiter,
+    asyncRoute(async (req, res) => {
+      const challengeId = String(req.body?.challengeId || "").trim();
+      const code = String(req.body?.code || "").trim();
+      const recoveryCodeHashes = Array.isArray(req.body?.recoveryCodeHashes)
+        ? (req.body.recoveryCodeHashes as unknown[]).filter((v): v is string => typeof v === "string")
+        : [];
+      const ip = getClientIp(req);
+      const userAgent = String(req.headers["user-agent"] || "");
+      if (!challengeId || !code) {
+        sendError(res, 400, "MFA_INPUT_INVALID");
+        return;
+      }
+
+      let store: PersistentAuthStore;
+      try {
+        store = getAuthStore();
+      } catch {
+        sendError(res, 503, "AUTH_DATABASE_NOT_READY");
+        return;
+      }
+
+      const challenge = await store.getMfaChallenge(challengeId);
+      if (
+        !challenge ||
+        challenge.method !== MFA_ENROLLMENT_CHALLENGE_METHOD ||
+        challenge.status !== "pending" ||
+        challenge.consumedAt
+      ) {
+        await store.recordAudit({
+          action: "mfa_verify_setup_login_failed",
+          entityType: "auth_mfa_challenge",
+          severity: "warning",
+          metadata: { reason: "challenge_invalid" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.expiresAt.getTime() <= Date.now()) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_verify_setup_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "challenge_expired" },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+      if (challenge.attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        sendError(res, 429, "MFA_TOO_MANY_ATTEMPTS");
+        return;
+      }
+
+      const authUser = await store.buildAuthUser(challenge.userId);
+      if (!authUser || authUser.securityRole !== "SUPER_ADMIN_ROOMIX") {
+        await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        sendError(res, 401, "MFA_CHALLENGE_INVALID");
+        return;
+      }
+
+      const record = await store.getMfaSecret(challenge.userId);
+      if (!record || !record.encryptedSecret) {
+        sendError(res, 409, "MFA_NOT_PENDING");
+        return;
+      }
+      if (record.mfaEnabled) {
+        sendError(res, 409, "MFA_ALREADY_ENABLED");
+        return;
+      }
+
+      const attempts = await store.incrementMfaChallengeAttempts(challenge.id, challenge.tenantId);
+      let verified = false;
+      try {
+        verified = verifyTotp(decryptField(record.encryptedSecret), code);
+      } catch {
+        verified = false;
+      }
+      if (!verified) {
+        if (attempts >= MFA_CHALLENGE_MAX_ATTEMPTS) {
+          await store.failMfaChallenge(challenge.id, challenge.tenantId);
+        }
+        await store.recordAudit({
+          actorUserId: challenge.userId,
+          tenantId: challenge.tenantId,
+          action: "mfa_verify_setup_login_failed",
+          entityType: "auth_mfa_challenge",
+          entityId: challenge.id,
+          severity: "warning",
+          metadata: { reason: "bad_code", attempts },
+          ip,
+          userAgent,
+        });
+        sendError(res, 401, "MFA_CODE_INVALID");
+        return;
+      }
+
+      await store.activateMfa({
+        userId: authUser.id,
+        method: "totp",
+        encryptedSecret: record.encryptedSecret,
+        recoveryCodeHashes,
+      });
+      await store.consumeMfaChallenge(challenge.id, challenge.tenantId);
+      await store.recordAudit({
+        actorUserId: authUser.id,
+        actorRole: authUser.securityRole,
+        tenantId: authUser.tenantId,
+        organizationId: authUser.organizationId,
+        propertyId: authUser.activePropertyId,
+        action: "mfa_enabled",
+        entityType: "auth_mfa",
+        entityId: authUser.id,
+        metadata: { method: "totp", flow: "login_enforcement", recoveryCodeCount: recoveryCodeHashes.length },
+        ip,
+        userAgent,
+      });
+
+      await store.recordLogin(authUser.id);
+      const loggedInUser = (await store.buildAuthUser(authUser.id)) || authUser;
+      const session = await store.createSession(loggedInUser);
+      res.setHeader("Set-Cookie", buildSessionCookie(session.token));
+      req.security = buildAuthContext(loggedInUser);
+      await store.recordAudit({
+        actorUserId: loggedInUser.id,
+        actorRole: loggedInUser.securityRole,
+        tenantId: loggedInUser.tenantId,
+        organizationId: loggedInUser.organizationId,
+        propertyId: loggedInUser.activePropertyId,
+        action: "login_success",
+        entityType: "auth",
+        entityId: loggedInUser.id,
+        metadata: { mfaEnrolledDuringLogin: true },
         ip,
         userAgent,
       });
@@ -4524,7 +4790,7 @@ export async function startServer() {
 
       // Echo the hashes back so verify-setup can persist them without keeping
       // server-side pending state.
-      res.json({ method: "totp", otpauthUri, recoveryCodes: recovery.plain, recoveryCodeHashes: recovery.hashes });
+      res.json({ method: "totp", secret, otpauthUri, recoveryCodes: recovery.plain, recoveryCodeHashes: recovery.hashes });
     }),
   );
 

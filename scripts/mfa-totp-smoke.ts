@@ -35,7 +35,7 @@ process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH = `scrypt:${seedHashSalt}:${crypto
 
 const ENROLLEE_EMAIL = "superadmin@roomix.test";
 const ENROLLEE_ID = "user-roomix-superadmin-staging";
-const ADMIN_EMAIL = "maryna.qa@roomix.test";
+const ADMIN_EMAIL = "superadmin.seed@roomix.test";
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -108,6 +108,40 @@ const expectJson = async <T = any>(response: Response, expectedStatus: number, l
 
 let appProcess: ChildProcessWithoutNullStreams | null = null;
 
+const startApp = async (mfaRequired: "true" | "false") => {
+  const appPort = await getFreePort();
+  const baseUrl = `http://127.0.0.1:${appPort}`;
+  const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+  const output: string[] = [];
+
+  const child = spawn(process.execPath, [tsxCli, "server.ts"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      ROOMIX_DATABASE_PROVIDER: "sqlite",
+      DATABASE_URL: `file:${databasePath}`,
+      PORT: String(appPort),
+      API_PORT: String(appPort),
+      APP_URL: "https://roomix.test",
+      ROOMIX_AUTH_SECRET: process.env.ROOMIX_AUTH_SECRET || "",
+      ROOMIX_FIELD_ENCRYPTION_KEY: process.env.ROOMIX_FIELD_ENCRYPTION_KEY || "",
+      ROOMIX_AUTH_DEFAULT_PASSWORD_HASH: process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "",
+      ROOMIX_LOGIN_RATE_LIMIT_MAX: "200",
+      ROOMIX_SENSITIVE_RATE_LIMIT_MAX: "2000",
+      ROOMIX_MFA_VERIFY_RATE_LIMIT_MAX: "200",
+      ROOMIX_MFA_REQUIRED: mfaRequired,
+      CHANNEL_MANAGER_MODE: "mock",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => output.push(String(chunk)));
+  child.stderr.on("data", (chunk) => output.push(String(chunk)));
+
+  await waitForApp(baseUrl, child, output);
+  return { baseUrl, child };
+};
+
 try {
   const { openRoomixDatabase } = await import("../server/db/database.ts");
   const { runMigrations } = await import("../server/db/migrate.ts");
@@ -138,36 +172,9 @@ try {
     db.close();
   }
 
-  const appPort = await getFreePort();
-  const appBaseUrl = `http://127.0.0.1:${appPort}`;
-  const tsxCli = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
-  const output: string[] = [];
-
-  appProcess = spawn(process.execPath, [tsxCli, "server.ts"], {
-    cwd: root,
-    env: {
-      ...process.env,
-      NODE_ENV: "test",
-      ROOMIX_DATABASE_PROVIDER: "sqlite",
-      DATABASE_URL: `file:${databasePath}`,
-      PORT: String(appPort),
-      API_PORT: String(appPort),
-      APP_URL: "https://roomix.test",
-      ROOMIX_AUTH_SECRET: process.env.ROOMIX_AUTH_SECRET || "",
-      ROOMIX_FIELD_ENCRYPTION_KEY: process.env.ROOMIX_FIELD_ENCRYPTION_KEY || "",
-      ROOMIX_AUTH_DEFAULT_PASSWORD_HASH: process.env.ROOMIX_AUTH_DEFAULT_PASSWORD_HASH || "",
-      ROOMIX_LOGIN_RATE_LIMIT_MAX: "200",
-      ROOMIX_SENSITIVE_RATE_LIMIT_MAX: "2000",
-      ROOMIX_MFA_VERIFY_RATE_LIMIT_MAX: "200",
-      ROOMIX_MFA_REQUIRED: "false",
-      CHANNEL_MANAGER_MODE: "mock",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  appProcess.stdout.on("data", (chunk) => output.push(String(chunk)));
-  appProcess.stderr.on("data", (chunk) => output.push(String(chunk)));
-
-  await waitForApp(appBaseUrl, appProcess, output);
+  const app = await startApp("false");
+  appProcess = app.child;
+  const appBaseUrl = app.baseUrl;
 
   const api = (pathName: string, init: RequestInit = {}) => fetch(`${appBaseUrl}${pathName}`, init);
 
@@ -410,6 +417,98 @@ try {
   } finally {
     auditDb.close();
   }
+
+  // === 10. Enforcement ON: unenrolled superadmin gets setup, not dead-end ===
+  await stopChild(appProcess);
+  appProcess = null;
+  const enforcedApp = await startApp("true");
+  appProcess = enforcedApp.child;
+  const enforcedApi = (pathName: string, init: RequestInit = {}) => fetch(`${enforcedApp.baseUrl}${pathName}`, init);
+  const enforcedLogin = async (email: string, forwardedFor: string, expectedStatus = 200) => {
+    const response = await enforcedApi("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": forwardedFor },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await expectJson<any>(response, expectedStatus, `enforced login ${email} ${expectedStatus}`);
+    return { response, data, setCookie: getSetCookie(response.headers) };
+  };
+
+  const enrollmentRequired = await enforcedLogin(ADMIN_EMAIL, "203.0.113.30", 403);
+  assert.equal(enrollmentRequired.data.error, "MFA_ENROLLMENT_REQUIRED", "unenrolled superadmin must be routed to setup");
+  assert(enrollmentRequired.data.challengeId, "enrollment-required login must return a setup challenge");
+  assert(enrollmentRequired.data.expiresAt, "enrollment-required login must return challenge expiry");
+  assert(!enrollmentRequired.setCookie, "enrollment-required login must not issue a full session");
+
+  const loginEnroll = await expectJson<{
+    otpauthUri: string;
+    recoveryCodes: string[];
+    recoveryCodeHashes: string[];
+  }>(
+    await enforcedApi("/api/auth/mfa/enroll-login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.30" },
+      body: JSON.stringify({ challengeId: enrollmentRequired.data.challengeId }),
+    }),
+    200,
+    "login-bound enrollment returns setup material",
+  );
+  const loginEnrollSecret = new URL(loginEnroll.otpauthUri).searchParams.get("secret") || "";
+  assert(loginEnrollSecret.length >= 16, "login-bound enrollment must include a TOTP secret in the otpauth URI");
+  assert.equal(loginEnroll.recoveryCodes.length, 10, "login-bound enrollment must return recovery codes once");
+  assert.equal(loginEnroll.recoveryCodeHashes.length, 10, "login-bound enrollment must return recovery code hashes");
+
+  await expectJson(
+    await enforcedApi("/api/auth/mfa/verify-setup-login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.30" },
+      body: JSON.stringify({
+        challengeId: enrollmentRequired.data.challengeId,
+        code: "000000",
+        recoveryCodeHashes: loginEnroll.recoveryCodeHashes,
+      }),
+    }),
+    401,
+    "login-bound verify-setup rejects bad code",
+  );
+
+  const setupLoginResponse = await enforcedApi("/api/auth/mfa/verify-setup-login", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.30" },
+    body: JSON.stringify({
+      challengeId: enrollmentRequired.data.challengeId,
+      code: generateTotp(loginEnrollSecret),
+      recoveryCodeHashes: loginEnroll.recoveryCodeHashes,
+    }),
+  });
+  const setupLogin = await expectJson<{ user: { email: string; mfaEnabled: boolean; mfaMethod: string } }>(
+    setupLoginResponse,
+    200,
+    "login-bound verify-setup issues session",
+  );
+  assert.equal(setupLogin.user.email, ADMIN_EMAIL, "verify-setup-login returns the enrolled user");
+  assert.equal(setupLogin.user.mfaEnabled, true, "verify-setup-login returns mfaEnabled=true");
+  assert.equal(setupLogin.user.mfaMethod, "totp", "verify-setup-login returns mfaMethod=totp");
+  assert(getSetCookie(setupLoginResponse.headers).includes("HttpOnly"), "verify-setup-login must issue a session");
+
+  await expectJson(
+    await enforcedApi("/api/auth/mfa/verify-setup-login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.30" },
+      body: JSON.stringify({
+        challengeId: enrollmentRequired.data.challengeId,
+        code: generateTotp(loginEnrollSecret),
+        recoveryCodeHashes: loginEnroll.recoveryCodeHashes,
+      }),
+    }),
+    401,
+    "consumed enrollment challenge cannot be replayed",
+  );
+
+  const nextLogin = await enforcedLogin(ADMIN_EMAIL, "203.0.113.31", 403);
+  assert.equal(nextLogin.data.error, "MFA_REQUIRED", "enrolled superadmin must go to challenge, not setup");
+  assert(nextLogin.data.challengeId, "enrolled superadmin login must return challengeId");
+  assert(!nextLogin.setCookie, "enrolled challenge login must not issue a session before TOTP");
 
   console.log("[mfa:totp:test] MFA TOTP smoke passed");
 } finally {

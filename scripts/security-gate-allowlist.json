@@ -14,5 +14,45 @@
     "controleCompensatorio": "O handler resolve a sessao via cookie server-side, retorna 401 sem sessao valida e usa safeAuthUser para resposta.",
     "data": "2026-05-14",
     "owner": "Roomix Security"
+  },
+  {
+    "id": "sensitive_response_key_post_api_auth_mfa_enroll",
+    "arquivo": "server.ts",
+    "motivo": "O enrollment TOTP autenticado precisa retornar segredo/otpauth e codigos de recuperacao uma unica vez para o proprio usuario configurar o app autenticador.",
+    "controleCompensatorio": "Endpoint fica atras de authenticatePersistentRequired; a secret e persistida apenas criptografada como pendente; codigos de recuperacao sao persistidos somente como hashes no verify-setup; ha auditoria e rate limit.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "server_sensitive_response_server_ts_4793",
+    "arquivo": "server.ts",
+    "motivo": "Mesma resposta de setup TOTP autenticado ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll.",
+    "controleCompensatorio": "Fluxo autenticado, secret pendente criptografada, recuperacao persistida apenas como hash apos verificacao, auditoria mfa_enroll_started e ausencia de token de sessao novo na resposta.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "sensitive_response_key_post_api_auth_mfa_enroll_login",
+    "arquivo": "server.ts",
+    "motivo": "O enrollment TOTP durante login obrigatorio precisa retornar QR/segredo e codigos uma unica vez para concluir o cadastro MFA antes de emitir sessao.",
+    "controleCompensatorio": "Endpoint exige challenge password-bound de curta duracao, valida metodo/status/tenant/usuario SUPER_ADMIN_ROOMIX, nao emite cookie ate verify-setup-login e registra auditoria.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "server_sensitive_response_server_ts_2725",
+    "arquivo": "server.ts",
+    "motivo": "Mesma resposta de setup TOTP por challenge de login ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll_login.",
+    "controleCompensatorio": "Challenge e validado no servidor, expira, e consumido apenas no verify; segredo pendente e criptografado; codigos sao persistidos somente como hashes apos TOTP valido.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "client_scope_body_review_post_api_auth_mfa_verify_login",
+    "arquivo": "server.ts",
+    "motivo": "verify-login recebe challengeId publico por desenho do fluxo MFA pre-sessao.",
+    "controleCompensatorio": "O backend valida challengeId contra store server-side, status pendente, expiracao, tenantId, usuario vinculado e consome o challenge antes de emitir cookie.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
   }
 ]

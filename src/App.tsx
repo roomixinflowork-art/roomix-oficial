@@ -198,6 +198,7 @@ import {
   downloadCsv as reportsDownloadCsv,
   reportToCsvTable as reportsToCsvTable,
   canUseReportForPlan as reportsCanUseReportForPlan,
+  canUseOperationalPulseForPlan as reportsCanUseOperationalPulseForPlan,
   unlockedAdvancedReportsForPlan as reportsUnlockedAdvanced,
   type ReportType as ReportsReportType,
 } from "./services/reportsService";
@@ -716,7 +717,15 @@ const TRANSLATIONS: Record<Language, any> = {
       activeAlerts: "Active Alerts",
       viewIntegrations: "View Integrations",
       notEnoughData: "Not enough data",
-      demoDataMode: "Demo Data Mode",
+      propertyScopedData: "Property-scoped data",
+      backendPulseData: "Backend operational pulse",
+      accountScopedData: "Account data loaded",
+      contractedChannels: "Contracted channels",
+      noContractedChannels: "No contracted channels",
+      channelStatusReady: "Ready",
+      channelStatusPending: "Pending",
+      channelStatusBlocked: "Blocked",
+      channelStatusNotConfigured: "Not configured",
       today: "Today",
       yesterday: "Yesterday",
       week: "Week",
@@ -2869,7 +2878,15 @@ const TRANSLATIONS: Record<Language, any> = {
       activeAlerts: "Alertas ativos",
       viewIntegrations: "Ver integrações",
       notEnoughData: "Sem dados suficientes",
-      demoDataMode: "Dados em modo demonstração",
+      propertyScopedData: "Dados da propriedade",
+      backendPulseData: "Pulso operacional do backend",
+      accountScopedData: "Dados carregados da conta",
+      contractedChannels: "Canais contratados",
+      noContractedChannels: "Nenhum canal contratado",
+      channelStatusReady: "Pronto",
+      channelStatusPending: "Pendente",
+      channelStatusBlocked: "Bloqueado",
+      channelStatusNotConfigured: "Não configurado",
       today: "Hoje",
       yesterday: "Ontem",
       week: "Semana",
@@ -3832,7 +3849,15 @@ const TRANSLATIONS: Record<Language, any> = {
       activeAlerts: "Alertas activas",
       viewIntegrations: "Ver integraciones",
       notEnoughData: "No hay suficientes datos",
-      demoDataMode: "Modo de datos de demostración",
+      propertyScopedData: "Datos de la propiedad",
+      backendPulseData: "Pulso operativo del backend",
+      accountScopedData: "Datos cargados de la cuenta",
+      contractedChannels: "Canales contratados",
+      noContractedChannels: "Ningún canal contratado",
+      channelStatusReady: "Listo",
+      channelStatusPending: "Pendiente",
+      channelStatusBlocked: "Bloqueado",
+      channelStatusNotConfigured: "No configurado",
       today: "Hoy",
       yesterday: "Ayer",
       week: "Semana",
@@ -35135,6 +35160,48 @@ const Dashboard = ({
   const [dateRange, setDateRange] = useState("today");
 
   const today = useMemo(() => new Date(), []);
+  const todayIso = useMemo(() => today.toISOString().slice(0, 10), [today]);
+  const pulsePlanTier =
+    property.planTier === "Platform Sandbox" ? "Enterprise" : property.planTier;
+  const canUseBackendPulse =
+    dateRange === "today" &&
+    (reportsCanUseOperationalPulseForPlan(pulsePlanTier) ||
+      currentUser.role === "SUPER_ADMIN" ||
+      currentUser.role === "SUPER_ADMIN_ROOMIX");
+  const [dashboardPulse, setDashboardPulse] = useState<any>(null);
+  const [dashboardPulseLoading, setDashboardPulseLoading] = useState(false);
+  const [dashboardPulseError, setDashboardPulseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!canUseBackendPulse) {
+      setDashboardPulse(null);
+      setDashboardPulseLoading(false);
+      setDashboardPulseError(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+    setDashboardPulseLoading(true);
+    setDashboardPulseError(null);
+    reportsFetchPulse(property.id, todayIso)
+      .then((data) => {
+        if (!cancelled) setDashboardPulse(data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDashboardPulse(null);
+          setDashboardPulseError(err?.code || "pulse.error");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDashboardPulseLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canUseBackendPulse, property.id, todayIso]);
+
   const periodRange = useMemo(() => {
     const start = new Date(today);
     start.setHours(0, 0, 0, 0);
@@ -35203,13 +35270,40 @@ const Dashboard = ({
     }
     return acc;
   }, 0);
-  const hasDashboardTrendData = totalCapacity > 0 && periodBookings.length > 0;
-  const hasRevenueTrendData = revenueToday > 0;
 
   const dirtyRooms = rooms.filter((r) => r.status === "dirty").length;
   const paymentPending = periodBookings.filter(
     (b) => isBookingPaymentPending(b) && b.status !== "cancelled",
   ).length;
+  const usingBackendPulse = Boolean(canUseBackendPulse && dashboardPulse && !dashboardPulseError);
+  const pulseOccupancy = dashboardPulse?.occupancy || {};
+  const pulseArrivals = dashboardPulse?.arrivals || {};
+  const pulseDepartures = dashboardPulse?.departures || {};
+  const pulseHousekeeping = dashboardPulse?.housekeeping || {};
+  const pulsePayments = dashboardPulse?.payments || {};
+  const dashboardOccupancyRate = usingBackendPulse
+    ? Number(pulseOccupancy.occupancyRate || 0)
+    : occupancyRate;
+  const dashboardArrivalsTotal = usingBackendPulse
+    ? Number(pulseArrivals.total || 0)
+    : arrivalsToday.length;
+  const dashboardCheckInsTotal = usingBackendPulse
+    ? Number(pulseArrivals.checkedIn || 0)
+    : arrivalsToday.length;
+  const dashboardDeparturesTotal = usingBackendPulse
+    ? Number(pulseDepartures.total || 0)
+    : departuresToday.length;
+  const dashboardDirtyRooms = usingBackendPulse
+    ? Number(pulseHousekeeping.dirtyRooms || 0)
+    : dirtyRooms;
+  const dashboardPaymentPending = usingBackendPulse
+    ? Number(pulsePayments.pendingReservations || 0)
+    : paymentPending;
+  const dashboardDataSourceLabel = dashboardPulseLoading
+    ? t("pulse.loading")
+    : usingBackendPulse
+    ? t("dashboard.backendPulseData")
+    : t("dashboard.accountScopedData");
 
   const recentBookings = [...bookings]
     .sort(
@@ -35226,6 +35320,46 @@ const Dashboard = ({
     currentUser.role === "Property Admin";
   const allowedViews = getAllowedViewsForUser(property, currentUser);
   const canOpenIntegrations = allowedViews.includes("integrations");
+  const contractedChannelCount =
+    property.channelEntitlements?.contractedCount ??
+    property.contractedChannelCount ??
+    property.channelCapacity ??
+    0;
+  const selectedChannelIds = Array.from(
+    new Set(property.channelEntitlements?.selectedChannels || []),
+  );
+  const selectedChannels = selectedChannelIds.map((channelId) => ({
+    id: channelId,
+    label: CHANNEL_ADD_ONS.find((item) => item.id === channelId)?.label || channelId,
+    status:
+      channelId === "romix-direct"
+        ? property.directChannelStatus
+        : property.externalChannelsStatus?.[channelId],
+  }));
+  const normalizeChannelStatus = (status?: string) => {
+    if (status === "ready" || status === "provisioned") return "ready";
+    if (status === "blocked" || status === "failed") return "blocked";
+    if (status === "warning" || status === "pending") return "pending";
+    return "not_configured";
+  };
+  const channelManagerStatus = normalizeChannelStatus(
+    property.channelManagerProvisioningStatus ||
+      (property.channelManagerPropertyId ? "provisioned" : undefined),
+  );
+  const channelStatusLabel = (status?: string) => {
+    const normalized = normalizeChannelStatus(status);
+    if (normalized === "ready") return t("dashboard.channelStatusReady");
+    if (normalized === "blocked") return t("dashboard.channelStatusBlocked");
+    if (normalized === "pending") return t("dashboard.channelStatusPending");
+    return t("dashboard.channelStatusNotConfigured");
+  };
+  const channelStatusClasses = (status?: string) => {
+    const normalized = normalizeChannelStatus(status);
+    if (normalized === "ready") return "bg-state-paid text-white border-state-paid/20";
+    if (normalized === "blocked") return "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20";
+    if (normalized === "pending") return "bg-amber-50 text-amber-700 border-amber-200";
+    return "bg-surface-muted text-text-muted border-border-subtle";
+  };
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/10 selection:bg-text-vibrant/10">
@@ -35235,9 +35369,13 @@ const Dashboard = ({
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="px-2 py-0.5 bg-text-vibrant/10 text-text-vibrant rounded text-[8px] font-black uppercase tracking-widest">
-                {t("dashboard.realTimeSync")}
+                {dashboardDataSourceLabel}
               </span>
-              <span className="w-1.5 h-1.5 rounded-full bg-state-paid animate-pulse" />
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  usingBackendPulse ? "bg-state-paid animate-pulse" : "bg-text-muted/40"
+                }`}
+              />
             </div>
             <h1 className="text-3xl font-black text-text-main tracking-tighter uppercase mb-1">
               {t("dashboard.welcome", { userName: currentUser.name.split(" ")[0] })}
@@ -35248,12 +35386,12 @@ const Dashboard = ({
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex bg-white border border-border-subtle rounded-2xl p-1 shadow-sm">
+            <div className="flex bg-white border border-border-subtle rounded-lg p-1 shadow-sm">
               {["today", "yesterday", "week"].map((range) => (
                 <button
                   key={range}
                   onClick={() => setDateRange(range)}
-                  className={`px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                  className={`px-4 py-2 rounded-md text-[10px] font-black uppercase tracking-widest transition-all ${
                     dateRange === range
                       ? "bg-text-main text-white shadow-lg"
                       : "text-text-muted hover:text-text-main hover:bg-surface-muted"
@@ -35270,22 +35408,20 @@ const Dashboard = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
           <StatCard
             label={t("dashboard.occupancyRate")}
-            value={`${occupancyRate.toFixed(1)}%`}
+            value={`${dashboardOccupancyRate.toFixed(1)}%`}
             icon={<TrendingUp size={20} />}
-            trend={hasDashboardTrendData ? "+2.4%" : undefined}
-            isPositive={hasDashboardTrendData}
             onClick={() => setView("analytics")}
           />
           <StatCard
             label={t("dashboard.reservationsToday")}
-            value={arrivalsToday.length.toString()}
+            value={dashboardArrivalsTotal.toString()}
             icon={<CalendarPlus size={20} />}
-            subtext={t("dashboard.newBookingsCount", { count: arrivalsToday.length })}
+            subtext={t("dashboard.newBookingsCount", { count: dashboardArrivalsTotal })}
             onClick={() => setView("map")}
           />
           <StatCard
             label={t("dashboard.checkIns")}
-            value={arrivalsToday.length.toString()}
+            value={dashboardCheckInsTotal.toString()}
             icon={<UserCheck size={20} />}
             subtext={t("dashboard.today")}
             onClick={() => setView("checkin-queue")}
@@ -35294,16 +35430,14 @@ const Dashboard = ({
             label={t("dashboard.revenue")}
             value={canSeeRevenue ? formatPropertyCurrency(revenueToday) : "****"}
             icon={<DollarSign size={20} />}
-            trend={hasRevenueTrendData ? "+12%" : undefined}
-            isPositive={hasRevenueTrendData}
             onClick={() => setView("analytics")}
           />
           <StatCard
             label={t("dashboard.operationalPendencies")}
-            value={(dirtyRooms + paymentPending).toString()}
+            value={(dashboardDirtyRooms + dashboardPaymentPending).toString()}
             icon={<AlertCircle size={20} />}
-            subtext={t("dashboard.roomsToCleanCount", { count: dirtyRooms })}
-            isWarning={dirtyRooms > 0}
+            subtext={t("dashboard.roomsToCleanCount", { count: dashboardDirtyRooms })}
+            isWarning={dashboardDirtyRooms > 0}
             onClick={() => setView("housekeeping")}
           />
         </div>
@@ -35312,7 +35446,7 @@ const Dashboard = ({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-2 space-y-6">
             {/* Mini Map */}
-            <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl overflow-hidden flex flex-col h-full group/map hover:border-text-vibrant/20 transition-all">
+            <div className="bg-white rounded-lg border border-border-subtle shadow-xl overflow-hidden flex flex-col h-full group/map hover:border-text-vibrant/20 transition-all">
               <div className="px-8 py-6 border-b border-border-subtle flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl group-hover/map:scale-110 transition-transform">
@@ -35389,7 +35523,7 @@ const Dashboard = ({
 
           <div className="space-y-6">
             {/* Recent Reservations */}
-            <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl overflow-hidden flex flex-col h-full group/recent hover:border-text-vibrant/20 transition-all">
+            <div className="bg-white rounded-lg border border-border-subtle shadow-xl overflow-hidden flex flex-col h-full group/recent hover:border-text-vibrant/20 transition-all">
               <div className="px-8 py-6 border-b border-border-subtle flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl group-hover/recent:scale-110 transition-transform">
@@ -35430,10 +35564,10 @@ const Dashboard = ({
                         onClick={() => {
                           onOpenBooking?.(b);
                         }}
-                        className="p-4 rounded-3xl hover:bg-surface-muted/50 transition-all flex items-center justify-between group cursor-pointer"
+                        className="p-4 rounded-lg hover:bg-surface-muted/50 transition-all flex items-center justify-between group cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-surface-muted border border-border-subtle flex items-center justify-center font-black text-text-vibrant group-hover:bg-white group-hover:shadow-md transition-all">
+                          <div className="w-10 h-10 rounded-lg bg-surface-muted border border-border-subtle flex items-center justify-center font-black text-text-vibrant group-hover:bg-white group-hover:shadow-md transition-all">
                             <CalendarCheck size={16} />
                           </div>
                           <div>
@@ -35470,7 +35604,7 @@ const Dashboard = ({
         {/* Bottom Section */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* Operation Summary */}
-          <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-8 space-y-6 h-full flex flex-col hover:border-text-vibrant/20 transition-all">
+          <div className="bg-white rounded-lg border border-border-subtle shadow-xl p-8 space-y-6 h-full flex flex-col hover:border-text-vibrant/20 transition-all">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-text-main/10 text-text-main rounded-xl">
@@ -35484,15 +35618,15 @@ const Dashboard = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1">
               <OperationalItem
                 label={t("dashboard.expectedCheckOuts")}
-                value={departuresToday.length}
+                value={dashboardDeparturesTotal}
                 icon={<LogOut size={16} />}
                 onClick={() => setView("map")}
               />
               <OperationalItem
                 label={t("dashboard.roomsToClean")}
-                value={dirtyRooms}
+                value={dashboardDirtyRooms}
                 icon={<Home size={16} />}
-                isUrgent={dirtyRooms > 5}
+                isUrgent={dashboardDirtyRooms > 5}
                 onClick={() => setView("housekeeping")}
               />
               <OperationalItem
@@ -35503,7 +35637,7 @@ const Dashboard = ({
               />
               <OperationalItem
                 label={t("dashboard.pendingPayments")}
-                value={paymentPending}
+                value={dashboardPaymentPending}
                 icon={<CreditCard size={16} />}
                 onClick={() => setView("map")}
               />
@@ -35512,7 +35646,7 @@ const Dashboard = ({
 
           {/* Roomix Channel Summary */}
           {canOpenIntegrations && (
-          <div className="bg-white rounded-[40px] border border-border-subtle shadow-xl p-8 space-y-6 h-full flex flex-col hover:border-text-vibrant/20 transition-all">
+          <div className="bg-white rounded-lg border border-border-subtle shadow-xl p-8 space-y-6 h-full flex flex-col hover:border-text-vibrant/20 transition-all">
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-text-vibrant/10 text-text-vibrant rounded-xl">
@@ -35530,62 +35664,66 @@ const Dashboard = ({
               </button>
             </div>
             <div className="flex-1 flex flex-col justify-center">
-              <div className="p-6 bg-surface-muted/30 rounded-3xl border border-border-subtle flex items-center justify-between group hover:bg-white transition-all">
+              <div className="p-6 bg-surface-muted/30 rounded-lg border border-border-subtle flex items-center justify-between group hover:bg-white transition-all">
                 <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-2xl bg-white border border-border-subtle flex items-center justify-center text-text-vibrant shadow-sm group-hover:scale-105 transition-transform">
-                    <CheckCircle2 size={24} />
+                  <div className="w-12 h-12 rounded-lg bg-white border border-border-subtle flex items-center justify-center text-text-vibrant shadow-sm group-hover:scale-105 transition-transform">
+                    {channelManagerStatus === "ready" ? <CheckCircle2 size={24} /> : <AlertTriangle size={24} />}
                   </div>
                   <div>
                     <p className="text-[10px] font-black uppercase text-text-muted tracking-widest mb-1">
                       {t("dashboard.systemStatus")}
                     </p>
                     <p className="text-sm font-black text-text-main italic">
-                      {t("dashboard.operationalSynchronized")}
+                      {channelStatusLabel(channelManagerStatus)}
                     </p>
                   </div>
                 </div>
                 <div className="flex flex-col items-end">
                   <span className="text-[10px] font-bold text-text-muted">
-                    {t("dashboard.otaSyncActive")}
+                    {t("dashboard.contractedChannels")}
                   </span>
                   <div className="flex items-center gap-1 mt-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-state-paid shadow-[0_0_8px_rgba(34,197,94,0.5)]" />
-                    <span className="text-[9px] font-black text-state-paid uppercase tracking-widest">
-                      {t("platform.live")}
+                    <span className="text-sm font-black text-text-main tabular-nums">
+                      {contractedChannelCount}
                     </span>
                   </div>
                 </div>
               </div>
               
-              <div className="mt-4 p-4 border border-border-subtle rounded-3xl bg-surface-muted/20 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-lg bg-white flex items-center justify-center border border-border-subtle">
-                     <span className="text-[8px] font-bold">B</span>
+              <div className="mt-4 p-4 border border-border-subtle rounded-lg bg-surface-muted/20 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {selectedChannels.length === 0 ? (
+                  <div className="sm:col-span-2 text-[10px] font-black uppercase text-text-muted tracking-widest">
+                    {contractedChannelCount > 0
+                      ? `${contractedChannelCount} ${t("dashboard.contractedChannels")}`
+                      : t("dashboard.noContractedChannels")}
                   </div>
-                  <span className="text-[9px] font-black uppercase text-text-muted tracking-widest">Booking.com</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-lg bg-white flex items-center justify-center border border-border-subtle">
-                     <span className="text-[8px] font-bold">A</span>
-                  </div>
-                  <span className="text-[9px] font-black uppercase text-text-muted tracking-widest">Airbnb</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-lg bg-white flex items-center justify-center border border-border-subtle">
-                     <span className="text-[8px] font-bold">E</span>
-                  </div>
-                  <span className="text-[9px] font-black uppercase text-text-muted tracking-widest">Expedia</span>
-                </div>
+                ) : (
+                  selectedChannels.map((channel) => (
+                    <div key={channel.id} className="flex items-center justify-between gap-2 rounded-md bg-white border border-border-subtle px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-md bg-surface-muted flex items-center justify-center border border-border-subtle shrink-0">
+                          <span className="text-[8px] font-bold uppercase">{channel.label.slice(0, 1)}</span>
+                        </div>
+                        <span className="text-[9px] font-black uppercase text-text-muted tracking-widest truncate">
+                          {channel.label}
+                        </span>
+                      </div>
+                      <span className={`shrink-0 text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded-md border ${channelStatusClasses(channel.status)}`}>
+                        {channelStatusLabel(channel.status)}
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           </div>
           )}
         </div>
 
-        <div className="flex items-center justify-center gap-2 p-4 border border-border-subtle/50 rounded-3xl bg-surface-muted/5">
+        <div className="flex items-center justify-center gap-2 p-4 border border-border-subtle/50 rounded-lg bg-surface-muted/5">
           <Info size={14} className="text-text-muted" />
           <p className="text-[10px] font-bold text-text-muted uppercase tracking-widest">
-            {t("dashboard.demoDataMode")} • {property.name}
+            {t("dashboard.propertyScopedData")} • {property.name}
           </p>
         </div>
       </div>
@@ -35605,7 +35743,7 @@ const StatCard = ({
 }: any) => (
   <div 
     onClick={onClick}
-    className="bg-white rounded-[32px] p-6 border border-border-subtle shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all group overflow-hidden relative cursor-pointer active:scale-[0.98]"
+    className="bg-white rounded-lg p-6 border border-border-subtle shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all group overflow-hidden relative cursor-pointer active:scale-[0.98]"
   >
     <div className="absolute top-0 right-0 p-3 opacity-5 group-hover:opacity-10 transition-opacity">
       {icon}
@@ -35645,11 +35783,11 @@ const StatCard = ({
 const OperationalItem = ({ label, value, icon, isUrgent, onClick }: any) => (
   <div 
     onClick={onClick}
-    className="p-4 rounded-2xl bg-surface-muted/30 border border-border-subtle flex items-center justify-between group hover:bg-white hover:shadow-md transition-all cursor-pointer active:scale-95"
+    className="p-4 rounded-lg bg-surface-muted/30 border border-border-subtle flex items-center justify-between group hover:bg-white hover:shadow-md transition-all cursor-pointer active:scale-95"
   >
     <div className="flex items-center gap-3">
       <div
-        className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-all ${isUrgent ? "bg-state-unpaid/10 border-state-unpaid/20 text-state-unpaid" : "bg-white border-border-subtle text-text-muted group-hover:text-text-vibrant group-hover:border-text-vibrant/20 shadow-sm"}`}
+        className={`w-10 h-10 rounded-md flex items-center justify-center border transition-all ${isUrgent ? "bg-state-unpaid/10 border-state-unpaid/20 text-state-unpaid" : "bg-white border-border-subtle text-text-muted group-hover:text-text-vibrant group-hover:border-text-vibrant/20 shadow-sm"}`}
       >
         {icon}
       </div>

@@ -45273,10 +45273,29 @@ const Sidebar = ({
   property: PropertyConfig;
 }) => {
   const activeRooms = rooms.filter((r) => r.active).length;
-  const capacityPercent = Math.min(100, (activeRooms / 20) * 100);
+  const planIncludedUnits = getPlanIncludedUnits(
+    property.planTier === "Platform Sandbox" ? "Enterprise" : property.planTier,
+  );
+  const configuredUnitCapacity = Math.max(
+    1,
+    activeRooms,
+    Number(property.unitCapacity || 0),
+    Number(property.billingEstimate?.unitCapacity || 0),
+    Number(property.billableUnitCount || 0),
+    Number(planIncludedUnits || 0),
+  );
+  const capacityPercent = Math.min(100, (activeRooms / configuredUnitCapacity) * 100);
   const { t } = useRoomixTranslation(lang);
 
   const allowedViews = getAllowedViewsForUser(property, currentUser);
+  const planActionTarget: View = allowedViews.includes("setup")
+    ? "setup"
+    : allowedViews.includes("inventory")
+    ? "inventory"
+    : "dashboard";
+  const planActionLabel = planActionTarget === "setup"
+    ? t("platform.configurePlanModules")
+    : t("sidebar.inventory");
   const canOpenInternalModules = canUseInternalRoomixModules(currentUser);
   const brandName = getPropertyBrandName(property);
   const brandColor = property.propertyColor || property.preferences?.lineColor || "#1877F2";
@@ -45425,7 +45444,7 @@ const Sidebar = ({
                 {t("setup.plan")}
               </span>
               <span className="text-[10px] font-black uppercase text-text-vibrant">
-                {activeRooms}/20 {t("setup.inventory")}
+                {activeRooms}/{configuredUnitCapacity} {t("setup.inventory")}
               </span>
             </div>
             <div className="h-1.5 w-full bg-border-subtle/50 rounded-full overflow-hidden">
@@ -45435,10 +45454,10 @@ const Sidebar = ({
               />
             </div>
             <button
-              onClick={() => setView("setup")}
+              onClick={() => setView(planActionTarget)}
               className="w-full mt-4 py-2.5 bg-white border border-border-subtle text-[10px] font-black uppercase tracking-widest text-text-main rounded-xl hover:border-text-vibrant shadow-sm transition-all hover:-translate-y-0.5"
             >
-              {t("common.actions")}
+              {planActionLabel}
             </button>
           </div>
         )}

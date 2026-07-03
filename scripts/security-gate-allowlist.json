@@ -32,6 +32,14 @@
     "owner": "Roomix Security"
   },
   {
+    "id": "server_sensitive_response_server_ts_4804",
+    "arquivo": "server.ts",
+    "motivo": "Mesma resposta de setup TOTP autenticado ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll.",
+    "controleCompensatorio": "Fluxo autenticado, secret pendente criptografada, recuperacao persistida apenas como hash apos verificacao, auditoria mfa_enroll_started e ausencia de token de sessao novo na resposta.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
     "id": "sensitive_response_key_post_api_auth_mfa_enroll_login",
     "arquivo": "server.ts",
     "motivo": "O enrollment TOTP durante login obrigatorio precisa retornar QR/segredo e codigos uma unica vez para concluir o cadastro MFA antes de emitir sessao.",
@@ -41,6 +49,14 @@
   },
   {
     "id": "server_sensitive_response_server_ts_2725",
+    "arquivo": "server.ts",
+    "motivo": "Mesma resposta de setup TOTP por challenge de login ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll_login.",
+    "controleCompensatorio": "Challenge e validado no servidor, expira, e consumido apenas no verify; segredo pendente e criptografado; codigos sao persistidos somente como hashes apos TOTP valido.",
+    "data": "2026-07-03",
+    "owner": "Roomix Security"
+  },
+  {
+    "id": "server_sensitive_response_server_ts_2736",
     "arquivo": "server.ts",
     "motivo": "Mesma resposta de setup TOTP por challenge de login ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll_login.",
     "controleCompensatorio": "Challenge e validado no servidor, expira, e consumido apenas no verify; segredo pendente e criptografado; codigos sao persistidos somente como hashes apos TOTP valido.",

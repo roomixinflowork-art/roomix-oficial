@@ -228,6 +228,11 @@ import {
   type CustomerOnboardingService,
 } from "./server/customerOnboarding/customerOnboardingService.ts";
 import {
+  createOwnerAccessService,
+  OwnerAccessError,
+  type OwnerAccessService,
+} from "./server/ownerAccess/ownerAccessService.ts";
+import {
   CustomerOnboardingError,
   type CustomerOnboardingInput,
 } from "./server/customerOnboarding/customerOnboardingContract.ts";
@@ -259,6 +264,7 @@ let fnrhStore: FnrhStore | null = null;
 let agentAuditStore: AgentAuditStore | null = null;
 let agentRecommendationsStore: AgentRecommendationsStore | null = null;
 let customerOnboardingService: CustomerOnboardingService | null = null;
+let ownerAccessService: OwnerAccessService | null = null;
 
 // Lifetime of a login MFA challenge. Short by design: the operator should have
 // their authenticator app open. Configurable but clamped (>=30s) in the store.
@@ -373,6 +379,11 @@ const getAgentRecommendationsStore = () => {
 const getCustomerOnboardingService = () => {
   customerOnboardingService ||= createCustomerOnboardingService();
   return customerOnboardingService;
+};
+
+const getOwnerAccessService = () => {
+  ownerAccessService ||= createOwnerAccessService();
+  return ownerAccessService;
 };
 
 const getAgentStoreDependencies = (): AgentStoreDependencies => ({
@@ -5133,6 +5144,125 @@ export async function startServer() {
           return;
         }
         sendError(res, 500, "CUSTOMER_INVITE_REVOKE_FAILED");
+      }
+    }),
+  );
+
+  const ownerAccessActor = (req: express.Request) => ({
+    userId: req.security!.actorUserId,
+    role: req.security!.securityRole,
+    ip: getClientIp(req),
+    userAgent: String(req.headers["user-agent"] || ""),
+  });
+
+  const normalizeOwnerAccessPayload = (req: express.Request) => {
+    const email = normalizeAuthEmail(String(req.body?.email || ""));
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new OwnerAccessError(400, "OWNER_ACCESS_EMAIL_INVALID");
+    }
+    const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ");
+    const ownerName = String(req.body?.ownerName || req.body?.name || fallbackName)
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120) || fallbackName;
+    return {
+      email,
+      ownerName,
+      expiresInHours: req.body?.expiresInHours,
+    };
+  };
+
+  const handleOwnerAccessError = (res: express.Response, error: unknown, fallback: string) => {
+    if (error instanceof OwnerAccessError || error instanceof CustomerOnboardingError) {
+      sendError(res, error.status, error.code);
+      return;
+    }
+    if (process.env.NODE_ENV !== "test") {
+      console.error("[OWNER_ACCESS_ERROR]", error instanceof Error ? error.name : "unknown");
+    }
+    sendError(res, 500, fallback);
+  };
+
+  app.get(
+    "/api/properties/:propertyId/owner-access",
+    requireDbPropertyAccess,
+    requirePlatformSuperadmin("owner_access_read", "owner_access"),
+    asyncRoute(async (req, res) => {
+      try {
+        res.json(await getOwnerAccessService().getStatus(String(req.params.propertyId || "")));
+      } catch (error) {
+        handleOwnerAccessError(res, error, "OWNER_ACCESS_STATUS_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/owner-access/invite",
+    requireDbPropertyAccess,
+    requirePlatformSuperadmin("owner_access_invite_create", "owner_access"),
+    asyncRoute(async (req, res) => {
+      try {
+        const payload = normalizeOwnerAccessPayload(req);
+        const result = await getOwnerAccessService().createInvite({
+          propertyId: String(req.params.propertyId || ""),
+          ...payload,
+          actor: ownerAccessActor(req),
+        });
+        recordAuditEvent(req, "owner_access_invite_created", "owner_access", req.params.propertyId, {
+          emailDomain: payload.email.split("@")[1] || null,
+        });
+        res.status(201).json(result);
+      } catch (error) {
+        handleOwnerAccessError(res, error, "OWNER_ACCESS_INVITE_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/owner-access/send-email",
+    requireDbPropertyAccess,
+    requirePlatformSuperadmin("owner_access_email_send", "owner_access"),
+    asyncRoute(async (req, res) => {
+      try {
+        const payload = normalizeOwnerAccessPayload(req);
+        const result = await getOwnerAccessService().sendEmail({
+          propertyId: String(req.params.propertyId || ""),
+          ...payload,
+          actor: ownerAccessActor(req),
+        });
+        recordAuditEvent(req, "owner_access_email_prepared", "owner_access", req.params.propertyId, {
+          emailDomain: payload.email.split("@")[1] || null,
+          emailProviderConfigured: result.emailProvider.configured,
+        });
+        res.status(201).json(result);
+      } catch (error) {
+        handleOwnerAccessError(res, error, "OWNER_ACCESS_EMAIL_FAILED");
+      }
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/owner-access/whatsapp-message",
+    requireDbPropertyAccess,
+    requirePlatformSuperadmin("owner_access_whatsapp_prepare", "owner_access"),
+    asyncRoute(async (req, res) => {
+      try {
+        const hasEmail = typeof req.body?.email === "string" && req.body.email.trim().length > 0;
+        const payload = hasEmail ? normalizeOwnerAccessPayload(req) : null;
+        const result = await getOwnerAccessService().prepareWhatsapp({
+          propertyId: String(req.params.propertyId || ""),
+          email: payload?.email || null,
+          ownerName: payload?.ownerName || null,
+          expiresInHours: payload?.expiresInHours,
+          actor: ownerAccessActor(req),
+        });
+        recordAuditEvent(req, "owner_access_whatsapp_prepared", "owner_access", req.params.propertyId, {
+          emailDomain: payload?.email.split("@")[1] || null,
+        });
+        res.status(payload ? 201 : 200).json(result);
+      } catch (error) {
+        handleOwnerAccessError(res, error, "OWNER_ACCESS_WHATSAPP_FAILED");
       }
     }),
   );

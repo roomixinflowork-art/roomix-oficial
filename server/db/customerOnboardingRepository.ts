@@ -1092,10 +1092,11 @@ const createStore = (provider: DatabaseProvider): CustomerOnboardingStore => {
           property_id: string;
           email: string;
           name: string;
+          security_role: string;
           expires_at: string;
           status: string;
         }>(
-          `SELECT i.id, i.user_id, i.tenant_id, i.property_id, i.expires_at, i.status, u.email, u.name
+          `SELECT i.id, i.user_id, i.tenant_id, i.property_id, i.expires_at, i.status, u.email, u.name, u.security_role
              FROM customer_activation_invites i
              INNER JOIN users u ON u.id = i.user_id
             WHERE i.token_hash = ?
@@ -1141,13 +1142,14 @@ const createStore = (provider: DatabaseProvider): CustomerOnboardingStore => {
             id, tenant_id, organization_id, property_id, actor_user_id, actor_role, event_type,
             action, entity_type, entity_id, severity, metadata_json, created_at
           )
-          SELECT ?, i.tenant_id, i.organization_id, i.property_id, i.user_id, 'PROPERTY_ADMIN',
+          SELECT ?, i.tenant_id, i.organization_id, i.property_id, i.user_id, ?,
                  'customer_account_activated', 'customer_account_activated', 'customer_activation_invite',
                  i.id, 'info', ?, ?
             FROM customer_activation_invites i
            WHERE i.id = ?`,
           [
             newId("audit"),
+            invite.security_role,
             JSON.stringify({ userId: invite.user_id, inviteId: invite.id }),
             usedAt,
             invite.id,

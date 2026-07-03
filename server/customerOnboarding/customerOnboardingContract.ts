@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 export const CUSTOMER_UNIT_PRICE_MONTHLY = 9;
+export const CUSTOMER_CHANNEL_PRICE_MONTHLY = 119;
 
 export type CustomerPlanCode = "starter" | "growth" | "evolution" | "enterprise";
 export type CustomerBillingCycle = "monthly";
@@ -57,6 +58,7 @@ export type CustomerOnboardingInput = {
     implementationFee?: unknown;
     oneTimeItems?: unknown;
     recurringAddOns?: unknown;
+    contractedChannels?: unknown;
     discounts?: unknown;
   };
   activation?: {
@@ -70,6 +72,10 @@ export type NormalizedCommercialItem = {
   code: string;
   label: string;
   amount: number;
+};
+
+export type NormalizedContractedChannel = NormalizedCommercialItem & {
+  externalIntegration: boolean;
 };
 
 export type NormalizedCustomerDiscount = {
@@ -96,6 +102,8 @@ export type CustomerBillingSnapshot = {
   unitPriceMonthly: number;
   unitsMonthlyTotal: number;
   recurringAddOnsTotal: number;
+  channelAddOnsTotal: number;
+  contractedChannels: NormalizedContractedChannel[];
   oneTimeItemsTotal: number;
   implementationFee: number;
   recurringSubtotal: number;
@@ -154,6 +162,7 @@ export type NormalizedCustomerOnboarding = {
     implementationFee: number;
     oneTimeItems: NormalizedCommercialItem[];
     recurringAddOns: NormalizedCommercialItem[];
+    contractedChannels: NormalizedContractedChannel[];
     discounts: NormalizedCustomerDiscount[];
   };
   activation: {
@@ -169,6 +178,29 @@ const PLAN_CATALOG: Record<CustomerPlanCode, { name: string; monthlyPrice: numbe
   growth: { name: "Growth", monthlyPrice: 299 },
   evolution: { name: "Evolution", monthlyPrice: 499 },
   enterprise: { name: "Enterprise", monthlyPrice: 899 },
+};
+
+const CHANNEL_CATALOG: Record<string, { code: string; label: string; externalIntegration: boolean }> = {
+  booking: { code: "booking", label: "Booking.com", externalIntegration: true },
+  airbnb: { code: "airbnb", label: "Airbnb", externalIntegration: true },
+  expedia: { code: "expedia", label: "Expedia", externalIntegration: true },
+  hostelworld: { code: "hostelworld", label: "Hostelworld", externalIntegration: true },
+  decolar: { code: "decolar", label: "Decolar", externalIntegration: false },
+  "google-hotel": { code: "google-hotel", label: "Google Hotel", externalIntegration: false },
+  wubook: { code: "wubook", label: "Wubook", externalIntegration: false },
+  "romix-direct": { code: "romix-direct", label: "Roomix Direct", externalIntegration: false },
+};
+
+const CHANNEL_ALIASES: Record<string, string> = {
+  bookingcom: "booking",
+  "booking.com": "booking",
+  decolarcom: "decolar",
+  "decolar.com": "decolar",
+  roomixdirect: "romix-direct",
+  "roomix-direct": "romix-direct",
+  romixdirect: "romix-direct",
+  googlehotel: "google-hotel",
+  "google-hotel": "google-hotel",
 };
 
 export class CustomerOnboardingError extends Error {
@@ -294,6 +326,41 @@ const normalizeItems = (value: unknown, recurring: boolean): NormalizedCommercia
   });
 };
 
+const normalizeChannelCode = (value: unknown) => {
+  const raw = String(value || "").trim().toLowerCase();
+  const compact = raw.replace(/[^a-z0-9.-]/g, "");
+  return CHANNEL_ALIASES[compact] || compact;
+};
+
+const normalizeContractedChannels = (value: unknown): NormalizedContractedChannel[] => {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 20) {
+    throw new CustomerOnboardingError(400, "CUSTOMER_CONTRACTED_CHANNELS_INVALID");
+  }
+  const channels = new Map<string, NormalizedContractedChannel>();
+  for (const entry of value) {
+    const row: Record<string, unknown> = entry && typeof entry === "object" && !Array.isArray(entry)
+      ? (entry as Record<string, unknown>)
+      : { code: entry };
+    const code = normalizeChannelCode(row.code ?? row.id ?? row.channel);
+    const catalog = CHANNEL_CATALOG[code];
+    if (!catalog) throw new CustomerOnboardingError(400, "CUSTOMER_CONTRACTED_CHANNEL_INVALID");
+    const amount = row.amount === undefined || row.amount === null || row.amount === ""
+      ? CUSTOMER_CHANNEL_PRICE_MONTHLY
+      : normalizeMoney(row.amount, "CUSTOMER_CONTRACTED_CHANNEL_AMOUNT_INVALID");
+    if (amount !== CUSTOMER_CHANNEL_PRICE_MONTHLY) {
+      throw new CustomerOnboardingError(400, "CUSTOMER_CONTRACTED_CHANNEL_PRICE_MUST_BE_119");
+    }
+    channels.set(catalog.code, {
+      code: catalog.code,
+      label: catalog.label,
+      amount: CUSTOMER_CHANNEL_PRICE_MONTHLY,
+      externalIntegration: catalog.externalIntegration,
+    });
+  }
+  return Array.from(channels.values());
+};
+
 const toCents = (value: number) => Math.round(value * 100);
 const fromCents = (value: number) => Math.round(value) / 100;
 
@@ -359,6 +426,7 @@ const calculateBilling = (
   planCode: CustomerPlanCode,
   billableUnits: number,
   recurringAddOns: NormalizedCommercialItem[],
+  contractedChannels: NormalizedContractedChannel[],
   oneTimeItems: NormalizedCommercialItem[],
   implementationFee: number,
   discounts: Omit<NormalizedCustomerDiscount, "appliedAmount">[],
@@ -368,10 +436,12 @@ const calculateBilling = (
   const values = {
     plan: toCents(plan.monthlyPrice),
     units: toCents(billableUnits * CUSTOMER_UNIT_PRICE_MONTHLY),
-    recurring_addon: recurringAddOns.reduce((sum, item) => sum + toCents(item.amount), 0),
+    recurring_addon: recurringAddOns.reduce((sum, item) => sum + toCents(item.amount), 0)
+      + contractedChannels.reduce((sum, item) => sum + toCents(item.amount), 0),
     implementation: toCents(implementationFee),
     one_time: oneTimeItems.reduce((sum, item) => sum + toCents(item.amount), 0),
   };
+  const channelAddOnsTotal = contractedChannels.reduce((sum, item) => sum + toCents(item.amount), 0);
   const recurringSubtotal = values.plan + values.units + values.recurring_addon;
   let recurringDiscount = 0;
   let oneTimeDiscount = 0;
@@ -421,6 +491,8 @@ const calculateBilling = (
       unitPriceMonthly: CUSTOMER_UNIT_PRICE_MONTHLY,
       unitsMonthlyTotal: fromCents(values.units),
       recurringAddOnsTotal: fromCents(values.recurring_addon),
+      channelAddOnsTotal: fromCents(channelAddOnsTotal),
+      contractedChannels,
       oneTimeItemsTotal: fromCents(values.one_time),
       implementationFee: fromCents(values.implementation),
       recurringSubtotal: fromCents(recurringSubtotal),
@@ -467,6 +539,7 @@ export const normalizeCustomerOnboardingInput = (
     throw new CustomerOnboardingError(400, "CUSTOMER_UNIT_PRICE_MUST_BE_9");
   }
   const recurringAddOns = normalizeItems(commercial.recurringAddOns, true);
+  const contractedChannels = normalizeContractedChannels(commercial.contractedChannels);
   const oneTimeItems = normalizeItems(commercial.oneTimeItems, false);
   const implementationFee = normalizeMoney(
     commercial.implementationFee,
@@ -483,6 +556,7 @@ export const normalizeCustomerOnboardingInput = (
     planCode,
     billableUnits,
     recurringAddOns,
+    contractedChannels,
     oneTimeItems,
     implementationFee,
     rawDiscounts,
@@ -546,6 +620,7 @@ export const normalizeCustomerOnboardingInput = (
       implementationFee,
       oneTimeItems,
       recurringAddOns,
+      contractedChannels,
       discounts: calculated.discounts,
     },
     activation: {

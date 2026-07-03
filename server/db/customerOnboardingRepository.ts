@@ -563,6 +563,24 @@ const createWithinTransaction = async (
     await insertContractItem(tx, itemScope, item);
     await insertSubscriptionItem(tx, subscriptionScope, item);
   }
+  for (const channel of input.commercial.contractedChannels) {
+    const item = {
+      kind: "recurring_addon",
+      itemType: "recurring_addon",
+      description: `Canal ${channel.label}`,
+      quantity: 1,
+      unitAmount: channel.amount,
+      amount: channel.amount,
+      recurring: true,
+      metadata: {
+        code: channel.code,
+        category: "channel",
+        externalIntegration: channel.externalIntegration,
+      },
+    };
+    await insertContractItem(tx, itemScope, item);
+    await insertSubscriptionItem(tx, subscriptionScope, item);
+  }
   if (input.billing.implementationFee > 0) {
     const item = {
       kind: "implementation",
@@ -659,6 +677,20 @@ const createWithinTransaction = async (
       unitAmount: addOn.amount,
       amount: addOn.amount,
       metadata: { code: addOn.code },
+    });
+  }
+  for (const channel of input.commercial.contractedChannels) {
+    await insertInvoiceLine(tx, invoiceScope, {
+      kind: "addon",
+      description: `Canal ${channel.label}`,
+      quantity: 1,
+      unitAmount: channel.amount,
+      amount: channel.amount,
+      metadata: {
+        code: channel.code,
+        category: "channel",
+        externalIntegration: channel.externalIntegration,
+      },
     });
   }
   if (input.billing.implementationFee > 0) {
@@ -832,6 +864,8 @@ const createWithinTransaction = async (
         planCode: input.commercial.planCode,
         billableUnits: input.property.billableUnits,
         unitPriceMonthly: input.billing.unitPriceMonthly,
+        contractedChannels: input.commercial.contractedChannels.map((channel) => channel.code),
+        channelAddOnsTotal: input.billing.channelAddOnsTotal,
         financialStatus: "pending_external_provider",
       }),
       actor.ip || null,
@@ -1054,12 +1088,14 @@ const createStore = (provider: DatabaseProvider): CustomerOnboardingStore => {
         const invite = await tx.one<{
           id: string;
           user_id: string;
+          tenant_id: string;
+          property_id: string;
           email: string;
           name: string;
           expires_at: string;
           status: string;
         }>(
-          `SELECT i.id, i.user_id, i.expires_at, i.status, u.email, u.name
+          `SELECT i.id, i.user_id, i.tenant_id, i.property_id, i.expires_at, i.status, u.email, u.name
              FROM customer_activation_invites i
              INNER JOIN users u ON u.id = i.user_id
             WHERE i.token_hash = ?
@@ -1071,8 +1107,13 @@ const createStore = (provider: DatabaseProvider): CustomerOnboardingStore => {
         }
         if (new Date(invite.expires_at).getTime() <= Date.now()) {
           await tx.run(
-            `UPDATE customer_activation_invites SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'pending'`,
-            [nowIso(), invite.id],
+            `UPDATE customer_activation_invites
+                SET status = 'expired', updated_at = ?
+              WHERE id = ?
+                AND tenant_id = ?
+                AND property_id = ?
+                AND status = 'pending'`,
+            [nowIso(), invite.id, invite.tenant_id, invite.property_id],
           );
           const expiredInvite = await getInviteContext(tx, invite.id);
           await syncOperationInviteSnapshot(tx, expiredInvite);
@@ -1082,8 +1123,11 @@ const createStore = (provider: DatabaseProvider): CustomerOnboardingStore => {
         const changed = await tx.run(
           `UPDATE customer_activation_invites
               SET status = 'used', used_at = ?, updated_at = ?
-            WHERE id = ? AND status = 'pending'`,
-          [usedAt, usedAt, invite.id],
+            WHERE id = ?
+              AND tenant_id = ?
+              AND property_id = ?
+              AND status = 'pending'`,
+          [usedAt, usedAt, invite.id, invite.tenant_id, invite.property_id],
         );
         if (changed !== 1) throw new CustomerOnboardingError(400, "CUSTOMER_ACTIVATION_TOKEN_INVALID");
         await tx.run(

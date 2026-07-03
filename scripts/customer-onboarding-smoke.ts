@@ -195,6 +195,10 @@ try {
       implementationFee: 1200,
       oneTimeItems: [{ label: "Treinamento inicial", amount: 300 }],
       recurringAddOns: [{ code: "roomix_direct", label: "Roomix Direct", amount: 79 }],
+      contractedChannels: [
+        { code: "booking" },
+        { code: "decolar" },
+      ],
       discounts: [
         {
           kind: "fixed",
@@ -243,7 +247,7 @@ try {
     },
   });
   assert.equal(percentageSnapshot.billing.recurringDiscountTotal, 29.9);
-  assert.equal(percentageSnapshot.billing.recurringTotal, 663.1);
+  assert.equal(percentageSnapshot.billing.recurringTotal, 901.1);
 
   const createHeaders = {
     cookie: superadminCookie,
@@ -265,10 +269,15 @@ try {
   assert(created.onboarding.tenant.id, "tenant id must be returned");
   assert(created.onboarding.property.id, "property id must be returned");
   assert(created.onboarding.adminUser.id, "admin user id must be returned");
-  assert.equal(created.onboarding.billing.recurringSubtotal, 693);
+  assert.equal(created.onboarding.billing.recurringSubtotal, 931);
+  assert.equal(created.onboarding.billing.channelAddOnsTotal, 238);
+  assert.deepEqual(
+    created.onboarding.billing.contractedChannels.map((channel: any) => channel.code),
+    ["booking", "decolar"],
+  );
   assert.equal(created.onboarding.billing.recurringDiscountTotal, 50);
-  assert.equal(created.onboarding.billing.recurringTotal, 643);
-  assert.equal(created.onboarding.billing.firstInvoiceTotal, 2143);
+  assert.equal(created.onboarding.billing.recurringTotal, 881);
+  assert.equal(created.onboarding.billing.firstInvoiceTotal, 2381);
   assert.equal(created.onboarding.billing.unitPriceMonthly, 9);
   assert.equal(created.onboarding.billing.status, "pending_external_provider");
   assert.equal(created.onboarding.invite.status, "pending");
@@ -340,6 +349,51 @@ try {
     assert.notEqual(inviteRow!.token_hash, initialActivationToken, "database must store only token hash");
     assert.equal(inviteRow!.status, "pending");
     assert.equal(inviteRow!.email_status, "not_configured");
+    const channelContractItems = dbAfterCreate
+      .prepare(
+        `SELECT description, amount, metadata_json
+           FROM customer_contract_items
+          WHERE contract_id = ? AND kind = 'recurring_addon'
+          ORDER BY description`,
+      )
+      .all(created.onboarding.contract.id) as Array<{ description: string; amount: number; metadata_json: string }>;
+    const contractedChannelItems = channelContractItems
+      .map((item) => ({ ...item, metadata: JSON.parse(item.metadata_json) as Record<string, unknown> }))
+      .filter((item) => item.metadata.category === "channel");
+    assert.deepEqual(
+      contractedChannelItems.map((item) => [item.description, item.amount, item.metadata.externalIntegration]),
+      [
+        ["Canal Booking.com", 119, true],
+        ["Canal Decolar", 119, false],
+      ],
+      "contract must persist contracted channels and integration availability",
+    );
+    const channelSubscriptionItems = dbAfterCreate
+      .prepare(
+        `SELECT metadata_json
+           FROM subscription_items
+          WHERE subscription_id = ?
+            AND item_type = 'recurring_addon'`,
+      )
+      .all(created.onboarding.billing.subscriptionId) as Array<{ metadata_json: string }>;
+    assert.equal(
+      channelSubscriptionItems.filter((item) => JSON.parse(item.metadata_json).category === "channel").length,
+      2,
+      "subscription must persist contracted channel add-ons",
+    );
+    const channelInvoiceLines = dbAfterCreate
+      .prepare(
+        `SELECT metadata_json
+           FROM invoice_lines
+          WHERE invoice_id = ?
+            AND kind = 'addon'`,
+      )
+      .all(created.onboarding.billing.invoiceId) as Array<{ metadata_json: string }>;
+    assert.equal(
+      channelInvoiceLines.filter((item) => JSON.parse(item.metadata_json).category === "channel").length,
+      2,
+      "first invoice must include contracted channel lines",
+    );
   } finally {
     dbAfterCreate.close();
   }

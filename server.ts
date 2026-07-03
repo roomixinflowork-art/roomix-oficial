@@ -68,6 +68,7 @@ import {
 } from "./server/paymentProviders.ts";
 import {
   createConfiguredAuthStore,
+  normalizePreferredLanguage,
   type ChannelManagerEntitlement,
   type PersistentAuthStore,
 } from "./server/db/authRepository.ts";
@@ -4771,6 +4772,22 @@ export async function startServer() {
   );
 
   app.use("/api", authenticatePersistentRequired, sensitiveRateLimiter);
+
+  app.patch(
+    "/api/auth/preferences",
+    asyncRoute(async (req, res) => {
+      const language = normalizePreferredLanguage(req.body?.preferredLanguage ?? req.body?.language);
+      const user = await getAuthStore().updatePreferredLanguage(req.security!.actorUserId, language);
+      if (!user) {
+        sendError(res, 404, "USER_NOT_FOUND");
+        return;
+      }
+      await recordPersistentAudit(req, "auth_preferences_updated", "user", user.id, {
+        preferredLanguage: user.preferredLanguage,
+      });
+      res.json({ user: safeAuthUser(user) });
+    }),
+  );
 
   // ===================================================================
   // MFA (TOTP) — authenticated self-service enrollment & management.

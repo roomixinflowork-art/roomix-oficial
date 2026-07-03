@@ -48121,16 +48121,25 @@ const ProfileSettingsModal = ({
   user: StaffUser;
   supportMode: SupportMode;
   onClose: () => void;
-  onSave: (data: Partial<StaffUser>) => void;
+  onSave: (data: Partial<StaffUser>) => void | Promise<void>;
   lang: Language;
   showToast: (m: string, t: any) => void;
 }) => {
   const { t, formatDate } = useRoomixTranslation(lang);
   const [editedName, setEditedName] = useState(user.name);
   const [editedEmail, setEditedEmail] = useState(user.email);
+  const [editedLanguage, setEditedLanguage] = useState<Language>(
+    normalizeLanguage(user.preferredLanguage || lang),
+  );
+  const [isSaving, setIsSaving] = useState(false);
   const [pendingVerification, setPendingVerification] = useState(false);
 
   const isPlatformOwner = isPlatformRole(user.role);
+  const languageOptions: { value: Language; label: string }[] = [
+    { value: "pt-BR", label: "Português" },
+    { value: "en", label: "English" },
+    { value: "es", label: "Español" },
+  ];
 
   // Real previous-login timestamp from the session payload (#13). The backend
   // exposes the PENULTIMATE login (the one before the current session), so a
@@ -48140,11 +48149,18 @@ const ProfileSettingsModal = ({
     ? formatDate(user.lastLoginAt, { dateStyle: "medium", timeStyle: "short" })
     : t("common.none");
 
-  const handleSave = () => {
-    onSave({
-      name: editedName,
-      email: editedEmail,
-    });
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSave({
+        name: editedName,
+        email: editedEmail,
+        preferredLanguage: editedLanguage,
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -48313,6 +48329,15 @@ const ProfileSettingsModal = ({
                   {lastLoginDisplay}
                 </span>
               </div>
+
+              <RoomixSelect
+                label={t("platform.language")}
+                value={editedLanguage}
+                onChange={(value) => setEditedLanguage(normalizeLanguage(value))}
+                options={languageOptions}
+                lang={lang}
+                disabled={isSaving}
+              />
             </div>
           </div>
 
@@ -48325,9 +48350,10 @@ const ProfileSettingsModal = ({
             </button>
             <button
               onClick={handleSave}
+              disabled={isSaving}
               className="px-8 py-3 rounded-xl bg-text-vibrant text-white text-xs font-black uppercase tracking-widest shadow-xl shadow-text-vibrant/20 hover:scale-105 transition-all"
             >
-              {t("common.save")}
+              {isSaving ? t("common.saving") : t("common.save")}
             </button>
           </div>
         </div>
@@ -50206,15 +50232,19 @@ export default function App() {
     },
   ]);
 
-  // Initialize language from property default
+  // Initialize language from the authenticated user's preference; property
+  // locale is the fallback for legacy/demo users without a persisted choice.
   const [lang, setLang] = useState<Language>(() => {
-    return getPropertyLanguage(property);
+    return normalizeLanguage(currentUser.preferredLanguage || getPropertyLanguage(property));
   });
 
-  // Sync language when property changes (e.g. switching properties in Platform Admin)
+  // Keep the active language stable across refresh/login. Switching property
+  // only changes it when the user has no explicit preference.
   useEffect(() => {
-    setLang(getPropertyLanguage(property));
+    setLang(normalizeLanguage(currentUser.preferredLanguage || getPropertyLanguage(property)));
   }, [
+    currentUser.id,
+    currentUser.preferredLanguage,
     property.id,
     property.preferences.defaultLanguage,
     property.preferences.systemLanguage,
@@ -53045,8 +53075,27 @@ export default function App() {
             supportMode={supportMode}
             onClose={() => setIsProfileSettingsOpen(false)}
             showToast={showToast}
-            onSave={(data) => {
-              setCurrentUser((prev) => ({ ...prev, ...data }));
+            onSave={async (data) => {
+              let nextData = data;
+              if (data.preferredLanguage) {
+                const response = await fetch("/api/auth/preferences", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  credentials: "include",
+                  body: JSON.stringify({ preferredLanguage: data.preferredLanguage }),
+                });
+                if (!response.ok) {
+                  showToast(t("common.error"), "error");
+                  throw new Error("AUTH_PREFERENCES_UPDATE_FAILED");
+                }
+                const body = await response.json().catch(() => ({}));
+                const persistedLanguage = normalizeLanguage(
+                  body?.user?.preferredLanguage || data.preferredLanguage,
+                );
+                nextData = { ...data, preferredLanguage: persistedLanguage };
+                setLang(persistedLanguage);
+              }
+              setCurrentUser((prev) => ({ ...prev, ...nextData }));
               showToast(t("common.saveSuccess"), "success");
               setIsProfileSettingsOpen(false);
             }}

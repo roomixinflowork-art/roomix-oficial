@@ -40,6 +40,7 @@ export type PersistentUserRow = {
   last_login_at?: string | Date | null;
   /** Timestamp of the login BEFORE the current one — surfaced as `lastLoginAt`. */
   previous_login_at?: string | Date | null;
+  preferred_language?: string | null;
 };
 
 /**
@@ -172,6 +173,7 @@ export type PersistentAuthStore = {
    * Returns the previous login timestamp (ISO) for convenience, or null.
    */
   recordLogin(userId: string): Promise<string | null>;
+  updatePreferredLanguage(userId: string, language: string): Promise<QaAuthUser | null>;
   createSession(user: QaAuthUser): Promise<{ token: string; sessionId: string; expiresAt: Date }>;
   resolveSessionToken(token?: string): Promise<PersistentSessionResolution>;
   revokeSessionToken(token?: string): Promise<PersistentSessionResolution>;
@@ -227,6 +229,13 @@ export const hashSessionToken = (token: string) =>
   crypto.createHash("sha256").update(token).digest("hex");
 
 const nowIso = () => new Date().toISOString();
+
+export const normalizePreferredLanguage = (value: unknown): "pt-BR" | "en" | "es" => {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (normalized === "en" || normalized.startsWith("en-")) return "en";
+  if (normalized === "es" || normalized.startsWith("es-")) return "es";
+  return "pt-BR";
+};
 
 type AuthThrottleKey = {
   scope: AuthThrottleScope;
@@ -376,7 +385,7 @@ const normalizeAuthUser = (user: PersistentUserRow, properties: PersistentProper
     workspaceId: firstProperty?.workspace_id || "",
     propertyIds: properties.map((property) => property.id),
     activePropertyId: firstProperty?.id,
-    preferredLanguage: "pt-BR",
+    preferredLanguage: normalizePreferredLanguage(user.preferred_language),
     sessionVersion: Number(user.session_version || 1),
     // `lastLoginAt` is intentionally the PREVIOUS login, not the current one.
     // recordLogin() shifts last_login_at -> previous_login_at before stamping
@@ -587,7 +596,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
   const getUserById = async (userId: string) =>
     (db
       .prepare(
-        `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at
+        `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method, last_login_at, previous_login_at, preferred_language
          FROM users
          WHERE id = ? AND status = 'active' AND deleted_at IS NULL
          LIMIT 1`,
@@ -616,6 +625,17 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
         WHERE id = ?`,
     ).run(now, now, userId);
     return previous;
+  };
+
+  const updatePreferredLanguage = async (userId: string, language: string) => {
+    const preferredLanguage = normalizePreferredLanguage(language);
+    db.prepare(
+      `UPDATE users
+          SET preferred_language = ?,
+              updated_at = ?
+        WHERE id = ? AND status = 'active' AND deleted_at IS NULL`,
+    ).run(preferredLanguage, nowIso(), userId);
+    return buildAuthUser(userId);
   };
 
   const recordAudit = async (input: PersistentAuditInput) => {
@@ -975,6 +995,7 @@ export const createSqliteAuthStore = (db = openRoomixDatabase()): PersistentAuth
       return property;
     },
     getChannelManagerEntitlement,
+    updatePreferredLanguage,
     recordAudit,
     listAuditLogs,
     getMfaSecret,
@@ -994,7 +1015,7 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
   const getUserById = async (userId: string) => {
     const result = await pool.query<PersistentUserRow>(
       `SELECT id, tenant_id, email, name, password_hash, security_role, account_type, status, session_version, mfa_enabled, mfa_method,
-              last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at
+              last_login_at::text AS last_login_at, previous_login_at::text AS previous_login_at, preferred_language
        FROM users
        WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
        LIMIT 1`,
@@ -1119,6 +1140,18 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
       [userId],
     );
     return toIsoOrNull(result.rows[0]?.previous_login_at ?? null);
+  };
+
+  const updatePreferredLanguage = async (userId: string, language: string) => {
+    const preferredLanguage = normalizePreferredLanguage(language);
+    await pool.query(
+      `UPDATE users
+          SET preferred_language = $1,
+              updated_at = now()
+        WHERE id = $2 AND status = 'active' AND deleted_at IS NULL`,
+      [preferredLanguage, userId],
+    );
+    return buildAuthUser(userId);
   };
 
   const recordAudit = async (input: PersistentAuditInput) => {
@@ -1474,6 +1507,7 @@ export const createPostgresAuthStore = (pool = openPostgresPool()): PersistentAu
       return property;
     },
     getChannelManagerEntitlement,
+    updatePreferredLanguage,
     recordAudit,
     listAuditLogs,
     getMfaSecret,

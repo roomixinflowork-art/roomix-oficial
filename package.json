@@ -47,6 +47,7 @@
     "qa:reset:test": "tsx scripts/qa-reset-isolation-smoke.ts",
     "security:test": "tsx scripts/mfa-totp-smoke.ts && tsx scripts/security-smoke.ts && tsx scripts/navigation-isolation-smoke.ts && tsx scripts/operational-hardening-smoke.ts",
     "auth:hardening:test": "tsx scripts/auth-hardening-smoke.ts",
+    "auth:language:test": "tsx scripts/user-language-preference-smoke.ts",
     "client-invite:test": "tsx scripts/client-invite-smoke.ts",
     "owner-access:test": "tsx scripts/owner-access-smoke.ts",
     "mfa:test": "tsx scripts/mfa-totp-smoke.ts",

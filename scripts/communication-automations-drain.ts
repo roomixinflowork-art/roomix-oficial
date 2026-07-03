@@ -22,6 +22,9 @@ try {
   console.log(
     `[communication:automations:drain] scanned=${summary.scanned} eligible=${summary.eligible} emitted=${summary.emitted} duplicates=${summary.duplicates} failed=${summary.failed} notifications=${summary.notificationsCreated} outbox=${summary.outboxCreated}`,
   );
+  console.log(
+    `[communication:automations:drain] email provider=${summary.emailDelivery.provider} realSend=${summary.emailDelivery.realSendEnabled} scanned=${summary.emailDelivery.scanned} attempted=${summary.emailDelivery.attempted} sent=${summary.emailDelivery.sent} failed=${summary.emailDelivery.failed} skipped=${summary.emailDelivery.skipped}`,
+  );
   for (const event of summary.events) {
     console.log(
       `  ${event.status}: ${event.eventType} property=${event.propertyId} reservation=${event.reservationId} notifications=${event.notificationsCreated} outbox=${event.outboxCreated}`,

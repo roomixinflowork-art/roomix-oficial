@@ -9,6 +9,7 @@ import {
   type RoomixPostgresPool,
 } from "./database.ts";
 import { SecurityError, permissionsForRole, type AuthContext, type QaAuthUser } from "../security.ts";
+import { getEmailProviderInfo, sendEmail } from "../email/emailProvider.ts";
 
 export const COMMUNICATION_EVENT_TYPES = [
   "reservation.created",
@@ -233,6 +234,11 @@ export type CommunicationAutomationDrainOptions = {
   triggeredBy?: "manual" | "worker" | "api";
 };
 
+export type CommunicationEmailDeliveryOptions = {
+  now?: Date | string;
+  limit?: number;
+};
+
 export type CommunicationAutomationDrainEventSummary = {
   eventType: CommunicationEventType;
   propertyId: string;
@@ -259,6 +265,24 @@ export type CommunicationAutomationDrainSummary = {
   notificationsCreated: number;
   outboxCreated: number;
   events: CommunicationAutomationDrainEventSummary[];
+  emailDelivery: CommunicationEmailDeliverySummary;
+};
+
+export type CommunicationEmailDeliverySummary = {
+  scanned: number;
+  attempted: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  provider: string;
+  realSendEnabled: boolean;
+  events: Array<{
+    outboxId: string;
+    propertyId: string;
+    eventType: CommunicationEventType;
+    status: "sent" | "failed" | "skipped";
+    reason?: string;
+  }>;
 };
 
 export type CommunicationAutomationWorkerOptions = {
@@ -331,6 +355,7 @@ export type CommunicationAutomationStore = {
   updateNotificationPreference(context: AuthContext, propertyId: string, soundEnabled: boolean): Promise<NotificationPreferenceRecord>;
   emitReservationEvent(context: AuthContext, propertyId: string, input: CommunicationEventInput): Promise<CommunicationEventResult>;
   drainScheduledEvents(context: AuthContext, options?: CommunicationAutomationDrainOptions): Promise<CommunicationAutomationDrainSummary>;
+  deliverReadyEmailOutbox(context: AuthContext, options?: CommunicationEmailDeliveryOptions): Promise<CommunicationEmailDeliverySummary>;
 };
 
 type DefaultCommunicationTemplate = {
@@ -591,6 +616,16 @@ type SchedulerCandidateRow = {
   scheduled_for: string | Date | null;
   window_key: string | Date | null;
   source?: string | null;
+};
+
+type EmailOutboxDeliveryRow = {
+  id: string;
+  property_id: string;
+  event_type: CommunicationEventType;
+  recipient_email: string | null;
+  subject: string | null;
+  body_rendered: string | null;
+  metadata_json?: string | Record<string, unknown> | null;
 };
 
 const nowIso = () => new Date().toISOString();
@@ -936,18 +971,14 @@ const outboxFromRow = (row: {
   updatedAt: toIsoString(row.updated_at),
 });
 
-const isEmailProviderConfigured = () =>
-  Boolean(
-    cleanText(process.env.ROOMIX_EMAIL_PROVIDER, 80) ||
-      cleanText(process.env.SMTP_HOST, 160) ||
-      cleanText(process.env.EMAIL_PROVIDER, 80),
-  );
+const isEmailProviderConfigured = () => getEmailProviderInfo().configured;
 
 const canUseRealEmailProvider = () => {
   const providerConfigured = isEmailProviderConfigured();
   const explicitRealSend =
     process.env.ROOMIX_EMAIL_REAL_SEND === "true" &&
-    process.env.ROOMIX_ALLOW_STAGING_REAL_EMAIL === "true";
+    (process.env.ROOMIX_ALLOW_REAL_EMAIL === "true" ||
+      process.env.ROOMIX_ALLOW_STAGING_REAL_EMAIL === "true");
   return providerConfigured && explicitRealSend;
 };
 
@@ -961,6 +992,17 @@ const getCommunicationChannelStatus = (): CommunicationAutomationPropertyStatus[
   email: { configured: isEmailProviderConfigured(), realSendEnabled: canUseRealEmailProvider() },
   whatsapp: { status: "future_disabled" },
   push: { status: "future_disabled" },
+});
+
+const emptyEmailDeliverySummary = (): CommunicationEmailDeliverySummary => ({
+  scanned: 0,
+  attempted: 0,
+  sent: 0,
+  failed: 0,
+  skipped: 0,
+  provider: getEmailProviderInfo().provider,
+  realSendEnabled: canUseRealEmailProvider(),
+  events: [],
 });
 
 const emptyOutboxStatusCounts = (): Record<CommunicationOutboxStatus, number> =>
@@ -1296,6 +1338,43 @@ const normalizeDrainOptions = (options: CommunicationAutomationDrainOptions = {}
   };
 };
 
+const normalizeEmailDeliveryOptions = (options: CommunicationEmailDeliveryOptions = {}) => {
+  const envOptions = readCommunicationAutomationWorkerOptions();
+  const now = options.now instanceof Date ? options.now : options.now ? new Date(String(options.now)) : new Date();
+  const safeNow = Number.isFinite(now.getTime()) ? now : new Date();
+  return {
+    now: safeNow,
+    limit: parseWorkerNumber(options.limit, envOptions.batchSize, 1, 500),
+  };
+};
+
+const cleanDeliveryReason = (value: unknown) =>
+  cleanText(value, 300) || "EMAIL_DELIVERY_FAILED";
+
+const withEmailDeliveryMetadata = (
+  rawMetadata: string | Record<string, unknown> | null | undefined,
+  patch: Record<string, unknown>,
+) =>
+  JSON.stringify({
+    ...parseJsonObject(rawMetadata),
+    emailDelivery: {
+      provider: getEmailProviderInfo().provider,
+      ...patch,
+    },
+  });
+
+const emailDeliveryEvent = (
+  row: EmailOutboxDeliveryRow,
+  status: "sent" | "failed" | "skipped",
+  reason?: string,
+): CommunicationEmailDeliverySummary["events"][number] => ({
+  outboxId: row.id,
+  propertyId: row.property_id,
+  eventType: isCommunicationEventType(row.event_type) ? row.event_type : "reservation.created",
+  status,
+  ...(reason ? { reason } : {}),
+});
+
 const emptyDrainSummary = (
   provider: DatabaseProvider,
   startedAt: string,
@@ -1315,6 +1394,7 @@ const emptyDrainSummary = (
   notificationsCreated: 0,
   outboxCreated: 0,
   events: [],
+  emailDelivery: emptyEmailDeliverySummary(),
 });
 
 const assertDrainAllowed = (context: AuthContext) => {
@@ -2011,6 +2091,123 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
 
       return { eventId: persistedEvent?.id || eventId, eventCreated, idempotencyKey, notifications, outbox, skippedRules };
     },
+    async deliverReadyEmailOutbox(context, options = {}) {
+      assertDrainAllowed(context);
+      const normalized = normalizeEmailDeliveryOptions(options);
+      const nowValue = normalized.now.toISOString();
+      const summary = emptyEmailDeliverySummary();
+      const rows = db
+        .prepare(
+          `SELECT id, property_id, event_type, recipient_email, subject, body_rendered, metadata_json
+           FROM communication_outbox
+           WHERE channel = 'email'
+             AND status = 'ready'
+             AND scheduled_at <= ?
+           ORDER BY scheduled_at ASC, created_at ASC
+           LIMIT ?`,
+        )
+        .all(nowValue, normalized.limit) as EmailOutboxDeliveryRow[];
+      summary.scanned = rows.length;
+      if (rows.length === 0) return summary;
+
+      if (!summary.realSendEnabled) {
+        summary.skipped = rows.length;
+        for (const row of rows) {
+          summary.events.push(emailDeliveryEvent(row, "skipped", "EMAIL_REAL_SEND_DISABLED"));
+        }
+        return summary;
+      }
+
+      const claimRow = db.prepare(
+        `UPDATE communication_outbox
+         SET status = 'pending',
+             failed_reason = 'EMAIL_DELIVERY_IN_PROGRESS',
+             metadata_json = ?,
+             updated_at = ?
+         WHERE id = ? AND status = 'ready'`,
+      );
+      const finishRow = db.prepare(
+        `UPDATE communication_outbox
+         SET status = ?,
+             sent_at = ?,
+             failed_reason = ?,
+             metadata_json = ?,
+             updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      );
+
+      for (const row of rows) {
+        const claimed = claimRow.run(
+          withEmailDeliveryMetadata(row.metadata_json, { status: "pending", claimedAt: nowValue }),
+          nowValue,
+          row.id,
+        );
+        if (claimed.changes === 0) {
+          summary.skipped += 1;
+          summary.events.push(emailDeliveryEvent(row, "skipped", "EMAIL_OUTBOX_ALREADY_CLAIMED"));
+          continue;
+        }
+
+        summary.attempted += 1;
+        if (!row.recipient_email || !row.subject || !row.body_rendered) {
+          const reason = "EMAIL_OUTBOX_FIELDS_MISSING";
+          finishRow.run(
+            "failed",
+            null,
+            reason,
+            withEmailDeliveryMetadata(row.metadata_json, { status: "failed", reason, attemptedAt: nowValue }),
+            nowValue,
+            row.id,
+          );
+          summary.failed += 1;
+          summary.events.push(emailDeliveryEvent(row, "failed", reason));
+          continue;
+        }
+
+        const result = await sendEmail({
+          to: row.recipient_email,
+          subject: row.subject,
+          text: row.body_rendered,
+        });
+        if (result.delivered) {
+          finishRow.run(
+            "sent",
+            nowValue,
+            null,
+            withEmailDeliveryMetadata(row.metadata_json, {
+              status: "sent",
+              delivered: true,
+              attemptedAt: nowValue,
+              providerMessageId: result.providerMessageId || null,
+            }),
+            nowValue,
+            row.id,
+          );
+          summary.sent += 1;
+          summary.events.push(emailDeliveryEvent(row, "sent"));
+          continue;
+        }
+
+        const reason = cleanDeliveryReason(result.reason || "EMAIL_PROVIDER_REJECTED");
+        finishRow.run(
+          "failed",
+          null,
+          reason,
+          withEmailDeliveryMetadata(row.metadata_json, {
+            status: "failed",
+            delivered: false,
+            attemptedAt: nowValue,
+            reason,
+          }),
+          nowValue,
+          row.id,
+        );
+        summary.failed += 1;
+        summary.events.push(emailDeliveryEvent(row, "failed", reason));
+      }
+
+      return summary;
+    },
     async drainScheduledEvents(context, options = {}) {
       assertDrainAllowed(context);
       const normalized = normalizeDrainOptions(options);
@@ -2069,6 +2266,10 @@ export function createSqliteCommunicationAutomationStore(db = openRoomixDatabase
         }
       }
 
+      summary.emailDelivery = await this.deliverReadyEmailOutbox(context, {
+        now: new Date(),
+        limit: normalized.batchSize,
+      });
       summary.finishedAt = new Date().toISOString();
       return summary;
     },
@@ -2739,6 +2940,133 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
 
       return { eventId: persistedEvent?.id || eventId, eventCreated, idempotencyKey, notifications, outbox, skippedRules };
     },
+    async deliverReadyEmailOutbox(context, options = {}) {
+      assertDrainAllowed(context);
+      const normalized = normalizeEmailDeliveryOptions(options);
+      const nowValue = normalized.now.toISOString();
+      const summary = emptyEmailDeliverySummary();
+      const result = await pool.query<EmailOutboxDeliveryRow>(
+        `SELECT id, property_id, event_type, recipient_email, subject, body_rendered, metadata_json
+         FROM communication_outbox
+         WHERE channel = 'email'
+           AND status = 'ready'
+           AND scheduled_at <= $1::timestamptz
+         ORDER BY scheduled_at ASC, created_at ASC
+         LIMIT $2`,
+        [nowValue, normalized.limit],
+      );
+      const rows = result.rows;
+      summary.scanned = rows.length;
+      if (rows.length === 0) return summary;
+
+      if (!summary.realSendEnabled) {
+        summary.skipped = rows.length;
+        for (const row of rows) {
+          summary.events.push(emailDeliveryEvent(row, "skipped", "EMAIL_REAL_SEND_DISABLED"));
+        }
+        return summary;
+      }
+
+      for (const row of rows) {
+        const claimed = await pool.query(
+          `UPDATE communication_outbox
+           SET status = 'pending',
+               failed_reason = 'EMAIL_DELIVERY_IN_PROGRESS',
+               metadata_json = $1::jsonb,
+               updated_at = $2::timestamptz
+           WHERE id = $3 AND status = 'ready'`,
+          [
+            withEmailDeliveryMetadata(row.metadata_json, { status: "pending", claimedAt: nowValue }),
+            nowValue,
+            row.id,
+          ],
+        );
+        if (claimed.rowCount !== 1) {
+          summary.skipped += 1;
+          summary.events.push(emailDeliveryEvent(row, "skipped", "EMAIL_OUTBOX_ALREADY_CLAIMED"));
+          continue;
+        }
+
+        summary.attempted += 1;
+        if (!row.recipient_email || !row.subject || !row.body_rendered) {
+          const reason = "EMAIL_OUTBOX_FIELDS_MISSING";
+          await pool.query(
+            `UPDATE communication_outbox
+             SET status = 'failed',
+                 sent_at = NULL,
+                 failed_reason = $1,
+                 metadata_json = $2::jsonb,
+                 updated_at = $3::timestamptz
+             WHERE id = $4 AND status = 'pending'`,
+            [
+              reason,
+              withEmailDeliveryMetadata(row.metadata_json, { status: "failed", reason, attemptedAt: nowValue }),
+              nowValue,
+              row.id,
+            ],
+          );
+          summary.failed += 1;
+          summary.events.push(emailDeliveryEvent(row, "failed", reason));
+          continue;
+        }
+
+        const delivery = await sendEmail({
+          to: row.recipient_email,
+          subject: row.subject,
+          text: row.body_rendered,
+        });
+        if (delivery.delivered) {
+          await pool.query(
+            `UPDATE communication_outbox
+             SET status = 'sent',
+                 sent_at = $1::timestamptz,
+                 failed_reason = NULL,
+                 metadata_json = $2::jsonb,
+                 updated_at = $1::timestamptz
+             WHERE id = $3 AND status = 'pending'`,
+            [
+              nowValue,
+              withEmailDeliveryMetadata(row.metadata_json, {
+                status: "sent",
+                delivered: true,
+                attemptedAt: nowValue,
+                providerMessageId: delivery.providerMessageId || null,
+              }),
+              row.id,
+            ],
+          );
+          summary.sent += 1;
+          summary.events.push(emailDeliveryEvent(row, "sent"));
+          continue;
+        }
+
+        const reason = cleanDeliveryReason(delivery.reason || "EMAIL_PROVIDER_REJECTED");
+        await pool.query(
+          `UPDATE communication_outbox
+           SET status = 'failed',
+               sent_at = NULL,
+               failed_reason = $1,
+               metadata_json = $2::jsonb,
+               updated_at = $3::timestamptz
+           WHERE id = $4 AND status = 'pending'`,
+          [
+            reason,
+            withEmailDeliveryMetadata(row.metadata_json, {
+              status: "failed",
+              delivered: false,
+              attemptedAt: nowValue,
+              reason,
+            }),
+            nowValue,
+            row.id,
+          ],
+        );
+        summary.failed += 1;
+        summary.events.push(emailDeliveryEvent(row, "failed", reason));
+      }
+
+      return summary;
+    },
     async drainScheduledEvents(context, options = {}) {
       assertDrainAllowed(context);
       const normalized = normalizeDrainOptions(options);
@@ -2797,6 +3125,10 @@ export function createPostgresCommunicationAutomationStore(pool = openPostgresPo
         }
       }
 
+      summary.emailDelivery = await this.deliverReadyEmailOutbox(context, {
+        now: new Date(),
+        limit: normalized.batchSize,
+      });
       summary.finishedAt = new Date().toISOString();
       return summary;
     },

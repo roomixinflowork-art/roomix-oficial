@@ -13,6 +13,11 @@ process.env.ROOMIX_DATABASE_PROVIDER = "sqlite";
 process.env.ROOMIX_AUTH_SECRET = "communication-smoke-secret-with-adequate-length";
 process.env.ROOMIX_LOGIN_RATE_LIMIT_MAX = "100";
 process.env.ROOMIX_SENSITIVE_RATE_LIMIT_MAX = "1000";
+delete process.env.ROOMIX_EMAIL_PROVIDER;
+delete process.env.EMAIL_PROVIDER;
+delete process.env.ROOMIX_EMAIL_REAL_SEND;
+delete process.env.ROOMIX_ALLOW_REAL_EMAIL;
+delete process.env.ROOMIX_ALLOW_STAGING_REAL_EMAIL;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -411,6 +416,15 @@ try {
       notificationsCreated: number;
       outboxCreated: number;
       events: Array<{ eventType: string; reservationId: string; status: string }>;
+      emailDelivery: {
+        provider: string;
+        realSendEnabled: boolean;
+        scanned: number;
+        attempted: number;
+        sent: number;
+        failed: number;
+        skipped: number;
+      };
     };
   }>(
     await api("/api/platform/communication-automations/drain", {
@@ -422,6 +436,9 @@ try {
     "superadmin executes communication automation drain",
   );
   assert.equal(drainOnce.summary.failed, 0, "drain must not fail eligible communication events");
+  assert.equal(drainOnce.summary.emailDelivery.realSendEnabled, false, "drain must keep real e-mail disabled by default");
+  assert.equal(drainOnce.summary.emailDelivery.attempted, 0, "drain must not attempt provider delivery without explicit flags");
+  assert.equal(drainOnce.summary.emailDelivery.sent, 0, "drain must not send real e-mail without explicit flags");
   assert(
     drainOnce.summary.events.some(
       (event) => event.eventType === "reservation.checkin_due" && event.reservationId === checkinDueReservation.reservation.id && event.status === "emitted",
@@ -513,8 +530,109 @@ try {
   assert.equal(secondEmailOutboxFor(checkoutDueReservation.reservation.id, "reservation.checkout_due").length, 1, "second drain must not duplicate checkout_due outbox");
   assert.equal(secondEmailOutboxFor(paymentTimeoutReservation.reservation.id, "reservation.payment_timeout").length, 1, "second drain must not duplicate payment_timeout outbox");
 
+  await stopChild(appProcess);
+  appProcess = null;
+
+  process.env.ROOMIX_EMAIL_PROVIDER = "test";
+  process.env.ROOMIX_EMAIL_REAL_SEND = "true";
+  process.env.ROOMIX_ALLOW_REAL_EMAIL = "true";
+
+  const readyAt = new Date(Date.now() - 1_000).toISOString();
+  const deliveryDb = openRoomixDatabase();
+  let deliveryCandidate: { id: string } | undefined;
+  try {
+    deliveryCandidate = deliveryDb
+      .prepare(
+        `SELECT id
+         FROM communication_outbox
+         WHERE property_id = 'prop-qa-alpha'
+           AND channel = 'email'
+           AND status = 'disabled_provider'
+           AND recipient_email IS NOT NULL
+           AND subject IS NOT NULL
+           AND body_rendered IS NOT NULL
+         ORDER BY created_at DESC
+         LIMIT 1`,
+      )
+      .get() as { id: string } | undefined;
+    assert(deliveryCandidate, "smoke must have a disabled e-mail outbox candidate to replay with test provider");
+    deliveryDb
+      .prepare(
+        `UPDATE communication_outbox
+         SET status = 'ready',
+             failed_reason = NULL,
+             scheduled_at = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(readyAt, readyAt, deliveryCandidate.id);
+  } finally {
+    deliveryDb.close();
+  }
+
+  const { createSqliteCommunicationAutomationStore } = await import("../server/db/communicationAutomationRepository.ts");
+  const { permissionsForRole } = await import("../server/security.ts");
+  const deliveryStore = createSqliteCommunicationAutomationStore();
+  try {
+    const deliverySummary = await deliveryStore.deliverReadyEmailOutbox(
+      {
+        user: {
+          id: "communication-smoke-superadmin",
+          name: "Communication Smoke Superadmin",
+          email: "communication-smoke-superadmin@roomix.test",
+          role: "SUPER_ADMIN_ROOMIX",
+          securityRole: "SUPER_ADMIN_ROOMIX",
+          passwordHash: "",
+          tenantId: "tenant-roomix-qa",
+          organizationId: "org-roomix-qa",
+          workspaceId: "ws-prop-qa-alpha",
+          propertyIds: ["prop-qa-alpha"],
+          activePropertyId: "prop-qa-alpha",
+          preferredLanguage: "pt-BR",
+          sessionVersion: 1,
+        },
+        actorUserId: "communication-smoke-superadmin",
+        tenantId: "tenant-roomix-qa",
+        organizationId: "org-roomix-qa",
+        workspaceId: "ws-prop-qa-alpha",
+        role: "SUPER_ADMIN_ROOMIX",
+        securityRole: "SUPER_ADMIN_ROOMIX",
+        permissions: permissionsForRole("SUPER_ADMIN_ROOMIX"),
+        allowedPropertyIds: ["prop-qa-alpha"],
+        activePropertyId: "prop-qa-alpha",
+        canAccessAllProperties: true,
+        resolvedPropertyId: "prop-qa-alpha",
+      },
+      { limit: 5 },
+    );
+    assert.equal(deliverySummary.provider, "test", "test provider must be selected by env");
+    assert.equal(deliverySummary.realSendEnabled, true, "test provider must require explicit real-send flags");
+    assert.equal(deliverySummary.attempted, 1, "ready outbox must be attempted with configured provider");
+    assert.equal(deliverySummary.sent, 1, "ready outbox must be marked sent with configured provider");
+    assert.equal(deliverySummary.failed, 0, "configured test provider must not fail delivery");
+  } finally {
+    await deliveryStore.close();
+  }
+
+  const deliveredDb = openRoomixDatabase();
+  try {
+    const deliveredRow = deliveredDb
+      .prepare("SELECT status, sent_at, failed_reason FROM communication_outbox WHERE id = ?")
+      .get(deliveryCandidate!.id) as { status: string; sent_at: string | null; failed_reason: string | null } | undefined;
+    assert.equal(deliveredRow?.status, "sent", "delivered ready outbox must persist sent status");
+    assert(deliveredRow?.sent_at, "delivered ready outbox must persist sent_at");
+    assert.equal(deliveredRow?.failed_reason, null, "delivered ready outbox must clear failed_reason");
+  } finally {
+    deliveredDb.close();
+  }
+
   console.log("[communication:test] Communication automation smoke checks passed.");
 } finally {
   await stopChild(appProcess);
-  await removeTempDir(tempDir);
+  await removeTempDir(tempDir).catch((error) => {
+    console.warn(
+      "[communication:test] Temp cleanup skipped.",
+      error instanceof Error ? error.message : "unknown error",
+    );
+  });
 }

@@ -129,6 +129,15 @@ export type CommunicationAutomationDrainSummary = {
   failed: number;
   notificationsCreated: number;
   outboxCreated: number;
+  emailDelivery?: {
+    scanned: number;
+    attempted: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+    provider: string;
+    realSendEnabled: boolean;
+  };
 };
 
 export type CommunicationAutomationStatus = {

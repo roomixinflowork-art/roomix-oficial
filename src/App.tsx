@@ -39962,6 +39962,11 @@ const MessagesView = ({
                 Último: {automationStatus.lastDrainResult.emitted} eventos · {automationStatus.lastDrainResult.duplicates} dup. · {automationStatus.lastDrainResult.failed} falhas
               </span>
             )}
+            {automationStatus?.lastDrainResult?.emailDelivery && (
+              <span className="font-medium text-text-muted">
+                E-mail: {automationStatus.lastDrainResult.emailDelivery.sent} enviados · {automationStatus.lastDrainResult.emailDelivery.failed} falhas · {automationStatus.lastDrainResult.emailDelivery.skipped} ignorados
+              </span>
+            )}
             {communicationLoading && (
               <span className="font-bold text-text-vibrant flex items-center gap-1">
                 <RefreshCw size={10} className="animate-spin" /> Sincronizando

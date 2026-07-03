@@ -418,6 +418,15 @@ const safeCommunicationDrainSummary = (summary?: CommunicationAutomationDrainSum
         failed: summary.failed,
         notificationsCreated: summary.notificationsCreated,
         outboxCreated: summary.outboxCreated,
+        emailDelivery: {
+          scanned: summary.emailDelivery.scanned,
+          attempted: summary.emailDelivery.attempted,
+          sent: summary.emailDelivery.sent,
+          failed: summary.emailDelivery.failed,
+          skipped: summary.emailDelivery.skipped,
+          provider: summary.emailDelivery.provider,
+          realSendEnabled: summary.emailDelivery.realSendEnabled,
+        },
       }
     : null;
 
@@ -6897,6 +6906,15 @@ export async function startServer() {
         failed: summary.failed,
         notificationsCreated: summary.notificationsCreated,
         outboxCreated: summary.outboxCreated,
+        emailDelivery: {
+          scanned: summary.emailDelivery.scanned,
+          attempted: summary.emailDelivery.attempted,
+          sent: summary.emailDelivery.sent,
+          failed: summary.emailDelivery.failed,
+          skipped: summary.emailDelivery.skipped,
+          realSendEnabled: summary.emailDelivery.realSendEnabled,
+          provider: summary.emailDelivery.provider,
+        },
       });
       recordAuditEvent(req, "communication_automations_drain", "communication_scheduler", summary.finishedAt, {
         emitted: summary.emitted,

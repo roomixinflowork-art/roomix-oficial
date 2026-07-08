@@ -294,7 +294,12 @@ try {
     "create reservation missing FNRH data",
   );
   const missingQueue = await expectJson<{
-    result: { queued: boolean; dryRun: true; statusRecord: { status: string; missingFields: string[] } };
+    result: {
+      queued: boolean;
+      dryRun: true;
+      statusRecord: { status: string; missingFields: string[] };
+      log: { errorMessage: string | null };
+    };
   }>(
     await api(`/api/properties/prop-qa-alpha/reservations/${missingReservation.reservation.id}/fnrh/queue`, {
       method: "POST",
@@ -308,6 +313,11 @@ try {
   assert.equal(missingQueue.result.queued, false);
   assert.equal(missingQueue.result.statusRecord.status, "pending_guest_data");
   assert(missingQueue.result.statusRecord.missingFields.includes("guest.document_number"));
+  assert(
+    missingQueue.result.log.errorMessage?.includes("Proxima acao") &&
+      missingQueue.result.log.errorMessage.includes("documento"),
+    "missing FNRH queue must explain the next human action",
+  );
 
   const validQueue = await expectJson<{
     result: { queued: boolean; dryRun: true; statusRecord: { status: string }; log: { responseSummary: { realSubmission?: boolean } } };
@@ -398,9 +408,11 @@ try {
     200,
     "monitor filter by pending data",
   );
+  const pendingMissingRow = pendingMonitor.monitor.rows.find((row) => row.reservationId === missingReservation.reservation.id);
+  assert(pendingMissingRow?.message, "pending filter must surface missing-data message");
   assert(
-    pendingMonitor.monitor.rows.some((row) => row.reservationId === missingReservation.reservation.id && row.message),
-    "pending filter must surface missing-data message",
+    pendingMissingRow.message.includes("Proxima acao") && pendingMissingRow.message.includes("documento"),
+    "pending filter must surface actionable FNRH blockers",
   );
 
   const rescheduledMonitor = await expectJson<{ monitor: { rows: Array<{ reservationId: string; retryScheduled: boolean }> } }>(

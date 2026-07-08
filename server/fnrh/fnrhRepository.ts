@@ -578,6 +578,41 @@ const formatMissingField = (field: string) => {
   return map[field] || field;
 };
 
+const formatMissingAction = (field: string) => {
+  const map: Record<string, string> = {
+    "guest.full_name": "Recepcao/cliente deve completar o nome do hospede no cadastro da reserva.",
+    "guest.document_type": "Recepcao/cliente deve informar o tipo de documento do hospede no check-in.",
+    "guest.document_number": "Recepcao/cliente deve informar o numero do documento do hospede no check-in.",
+    "guest.country": "Recepcao/cliente deve informar o pais do hospede no check-in.",
+    "reservation.check_in_date": "Equipe da propriedade deve corrigir a data de entrada da reserva.",
+    "reservation.check_out_date": "Equipe da propriedade deve corrigir a data de saida da reserva.",
+    "settings.enabled": "Admin da propriedade deve habilitar FNRH nas configuracoes de compliance.",
+    "settings.production_blocked": "Equipe Roomix deve concluir homologacao e liberar producao FNRH explicitamente.",
+    "settings.cadastur_regular": "Cliente deve confirmar Cadastur regular antes de enviar FNRH.",
+    "settings.cadastur_number": "Cliente deve fornecer o numero Cadastur da propriedade.",
+    "settings.responsible_name": "Cliente deve informar o responsavel FNRH da propriedade.",
+    "settings.responsible_cpf": "Cliente deve informar o CPF do responsavel FNRH nas configuracoes seguras.",
+    "settings.api_key": "Equipe Roomix/cliente deve configurar a credencial FNRH no backend seguro.",
+  };
+  return map[field] || `Revisar campo obrigatorio: ${formatMissingField(field)}.`;
+};
+
+const buildFNRHActionableMessage = (missingFields: string[], context: "validate" | "queue" | "connection_test") => {
+  if (missingFields.length === 0) return null;
+  const missingList = missingFields.map(formatMissingField).join(", ");
+  const actions = missingFields.map(formatMissingAction);
+  const primaryAction = actions[0];
+  const extraCount = Math.max(0, actions.length - 1);
+  const actionSuffix = extraCount > 0 ? ` Outras acoes pendentes: ${actions.slice(1, 4).join(" | ")}${extraCount > 3 ? " | ..." : ""}` : "";
+  const prefix =
+    context === "connection_test"
+      ? "Teste FNRH bloqueado"
+      : context === "queue"
+        ? "Envio FNRH nao enfileirado"
+        : "FNRH ainda nao esta pronto";
+  return `${prefix}: faltam ${missingList}. Proxima acao: ${primaryAction}${actionSuffix}`;
+};
+
 const toMonitorRow = (row: FnrhMonitorDbRow, environment: FnrhEnvironment): FnrhMonitorRow => {
   const missingFields = parseJsonArray(row.missing_fields_json);
   const retryScheduled = row.latest_log_action === "retry" && row.latest_log_status === "success";
@@ -938,12 +973,13 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
     const missing = missingReservationFields(reservation, settings);
     const status: FnrhReservationStatusValue =
       missing.guestMissing.length > 0 ? "pending_guest_data" : missing.settingsMissing.length > 0 ? "not_ready" : "ready";
+    const actionableMessage = buildFNRHActionableMessage(missing.all, "validate");
     const statusRecord = upsertReservationStatus(property, reservation, {
       status,
       payloadHash: hashPayload(payload),
       missingFields: missing.all,
       errorCode: status === "ready" ? null : "FNRH_NOT_READY",
-      errorMessage: status === "ready" ? null : "FNRH data is incomplete for dry-run queue.",
+      errorMessage: status === "ready" ? null : actionableMessage,
     });
     insertLog(property, {
       reservationId: reservation.reservation_id,
@@ -954,7 +990,7 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
       requestSummary: payload,
       responseSummary: { dryRun: true, readiness: status, missingFields: missing.all },
       errorCode: status === "ready" ? null : "FNRH_NOT_READY",
-      errorMessage: status === "ready" ? null : "FNRH data is incomplete for dry-run queue.",
+      errorMessage: status === "ready" ? null : actionableMessage,
       createdByUserId,
     });
     return { property, reservation, settings, statusRecord, missingFields: missing.all, payload };
@@ -979,7 +1015,7 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
           requestSummary: result.payload,
           responseSummary: { dryRun: true, queued: false, missingFields: result.missingFields },
           errorCode: "FNRH_NOT_READY",
-          errorMessage: "FNRH submission remains in dry-run and was not queued because data is incomplete.",
+          errorMessage: buildFNRHActionableMessage(result.missingFields, "queue"),
           createdByUserId,
         }),
       );
@@ -1213,7 +1249,7 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
           ? "Sandbox dry-run configuration accepted. No external FNRH API call was made."
           : status === "skipped"
             ? "FNRH is disabled for this property."
-            : "FNRH configuration is incomplete for sandbox dry-run.";
+            : buildFNRHActionableMessage(missing, "connection_test") || "FNRH configuration is incomplete for sandbox dry-run.";
       db.prepare(
         `UPDATE fnrh_property_settings
          SET last_connection_test_at = ?, last_connection_status = ?, last_connection_error = ?, updated_at = ?
@@ -1459,12 +1495,13 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
     const missing = missingReservationFields(reservation, settings);
     const status: FnrhReservationStatusValue =
       missing.guestMissing.length > 0 ? "pending_guest_data" : missing.settingsMissing.length > 0 ? "not_ready" : "ready";
+    const actionableMessage = buildFNRHActionableMessage(missing.all, "validate");
     const statusRecord = await upsertReservationStatus(property, reservation, {
       status,
       payloadHash: hashPayload(payload),
       missingFields: missing.all,
       errorCode: status === "ready" ? null : "FNRH_NOT_READY",
-      errorMessage: status === "ready" ? null : "FNRH data is incomplete for dry-run queue.",
+      errorMessage: status === "ready" ? null : actionableMessage,
     });
     await insertLog(property, {
       reservationId: reservation.reservation_id,
@@ -1475,7 +1512,7 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
       requestSummary: payload,
       responseSummary: { dryRun: true, readiness: status, missingFields: missing.all },
       errorCode: status === "ready" ? null : "FNRH_NOT_READY",
-      errorMessage: status === "ready" ? null : "FNRH data is incomplete for dry-run queue.",
+      errorMessage: status === "ready" ? null : actionableMessage,
       createdByUserId,
     });
     return { property, reservation, settings, statusRecord, missingFields: missing.all, payload };
@@ -1500,7 +1537,7 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
           requestSummary: result.payload,
           responseSummary: { dryRun: true, queued: false, missingFields: result.missingFields },
           errorCode: "FNRH_NOT_READY",
-          errorMessage: "FNRH submission remains in dry-run and was not queued because data is incomplete.",
+          errorMessage: buildFNRHActionableMessage(result.missingFields, "queue"),
           createdByUserId,
         }),
       );
@@ -1737,7 +1774,7 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
           ? "Sandbox dry-run configuration accepted. No external FNRH API call was made."
           : status === "skipped"
             ? "FNRH is disabled for this property."
-            : "FNRH configuration is incomplete for sandbox dry-run.";
+            : buildFNRHActionableMessage(missing, "connection_test") || "FNRH configuration is incomplete for sandbox dry-run.";
       await pool.query(
         `UPDATE fnrh_property_settings
          SET last_connection_test_at = now(), last_connection_status = $1, last_connection_error = $2, updated_at = now()

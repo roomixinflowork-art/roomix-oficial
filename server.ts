@@ -11815,6 +11815,31 @@ export async function startServer() {
   // token lives ONLY in the backend env (ROOMIX_AGENT_GATEWAY_SECRET, with
   // JARVIS_OPERATOR_TOKEN as legacy alias); it is NEVER sent to the browser.
   // Superadmin-only; every call is audited. No domain mutation.
+  const sanitizeJarvisInstructRuntimeResponse = (body: unknown) => {
+    const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    const out: Record<string, unknown> = {};
+    const str = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+    const bool = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+    for (const key of ["classification", "intent", "response", "actionType", "governanceClass", "engine"]) {
+      const value = str(record[key]);
+      if (value !== undefined) out[key] = value;
+    }
+    for (const key of ["ok", "willExecute", "forceBriefing"]) {
+      const value = bool(record[key]);
+      if (value !== undefined) out[key] = value;
+    }
+    const context = record.context && typeof record.context === "object" ? (record.context as Record<string, unknown>) : null;
+    if (context) {
+      const safeContext: Record<string, string> = {};
+      for (const key of ["overallHealth", "severity", "priority", "recommendedFocus"]) {
+        const value = str(context[key]);
+        if (value !== undefined) safeContext[key] = value;
+      }
+      if (Object.keys(safeContext).length > 0) out.context = safeContext;
+    }
+    return out;
+  };
+
   app.post(
     "/api/platform/agents/jarvis/instruct",
     requirePlatformSuperadmin("jarvis_instruct", "agent"),
@@ -11874,8 +11899,12 @@ export async function startServer() {
         sendError(res, 502, "JARVIS_RUNTIME_ERROR");
         return;
       }
-      // Relay the runtime's response verbatim (no token is ever present in it).
-      res.json(runtimeBody);
+      const safeRuntimeBody = sanitizeJarvisInstructRuntimeResponse(runtimeBody);
+      if (!safeRuntimeBody.classification || !safeRuntimeBody.intent || !safeRuntimeBody.response) {
+        sendError(res, 502, "JARVIS_RUNTIME_ERROR");
+        return;
+      }
+      res.json(safeRuntimeBody);
     }),
   );
 

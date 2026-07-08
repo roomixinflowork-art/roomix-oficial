@@ -10164,6 +10164,62 @@ const getThemeSafeAccentColor = (color: string, theme: "light" | "dark") => {
   return getColorLuminance(color) < 0.18 ? "#3B82F6" : normalizeAccentColor(color);
 };
 
+const normalizeThemePreference = (
+  themeMode?: GlobalPreferences["themeMode"] | null,
+): GlobalPreferences["themeMode"] =>
+  themeMode === "light" || themeMode === "dark" || themeMode === "system"
+    ? themeMode
+    : "system";
+
+const PROPERTY_THEME_PREFERENCES_STORAGE_KEY = "roomix.propertyThemePreferences";
+
+const readStoredPropertyThemePreferences = (): Record<string, GlobalPreferences["themeMode"]> => {
+  if (typeof window === "undefined") return {};
+  try {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(PROPERTY_THEME_PREFERENCES_STORAGE_KEY) || "{}",
+    ) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .map(([propertyId, themeMode]) => [propertyId, normalizeThemePreference(themeMode as GlobalPreferences["themeMode"])])
+        .filter(([propertyId]) => Boolean(propertyId)),
+    ) as Record<string, GlobalPreferences["themeMode"]>;
+  } catch {
+    return {};
+  }
+};
+
+const getStoredPropertyThemePreference = (propertyId?: string | null) => {
+  if (!propertyId) return null;
+  return readStoredPropertyThemePreferences()[propertyId] || null;
+};
+
+const writeStoredPropertyThemePreference = (
+  propertyId: string,
+  themeMode: GlobalPreferences["themeMode"],
+) => {
+  if (typeof window === "undefined" || !propertyId) return;
+  const preferences = readStoredPropertyThemePreferences();
+  preferences[propertyId] = normalizeThemePreference(themeMode);
+  window.localStorage.setItem(
+    PROPERTY_THEME_PREFERENCES_STORAGE_KEY,
+    JSON.stringify(preferences),
+  );
+};
+
+const applyStoredPropertyThemePreference = (property: PropertyConfig): PropertyConfig => {
+  const themeMode =
+    getStoredPropertyThemePreference(property.id || property.propertyId) ||
+    normalizeThemePreference(property.preferences?.themeMode);
+  return {
+    ...property,
+    preferences: {
+      ...(property.preferences || ({} as GlobalPreferences)),
+      themeMode,
+    },
+  };
+};
+
 const resolveThemeMode = (themeMode?: GlobalPreferences["themeMode"]) => {
   if (themeMode === "light" || themeMode === "dark") return themeMode;
   if (typeof window !== "undefined" && window.matchMedia) {
@@ -10457,7 +10513,7 @@ const normalizePropertyProvisioning = (property: PropertyConfig): PropertyConfig
     },
     language,
   );
-  return base;
+  return applyStoredPropertyThemePreference(base);
 };
 
 const isPlatformRole = (role?: AppRole) =>
@@ -15757,6 +15813,7 @@ const recordReservationMapAgentEvent = (
   metadata: Record<string, unknown> = {},
 ) => {
   if (typeof console === "undefined") return;
+  if (!Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV)) return;
   console.info("[roomix:reservation-map:event]", {
     event,
     occurredAt: new Date().toISOString(),
@@ -49267,6 +49324,11 @@ export default function App() {
           typeof updater === "function"
             ? (updater as (value: PropertyConfig) => PropertyConfig)(prev)
             : updater;
+        const previousThemeMode = normalizeThemePreference(prev.preferences?.themeMode);
+        const nextThemeMode = normalizeThemePreference(next.preferences?.themeMode);
+        if (next.id && nextThemeMode !== previousThemeMode) {
+          writeStoredPropertyThemePreference(next.id, nextThemeMode);
+        }
         setProperties((current) =>
           current.some((p) => p.id === next.id)
             ? current.map((p) => (p.id === next.id ? next : p))

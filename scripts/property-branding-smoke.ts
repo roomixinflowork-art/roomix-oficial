@@ -30,13 +30,14 @@ const assertFrontendContracts = () => {
   const appSource = fs.readFileSync(path.join(root, "src", "App.tsx"), "utf8");
   const inventoryService = fs.readFileSync(path.join(root, "src", "services", "inventoryApiService.ts"), "utf8");
   const serverSource = fs.readFileSync(path.join(root, "server.ts"), "utf8");
+  const normalizedServerSource = serverSource.replace(/\r\n/g, "\n");
 
   assert(appSource.includes("const PropertyBrandMark"), "Sidebar must render a property-aware brand mark.");
   assert(appSource.includes("const brandName = getPropertyBrandName(property);"), "Sidebar must derive the name from the active property.");
   assert(appSource.includes("const brandLogo = property.logo || null;"), "Sidebar must derive the logo from the active property.");
   assert(appSource.includes("handleSaveProperty();"), "Property setup save-all must call the persistent property save flow.");
   assert(inventoryService.includes("async updateProperty"), "inventoryApiService must expose updateProperty.");
-  assert(serverSource.includes('app.patch(\n    "/api/properties/:propertyId"'), "server must expose a scoped property PATCH route.");
+  assert(normalizedServerSource.includes('app.patch(\n    "/api/properties/:propertyId"'), "server must expose a scoped property PATCH route.");
   assert(serverSource.includes('requireDbPermission("settings:write")'), "property PATCH route must require settings:write.");
 };
 

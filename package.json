@@ -51,6 +51,7 @@
     "auth:language:test": "tsx scripts/user-language-preference-smoke.ts",
     "dashboard:real-data:test": "tsx scripts/dashboard-real-data-smoke.ts",
     "sidebar:capacity:test": "tsx scripts/sidebar-plan-capacity-smoke.ts",
+    "theme:contrast:test": "tsx scripts/theme-contrast-persistence-smoke.ts",
     "client-invite:test": "tsx scripts/client-invite-smoke.ts",
     "owner-access:test": "tsx scripts/owner-access-smoke.ts",
     "mfa:test": "tsx scripts/mfa-totp-smoke.ts",

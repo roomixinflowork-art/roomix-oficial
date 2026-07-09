@@ -172,9 +172,11 @@ import {
   fnrhService,
   type FnrhCadasturStatus,
   type FnrhEnvironment,
+  type FnrhGovResponsibleLinkStatus,
   type FnrhLogDetail,
   type FnrhMonitorResult,
   type FnrhMonitorStatusFilter,
+  type FnrhOperationMode,
   type FnrhReservationStatus,
   type FnrhReservationStatusValue,
   type FnrhSettings,
@@ -13964,11 +13966,18 @@ const FNRH_MISSING_FIELD_LABELS: Record<string, string> = {
   "reservation.check_out_date": "data de check-out",
   "settings.enabled": "FNRH habilitada em homologação",
   "settings.production_blocked": "produção bloqueada",
+  "settings.homologation_environment": "ambiente de homologação",
+  "settings.operation_mode_automatic": "modo integração automática",
   "settings.cadastur_regular": "Cadastur regular",
   "settings.cadastur_number": "número Cadastur",
+  "settings.cadastur_validity": "validade do Cadastur",
+  "settings.cadastur_validity_expired": "validade do Cadastur vencida",
   "settings.responsible_name": "responsável FNRH",
   "settings.responsible_cpf": "CPF do responsável",
+  "settings.responsible_email": "e-mail do responsável",
+  "settings.gov_link": "responsável vinculado no gov.br/Cadastur",
   "settings.api_key": "chave API de homologação",
+  "settings.automatic_submission_enabled": "envio automático habilitado",
 };
 
 const getFnrhStatusLabel = (status?: FnrhReservationStatusValue) =>
@@ -20452,6 +20461,60 @@ const FNRH_MONITOR_STATUS_FILTERS: Array<{ value: FnrhMonitorStatusFilter; label
   { value: "skipped", label: "Ignorado" },
 ];
 
+const FNRH_ENVIRONMENT_LABELS: Record<FnrhEnvironment, string> = {
+  disabled: "Desativado",
+  manual_assisted: "Manual / Assistido",
+  homologation: "Homologação",
+  production: "Produção",
+};
+
+const FNRH_OPERATION_MODE_LABELS: Record<FnrhOperationMode, string> = {
+  checklist_only: "Somente checklist",
+  precheckin_roomix: "Pré-check-in Roomix",
+  automatic_integration: "Integração automática",
+  manual_fallback: "Fallback manual",
+};
+
+const FNRH_CADASTUR_STATUS_LABELS: Record<FnrhCadasturStatus, string> = {
+  unknown: "Desconhecido",
+  pending: "Pendente",
+  regular: "Regular",
+  irregular: "Irregular",
+  expired: "Vencido",
+};
+
+const FNRH_GOV_LINK_LABELS: Record<FnrhGovResponsibleLinkStatus, string> = {
+  unknown: "Desconhecido",
+  linked: "Sim",
+  not_linked: "Não",
+};
+
+const FNRH_CREDENTIAL_STATUS_LABELS: Record<string, string> = {
+  unknown: "Desconhecidas",
+  missing: "Ausentes",
+  saved: "Salvas",
+  invalid: "Inválidas",
+  valid: "Válidas",
+};
+
+type FnrhChecklistStatus = "done" | "pending" | "attention" | "blocked" | "na";
+
+const FNRH_CHECKLIST_STATUS_LABELS: Record<FnrhChecklistStatus, string> = {
+  done: "Concluído",
+  pending: "Pendente",
+  attention: "Atenção",
+  blocked: "Bloqueado",
+  na: "Não aplicável",
+};
+
+const getFnrhChecklistBadgeClass = (status: FnrhChecklistStatus) => {
+  if (status === "done") return "bg-state-paid/10 text-state-paid border-state-paid/20";
+  if (status === "blocked") return "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20";
+  if (status === "attention") return "bg-state-pending/10 text-state-pending border-state-pending/20";
+  if (status === "pending") return "bg-text-vibrant/10 text-text-vibrant border-text-vibrant/20";
+  return "bg-surface-muted text-text-muted border-border-subtle";
+};
+
 const PropertySetup = ({
   rooms,
   setRooms,
@@ -20649,10 +20712,18 @@ const PropertySetup = ({
     environment: "disabled" as FnrhEnvironment,
     cadasturStatus: "unknown" as FnrhCadasturStatus,
     cadasturNumber: "",
+    cadasturExpiresAt: "",
     fnrhResponsibleName: "",
+    fnrhResponsibleEmail: "",
+    fnrhResponsiblePhone: "",
     fnrhResponsibleCpf: "",
+    govResponsibleLinkStatus: "unknown" as FnrhGovResponsibleLinkStatus,
     apiKey: "",
-    apiVersion: "v1",
+    apiUserIdentifier: "",
+    apiVersion: "v2",
+    apiDocVersion: "2.3",
+    operationMode: "checklist_only" as FnrhOperationMode,
+    automaticSubmissionEnabled: false,
   });
 
   const applyFnrhSettingsToDraft = useCallback((settings: FnrhSettings) => {
@@ -20661,10 +20732,18 @@ const PropertySetup = ({
       environment: settings.environment,
       cadasturStatus: settings.cadasturStatus,
       cadasturNumber: settings.cadasturNumber || "",
+      cadasturExpiresAt: settings.cadasturExpiresAt || "",
       fnrhResponsibleName: settings.fnrhResponsibleName || "",
+      fnrhResponsibleEmail: settings.fnrhResponsibleEmail || "",
+      fnrhResponsiblePhone: settings.fnrhResponsiblePhone || "",
       fnrhResponsibleCpf: "",
+      govResponsibleLinkStatus: settings.govResponsibleLinkStatus || "unknown",
       apiKey: "",
-      apiVersion: settings.apiVersion || "v1",
+      apiUserIdentifier: settings.apiUserIdentifier || "",
+      apiVersion: settings.apiVersion || "v2",
+      apiDocVersion: settings.apiDocVersion || "2.3",
+      operationMode: settings.operationMode || "checklist_only",
+      automaticSubmissionEnabled: settings.automaticSubmissionEnabled,
     });
   }, []);
 
@@ -20709,21 +20788,36 @@ const PropertySetup = ({
     setFnrhSaving(true);
     try {
       const saved = await fnrhService.updateSettings(property.id, {
-        enabled: fnrhDraft.environment !== "disabled" && fnrhDraft.enabled,
+        enabled: fnrhDraft.environment !== "disabled",
         environment: fnrhDraft.environment,
         cadasturStatus: fnrhDraft.cadasturStatus,
         cadasturNumber: fnrhDraft.cadasturNumber || null,
+        cadasturExpiresAt: fnrhDraft.cadasturExpiresAt || null,
         fnrhResponsibleName: fnrhDraft.fnrhResponsibleName || null,
+        fnrhResponsibleEmail: fnrhDraft.fnrhResponsibleEmail || null,
+        fnrhResponsiblePhone: fnrhDraft.fnrhResponsiblePhone || null,
         fnrhResponsibleCpf: fnrhDraft.fnrhResponsibleCpf || null,
+        govResponsibleLinkStatus: fnrhDraft.govResponsibleLinkStatus,
         apiKey: fnrhDraft.apiKey || null,
-        apiVersion: fnrhDraft.apiVersion || "v1",
+        apiUserIdentifier: fnrhDraft.apiUserIdentifier || null,
+        apiVersion: fnrhDraft.apiVersion || "v2",
+        apiDocVersion: fnrhDraft.apiDocVersion || "2.3",
+        operationMode: fnrhDraft.operationMode,
+        automaticSubmissionEnabled: fnrhDraft.automaticSubmissionEnabled,
       });
       setFnrhSettings(saved);
       applyFnrhSettingsToDraft(saved);
       showToast("Configuração FNRH salva em modo seguro.", "success");
     } catch (error) {
       const code = error instanceof FnrhApiError ? error.code : "";
-      showToast(code === "FNRH_PRODUCTION_BLOCKED" ? "Produção FNRH bloqueada nesta etapa." : "Não foi possível salvar FNRH.", "error");
+      showToast(
+        code === "FNRH_PRODUCTION_BLOCKED"
+          ? "Produção FNRH bloqueada nesta etapa."
+          : code === "FNRH_AUTOMATIC_SUBMISSION_BLOCKED"
+            ? "Envio automático bloqueado: conclua os requisitos mínimos do checklist."
+            : "Não foi possível salvar FNRH.",
+        "error",
+      );
     } finally {
       setFnrhSaving(false);
     }
@@ -20741,10 +20835,10 @@ const PropertySetup = ({
       setFnrhLogs((previous) => [result.log, ...previous.filter((item) => item.id !== result.log.id)]);
       showToast(
         result.status === "success"
-          ? "Teste FNRH em homologação concluído sem chamada externa."
+          ? "Teste FNRH em homologação aceito sem chamada externa."
           : result.status === "skipped"
-            ? "FNRH está desativado para esta propriedade."
-            : "Configuração FNRH incompleta para homologação.",
+            ? result.message
+            : result.message || "Configuração FNRH incompleta para homologação.",
         result.status === "success" ? "success" : result.status === "skipped" ? "info" : "warning",
       );
     } catch {
@@ -20819,13 +20913,68 @@ const PropertySetup = ({
     () => fnrhStatuses.filter((status) => ["pending_guest_data", "not_ready", "failed", "rejected"].includes(status.status)),
     [fnrhStatuses],
   );
+  const fnrhCanEnableAutomaticSubmission = useMemo(() => (
+    fnrhDraft.environment === "homologation" &&
+    fnrhDraft.operationMode === "automatic_integration" &&
+    fnrhDraft.cadasturStatus === "regular" &&
+    Boolean(fnrhDraft.cadasturNumber.trim()) &&
+    Boolean(fnrhDraft.cadasturExpiresAt) &&
+    Boolean(fnrhDraft.fnrhResponsibleName.trim()) &&
+    Boolean(fnrhDraft.fnrhResponsibleEmail.trim()) &&
+    fnrhDraft.govResponsibleLinkStatus === "linked" &&
+    Boolean(fnrhDraft.fnrhResponsibleCpf.trim() || fnrhSettings?.fnrhResponsibleCpfMasked) &&
+    Boolean(fnrhDraft.apiKey.trim() || fnrhSettings?.hasApiKey)
+  ), [fnrhDraft, fnrhSettings?.fnrhResponsibleCpfMasked, fnrhSettings?.hasApiKey]);
+  const fnrhChecklistItems = useMemo(() => {
+    const settings = fnrhSettings;
+    const connectionPassed = settings?.lastConnectionStatus === "success";
+    const automaticMode = settings?.operationMode === "automatic_integration";
+    const manualMode = settings?.environment === "manual_assisted" || settings?.operationMode === "manual_fallback";
+    const build = (
+      label: string,
+      status: FnrhChecklistStatus,
+      owner: string,
+      action: string,
+      blocksHomologation = false,
+      blocksProduction = false,
+    ) => ({ label, status, owner, action, blocksHomologation, blocksProduction });
+
+    return [
+      build("Cadastur informado", settings?.cadasturNumber ? "done" : "pending", "Cliente", "Informar o número Cadastur da propriedade.", true, true),
+      build("Cadastur regular", settings?.cadasturStatus === "regular" ? "done" : settings?.cadasturStatus === "expired" || settings?.cadasturStatus === "irregular" ? "blocked" : "pending", "Cliente", "Regularizar ou confirmar o Cadastur antes da homologação.", true, true),
+      build("Validade do Cadastur informada", settings?.cadasturExpiresAt ? "done" : "pending", "Cliente", "Informar a validade atual do Cadastur.", true, true),
+      build("Responsável FNRH informado", settings?.fnrhResponsibleName ? "done" : "pending", "Cliente", "Informar o responsável operacional pela FNRH.", true, true),
+      build("CPF do responsável salvo com proteção", settings?.fnrhResponsibleCpfMasked ? "done" : "pending", "Cliente", "Salvar o CPF do responsável no campo protegido.", true, true),
+      build("E-mail do responsável informado", settings?.fnrhResponsibleEmail ? "done" : "pending", "Cliente", "Informar e-mail de contato do responsável FNRH.", true, true),
+      build("Responsável vinculado no gov.br/Cadastur", settings?.govResponsibleLinkStatus === "linked" ? "done" : settings?.govResponsibleLinkStatus === "not_linked" ? "blocked" : "attention", "Cliente", "Vincular o responsável no gov.br/Cadastur ou manter Manual / Assistido.", true, true),
+      build("Credenciais API cadastradas", settings?.hasApiKey ? "done" : "pending", "Suporte Roomix", "Cadastrar a chave/token API em ambiente seguro.", automaticMode, true),
+      build("Ambiente configurado", settings?.environment && settings.environment !== "disabled" ? "done" : "pending", "Admin da propriedade", "Escolher Manual / Assistido ou Homologação.", true, true),
+      build("Teste de conexão aprovado", connectionPassed ? "done" : settings?.environment === "homologation" ? "attention" : "na", "Técnico Roomix", "Executar teste dry-run em Homologação. Nenhuma chamada externa é feita nesta fase.", automaticMode, true),
+      build("Modo de operação escolhido", settings?.operationMode ? "done" : "pending", "Admin da propriedade", "Selecionar checklist, pré-check-in, integração automática ou fallback manual.", true, true),
+      build("Pré-check-in configurado", ["precheckin_roomix", "automatic_integration"].includes(settings?.operationMode || "") ? "attention" : "na", "Técnico Roomix", "Fase 2: configurar link/QR Roomix seguro.", false, false),
+      build("Link Roomix gerado", "na", "Técnico Roomix", "Fase 2: gerar link assinado por reserva.", false, false),
+      build("QR Code Roomix gerado", "na", "Técnico Roomix", "Fase 2: gerar QR Code do pré-check-in Roomix.", false, false),
+      build("Link/QR oficial Gov informado", manualMode ? "attention" : "na", "Cliente", "Fase 2: cadastrar link/QR oficial como fallback, quando disponível.", false, false),
+      build("Envio automático habilitado, quando aplicável", automaticMode ? settings?.automaticSubmissionEnabled ? "done" : "blocked" : "na", "Admin da propriedade", "Habilitar somente após Cadastur, responsável, vínculo gov.br e credenciais estarem prontos.", automaticMode, true),
+      build("Fluxo de check-in validado", "attention", "Recepção", "Validar no smoke operacional antes de liberar produção.", false, true),
+      build("Fluxo de checkout validado", "attention", "Recepção", "Validar no smoke operacional antes de liberar produção.", false, true),
+      build("Fallback manual configurado", manualMode || settings?.operationMode === "manual_fallback" ? "done" : "attention", "Suporte Roomix", "Manter modo Manual / Assistido se a API estiver indisponível ou incompleta.", false, false),
+    ];
+  }, [fnrhSettings]);
+  const fnrhChecklistApplicableCount = fnrhChecklistItems.filter((item) => item.status !== "na").length;
+  const fnrhChecklistCompletedCount = fnrhChecklistItems.filter((item) => item.status === "done").length;
+  const fnrhCriticalPendingCount = fnrhChecklistItems.filter(
+    (item) => item.blocksHomologation && !["done", "na"].includes(item.status),
+  ).length + pendingFnrhStatuses.length;
   const fnrhGeneralStatus = !fnrhSettings?.enabled || fnrhSettings.environment === "disabled"
     ? "Não configurado"
-    : fnrhSettings.cadasturStatus !== "regular" || !fnrhSettings.hasApiKey
-      ? "Em configuração"
-      : fnrhSettings.environment === "sandbox"
-        ? "Pronto para homologação"
-        : "Ativo";
+    : fnrhCriticalPendingCount > 0
+      ? "Bloqueado por pendências"
+      : fnrhSettings.environment === "manual_assisted" || ["checklist_only", "manual_fallback"].includes(fnrhSettings.operationMode)
+        ? "Manual / Assistido"
+        : fnrhSettings.environment === "homologation" && fnrhSettings.lastConnectionStatus === "success"
+          ? "Pronto para homologação"
+          : "Em configuração";
 
   const TABS = [
     { id: "general", label: t("setup.tabs.locationIdentity"), icon: Building2 },
@@ -22126,14 +22275,16 @@ const PropertySetup = ({
                         Compliance / FNRH Digital
                       </h3>
                       <p className="text-xs font-bold text-text-muted mt-1 max-w-2xl">
-                        Configure os dados de FNRH desta propriedade. O envio automático para as autoridades é liberado em uma etapa futura — mantenha os dados atualizados aqui.
+                        Configure Cadastur, responsável, credenciais e operação FNRH por propriedade. Integração real em produção permanece bloqueada até homologação oficial e liberação Roomix.
                       </p>
                     </div>
                   </div>
                   <span className={`px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border ${
                     fnrhGeneralStatus === "Pronto para homologação"
                       ? "bg-state-paid/10 text-state-paid border-state-paid/20"
-                      : fnrhGeneralStatus === "Em configuração"
+                      : fnrhGeneralStatus === "Bloqueado por pendências"
+                        ? "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"
+                        : fnrhGeneralStatus === "Em configuração" || fnrhGeneralStatus === "Manual / Assistido"
                         ? "bg-state-pending/10 text-state-pending border-state-pending/20"
                         : "bg-surface-muted text-text-muted border-border-subtle"
                   }`}>
@@ -22143,7 +22294,7 @@ const PropertySetup = ({
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                   <div className="lg:col-span-2 space-y-4">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
                           Número Cadastur
@@ -22170,8 +22321,24 @@ const PropertySetup = ({
                           <option value="pending">Pendente</option>
                           <option value="regular">Regular</option>
                           <option value="irregular">Irregular</option>
+                          <option value="expired">Vencido</option>
                         </select>
                       </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Validade do Cadastur
+                        </label>
+                        <input
+                          type="date"
+                          value={fnrhDraft.cadasturExpiresAt}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, cadasturExpiresAt: event.target.value }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
                           Responsável FNRH
@@ -22186,6 +22353,30 @@ const PropertySetup = ({
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          E-mail do responsável
+                        </label>
+                        <input
+                          value={fnrhDraft.fnrhResponsibleEmail}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, fnrhResponsibleEmail: event.target.value }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                          placeholder="responsavel@hotel.com.br"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Telefone do responsável
+                        </label>
+                        <input
+                          value={fnrhDraft.fnrhResponsiblePhone}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, fnrhResponsiblePhone: event.target.value }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                          placeholder="+55 11 99999-0000"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
                           CPF do responsável
                         </label>
                         <input
@@ -22195,6 +22386,21 @@ const PropertySetup = ({
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
                           placeholder={fnrhSettings?.fnrhResponsibleCpfMasked || "CPF salvo com proteção"}
                         />
+                      </div>
+                      <div className="space-y-1.5 md:col-span-2">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Responsável vinculado no gov.br/Cadastur?
+                        </label>
+                        <select
+                          value={fnrhDraft.govResponsibleLinkStatus}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, govResponsibleLinkStatus: event.target.value as FnrhGovResponsibleLinkStatus }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                        >
+                          <option value="unknown">Desconhecido</option>
+                          <option value="linked">Sim</option>
+                          <option value="not_linked">Não</option>
+                        </select>
                       </div>
                     </div>
 
@@ -22208,14 +22414,36 @@ const PropertySetup = ({
                           onChange={(event) => setFnrhDraft((previous) => ({
                             ...previous,
                             environment: event.target.value as FnrhEnvironment,
-                            enabled: event.target.value !== "disabled" && previous.enabled,
+                            enabled: event.target.value !== "disabled",
+                            automaticSubmissionEnabled: event.target.value === "disabled" ? false : previous.automaticSubmissionEnabled,
                           }))}
                           disabled={isReadOnly}
                           className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
                         >
                           <option value="disabled">Desativado</option>
-                          <option value="sandbox">Em preparação</option>
-                          <option value="production" disabled>Em breve</option>
+                          <option value="manual_assisted">Manual / Assistido</option>
+                          <option value="homologation">Homologação</option>
+                          <option value="production" disabled>Produção</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Modo de operação
+                        </label>
+                        <select
+                          value={fnrhDraft.operationMode}
+                          onChange={(event) => setFnrhDraft((previous) => ({
+                            ...previous,
+                            operationMode: event.target.value as FnrhOperationMode,
+                            automaticSubmissionEnabled: event.target.value === "automatic_integration" ? previous.automaticSubmissionEnabled : false,
+                          }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                        >
+                          <option value="checklist_only">Somente checklist</option>
+                          <option value="precheckin_roomix">Pré-check-in Roomix</option>
+                          <option value="automatic_integration">Integração automática</option>
+                          <option value="manual_fallback">Fallback manual</option>
                         </select>
                       </div>
                       <div className="space-y-1.5">
@@ -22231,7 +22459,30 @@ const PropertySetup = ({
                       </div>
                       <div className="space-y-1.5">
                         <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
-                          Chave API
+                          Versão doc API
+                        </label>
+                        <input
+                          value={fnrhDraft.apiDocVersion}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, apiDocVersion: event.target.value }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Usuário / identificador API
+                        </label>
+                        <input
+                          value={fnrhDraft.apiUserIdentifier}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, apiUserIdentifier: event.target.value }))}
+                          disabled={isReadOnly}
+                          className="w-full bg-surface-muted border border-border-subtle rounded-xl py-3 px-4 text-sm font-bold outline-none focus:ring-2 focus:ring-text-vibrant/20 disabled:opacity-60"
+                          placeholder="Identificador fornecido pelo provedor"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                          Token / chave API
                         </label>
                         <input
                           value={fnrhDraft.apiKey}
@@ -22248,12 +22499,12 @@ const PropertySetup = ({
                       <label className="flex items-center gap-3 px-4 py-3 rounded-xl border border-border-subtle bg-surface-muted/40 text-xs font-black uppercase tracking-widest text-text-main">
                         <input
                           type="checkbox"
-                          checked={fnrhDraft.enabled && fnrhDraft.environment !== "disabled"}
-                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, enabled: event.target.checked }))}
-                          disabled={isReadOnly || fnrhDraft.environment === "disabled"}
+                          checked={fnrhDraft.automaticSubmissionEnabled}
+                          onChange={(event) => setFnrhDraft((previous) => ({ ...previous, automaticSubmissionEnabled: event.target.checked }))}
+                          disabled={isReadOnly || (!fnrhDraft.automaticSubmissionEnabled && !fnrhCanEnableAutomaticSubmission)}
                           className="w-4 h-4"
                         />
-                        Habilitar envio
+                        Habilitar envio automático
                       </label>
                       <button
                         onClick={handleSaveFnrhSettings}
@@ -22270,23 +22521,67 @@ const PropertySetup = ({
                         {fnrhTesting ? "Testando" : "Testar configuração"}
                       </button>
                     </div>
+                    {!fnrhCanEnableAutomaticSubmission && !fnrhDraft.automaticSubmissionEnabled && fnrhDraft.operationMode === "automatic_integration" && (
+                      <p className="text-[11px] font-bold text-state-pending leading-relaxed">
+                        Envio automático bloqueado até concluir Cadastur regular, validade, responsável, CPF protegido, vínculo gov.br, ambiente de Homologação e credencial API.
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-3">
                     <div className="p-4 rounded-2xl border border-border-subtle bg-surface-muted/30">
                       <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-2">
-                        Integração
+                        Status da integração FNRH
                       </p>
                       <div className="space-y-2 text-xs font-bold text-text-main">
-                        <div className="flex justify-between gap-3"><span>Ambiente</span><span>{fnrhSettings?.environment || "disabled"}</span></div>
-                        <div className="flex justify-between gap-3"><span>Chave API</span><span>{fnrhSettings?.hasApiKey ? "sim" : "não"}</span></div>
-                        <div className="flex justify-between gap-3"><span>CPF</span><span>{fnrhSettings?.fnrhResponsibleCpfMasked || "não informado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Modo</span><span>{FNRH_OPERATION_MODE_LABELS[fnrhSettings?.operationMode || "checklist_only"]}</span></div>
+                        <div className="flex justify-between gap-3"><span>Cadastur</span><span>{FNRH_CADASTUR_STATUS_LABELS[fnrhSettings?.cadasturStatus || "unknown"]}</span></div>
+                        <div className="flex justify-between gap-3"><span>Responsável</span><span>{fnrhSettings?.fnrhResponsibleName ? (fnrhSettings.govResponsibleLinkStatus === "linked" ? "Informado / gov.br ok" : "Pendente vínculo gov.br") : "Não informado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Credenciais</span><span>{FNRH_CREDENTIAL_STATUS_LABELS[fnrhSettings?.credentialStatus || "missing"]}</span></div>
+                        <div className="flex justify-between gap-3"><span>Envio automático</span><span>{fnrhSettings?.automaticSubmissionEnabled ? "Ativo" : fnrhSettings?.operationMode === "automatic_integration" ? "Bloqueado" : "Inativo"}</span></div>
                         <div className="flex justify-between gap-3"><span>Última verificação</span><span>{fnrhSettings?.lastConnectionTestAt ? new Date(fnrhSettings.lastConnectionTestAt).toLocaleString("pt-BR") : "Ainda não executado"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Último envio aceito</span><span>{fnrhSettings?.lastAcceptedSubmissionAt ? new Date(fnrhSettings.lastAcceptedSubmissionAt).toLocaleString("pt-BR") : "Nenhum"}</span></div>
+                        <div className="flex justify-between gap-3"><span>Pendências críticas</span><span>{fnrhCriticalPendingCount}</span></div>
                       </div>
                     </div>
                     <div className="p-4 rounded-2xl border border-state-pending/20 bg-state-pending/10 text-[10px] font-bold text-state-pending leading-relaxed">
-                      Envio automático às autoridades em breve. Mantenha os dados desta seção atualizados — a equipe ROOMIX confirma quando o canal oficial estiver liberado para esta propriedade.
+                      FNRH Digital ainda não configurada para esta propriedade. Para operar a Ficha Nacional de Registro de Hóspedes Digital, informe o Cadastur, responsável FNRH, credenciais de integração e conclua o teste de conexão. Caso a propriedade ainda não possua integração automática, utilize o modo Manual / Assistido.
                     </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 rounded-2xl border border-border-subtle bg-surface-muted/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                      <h4 className="text-sm font-black text-text-main">Checklist FNRH</h4>
+                      <p className="text-xs font-bold text-text-muted mt-1">
+                        {fnrhChecklistCompletedCount} de {fnrhChecklistApplicableCount || fnrhChecklistItems.length} itens concluídos.
+                      </p>
+                    </div>
+                    <span className={`px-3 py-1 rounded-full border text-[9px] font-black uppercase tracking-widest ${
+                      fnrhCriticalPendingCount > 0
+                        ? "bg-state-unpaid/10 text-state-unpaid border-state-unpaid/20"
+                        : fnrhSettings?.lastConnectionStatus === "success"
+                          ? "bg-state-paid/10 text-state-paid border-state-paid/20"
+                          : "bg-state-pending/10 text-state-pending border-state-pending/20"
+                    }`}>
+                      {fnrhCriticalPendingCount > 0 ? "Bloqueado por pendências" : fnrhSettings?.lastConnectionStatus === "success" ? "Pronto para homologação" : "Em validação"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {fnrhChecklistItems.map((item) => (
+                      <div key={item.label} className="rounded-2xl border border-border-subtle bg-white p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="text-xs font-black text-text-main">{item.label}</p>
+                          <span className={`shrink-0 px-2.5 py-1 rounded-full border text-[8px] font-black uppercase tracking-widest ${getFnrhChecklistBadgeClass(item.status)}`}>
+                            {FNRH_CHECKLIST_STATUS_LABELS[item.status]}
+                          </span>
+                        </div>
+                        <p className="text-[11px] font-bold text-text-muted mt-2 leading-relaxed">
+                          {item.owner}: {item.action}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </section>

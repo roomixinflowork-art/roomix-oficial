@@ -181,16 +181,34 @@ try {
   const viewerPatch = await api("/api/properties/prop-qa-alpha/fnrh/settings", {
     method: "PATCH",
     headers: viewerJsonHeaders,
-    body: JSON.stringify({ enabled: true, environment: "sandbox" }),
+    body: JSON.stringify({ enabled: true, environment: "homologation" }),
   });
   await expectJson(viewerPatch, 403, "viewer cannot alter FNRH settings");
+
+  const blockedAutomatic = await api("/api/properties/prop-qa-alpha/fnrh/settings", {
+    method: "PATCH",
+    headers: adminJsonHeaders,
+    body: JSON.stringify({
+      enabled: true,
+      environment: "homologation",
+      operationMode: "automatic_integration",
+      automaticSubmissionEnabled: true,
+    }),
+  });
+  await expectJson(blockedAutomatic, 400, "automatic FNRH submission requires minimum configuration");
 
   const adminSettings = await expectJson<{
     settings: {
       propertyId: string;
       environment: string;
       cadasturStatus: string;
+      cadasturExpiresAt: string | null;
       hasApiKey: boolean;
+      apiVersion: string;
+      apiDocVersion: string;
+      operationMode: string;
+      credentialStatus: string;
+      automaticSubmissionEnabled: boolean;
       fnrhResponsibleCpfMasked: string | null;
       apiKey?: string;
     };
@@ -200,20 +218,34 @@ try {
       headers: adminJsonHeaders,
       body: JSON.stringify({
         enabled: true,
-        environment: "sandbox",
+        environment: "homologation",
         cadasturStatus: "regular",
         cadasturNumber: "CADASTUR-QA-001",
+        cadasturExpiresAt: "2036-12-31",
         fnrhResponsibleName: "Responsavel FNRH QA",
+        fnrhResponsibleEmail: "responsavel.fnrh@roomix.test",
+        fnrhResponsiblePhone: "+55 11 99999-0000",
         fnrhResponsibleCpf: responsibleCpf,
+        govResponsibleLinkStatus: "linked",
         apiKey: fnrhApiKey,
-        apiVersion: "v1",
+        apiUserIdentifier: "fnrh-api-user-qa",
+        apiVersion: "v2",
+        apiDocVersion: "2.3",
+        operationMode: "automatic_integration",
+        automaticSubmissionEnabled: true,
       }),
     }),
     200,
     "admin can alter FNRH settings",
   );
   assert.equal(adminSettings.settings.propertyId, "prop-qa-alpha");
-  assert.equal(adminSettings.settings.environment, "sandbox");
+  assert.equal(adminSettings.settings.environment, "homologation");
+  assert.equal(adminSettings.settings.apiVersion, "v2");
+  assert.equal(adminSettings.settings.apiDocVersion, "2.3");
+  assert.equal(adminSettings.settings.operationMode, "automatic_integration");
+  assert.equal(adminSettings.settings.automaticSubmissionEnabled, true);
+  assert.equal(adminSettings.settings.credentialStatus, "saved");
+  assert.equal(adminSettings.settings.cadasturExpiresAt, "2036-12-31");
   assert.equal(adminSettings.settings.hasApiKey, true);
   assert.equal(adminSettings.settings.apiKey, undefined, "API key must never be returned");
   assert.equal(adminSettings.settings.fnrhResponsibleCpfMasked, "***.***.***-00");
@@ -242,7 +274,12 @@ try {
   await expectJson(productionPatch, 403, "FNRH production remains blocked");
 
   const connectionTest = await expectJson<{
-    result: { status: string; dryRun: true; log: { action: string; responseSummary: { externalCall?: boolean } } };
+    result: {
+      status: string;
+      dryRun: true;
+      settings: { credentialStatus: string };
+      log: { action: string; responseSummary: { externalCall?: boolean } };
+    };
   }>(
     await api("/api/properties/prop-qa-alpha/fnrh/test-connection", {
       method: "POST",
@@ -250,10 +287,11 @@ try {
       body: JSON.stringify({}),
     }),
     200,
-    "sandbox connection test is dry-run",
+    "homologation connection test is dry-run",
   );
   assert.equal(connectionTest.result.status, "success");
   assert.equal(connectionTest.result.dryRun, true);
+  assert.equal(connectionTest.result.settings.credentialStatus, "valid");
   assert.equal(connectionTest.result.log.action, "connection_test");
   assert.equal(connectionTest.result.log.responseSummary.externalCall, false);
 
@@ -379,7 +417,7 @@ try {
     200,
     "list FNRH monitor",
   );
-  assert.equal(monitor.monitor.environment, "sandbox");
+  assert.equal(monitor.monitor.environment, "homologation");
   assert.equal(monitor.monitor.applicable, true);
   assert(monitor.monitor.total >= 2, "monitor must include evaluated reservations");
   assert(

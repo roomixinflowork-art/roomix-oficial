@@ -15,8 +15,11 @@ import {
   type AuthContext,
 } from "../security.ts";
 
-export type FnrhEnvironment = "disabled" | "sandbox" | "production";
-export type FnrhCadasturStatus = "unknown" | "pending" | "regular" | "irregular";
+export type FnrhEnvironment = "disabled" | "manual_assisted" | "homologation" | "production";
+export type FnrhCadasturStatus = "unknown" | "pending" | "regular" | "irregular" | "expired";
+export type FnrhOperationMode = "checklist_only" | "precheckin_roomix" | "automatic_integration" | "manual_fallback";
+export type FnrhGovResponsibleLinkStatus = "unknown" | "linked" | "not_linked";
+export type FnrhCredentialStatus = "unknown" | "missing" | "saved" | "invalid" | "valid";
 export type FnrhReservationStatusValue =
   | "not_ready"
   | "pending_guest_data"
@@ -58,6 +61,24 @@ export type FnrhSettingsInput = {
   api_key?: unknown;
   apiVersion?: unknown;
   api_version?: unknown;
+  apiDocVersion?: unknown;
+  api_doc_version?: unknown;
+  operationMode?: unknown;
+  operation_mode?: unknown;
+  cadasturExpiresAt?: unknown;
+  cadastur_expires_at?: unknown;
+  fnrhResponsibleEmail?: unknown;
+  fnrh_responsible_email?: unknown;
+  responsibleEmail?: unknown;
+  fnrhResponsiblePhone?: unknown;
+  fnrh_responsible_phone?: unknown;
+  responsiblePhone?: unknown;
+  govResponsibleLinkStatus?: unknown;
+  gov_responsible_link_status?: unknown;
+  apiUserIdentifier?: unknown;
+  api_user_identifier?: unknown;
+  automaticSubmissionEnabled?: unknown;
+  automatic_submission_enabled?: unknown;
   clearApiKey?: unknown;
   clear_api_key?: unknown;
   clearResponsibleCpf?: unknown;
@@ -73,13 +94,23 @@ export type FnrhSettingsPublic = {
   environment: FnrhEnvironment;
   cadasturStatus: FnrhCadasturStatus;
   cadasturNumber: string | null;
+  cadasturExpiresAt: string | null;
   fnrhResponsibleName: string | null;
+  fnrhResponsibleEmail: string | null;
+  fnrhResponsiblePhone: string | null;
   fnrhResponsibleCpfMasked: string | null;
+  govResponsibleLinkStatus: FnrhGovResponsibleLinkStatus;
   hasApiKey: boolean;
+  apiUserIdentifier: string | null;
   apiVersion: string;
+  apiDocVersion: string;
+  operationMode: FnrhOperationMode;
+  credentialStatus: FnrhCredentialStatus;
+  automaticSubmissionEnabled: boolean;
   lastConnectionTestAt: string | null;
   lastConnectionStatus: string | null;
   lastConnectionError: string | null;
+  lastAcceptedSubmissionAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 };
@@ -203,13 +234,23 @@ type FnrhSettingsRow = {
   environment: FnrhEnvironment;
   cadastur_status: FnrhCadasturStatus;
   cadastur_number: string | null;
+  cadastur_expires_at: string | Date | null;
   fnrh_responsible_name: string | null;
+  fnrh_responsible_email: string | null;
+  fnrh_responsible_phone: string | null;
   fnrh_responsible_cpf_encrypted: string | null;
+  gov_responsible_link_status: FnrhGovResponsibleLinkStatus;
   api_key_encrypted: string | null;
+  api_user_identifier: string | null;
   api_version: string;
+  api_doc_version: string;
+  operation_mode: FnrhOperationMode;
+  credential_status: FnrhCredentialStatus;
+  automatic_submission_enabled: boolean | number;
   last_connection_test_at: string | Date | null;
   last_connection_status: string | null;
   last_connection_error: string | null;
+  last_accepted_submission_at: string | Date | null;
   created_at: string | Date;
   updated_at: string | Date;
 };
@@ -315,8 +356,18 @@ export type FnrhStore = {
   retryFNRHSubmission(context: AuthContext, propertyId: string, reservationId: string, createdByUserId?: string): Promise<FnrhQueueResult>;
 };
 
-const allowedEnvironments: readonly FnrhEnvironment[] = ["disabled", "sandbox", "production"];
-const allowedCadasturStatuses: readonly FnrhCadasturStatus[] = ["unknown", "pending", "regular", "irregular"];
+const FNRH_DEFAULT_API_VERSION = "v2";
+const FNRH_DEFAULT_API_DOC_VERSION = "2.3";
+
+const allowedEnvironments: readonly FnrhEnvironment[] = ["disabled", "manual_assisted", "homologation", "production"];
+const allowedCadasturStatuses: readonly FnrhCadasturStatus[] = ["unknown", "pending", "regular", "irregular", "expired"];
+const allowedOperationModes: readonly FnrhOperationMode[] = [
+  "checklist_only",
+  "precheckin_roomix",
+  "automatic_integration",
+  "manual_fallback",
+];
+const allowedGovResponsibleLinkStatuses: readonly FnrhGovResponsibleLinkStatus[] = ["unknown", "linked", "not_linked"];
 const allowedMonitorStatusFilters: readonly FnrhMonitorStatusFilter[] = [
   "all",
   "to_send",
@@ -359,6 +410,15 @@ const cleanOptionalText = (value: unknown) => {
   return text || null;
 };
 
+const cleanOptionalDateOnly = (value: unknown, fallback: string | null, code: string) => {
+  if (value === undefined) return fallback;
+  if (value === null || value === "") return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new SecurityError(400, code);
+  return text;
+};
+
 const readBoolean = (value: unknown, fallback: boolean) => {
   if (value === undefined || value === null || value === "") return fallback;
   if (typeof value === "boolean") return value;
@@ -373,6 +433,14 @@ const readAllowed = <T extends string>(value: unknown, allowed: readonly T[], fa
   const text = String(value).trim();
   if (allowed.includes(text as T)) return text as T;
   throw new SecurityError(400, code);
+};
+
+const normalizeEnvironmentValue = (value: unknown, fallback: FnrhEnvironment = "disabled"): FnrhEnvironment => {
+  if (value === undefined || value === null || value === "") return fallback;
+  const text = String(value).trim();
+  const normalized = text === "sandbox" ? "homologation" : text;
+  if (allowedEnvironments.includes(normalized as FnrhEnvironment)) return normalized as FnrhEnvironment;
+  throw new SecurityError(400, "FNRH_ENVIRONMENT_INVALID");
 };
 
 const parseJsonRecord = (value: unknown): Record<string, unknown> => {
@@ -446,16 +514,26 @@ const toSettingsPublic = (row: FnrhSettingsRow | null, property: PropertyRow): F
   organizationId: row?.organization_id || property.organization_id,
   propertyId: row?.property_id || property.id,
   enabled: Boolean(row?.enabled),
-  environment: row?.environment || "disabled",
+  environment: normalizeEnvironmentValue(row?.environment, "disabled"),
   cadasturStatus: row?.cadastur_status || "unknown",
   cadasturNumber: row?.cadastur_number || null,
+  cadasturExpiresAt: dateOnly(row?.cadastur_expires_at || null),
   fnrhResponsibleName: row?.fnrh_responsible_name || null,
+  fnrhResponsibleEmail: row?.fnrh_responsible_email || null,
+  fnrhResponsiblePhone: row?.fnrh_responsible_phone || null,
   fnrhResponsibleCpfMasked: maskEncryptedCpf(row?.fnrh_responsible_cpf_encrypted || null),
+  govResponsibleLinkStatus: row?.gov_responsible_link_status || "unknown",
   hasApiKey: Boolean(row?.api_key_encrypted),
-  apiVersion: row?.api_version || "v1",
+  apiUserIdentifier: row?.api_user_identifier || null,
+  apiVersion: row?.api_version || FNRH_DEFAULT_API_VERSION,
+  apiDocVersion: row?.api_doc_version || FNRH_DEFAULT_API_DOC_VERSION,
+  operationMode: row?.operation_mode || "checklist_only",
+  credentialStatus: row?.credential_status || (row?.api_key_encrypted ? "saved" : "missing"),
+  automaticSubmissionEnabled: Boolean(row?.automatic_submission_enabled),
   lastConnectionTestAt: toIso(row?.last_connection_test_at || null),
   lastConnectionStatus: row?.last_connection_status || null,
   lastConnectionError: row?.last_connection_error || null,
+  lastAcceptedSubmissionAt: toIso(row?.last_accepted_submission_at || null),
   createdAt: toIso(row?.created_at || null),
   updatedAt: toIso(row?.updated_at || null),
 });
@@ -495,7 +573,7 @@ const toLogRecord = (row: FnrhLogRow): FnrhSubmissionLogRecord => ({
   guestId: row.guest_id || null,
   action: row.action,
   status: row.status,
-  environment: row.environment,
+  environment: normalizeEnvironmentValue(row.environment, "disabled"),
   requestSummary: sanitizeSummary(parseJsonRecord(row.request_summary_json)),
   responseSummary: sanitizeSummary(parseJsonRecord(row.response_summary_json)),
   errorCode: row.error_code || null,
@@ -569,11 +647,18 @@ const formatMissingField = (field: string) => {
     "reservation.check_out_date": "data de saida",
     "settings.enabled": "FNRH habilitado",
     "settings.production_blocked": "producao FNRH bloqueada",
+    "settings.homologation_environment": "ambiente de homologacao",
+    "settings.operation_mode_automatic": "modo integracao automatica",
     "settings.cadastur_regular": "Cadastur regular",
     "settings.cadastur_number": "numero Cadastur",
+    "settings.cadastur_validity": "validade do Cadastur",
+    "settings.cadastur_validity_expired": "validade do Cadastur vencida",
     "settings.responsible_name": "responsavel FNRH",
     "settings.responsible_cpf": "CPF do responsavel",
+    "settings.responsible_email": "e-mail do responsavel",
+    "settings.gov_link": "responsavel vinculado no gov.br/Cadastur",
     "settings.api_key": "API key FNRH",
+    "settings.automatic_submission_enabled": "envio automatico habilitado",
   };
   return map[field] || field;
 };
@@ -588,11 +673,18 @@ const formatMissingAction = (field: string) => {
     "reservation.check_out_date": "Equipe da propriedade deve corrigir a data de saida da reserva.",
     "settings.enabled": "Admin da propriedade deve habilitar FNRH nas configuracoes de compliance.",
     "settings.production_blocked": "Equipe Roomix deve concluir homologacao e liberar producao FNRH explicitamente.",
+    "settings.homologation_environment": "Tecnico Roomix deve manter a propriedade em Homologacao para testes automaticos nesta fase, ou operar em Manual / Assistido.",
+    "settings.operation_mode_automatic": "Admin da propriedade deve selecionar Integracao automatica apenas quando quiser validar fila/envio tecnico.",
     "settings.cadastur_regular": "Cliente deve confirmar Cadastur regular antes de enviar FNRH.",
     "settings.cadastur_number": "Cliente deve fornecer o numero Cadastur da propriedade.",
+    "settings.cadastur_validity": "Cliente deve informar a validade do Cadastur para suporte verificar o bloqueio.",
+    "settings.cadastur_validity_expired": "Cliente deve renovar ou atualizar o Cadastur antes da homologacao.",
     "settings.responsible_name": "Cliente deve informar o responsavel FNRH da propriedade.",
     "settings.responsible_cpf": "Cliente deve informar o CPF do responsavel FNRH nas configuracoes seguras.",
+    "settings.responsible_email": "Cliente deve informar o e-mail operacional do responsavel FNRH.",
+    "settings.gov_link": "Cliente deve vincular o responsavel no gov.br/Cadastur ou operar em Manual / Assistido ate regularizar.",
     "settings.api_key": "Equipe Roomix/cliente deve configurar a credencial FNRH no backend seguro.",
+    "settings.automatic_submission_enabled": "Admin da propriedade deve habilitar envio automatico somente apos concluir os requisitos minimos.",
   };
   return map[field] || `Revisar campo obrigatorio: ${formatMissingField(field)}.`;
 };
@@ -692,12 +784,7 @@ const postgresPropertyWhere = (context: AuthContext) =>
 
 const normalizeSettingsInput = (input: FnrhSettingsInput, existing: FnrhSettingsPrivate) => {
   const source = input as Record<string, unknown>;
-  const environment = readAllowed(
-    getInput(source, "environment"),
-    allowedEnvironments,
-    existing.public.environment,
-    "FNRH_ENVIRONMENT_INVALID",
-  );
+  const environment = normalizeEnvironmentValue(getInput(source, "environment"), existing.public.environment);
   if (environment === "production") {
     throw new SecurityError(403, "FNRH_PRODUCTION_BLOCKED");
   }
@@ -708,29 +795,101 @@ const normalizeSettingsInput = (input: FnrhSettingsInput, existing: FnrhSettings
     existing.public.cadasturStatus,
     "FNRH_CADASTUR_STATUS_INVALID",
   );
+  const operationMode = readAllowed(
+    getInput(source, "operationMode", "operation_mode"),
+    allowedOperationModes,
+    existing.public.operationMode,
+    "FNRH_OPERATION_MODE_INVALID",
+  );
+  const govResponsibleLinkStatus = readAllowed(
+    getInput(source, "govResponsibleLinkStatus", "gov_responsible_link_status"),
+    allowedGovResponsibleLinkStatuses,
+    existing.public.govResponsibleLinkStatus,
+    "FNRH_GOV_RESPONSIBLE_LINK_STATUS_INVALID",
+  );
   const enabled = environment === "disabled" ? false : readBoolean(getInput(source, "enabled"), existing.public.enabled);
+  const clearApiKey = readBoolean(getInput(source, "clearApiKey", "clear_api_key"), false);
+  const clearResponsibleCpf = readBoolean(getInput(source, "clearResponsibleCpf", "clear_responsible_cpf"), false);
+  const cadasturNumber =
+    getInput(source, "cadasturNumber", "cadastur_number") === undefined
+      ? existing.public.cadasturNumber
+      : cleanOptionalText(getInput(source, "cadasturNumber", "cadastur_number"));
+  const cadasturExpiresAt = cleanOptionalDateOnly(
+    getInput(source, "cadasturExpiresAt", "cadastur_expires_at"),
+    existing.public.cadasturExpiresAt,
+    "FNRH_CADASTUR_EXPIRES_AT_INVALID",
+  );
+  const fnrhResponsibleName =
+    getInput(source, "fnrhResponsibleName", "fnrh_responsible_name") === undefined
+      ? existing.public.fnrhResponsibleName
+      : cleanOptionalText(getInput(source, "fnrhResponsibleName", "fnrh_responsible_name"));
+  const fnrhResponsibleEmail =
+    getInput(source, "fnrhResponsibleEmail", "fnrh_responsible_email", "responsibleEmail") === undefined
+      ? existing.public.fnrhResponsibleEmail
+      : cleanOptionalText(getInput(source, "fnrhResponsibleEmail", "fnrh_responsible_email", "responsibleEmail"));
+  const fnrhResponsiblePhone =
+    getInput(source, "fnrhResponsiblePhone", "fnrh_responsible_phone", "responsiblePhone") === undefined
+      ? existing.public.fnrhResponsiblePhone
+      : cleanOptionalText(getInput(source, "fnrhResponsiblePhone", "fnrh_responsible_phone", "responsiblePhone"));
+  const apiUserIdentifier =
+    getInput(source, "apiUserIdentifier", "api_user_identifier") === undefined
+      ? existing.public.apiUserIdentifier
+      : cleanOptionalText(getInput(source, "apiUserIdentifier", "api_user_identifier"));
+  const responsibleCpf = cleanOptionalText(getInput(source, "fnrhResponsibleCpf", "fnrh_responsible_cpf", "responsibleCpf"));
+  const apiKey = cleanOptionalText(getInput(source, "apiKey", "api_key"));
+  const hasResponsibleCpf = Boolean(responsibleCpf) || (!clearResponsibleCpf && Boolean(existing.responsibleCpfEncrypted));
+  const hasApiKey = Boolean(apiKey) || (!clearApiKey && Boolean(existing.apiKeyEncrypted));
+  const automaticSubmissionEnabled =
+    environment === "disabled"
+      ? false
+      : readBoolean(
+          getInput(source, "automaticSubmissionEnabled", "automatic_submission_enabled"),
+          existing.public.automaticSubmissionEnabled,
+        );
+
+  if (automaticSubmissionEnabled) {
+    const blockers = [
+      environment !== "homologation" ? "settings.homologation_environment" : null,
+      operationMode !== "automatic_integration" ? "settings.operation_mode_automatic" : null,
+      cadasturStatus !== "regular" ? "settings.cadastur_regular" : null,
+      !cadasturNumber ? "settings.cadastur_number" : null,
+      !cadasturExpiresAt ? "settings.cadastur_validity" : null,
+      !fnrhResponsibleName ? "settings.responsible_name" : null,
+      !fnrhResponsibleEmail ? "settings.responsible_email" : null,
+      !hasResponsibleCpf ? "settings.responsible_cpf" : null,
+      govResponsibleLinkStatus !== "linked" ? "settings.gov_link" : null,
+      !hasApiKey ? "settings.api_key" : null,
+    ].filter(Boolean) as string[];
+    if (blockers.length > 0) {
+      throw new SecurityError(400, "FNRH_AUTOMATIC_SUBMISSION_BLOCKED");
+    }
+  }
 
   return {
     enabled,
     environment,
     cadasturStatus,
-    cadasturNumber:
-      getInput(source, "cadasturNumber", "cadastur_number") === undefined
-        ? existing.public.cadasturNumber
-        : cleanOptionalText(getInput(source, "cadasturNumber", "cadastur_number")),
-    fnrhResponsibleName:
-      getInput(source, "fnrhResponsibleName", "fnrh_responsible_name") === undefined
-        ? existing.public.fnrhResponsibleName
-        : cleanOptionalText(getInput(source, "fnrhResponsibleName", "fnrh_responsible_name")),
+    cadasturNumber,
+    cadasturExpiresAt,
+    fnrhResponsibleName,
+    fnrhResponsibleEmail,
+    fnrhResponsiblePhone,
+    govResponsibleLinkStatus,
+    operationMode,
+    apiUserIdentifier,
+    automaticSubmissionEnabled,
     apiVersion:
       cleanOptionalText(getInput(source, "apiVersion", "api_version")) ||
       existing.public.apiVersion ||
-      "v1",
-    responsibleCpf:
-      cleanOptionalText(getInput(source, "fnrhResponsibleCpf", "fnrh_responsible_cpf", "responsibleCpf")),
-    apiKey: cleanOptionalText(getInput(source, "apiKey", "api_key")),
-    clearApiKey: readBoolean(getInput(source, "clearApiKey", "clear_api_key"), false),
-    clearResponsibleCpf: readBoolean(getInput(source, "clearResponsibleCpf", "clear_responsible_cpf"), false),
+      FNRH_DEFAULT_API_VERSION,
+    apiDocVersion:
+      cleanOptionalText(getInput(source, "apiDocVersion", "api_doc_version")) ||
+      existing.public.apiDocVersion ||
+      FNRH_DEFAULT_API_DOC_VERSION,
+    responsibleCpf,
+    apiKey,
+    clearApiKey,
+    clearResponsibleCpf,
   };
 };
 
@@ -755,10 +914,18 @@ const buildPayloadSummary = (reservation: ReservationGuestRow, settings: FnrhSet
     environment: settings.public.environment,
     cadasturStatus: settings.public.cadasturStatus,
     hasCadasturNumber: Boolean(settings.public.cadasturNumber),
+    hasCadasturValidity: Boolean(settings.public.cadasturExpiresAt),
     hasResponsibleName: Boolean(settings.public.fnrhResponsibleName),
+    hasResponsibleEmail: Boolean(settings.public.fnrhResponsibleEmail),
     hasResponsibleCpf: Boolean(settings.responsibleCpfEncrypted),
+    govResponsibleLinkStatus: settings.public.govResponsibleLinkStatus,
     hasApiKey: Boolean(settings.apiKeyEncrypted),
+    hasApiUserIdentifier: Boolean(settings.public.apiUserIdentifier),
     apiVersion: settings.public.apiVersion,
+    apiDocVersion: settings.public.apiDocVersion,
+    operationMode: settings.public.operationMode,
+    credentialStatus: settings.public.credentialStatus,
+    automaticSubmissionEnabled: settings.public.automaticSubmissionEnabled,
   },
 });
 
@@ -774,13 +941,56 @@ const missingReservationFields = (reservation: ReservationGuestRow, settings: Fn
   const settingsMissing: string[] = [];
   if (!settings.public.enabled || settings.public.environment === "disabled") settingsMissing.push("settings.enabled");
   if (settings.public.environment === "production") settingsMissing.push("settings.production_blocked");
+  if (settings.public.environment !== "homologation") settingsMissing.push("settings.homologation_environment");
+  if (settings.public.operationMode !== "automatic_integration") settingsMissing.push("settings.operation_mode_automatic");
+  if (!settings.public.automaticSubmissionEnabled) settingsMissing.push("settings.automatic_submission_enabled");
   if (settings.public.cadasturStatus !== "regular") settingsMissing.push("settings.cadastur_regular");
   if (!settings.public.cadasturNumber) settingsMissing.push("settings.cadastur_number");
+  if (!settings.public.cadasturExpiresAt) settingsMissing.push("settings.cadastur_validity");
   if (!settings.public.fnrhResponsibleName) settingsMissing.push("settings.responsible_name");
+  if (!settings.public.fnrhResponsibleEmail) settingsMissing.push("settings.responsible_email");
   if (!settings.responsibleCpfEncrypted) settingsMissing.push("settings.responsible_cpf");
+  if (settings.public.govResponsibleLinkStatus !== "linked") settingsMissing.push("settings.gov_link");
   if (!settings.apiKeyEncrypted) settingsMissing.push("settings.api_key");
 
   return { guestMissing, settingsMissing, all: [...guestMissing, ...settingsMissing] };
+};
+
+const connectionTestMissingFields = (settings: FnrhSettingsPrivate) => [
+  !settings.public.enabled || settings.public.environment === "disabled" ? "settings.enabled" : null,
+  settings.public.environment !== "homologation" ? "settings.homologation_environment" : null,
+  settings.public.operationMode !== "automatic_integration" ? "settings.operation_mode_automatic" : null,
+  settings.public.cadasturStatus !== "regular" ? "settings.cadastur_regular" : null,
+  !settings.public.cadasturNumber ? "settings.cadastur_number" : null,
+  !settings.public.cadasturExpiresAt ? "settings.cadastur_validity" : null,
+  !settings.public.fnrhResponsibleName ? "settings.responsible_name" : null,
+  !settings.public.fnrhResponsibleEmail ? "settings.responsible_email" : null,
+  !settings.responsibleCpfEncrypted ? "settings.responsible_cpf" : null,
+  settings.public.govResponsibleLinkStatus !== "linked" ? "settings.gov_link" : null,
+  !settings.apiKeyEncrypted ? "settings.api_key" : null,
+].filter(Boolean) as string[];
+
+const connectionTestStatus = (settings: FnrhSettingsPrivate, missing: string[]): FnrhLogStatus =>
+  settings.public.environment === "disabled" || settings.public.environment === "manual_assisted"
+    ? "skipped"
+    : missing.length > 0
+      ? "failed"
+      : "success";
+
+const connectionTestErrorCode = (settings: FnrhSettingsPrivate, status: FnrhLogStatus) => {
+  if (status === "success") return null;
+  if (settings.public.environment === "disabled") return "FNRH_DISABLED";
+  if (settings.public.environment === "manual_assisted") return "FNRH_MANUAL_ASSISTED";
+  return "FNRH_CONFIGURATION_INCOMPLETE";
+};
+
+const connectionTestMessage = (settings: FnrhSettingsPrivate, status: FnrhLogStatus, missing: string[]) => {
+  if (status === "success") return "Homologacao FNRH dry-run aceita. Nenhuma chamada externa foi feita.";
+  if (settings.public.environment === "disabled") return "FNRH Digital desativada para esta propriedade.";
+  if (settings.public.environment === "manual_assisted") {
+    return "Modo Manual / Assistido selecionado: cliente opera checklist e fallback oficial; teste de API fica bloqueado ate ambiente de Homologacao.";
+  }
+  return buildFNRHActionableMessage(missing, "connection_test") || "Configuracao FNRH incompleta para homologacao dry-run.";
 };
 
 export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
@@ -1192,23 +1402,44 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
           : data.apiKey
             ? encryptField(data.apiKey)
             : existing.apiKeyEncrypted;
+      const credentialStatus =
+        data.clearApiKey || !apiKeyEncrypted
+          ? "missing"
+          : data.apiKey
+            ? "saved"
+            : existing.public.credentialStatus === "valid"
+              ? "valid"
+              : "saved";
       const id = existing.public.id || crypto.randomUUID();
       const timestamp = nowIso();
       db.prepare(
         `INSERT INTO fnrh_property_settings (
           id, tenant_id, organization_id, property_id, enabled, environment,
-          cadastur_status, cadastur_number, fnrh_responsible_name,
-          fnrh_responsible_cpf_encrypted, api_key_encrypted, api_version, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          cadastur_status, cadastur_number, cadastur_expires_at,
+          fnrh_responsible_name, fnrh_responsible_email, fnrh_responsible_phone,
+          fnrh_responsible_cpf_encrypted, gov_responsible_link_status,
+          api_key_encrypted, api_user_identifier, api_version, api_doc_version,
+          operation_mode, credential_status, automatic_submission_enabled,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(property_id) DO UPDATE SET
           enabled = excluded.enabled,
           environment = excluded.environment,
           cadastur_status = excluded.cadastur_status,
           cadastur_number = excluded.cadastur_number,
+          cadastur_expires_at = excluded.cadastur_expires_at,
           fnrh_responsible_name = excluded.fnrh_responsible_name,
+          fnrh_responsible_email = excluded.fnrh_responsible_email,
+          fnrh_responsible_phone = excluded.fnrh_responsible_phone,
           fnrh_responsible_cpf_encrypted = excluded.fnrh_responsible_cpf_encrypted,
+          gov_responsible_link_status = excluded.gov_responsible_link_status,
           api_key_encrypted = excluded.api_key_encrypted,
+          api_user_identifier = excluded.api_user_identifier,
           api_version = excluded.api_version,
+          api_doc_version = excluded.api_doc_version,
+          operation_mode = excluded.operation_mode,
+          credential_status = excluded.credential_status,
+          automatic_submission_enabled = excluded.automatic_submission_enabled,
           updated_at = excluded.updated_at`,
       ).run(
         id,
@@ -1219,10 +1450,19 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
         data.environment,
         data.cadasturStatus,
         data.cadasturNumber,
+        data.cadasturExpiresAt,
         data.fnrhResponsibleName,
+        data.fnrhResponsibleEmail,
+        data.fnrhResponsiblePhone,
         responsibleCpfEncrypted,
+        data.govResponsibleLinkStatus,
         apiKeyEncrypted,
+        data.apiUserIdentifier,
         data.apiVersion,
+        data.apiDocVersion,
+        data.operationMode,
+        credentialStatus,
+        data.automaticSubmissionEnabled ? 1 : 0,
         timestamp,
         timestamp,
       );
@@ -1234,27 +1474,17 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
       if (settings.public.environment === "production") {
         throw new SecurityError(403, "FNRH_PRODUCTION_BLOCKED");
       }
-      const missing = [
-        !settings.public.enabled || settings.public.environment === "disabled" ? "settings.enabled" : null,
-        settings.public.cadasturStatus !== "regular" ? "settings.cadastur_regular" : null,
-        !settings.public.cadasturNumber ? "settings.cadastur_number" : null,
-        !settings.public.fnrhResponsibleName ? "settings.responsible_name" : null,
-        !settings.responsibleCpfEncrypted ? "settings.responsible_cpf" : null,
-        !settings.apiKeyEncrypted ? "settings.api_key" : null,
-      ].filter(Boolean) as string[];
-      const status: FnrhLogStatus = settings.public.environment === "disabled" ? "skipped" : missing.length > 0 ? "failed" : "success";
-      const errorCode = status === "success" ? null : status === "skipped" ? "FNRH_DISABLED" : "FNRH_CONFIGURATION_INCOMPLETE";
-      const message =
-        status === "success"
-          ? "Sandbox dry-run configuration accepted. No external FNRH API call was made."
-          : status === "skipped"
-            ? "FNRH is disabled for this property."
-            : buildFNRHActionableMessage(missing, "connection_test") || "FNRH configuration is incomplete for sandbox dry-run.";
+      const missing = connectionTestMissingFields(settings);
+      const status = connectionTestStatus(settings, missing);
+      const errorCode = connectionTestErrorCode(settings, status);
+      const message = connectionTestMessage(settings, status, missing);
+      const credentialStatus: FnrhCredentialStatus = status === "success" ? "valid" : settings.apiKeyEncrypted ? "saved" : "missing";
+      const timestamp = nowIso();
       db.prepare(
         `UPDATE fnrh_property_settings
-         SET last_connection_test_at = ?, last_connection_status = ?, last_connection_error = ?, updated_at = ?
+         SET last_connection_test_at = ?, last_connection_status = ?, last_connection_error = ?, credential_status = ?, updated_at = ?
          WHERE property_id = ? AND tenant_id = ?`,
-      ).run(nowIso(), status, errorCode, nowIso(), property.id, property.tenant_id);
+      ).run(timestamp, status, errorCode, credentialStatus, timestamp, property.id, property.tenant_id);
       const log = toLogRecord(
         insertLog(property, {
           action: "connection_test",
@@ -1265,6 +1495,9 @@ export const createSqliteFnrhStore = (db = openRoomixDatabase()): FnrhStore => {
             environment: settings.public.environment,
             hasApiKey: Boolean(settings.apiKeyEncrypted),
             hasResponsibleCpf: Boolean(settings.responsibleCpfEncrypted),
+            operationMode: settings.public.operationMode,
+            apiVersion: settings.public.apiVersion,
+            apiDocVersion: settings.public.apiDocVersion,
           },
           responseSummary: { dryRun: true, externalCall: false, missingFields: missing },
           errorCode,
@@ -1719,22 +1952,42 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
           : data.apiKey
             ? encryptField(data.apiKey)
             : existing.apiKeyEncrypted;
+      const credentialStatus =
+        data.clearApiKey || !apiKeyEncrypted
+          ? "missing"
+          : data.apiKey
+            ? "saved"
+            : existing.public.credentialStatus === "valid"
+              ? "valid"
+              : "saved";
       const id = existing.public.id || crypto.randomUUID();
       await pool.query(
         `INSERT INTO fnrh_property_settings (
           id, tenant_id, organization_id, property_id, enabled, environment,
-          cadastur_status, cadastur_number, fnrh_responsible_name,
-          fnrh_responsible_cpf_encrypted, api_key_encrypted, api_version
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          cadastur_status, cadastur_number, cadastur_expires_at,
+          fnrh_responsible_name, fnrh_responsible_email, fnrh_responsible_phone,
+          fnrh_responsible_cpf_encrypted, gov_responsible_link_status,
+          api_key_encrypted, api_user_identifier, api_version, api_doc_version,
+          operation_mode, credential_status, automatic_submission_enabled
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
         ON CONFLICT(property_id) DO UPDATE SET
           enabled = excluded.enabled,
           environment = excluded.environment,
           cadastur_status = excluded.cadastur_status,
           cadastur_number = excluded.cadastur_number,
+          cadastur_expires_at = excluded.cadastur_expires_at,
           fnrh_responsible_name = excluded.fnrh_responsible_name,
+          fnrh_responsible_email = excluded.fnrh_responsible_email,
+          fnrh_responsible_phone = excluded.fnrh_responsible_phone,
           fnrh_responsible_cpf_encrypted = excluded.fnrh_responsible_cpf_encrypted,
+          gov_responsible_link_status = excluded.gov_responsible_link_status,
           api_key_encrypted = excluded.api_key_encrypted,
+          api_user_identifier = excluded.api_user_identifier,
           api_version = excluded.api_version,
+          api_doc_version = excluded.api_doc_version,
+          operation_mode = excluded.operation_mode,
+          credential_status = excluded.credential_status,
+          automatic_submission_enabled = excluded.automatic_submission_enabled,
           updated_at = now()`,
         [
           id,
@@ -1745,10 +1998,19 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
           data.environment,
           data.cadasturStatus,
           data.cadasturNumber,
+          data.cadasturExpiresAt,
           data.fnrhResponsibleName,
+          data.fnrhResponsibleEmail,
+          data.fnrhResponsiblePhone,
           responsibleCpfEncrypted,
+          data.govResponsibleLinkStatus,
           apiKeyEncrypted,
+          data.apiUserIdentifier,
           data.apiVersion,
+          data.apiDocVersion,
+          data.operationMode,
+          credentialStatus,
+          data.automaticSubmissionEnabled,
         ],
       );
       return (await getSettingsPrivate(context, propertyId)).public;
@@ -1759,27 +2021,16 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
       if (settings.public.environment === "production") {
         throw new SecurityError(403, "FNRH_PRODUCTION_BLOCKED");
       }
-      const missing = [
-        !settings.public.enabled || settings.public.environment === "disabled" ? "settings.enabled" : null,
-        settings.public.cadasturStatus !== "regular" ? "settings.cadastur_regular" : null,
-        !settings.public.cadasturNumber ? "settings.cadastur_number" : null,
-        !settings.public.fnrhResponsibleName ? "settings.responsible_name" : null,
-        !settings.responsibleCpfEncrypted ? "settings.responsible_cpf" : null,
-        !settings.apiKeyEncrypted ? "settings.api_key" : null,
-      ].filter(Boolean) as string[];
-      const status: FnrhLogStatus = settings.public.environment === "disabled" ? "skipped" : missing.length > 0 ? "failed" : "success";
-      const errorCode = status === "success" ? null : status === "skipped" ? "FNRH_DISABLED" : "FNRH_CONFIGURATION_INCOMPLETE";
-      const message =
-        status === "success"
-          ? "Sandbox dry-run configuration accepted. No external FNRH API call was made."
-          : status === "skipped"
-            ? "FNRH is disabled for this property."
-            : buildFNRHActionableMessage(missing, "connection_test") || "FNRH configuration is incomplete for sandbox dry-run.";
+      const missing = connectionTestMissingFields(settings);
+      const status = connectionTestStatus(settings, missing);
+      const errorCode = connectionTestErrorCode(settings, status);
+      const message = connectionTestMessage(settings, status, missing);
+      const credentialStatus: FnrhCredentialStatus = status === "success" ? "valid" : settings.apiKeyEncrypted ? "saved" : "missing";
       await pool.query(
         `UPDATE fnrh_property_settings
-         SET last_connection_test_at = now(), last_connection_status = $1, last_connection_error = $2, updated_at = now()
-         WHERE property_id = $3 AND tenant_id = $4`,
-        [status, errorCode, property.id, property.tenant_id],
+         SET last_connection_test_at = now(), last_connection_status = $1, last_connection_error = $2, credential_status = $3, updated_at = now()
+         WHERE property_id = $4 AND tenant_id = $5`,
+        [status, errorCode, credentialStatus, property.id, property.tenant_id],
       );
       const log = toLogRecord(
         await insertLog(property, {
@@ -1791,6 +2042,9 @@ export const createPostgresFnrhStore = (pool = openPostgresPool()): FnrhStore =>
             environment: settings.public.environment,
             hasApiKey: Boolean(settings.apiKeyEncrypted),
             hasResponsibleCpf: Boolean(settings.responsibleCpfEncrypted),
+            operationMode: settings.public.operationMode,
+            apiVersion: settings.public.apiVersion,
+            apiDocVersion: settings.public.apiDocVersion,
           },
           responseSummary: { dryRun: true, externalCall: false, missingFields: missing },
           errorCode,

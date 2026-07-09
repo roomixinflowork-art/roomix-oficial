@@ -16,10 +16,12 @@ In Roomix, each property has its own settings:
 - FNRH responsible name
 - FNRH responsible CPF, stored encrypted and returned only masked
 - API key, stored encrypted and never returned to the frontend
-- API version
-- environment: `disabled`, `sandbox`, or `production`
+- API version and API documentation version
+- operation mode: `checklist_only`, `precheckin_roomix`, `automatic_integration`, or `manual_fallback`
+- environment: `disabled`, `manual_assisted`, `homologation`, or `production`
+- Cadastur validity, responsible email/phone, gov.br/Cadastur link status, API user identifier, credential status, and automatic submission flag
 
-Production is blocked in this foundation. Sandbox is allowed for QA dry-run.
+Production is blocked in this foundation. Homologation is allowed for QA dry-run. Manual / Assisted is available when the property still operates through the official portal/manual flow.
 
 ## Database
 
@@ -71,10 +73,12 @@ Required data checked by the first readiness evaluator:
 - country/nationality
 - reservation check-in date
 - reservation check-out date
-- enabled sandbox configuration
+- enabled homologation configuration
 - Cadastur regular status and number
-- responsible name and CPF
+- Cadastur validity
+- responsible name, email, CPF, and gov.br/Cadastur link status
 - API key registered
+- operation mode set to automatic integration and automatic submission explicitly enabled
 
 ## Logs
 
@@ -101,14 +105,14 @@ The monitor is property-scoped and supports:
 - latest attempt time
 - FNRH external/protocol identifiers when present
 - operational message for missing data or errors
-- retry/reagendar in sandbox/dry-run
+- retry/reagendar in homologation/dry-run
 - sanitized request/response detail modal
 
 The log detail endpoint returns only sanitized summaries. It never returns API keys, CPF, full document numbers, credentials, tokens, cookies, or raw official payloads.
 
 ## Dry-Run Behavior
 
-`testFNRHConnection` validates local sandbox configuration only. It records a `connection_test` log with `externalCall=false`.
+`testFNRHConnection` validates local homologation configuration only. It records a `connection_test` log with `externalCall=false`.
 
 `queueFNRHSubmission` and `retryFNRHSubmission` evaluate readiness and move ready reservations to `queued`, but they do not call any external provider. If guest data is missing, status stays `pending_guest_data`; if configuration is missing, status stays `not_ready`.
 
@@ -117,12 +121,19 @@ The log detail endpoint returns only sanitized summaries. It never returns API k
 Property Settings now include a compact `Compliance / FNRH Digital` section:
 
 - overall status
-- Cadastur number and status
+- Cadastur number, status, and validity
 - responsible name and masked CPF
+- responsible email/phone and gov.br/Cadastur link status
 - environment with production disabled
-- API version
+- operation mode
+- API version and API documentation version
+- API user identifier
 - API key registered yes/no
+- credential status
+- automatic submission status
 - last connection test
+- last accepted submission, when available
+- visual checklist with explicit owner/action per pending item
 - save/test buttons
 - monitor filters by period and status
 - operational table for reservation status and latest attempt
@@ -151,8 +162,9 @@ Reservation details show a small FNRH Digital status block and friendly missing-
 - API key does not return on GET/PATCH
 - CPF returns masked
 - property A cannot read property B
-- sandbox connection test creates a dry-run log
+- homologation connection test creates a dry-run log
 - production remains blocked
+- automatic submission cannot be enabled without minimum FNRH configuration
 - missing reservation data becomes `pending_guest_data`
 - queue dry-run never calls a real API
 - logs are sanitized
@@ -194,7 +206,7 @@ The script:
 - stores only a scrypt hash in `users.password_hash`;
 - creates property access only for the QA property;
 - logs a safe JSON summary without the password, hash, API key, CPF, or database URL;
-- validates online login, `/api/auth/me`, FNRH settings, sandbox save, dry-run connection test, sanitized logs, API key hiding, CPF masking, and production blocking.
+- validates online login, `/api/auth/me`, FNRH settings, homologation save, dry-run connection test, sanitized logs, API key hiding, CPF masking, automatic-submission blocking, and production blocking.
 
 For a password supplied by a secure password manager instead of generation:
 
@@ -208,5 +220,15 @@ Do not commit the raw password, `.env`, Railway variables output, API keys, CPF 
 
 - Confirm the official FNRH API homologation contract and payload schema.
 - Add field-level guest data completeness UI if operations needs it.
+- Add link/QR Code Roomix and official Gov fallback fields in Phase 2.
 - Add an explicit homologation submission provider behind feature flags.
 - Keep production submission blocked until legal, Cadastur, and operational approvals are complete.
+
+## Spec Kit
+
+The Phase 1 execution track is documented in:
+
+- `specs/001-fnrh-digital-conformidade-gov-fase-1/spec.md`
+- `specs/001-fnrh-digital-conformidade-gov-fase-1/plan.md`
+- `specs/001-fnrh-digital-conformidade-gov-fase-1/tasks.md`
+- `specs/001-fnrh-digital-conformidade-gov-fase-1/checklists/security-and-compliance.md`

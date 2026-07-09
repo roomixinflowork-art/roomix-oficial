@@ -1,5 +1,8 @@
-export type FnrhEnvironment = "disabled" | "sandbox" | "production";
-export type FnrhCadasturStatus = "unknown" | "pending" | "regular" | "irregular";
+export type FnrhEnvironment = "disabled" | "manual_assisted" | "homologation" | "production";
+export type FnrhCadasturStatus = "unknown" | "pending" | "regular" | "irregular" | "expired";
+export type FnrhOperationMode = "checklist_only" | "precheckin_roomix" | "automatic_integration" | "manual_fallback";
+export type FnrhGovResponsibleLinkStatus = "unknown" | "linked" | "not_linked";
+export type FnrhCredentialStatus = "unknown" | "missing" | "saved" | "invalid" | "valid";
 export type FnrhReservationStatusValue =
   | "not_ready"
   | "pending_guest_data"
@@ -33,13 +36,23 @@ export type FnrhSettings = {
   environment: FnrhEnvironment;
   cadasturStatus: FnrhCadasturStatus;
   cadasturNumber: string | null;
+  cadasturExpiresAt: string | null;
   fnrhResponsibleName: string | null;
+  fnrhResponsibleEmail: string | null;
+  fnrhResponsiblePhone: string | null;
   fnrhResponsibleCpfMasked: string | null;
+  govResponsibleLinkStatus: FnrhGovResponsibleLinkStatus;
   hasApiKey: boolean;
+  apiUserIdentifier: string | null;
   apiVersion: string;
+  apiDocVersion: string;
+  operationMode: FnrhOperationMode;
+  credentialStatus: FnrhCredentialStatus;
+  automaticSubmissionEnabled: boolean;
   lastConnectionTestAt: string | null;
   lastConnectionStatus: string | null;
   lastConnectionError: string | null;
+  lastAcceptedSubmissionAt: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 };
@@ -49,10 +62,18 @@ export type FnrhSettingsPayload = {
   environment?: FnrhEnvironment;
   cadasturStatus?: FnrhCadasturStatus;
   cadasturNumber?: string | null;
+  cadasturExpiresAt?: string | null;
   fnrhResponsibleName?: string | null;
+  fnrhResponsibleEmail?: string | null;
+  fnrhResponsiblePhone?: string | null;
   fnrhResponsibleCpf?: string | null;
+  govResponsibleLinkStatus?: FnrhGovResponsibleLinkStatus;
   apiKey?: string | null;
+  apiUserIdentifier?: string | null;
   apiVersion?: string | null;
+  apiDocVersion?: string | null;
+  operationMode?: FnrhOperationMode;
+  automaticSubmissionEnabled?: boolean;
 };
 
 export type FnrhReservationStatus = {

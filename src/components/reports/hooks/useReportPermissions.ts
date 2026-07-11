@@ -33,9 +33,19 @@ export const useReportPermissions = (user?: StaffUser) => {
       "MANAGER",
       "FINANCE",
     ]);
+    const exportRoles = new Set([
+      "SUPER_ADMIN",
+      "SUPER_ADMIN_ROOMIX",
+      "ACCOUNT_OWNER",
+      "TENANT_OWNER",
+      "OWNER",
+      "Property Admin",
+      "PROPERTY_ADMIN",
+      "MANAGER",
+    ]);
 
     const canView = viewRoles.has(normalizedRole);
-    const canExport = financialRoles.has(normalizedRole);
+    const canExport = exportRoles.has(normalizedRole);
     const canViewFinancial = financialRoles.has(normalizedRole);
 
     return {

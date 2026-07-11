@@ -6528,7 +6528,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports/:type",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    requireDbPermission("reports:view"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       const typeRaw = String(req.params.type || "");
@@ -6562,7 +6562,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports/v2/overview",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    requireDbPermission("reports:view"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       if (!(await ensureReportPlanAccess(req, res, propertyId, "summary"))) return;
@@ -6597,7 +6597,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports/v2/reservations",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    requireDbPermission("reports:view"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       if (!(await ensureReportPlanAccess(req, res, propertyId, "reservations"))) return;
@@ -6635,7 +6635,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports/v2/occupancy",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    requireDbPermission("reports:view"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       if (!(await ensureReportPlanAccess(req, res, propertyId, "occupancy"))) return;
@@ -6670,7 +6670,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports/v2/export",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:export", "reservations:read"]),
+    requireDbPermission("reports:export"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       if (!(await ensureReportPlanAccess(req, res, propertyId, "reservations"))) return;
@@ -6814,7 +6814,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/reports-entitlements",
     requireDbPropertyAccess,
-    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    requireDbPermission("reports:view"),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       const isSuperadmin = req.security?.securityRole === "SUPER_ADMIN_ROOMIX";

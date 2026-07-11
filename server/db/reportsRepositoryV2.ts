@@ -260,6 +260,7 @@ const generateTimeSeries = (
   reservations: any[],
   from: string,
   to: string,
+  dateBasis: DateBasisType,
   grouping: GroupingType,
   comparisonReservations: any[],
   compFrom: string,
@@ -269,10 +270,24 @@ const generateTimeSeries = (
   const currentIntervals = buildTimeIntervals(from, to, grouping);
   const compIntervals = comparison !== "none" ? buildTimeIntervals(compFrom, compTo, grouping) : [];
 
+  // The chart must group the same filtered reservation set as the KPI totals.
+  // For stay-overlap reports, reservations that started before the selected
+  // range are anchored to the first visible day so their real revenue is not
+  // silently omitted from the series.
+  const groupingDate = (reservation: any, basis: DateBasisType, rangeStart: string) => {
+    let rawDate: string;
+    if (basis === "created") rawDate = String(reservation.created_at || "").slice(0, 10);
+    else if (basis === "checkout") rawDate = String(reservation.check_out_date || "").slice(0, 10);
+    else rawDate = String(reservation.check_in_date || "").slice(0, 10);
+    if (basis === "stay" && rawDate && rawDate < rangeStart) rawDate = rangeStart;
+    const date = new Date(`${rawDate}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) ? null : date;
+  };
+
   const timeSeries = currentIntervals.map((interval, index) => {
     const inRange = reservations.filter((r) => {
-      const chkIn = new Date(`${r.check_in_date}T00:00:00Z`);
-      return chkIn >= interval.start && chkIn <= interval.end;
+      const date = groupingDate(r, dateBasis, from);
+      return date !== null && date >= interval.start && date <= interval.end;
     });
 
     const activeInRange = inRange.filter((r) => !["cancelled", "no_show"].includes(r.status));
@@ -284,8 +299,8 @@ const generateTimeSeries = (
 
     if (compInterval) {
       const compInRange = comparisonReservations.filter((r) => {
-        const chkIn = new Date(`${r.check_in_date}T00:00:00Z`);
-        return chkIn >= compInterval.start && chkIn <= compInterval.end;
+        const date = groupingDate(r, dateBasis, compFrom);
+        return date !== null && date >= compInterval.start && date <= compInterval.end;
       });
       const activeCompInRange = compInRange.filter((r) => !["cancelled", "no_show"].includes(r.status));
       comparisonValue = activeCompInRange.reduce((s, r) => s + (Number(r.total_amount) || 0), 0);
@@ -381,16 +396,17 @@ const getReservationsBaseQuery = (
   params.push(...baseFilters.params);
 
   const selectFields = `
-    r.id, r.reservation_code, r.check_in_date, r.check_out_date, r.status, r.source,
+    r.id, r.reservation_code, r.room_type_id, r.room_id,
+    r.check_in_date, r.check_out_date, r.status, r.source,
     r.total_amount, r.paid_amount, r.payment_status, r.created_at,
     g.full_name AS guest_name, rt.name AS room_type_name, rooms.name AS unit_name
   `;
 
   const sql = `
     FROM reservations r
-    JOIN guests g ON g.id = r.guest_id AND g.property_id = r.property_id
-    JOIN room_types rt ON rt.id = r.room_type_id AND rt.property_id = r.property_id
-    JOIN rooms ON rooms.id = r.room_id AND rooms.property_id = r.property_id
+    JOIN guests g ON g.id = r.guest_id AND g.tenant_id = r.tenant_id AND g.property_id = r.property_id
+    JOIN room_types rt ON rt.id = r.room_type_id AND rt.tenant_id = r.tenant_id AND rt.property_id = r.property_id
+    JOIN rooms ON rooms.id = r.room_id AND rooms.tenant_id = r.tenant_id AND rooms.property_id = r.property_id
     WHERE r.property_id = ${propParam} AND r.tenant_id = ${tenantParam} AND r.deleted_at IS NULL
       AND ${dateClause} ${baseFilters.query}
   `;
@@ -460,15 +476,70 @@ const computeKpiSummary = (reservations: any[], activeRooms: number, daysCount: 
   };
 };
 
+const buildCategoryOccupancy = (
+  roomTypes: Array<{ id: string; name: string }>,
+  reservations: any[],
+  from: string,
+  to: string,
+) => {
+  const startLimit = new Date(`${from}T00:00:00Z`);
+  const endLimit = new Date(`${to}T00:00:00Z`);
+  return roomTypes
+    .map((roomType) => {
+      const categoryReservations = reservations.filter(
+        (reservation) => String(reservation.room_type_id) === String(roomType.id),
+      );
+      const activeReservations = categoryReservations.filter(
+        (reservation) => !["cancelled", "no_show"].includes(reservation.status),
+      );
+      const roomNightsSold = activeReservations.reduce(
+        (sum, reservation) => sum + getNightsOverlap(
+          reservation.check_in_date,
+          reservation.check_out_date,
+          startLimit,
+          endLimit,
+        ),
+        0,
+      );
+      return {
+        roomTypeId: roomType.id,
+        roomTypeName: roomType.name,
+        reservations: categoryReservations.length,
+        roomNightsSold,
+      };
+    })
+    .sort((left, right) => right.roomNightsSold - left.roomNightsSold);
+};
+
+const matchesRoomFilters = (room: any, filters: ReportFiltersV2) =>
+  (!filters.roomTypeId || String(room.room_type_id) === String(filters.roomTypeId))
+  && (!filters.roomId || String(room.id) === String(filters.roomId));
+
 // --- SQLite Implementations ---
-const activeRoomCountSqlite = (db: RoomixDatabase, propertyId: string, tenantId: string): number => {
+const activeRoomCountSqlite = (
+  db: RoomixDatabase,
+  propertyId: string,
+  tenantId: string,
+  filters: ReportFiltersV2,
+): number => {
+  const conditions: string[] = [];
+  const params: any[] = [propertyId, tenantId];
+  if (filters.roomTypeId) {
+    conditions.push("room_type_id = ?");
+    params.push(filters.roomTypeId);
+  }
+  if (filters.roomId) {
+    conditions.push("id = ?");
+    params.push(filters.roomId);
+  }
   const row = db
     .prepare(
       `SELECT COUNT(*) AS c FROM rooms
        WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL
-         AND status = 'active' AND is_active = 1`
+         AND status = 'active' AND is_active = 1
+         ${conditions.length > 0 ? `AND ${conditions.join(" AND ")}` : ""}`
     )
-    .get(propertyId, tenantId) as { c: number } | undefined;
+    .get(...params) as { c: number } | undefined;
   return row ? Number(row.c) : 0;
 };
 
@@ -476,7 +547,7 @@ const getOverviewV2Sqlite = (db: RoomixDatabase, context: AuthContext, propertyI
   const q = getReservationsBaseQuery(propertyId, context.tenantId, filters.from, filters.to, filters.dateBasis, filters, "sqlite");
   const reservations = db.prepare(`SELECT ${q.selectFields} ${q.sql}`).all(...q.params) as any[];
 
-  const activeRooms = activeRoomCountSqlite(db, propertyId, context.tenantId);
+  const activeRooms = activeRoomCountSqlite(db, propertyId, context.tenantId, filters);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
@@ -509,6 +580,7 @@ const getOverviewV2Sqlite = (db: RoomixDatabase, context: AuthContext, propertyI
     reservations,
     filters.from,
     filters.to,
+    filters.dateBasis,
     filters.grouping,
     comparisonReservations,
     compRange.from,
@@ -517,10 +589,11 @@ const getOverviewV2Sqlite = (db: RoomixDatabase, context: AuthContext, propertyI
   );
 
   // Groups by origin and status
-  const origins = Array.from(new Set(reservations.map((r) => r.source || "direto")));
+  const normalizeOrigin = (source: unknown) => String(source || "direto");
+  const origins = Array.from(new Set(reservations.map((r) => normalizeOrigin(r.source))));
   const byOrigin = origins.map((orig) => ({
     label: orig,
-    value: reservations.filter((r) => r.source === orig).length,
+    value: reservations.filter((r) => normalizeOrigin(r.source) === orig).length,
   }));
 
   const statuses = Array.from(new Set(reservations.map((r) => r.status)));
@@ -569,7 +642,7 @@ const getReservationsV2Sqlite = (db: RoomixDatabase, context: AuthContext, prope
 
   // Aggregation of total expectations for headers
   const reservations = db.prepare(`SELECT ${q.selectFields} ${q.sql}`).all(...q.params) as any[];
-  const activeRooms = activeRoomCountSqlite(db, propertyId, context.tenantId);
+  const activeRooms = activeRoomCountSqlite(db, propertyId, context.tenantId, filters);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
 
@@ -599,7 +672,6 @@ const getOccupancyV2Sqlite = (db: RoomixDatabase, context: AuthContext, property
   const q = getReservationsBaseQuery(propertyId, context.tenantId, filters.from, filters.to, "stay", filters, "sqlite");
   const reservations = db.prepare(`SELECT ${q.selectFields} ${q.sql}`).all(...q.params) as any[];
 
-  const activeRooms = activeRoomCountSqlite(db, propertyId, context.tenantId);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
   // Build daily breakdown
@@ -610,7 +682,11 @@ const getOccupancyV2Sqlite = (db: RoomixDatabase, context: AuthContext, property
 
   // Fetch blocked / OOS rooms for daily count.
   // Room status check: SQLite database rooms status.
-  const rooms = db.prepare(`SELECT id, status, maintenance_status FROM rooms WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL`).all(propertyId, context.tenantId) as any[];
+  const rooms = (db
+    .prepare(`SELECT id, room_type_id, status, maintenance_status, is_active FROM rooms WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL`)
+    .all(propertyId, context.tenantId) as any[])
+    .filter((room) => matchesRoomFilters(room, filters));
+  const activeRooms = rooms.filter((room) => room.status === "active" && Number(room.is_active) === 1).length;
   const blockedCount = rooms.filter((r) => r.status === "blocked").length;
   const oosCount = rooms.filter((r) => r.status === "maintenance" || r.maintenance_status === "out_of_order").length;
 
@@ -662,6 +738,7 @@ const getOccupancyV2Sqlite = (db: RoomixDatabase, context: AuthContext, property
     };
 
     const fRangeFilters: ReportFiltersV2 = {
+      ...filters,
       from: fRange.from,
       to: fRange.to,
       dateBasis: "stay",
@@ -686,30 +763,23 @@ const getOccupancyV2Sqlite = (db: RoomixDatabase, context: AuthContext, property
 
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
 
-  // Group by category (byRoomType)
-  const byType = db
+  let roomTypes = db
     .prepare(
-      `SELECT rt.id AS room_type_id, rt.name AS room_type_name,
-              COUNT(r.id) AS reservations,
-              COALESCE(SUM(CASE WHEN r.status IN ('confirmed','pre_checkin','checked_in','in_stay','checked_out')
-                THEN 1 ELSE 0 END), 0) AS room_nights_sold
-       FROM room_types rt
-       LEFT JOIN reservations r
-         ON r.room_type_id = rt.id AND r.property_id = rt.property_id AND r.deleted_at IS NULL
-       WHERE rt.property_id = ? AND rt.tenant_id = ? AND rt.deleted_at IS NULL
-       GROUP BY rt.id, rt.name`
+      `SELECT id, name FROM room_types
+       WHERE property_id = ? AND tenant_id = ? AND deleted_at IS NULL`,
     )
-    .all(propertyId, context.tenantId) as any[];
+    .all(propertyId, context.tenantId) as Array<{ id: string; name: string }>;
+  if (filters.roomTypeId) {
+    roomTypes = roomTypes.filter((roomType) => roomType.id === filters.roomTypeId);
+  } else if (filters.roomId) {
+    const roomTypeIds = new Set(rooms.map((room) => String(room.room_type_id)));
+    roomTypes = roomTypes.filter((roomType) => roomTypeIds.has(String(roomType.id)));
+  }
 
   return {
     totals: currentSummary,
     dailyBreakdown,
-    categoryOccupancy: byType.map((rt) => ({
-      roomTypeId: rt.room_type_id,
-      roomTypeName: rt.room_type_name,
-      reservations: rt.reservations,
-      roomNightsSold: rt.room_nights_sold,
-    })),
+    categoryOccupancy: buildCategoryOccupancy(roomTypes, reservations, filters.from, filters.to),
     forecast: {
       forecast7: getForecastForDays(7),
       forecast15: getForecastForDays(15),
@@ -719,12 +789,28 @@ const getOccupancyV2Sqlite = (db: RoomixDatabase, context: AuthContext, property
 };
 
 // --- PostgreSQL Implementations ---
-const activeRoomCountPostgres = async (pool: RoomixPostgresPool, propertyId: string, tenantId: string): Promise<number> => {
+const activeRoomCountPostgres = async (
+  pool: RoomixPostgresPool,
+  propertyId: string,
+  tenantId: string,
+  filters: ReportFiltersV2,
+): Promise<number> => {
+  const conditions: string[] = [];
+  const params: unknown[] = [propertyId, tenantId];
+  if (filters.roomTypeId) {
+    params.push(filters.roomTypeId);
+    conditions.push(`room_type_id = $${params.length}`);
+  }
+  if (filters.roomId) {
+    params.push(filters.roomId);
+    conditions.push(`id = $${params.length}`);
+  }
   const res = await pool.query(
     `SELECT COUNT(*)::int AS c FROM rooms
      WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL
-       AND status = 'active' AND is_active = true`,
-    [propertyId, tenantId]
+       AND status = 'active' AND is_active = true
+       ${conditions.length > 0 ? `AND ${conditions.join(" AND ")}` : ""}`,
+    params,
   );
   return res.rows[0]?.c ?? 0;
 };
@@ -734,7 +820,7 @@ const getOverviewV2Postgres = async (pool: RoomixPostgresPool, context: AuthCont
   const res = await pool.query(`SELECT ${q.selectFields} ${q.sql}`, q.params);
   const reservations = res.rows;
 
-  const activeRooms = await activeRoomCountPostgres(pool, propertyId, context.tenantId);
+  const activeRooms = await activeRoomCountPostgres(pool, propertyId, context.tenantId, filters);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
@@ -767,6 +853,7 @@ const getOverviewV2Postgres = async (pool: RoomixPostgresPool, context: AuthCont
     reservations,
     filters.from,
     filters.to,
+    filters.dateBasis,
     filters.grouping,
     comparisonReservations,
     compRange.from,
@@ -774,10 +861,11 @@ const getOverviewV2Postgres = async (pool: RoomixPostgresPool, context: AuthCont
     filters.comparison
   );
 
-  const origins = Array.from(new Set(reservations.map((r) => r.source || "direto")));
+  const normalizeOrigin = (source: unknown) => String(source || "direto");
+  const origins = Array.from(new Set(reservations.map((r) => normalizeOrigin(r.source))));
   const byOrigin = origins.map((orig) => ({
     label: orig,
-    value: reservations.filter((r) => r.source === orig).length,
+    value: reservations.filter((r) => normalizeOrigin(r.source) === orig).length,
   }));
 
   const statuses = Array.from(new Set(reservations.map((r) => r.status)));
@@ -825,7 +913,7 @@ const getReservationsV2Postgres = async (pool: RoomixPostgresPool, context: Auth
 
   const reservationsRes = await pool.query(`SELECT ${q.selectFields} ${q.sql}`, q.params);
   const reservations = reservationsRes.rows;
-  const activeRooms = await activeRoomCountPostgres(pool, propertyId, context.tenantId);
+  const activeRooms = await activeRoomCountPostgres(pool, propertyId, context.tenantId, filters);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
 
@@ -856,11 +944,11 @@ const getOccupancyV2Postgres = async (pool: RoomixPostgresPool, context: AuthCon
   const res = await pool.query(`SELECT ${q.selectFields} ${q.sql}`, q.params);
   const reservations = res.rows;
 
-  const activeRooms = await activeRoomCountPostgres(pool, propertyId, context.tenantId);
   const diffDays = Math.ceil((new Date(`${filters.to}T00:00:00Z`).getTime() - new Date(`${filters.from}T00:00:00Z`).getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
-  const roomsRes = await pool.query(`SELECT id, status, maintenance_status FROM rooms WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, [propertyId, context.tenantId]);
-  const rooms = roomsRes.rows;
+  const roomsRes = await pool.query(`SELECT id, room_type_id, status, maintenance_status, is_active FROM rooms WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL`, [propertyId, context.tenantId]);
+  const rooms = roomsRes.rows.filter((room) => matchesRoomFilters(room, filters));
+  const activeRooms = rooms.filter((room) => room.status === "active" && room.is_active === true).length;
   const blockedCount = rooms.filter((r) => r.status === "blocked").length;
   const oosCount = rooms.filter((r) => r.status === "maintenance" || r.maintenance_status === "out_of_order").length;
 
@@ -915,6 +1003,7 @@ const getOccupancyV2Postgres = async (pool: RoomixPostgresPool, context: AuthCon
     };
 
     const fRangeFilters: ReportFiltersV2 = {
+      ...filters,
       from: fRange.from,
       to: fRange.to,
       dateBasis: "stay",
@@ -940,28 +1029,23 @@ const getOccupancyV2Postgres = async (pool: RoomixPostgresPool, context: AuthCon
 
   const currentSummary = computeKpiSummary(reservations, activeRooms, diffDays, filters.from, filters.to);
 
-  const byTypeRes = await pool.query(
-    `SELECT rt.id AS room_type_id, rt.name AS room_type_name,
-            COUNT(r.id)::int AS reservations,
-            COALESCE(SUM(CASE WHEN r.status IN ('confirmed','pre_checkin','checked_in','in_stay','checked_out')
-              THEN 1 ELSE 0 END), 0)::int AS room_nights_sold
-     FROM room_types rt
-     LEFT JOIN reservations r
-       ON r.room_type_id = rt.id AND r.property_id = rt.property_id AND r.deleted_at IS NULL
-     WHERE rt.property_id = $1 AND rt.tenant_id = $2 AND rt.deleted_at IS NULL
-     GROUP BY rt.id, rt.name`,
-    [propertyId, context.tenantId]
+  const roomTypesRes = await pool.query<{ id: string; name: string }>(
+    `SELECT id, name FROM room_types
+     WHERE property_id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+    [propertyId, context.tenantId],
   );
+  let roomTypes = filters.roomTypeId
+    ? roomTypesRes.rows.filter((roomType) => roomType.id === filters.roomTypeId)
+    : roomTypesRes.rows;
+  if (!filters.roomTypeId && filters.roomId) {
+    const roomTypeIds = new Set(rooms.map((room) => String(room.room_type_id)));
+    roomTypes = roomTypes.filter((roomType) => roomTypeIds.has(String(roomType.id)));
+  }
 
   return {
     totals: currentSummary,
     dailyBreakdown,
-    categoryOccupancy: byTypeRes.rows.map((rt) => ({
-      roomTypeId: rt.room_type_id,
-      roomTypeName: rt.room_type_name,
-      reservations: rt.reservations,
-      roomNightsSold: rt.room_nights_sold,
-    })),
+    categoryOccupancy: buildCategoryOccupancy(roomTypes, reservations, filters.from, filters.to),
     forecast: {
       forecast7: await getForecastForDays(7),
       forecast15: await getForecastForDays(15),

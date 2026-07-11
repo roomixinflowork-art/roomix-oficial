@@ -48,6 +48,14 @@ export const ReportsReservationsSection: React.FC<ReportsReservationsSectionProp
   useEffect(() => setSearchValue(filters.search || ""), [filters.search]);
 
   if (loading) return <ReportSkeleton table />;
+  if (!data) {
+    return (
+      <ReportEmptyState
+        title="Dados de reservas indisponíveis"
+        description="Não foi possível obter os dados deste relatório. Atualize a página para tentar novamente."
+      />
+    );
+  }
 
   const rows = Array.isArray(data?.rows) ? data.rows : [];
   const totals = data?.totals || {};

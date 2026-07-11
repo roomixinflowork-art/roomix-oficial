@@ -84,13 +84,24 @@ export const OperationalPulsePanel: React.FC<OperationalPulsePanelProps> = ({
     );
   }
 
-  const occupancy = data?.occupancy || {};
-  const arrivals = data?.arrivals || {};
-  const departures = data?.departures || {};
-  const housekeeping = data?.housekeeping || {};
-  const payments = data?.payments || {};
-  const fnrh = data?.fnrh || {};
-  const alerts = Array.isArray(data?.alerts) ? data.alerts : [];
+  if (!data) {
+    return (
+      <ReportSectionCard title="Pulso operacional" description="Situação real da operação de hoje." icon={BedDouble}>
+        <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-5 text-amber-800">
+          <AlertTriangle size={18} />
+          <p className="text-[12px] font-semibold">Os dados operacionais estão indisponíveis neste momento.</p>
+        </div>
+      </ReportSectionCard>
+    );
+  }
+
+  const occupancy = data.occupancy || {};
+  const arrivals = data.arrivals || {};
+  const departures = data.departures || {};
+  const housekeeping = data.housekeeping || {};
+  const payments = data.payments || {};
+  const fnrh = data.fnrh || {};
+  const alerts = Array.isArray(data.alerts) ? data.alerts : [];
 
   return (
     <ReportSectionCard title="Pulso operacional" description="Situação real da operação de hoje." icon={BedDouble}>

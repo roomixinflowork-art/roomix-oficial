@@ -224,11 +224,22 @@ try {
   });
   assert.equal(lockedExport.status, 403, "Starter must not export the locked reservations report");
 
-  // Housekeeper has reservations:read, which is the temporary fallback, so they must be allowed (200)
+  // Report endpoints require the dedicated report permission. Reservation
+  // access alone must not unlock analytical or export surfaces.
   const hkRes = await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${futureStr}`, {
     headers: { cookie: housekeeper.cookie },
   });
-  assert.equal(hkRes.status, 200, "Housekeeper must be allowed via reservations:read fallback (200)");
+  assert.equal(hkRes.status, 403, "Housekeeper without reports:view must be denied (403)");
+
+  const hkLegacyRes = await api(`/api/properties/prop-qa-alpha/reports/summary?from=${todayStr}&to=${futureStr}`, {
+    headers: { cookie: housekeeper.cookie },
+  });
+  assert.equal(hkLegacyRes.status, 403, "Legacy reports must enforce reports:view too");
+
+  const hkEntitlements = await api(`/api/properties/prop-qa-alpha/reports-entitlements`, {
+    headers: { cookie: housekeeper.cookie },
+  });
+  assert.equal(hkEntitlements.status, 403, "Report entitlement metadata must not bypass reports:view");
 
   // Viewer has view permission, must pass
   const viewerRes = await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${futureStr}`, {
@@ -301,7 +312,7 @@ try {
   assert.equal(adminOverview.report.totals.expectedRevenue, 2130, "Alpha revenue aggregation must equal 2130");
 
   // Occupancy rate calculation verification:
-  const occupancyData = await expectJson<{ report: { totals: any; breakdown: any[] } }>(
+  const occupancyData = await expectJson<{ report: { totals: any; categoryOccupancy: any[] } }>(
     await api(`/api/properties/prop-qa-alpha/reports/v2/occupancy?from=${todayStr}&to=${futureStr}`, {
       headers: { cookie: admin.cookie },
     }),
@@ -313,6 +324,46 @@ try {
   const actualRate = Math.round(adminOverview.report.totals.occupancyRate * 100) / 100;
   const expectedRate = Math.round((occupancyData.report.totals.roomNightsSold / occupancyData.report.totals.roomNightsAvailable) * 10000) / 100;
   assert.equal(actualRate, expectedRate, "Occupancy rate calculation must match formula");
+  const categoryNights = occupancyData.report.categoryOccupancy.reduce(
+    (sum, row) => sum + Number(row.roomNightsSold || 0),
+    0,
+  );
+  assert.equal(
+    categoryNights,
+    occupancyData.report.totals.roomNightsSold,
+    "Category occupancy must use the same filtered room-night dataset as the report totals",
+  );
+
+  const filteredOccupancy = await expectJson<{ report: { totals: any; categoryOccupancy: any[] } }>(
+    await api(`/api/properties/prop-qa-alpha/reports/v2/occupancy?from=${todayStr}&to=${futureStr}&roomTypeId=rt-qa-alpha-standard`, {
+      headers: { cookie: admin.cookie },
+    }),
+    200,
+    "Filtered occupancy",
+  );
+  assert.deepEqual(
+    filteredOccupancy.report.categoryOccupancy.map((row) => row.roomTypeId),
+    ["rt-qa-alpha-standard"],
+    "Category breakdown must respect the roomTypeId filter",
+  );
+  assert.equal(
+    filteredOccupancy.report.totals.roomNightsAvailable,
+    30,
+    "Room-type occupancy must use only the two matching active rooms across the 15-day range",
+  );
+
+  const filteredRoomOccupancy = await expectJson<{ report: { totals: any } }>(
+    await api(`/api/properties/prop-qa-alpha/reports/v2/occupancy?from=${todayStr}&to=${futureStr}&roomId=room-qa-alpha-101`, {
+      headers: { cookie: admin.cookie },
+    }),
+    200,
+    "Filtered room occupancy",
+  );
+  assert.equal(
+    filteredRoomOccupancy.report.totals.roomNightsAvailable,
+    15,
+    "Room occupancy must use only the selected active unit across the 15-day range",
+  );
 
   // RevPAR validation: RevPAR = expectedRevenue / roomNightsAvailable
   const actualRevpar = Math.round(adminOverview.report.totals.revpar * 100) / 100;
@@ -328,12 +379,32 @@ try {
     assert.equal(basisRes.status, 200, `Should successfully process dateBasis=${dateBasis}`);
   }
 
+  const createdOverview = await expectJson<{ report: { totals: any; timeSeries: any[] } }>(
+    await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${todayStr}&dateBasis=created&grouping=daily`, {
+      headers: { cookie: admin.cookie },
+    }),
+    200,
+    "Created-date overview",
+  );
+  assert.equal(createdOverview.report.totals.totalReservations, 2);
+  assert.equal(createdOverview.report.timeSeries.length, 1);
+  assert.equal(
+    createdOverview.report.timeSeries[0].value,
+    createdOverview.report.totals.expectedRevenue,
+    "Chart series must use the same created-date dataset as the visible totals",
+  );
+
   // 6. CSV & Excel Export Authorization Checks
   console.log("Testing Export permissions and formats...");
   const viewerCsv = await api(`/api/properties/prop-qa-alpha/reports/v2/export?from=${todayStr}&to=${futureStr}&format=csv`, {
     headers: { cookie: viewer.cookie },
   });
-  assert.equal(viewerCsv.status, 200, "Viewer must be allowed via reservations:read fallback (200)");
+  assert.equal(viewerCsv.status, 403, "Viewer without reports:export must be denied (403)");
+
+  const crossPropertyCsv = await api(`/api/properties/prop-qa-beta/reports/v2/export?from=${todayStr}&to=${futureStr}&format=csv`, {
+    headers: { cookie: admin.cookie },
+  });
+  assert.equal(crossPropertyCsv.status, 403, "Export must preserve property isolation");
 
   const adminCsv = await api(`/api/properties/prop-qa-alpha/reports/v2/export?from=${todayStr}&to=${futureStr}&format=csv`, {
     headers: { cookie: admin.cookie },

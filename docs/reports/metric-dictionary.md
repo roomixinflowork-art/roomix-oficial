@@ -13,6 +13,7 @@ Este documento descreve detalhadamente as fórmulas, regras de cálculo e fontes
 - **Filtros e Status**: Inclui todos os status no período selecionado, exceto reservas excluídas (`deleted_at IS NOT NULL`).
 - **Data Base**: Filtrado por `stay`, `created`, `checkin` ou `checkout` conforme seleção do usuário.
 - **Nível de Permissão**: `reports:view`
+- **Série Temporal**: O agrupamento visual usa a mesma data-base selecionada para o total (`stay`, `created`, `checkin` ou `checkout`).
 
 ### 1.2 Reservas Confirmadas
 - **Nome Técnico**: `confirmedReservations`
@@ -51,12 +52,14 @@ Este documento descreve detalhadamente as fórmulas, regras de cálculo e fontes
 - **Fórmula**: Somatória dos dias em que cada quarto esteve vendido dentro do período. Para cada reserva, calcula-se o número de diárias que coincidem com a janela de datas selecionada.
 - **Filtros e Status**: Apenas reservas confirmadas/ativas (exclui `cancelled` e `no_show`).
 - **Nível de Permissão**: `reports:view`
+- **Distribuição por Categoria**: Usa as mesmas reservas filtradas e a mesma sobreposição de diárias do total. Período, categoria e demais filtros ativos são preservados.
 
 ### 2.2 Unidades Disponíveis (Room-Nights Available)
 - **Nome Técnico**: `roomNightsAvailable`
 - **Fórmula**: `activeRoomCount * daysInPeriod`
 - **Origem dos Dados**: Tabelas `rooms` e `room_types`
 - **Regra de Inventário (Unidades Vendáveis)**: Apenas quartos pertencentes à propriedade onde `status = 'active' AND is_active = 1`.
+- **Filtros de Inventário**: Quando categoria ou unidade está selecionada, o denominador considera apenas os quartos correspondentes ao filtro.
 - **Limitação Histórica**: Caso não haja histórico diário de status de quartos, assume-se a configuração ativa atual da propriedade. A documentação do relatório indica essa aproximação.
 - **Nível de Permissão**: `reports:view`
 
@@ -130,3 +133,9 @@ Este documento descreve detalhadamente as fórmulas, regras de cálculo e fontes
 2. **Histórico de Inventário**: A taxa de ocupação calcula as unidades disponíveis com base nos quartos ativos no momento da consulta. Bloqueios passados ou alterações de status passadas que não deixaram registros de inventário diário não serão reconstituídos de forma exata.
 3. **Multi-propriedade**: Relatórios só mostram dados de múltiplas propriedades se o usuário logado tiver permissões em cada uma delas. A isolação de tenants impede qualquer vazamento de dados inter-tenant.
 4. **Resgate Financeiro de Reservas**: Os valores financeiros são extraídos dos campos `total_amount` e `paid_amount` na tabela de reservas como origem temporária até a consolidação do módulo financeiro oficial do Roomix.
+
+## 6. Permissões de Acesso e Exportação
+
+1. A leitura dos endpoints de Relatórios exige `reports:view`. A permissão operacional `reservations:read` não substitui essa autorização.
+2. A exportação de reservas no servidor exige `reports:export` e repete a validação de tenant, propriedade e plano.
+3. Valores financeiros exigem `reports:view_financial`; sem ela, o servidor redige os campos e a interface não exibe os componentes financeiros.

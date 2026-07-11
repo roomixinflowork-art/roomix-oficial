@@ -36488,7 +36488,7 @@ const ReportsView = ({
 }) => {
   // Keep the previous presentation below as a short-lived rollback path while
   // the evolved workspace becomes the default Reports experience.
-  const [showV2, setShowV2] = useState(true);
+  const showV2 = true;
 
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
@@ -36770,16 +36770,6 @@ const ReportsView = ({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              localStorage.setItem("roomix:reports-v2", "true");
-              setShowV2(true);
-            }}
-            className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest bg-text-main text-white hover:opacity-90 transition-all flex items-center gap-1.5 shadow-sm cursor-pointer mr-2"
-          >
-            Experimentar Relatórios V2 🚀
-          </button>
           <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mr-1">{t("reports.period")}</span>
           {periodOptions.map((option) => (
             <button

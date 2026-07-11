@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type Request, type Response } from "express";
 // NOTE: `vite` is imported lazily (dynamic import) inside the dev-only branch
 // below — a top-level import would load Vite (and rollup's native binaries) at
 // module init even in serverless production, where Vite is never used, crashing
@@ -6502,6 +6502,29 @@ export async function startServer() {
     return r;
   }
 
+  const ensureReportPlanAccess = async (
+    req: Request,
+    res: Response,
+    propertyId: string,
+    reportType: ReportType,
+  ): Promise<boolean> => {
+    if (req.security?.securityRole === "SUPER_ADMIN_ROOMIX") return true;
+    const property = await getInventoryStore().getProperty(req.security!, propertyId);
+    if (canUseReportForPlan(reportType, property.planTier)) return true;
+
+    await recordPersistentAudit(req, "report_plan_denied", "report", reportType, {
+      propertyId,
+      planTier: property.planTier ?? null,
+      reportType,
+    });
+    recordAuditEvent(req, "report_plan_denied", "report", reportType, {
+      propertyId,
+      planTier: property.planTier ?? null,
+    });
+    sendError(res, 403, "REPORT_NOT_INCLUDED_IN_PLAN");
+    return false;
+  };
+
   app.get(
     "/api/properties/:propertyId/reports/:type",
     requireDbPropertyAccess,
@@ -6515,23 +6538,7 @@ export async function startServer() {
       }
       const type = typeRaw as ReportType;
 
-      // Plan gating (skip for platform superadmin).
-      if (req.security?.securityRole !== "SUPER_ADMIN_ROOMIX") {
-        const property = await getInventoryStore().getProperty(req.security!, propertyId);
-        if (!canUseReportForPlan(type, property.planTier)) {
-          await recordPersistentAudit(req, "report_plan_denied", "report", type, {
-            propertyId,
-            planTier: property.planTier ?? null,
-            reportType: type,
-          });
-          recordAuditEvent(req, "report_plan_denied", "report", type, {
-            propertyId,
-            planTier: property.planTier ?? null,
-          });
-          sendError(res, 403, "REPORT_NOT_INCLUDED_IN_PLAN");
-          return;
-        }
-      }
+      if (!(await ensureReportPlanAccess(req, res, propertyId, type))) return;
 
       const range = normalizeReportRange(req.query.from, req.query.to);
       const filters = {
@@ -6558,6 +6565,7 @@ export async function startServer() {
     requireDbAnyPermission(["reports:view", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
+      if (!(await ensureReportPlanAccess(req, res, propertyId, "summary"))) return;
       const filters: any = {
         from: String(req.query.from || ""),
         to: String(req.query.to || ""),
@@ -6592,6 +6600,7 @@ export async function startServer() {
     requireDbAnyPermission(["reports:view", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
+      if (!(await ensureReportPlanAccess(req, res, propertyId, "reservations"))) return;
       const filters: any = {
         from: String(req.query.from || ""),
         to: String(req.query.to || ""),
@@ -6629,6 +6638,7 @@ export async function startServer() {
     requireDbAnyPermission(["reports:view", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
+      if (!(await ensureReportPlanAccess(req, res, propertyId, "occupancy"))) return;
       const filters: any = {
         from: String(req.query.from || ""),
         to: String(req.query.to || ""),
@@ -6663,6 +6673,7 @@ export async function startServer() {
     requireDbAnyPermission(["reports:export", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
+      if (!(await ensureReportPlanAccess(req, res, propertyId, "reservations"))) return;
       const format = String(req.query.format || "csv").toLowerCase();
 
       const filters: any = {

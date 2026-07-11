@@ -129,7 +129,7 @@ export const ReportsModuleV2: React.FC<ReportsModuleV2Props> = ({
   const handleExport = (format: "csv" | "xlsx") => {
     setExportMenuOpen(false);
     if (!canExport || !property?.id || !activeQuery.data) return;
-    if (["summary", "reservations", "occupancy"].includes(activeReport)) {
+    if (activeReport === "reservations") {
       const params = new URLSearchParams({
         format,
         from: filters.from,
@@ -143,6 +143,28 @@ export const ReportsModuleV2: React.FC<ReportsModuleV2Props> = ({
         ...(filters.search ? { search: filters.search } : {}),
       });
       window.open(`/api/properties/${encodeURIComponent(property.id)}/reports/v2/export?${params.toString()}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (activeReport === "summary") {
+      const totals = activeQuery.data?.totals || {};
+      const rows = Object.entries(totals).map(([metric, value]) => [metric, value]);
+      downloadCsv(`roomix-visao-geral-${filters.from}_${filters.to}.csv`, buildCsv(["Métrica", "Valor"], rows));
+      return;
+    }
+    if (activeReport === "occupancy") {
+      const rows = (activeQuery.data?.dailyBreakdown || []).map((row: any) => [
+        row.date,
+        row.totalUnits,
+        row.availableUnits,
+        row.occupiedUnits,
+        row.blockedUnits,
+        row.oosUnits,
+        row.occupancy,
+        ...(canViewFinancial ? [row.adr, row.revpar] : []),
+      ]);
+      const headers = ["Data", "Unidades", "Vendáveis", "Vendidas", "Bloqueadas", "Manutenção", "Ocupação (%)"];
+      if (canViewFinancial) headers.push("ADR", "RevPAR");
+      downloadCsv(`roomix-ocupacao-${filters.from}_${filters.to}.csv`, buildCsv(headers, rows));
       return;
     }
     const table = reportToCsvTable(activeQuery.data);
@@ -181,7 +203,7 @@ export const ReportsModuleV2: React.FC<ReportsModuleV2Props> = ({
                   {exportMenuOpen && !exportingDisabled && (
                     <div className="absolute right-0 top-12 z-30 w-44 overflow-hidden rounded-xl border border-border-subtle bg-white p-1.5 shadow-xl">
                       <button type="button" onClick={() => handleExport("csv")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-bold text-text-main hover:bg-surface-muted">Arquivo CSV</button>
-                      {["summary", "reservations", "occupancy"].includes(activeReport) && <button type="button" onClick={() => handleExport("xlsx")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-bold text-text-main hover:bg-surface-muted">Planilha Excel</button>}
+                      {activeReport === "reservations" && <button type="button" onClick={() => handleExport("xlsx")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[11px] font-bold text-text-main hover:bg-surface-muted">Planilha Excel</button>}
                     </div>
                   )}
                 </div>

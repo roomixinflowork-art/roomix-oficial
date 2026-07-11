@@ -105,6 +105,7 @@ try {
   try {
     runMigrations(db);
     seedQaFoundation(db);
+    db.prepare("UPDATE organizations SET plan_code = 'enterprise' WHERE id = 'org-roomix-qa'").run();
 
     // Explicitly add beta properties access for beta admin so we can test tenant isolation
     db.prepare(
@@ -133,14 +134,6 @@ try {
       JSON.stringify(["reports:view", "reports:view_financial", "reports:export"]),
       "active"
     );
-    const resCount = db.prepare("SELECT COUNT(*) AS c FROM reservations").get() as { c: number };
-    console.log("DEBUG DB RESERVATIONS COUNT:", resCount.c);
-    const roomsCount = db.prepare("SELECT COUNT(*) AS c FROM rooms").get() as { c: number };
-    console.log("DEBUG DB ROOMS COUNT:", roomsCount.c);
-    const guestsCount = db.prepare("SELECT COUNT(*) AS c FROM guests").get() as { c: number };
-    console.log("DEBUG DB GUESTS COUNT:", guestsCount.c);
-    const resSample = db.prepare("SELECT id, property_id, tenant_id, guest_id, room_id, room_type_id, check_in_date, check_out_date FROM reservations LIMIT 3").all() as any[];
-    console.log("DEBUG DB RESERVATIONS SAMPLE:", JSON.stringify(resSample));
   } finally {
     db.close();
   }
@@ -196,6 +189,7 @@ try {
   const viewer = await login("viewer.alpha@roomix.test"); // VIEWER (reports:view only, NO reports:view_financial, NO reports:export)
   const housekeeper = await login("housekeeping@roomix.test"); // HOUSEKEEPING (NO report permissions)
   const betaAdmin = await login("admin.beta@roomix.test"); // PROPERTY_ADMIN on prop-qa-beta
+  const starterOwner = await login("owner.starter@roomix.test"); // TENANT_OWNER on Starter property
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const futureDate = new Date();
@@ -210,6 +204,25 @@ try {
   // Unauthenticated caller is blocked
   const unauthRes = await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${futureStr}`);
   assert.equal(unauthRes.status, 401, "Unauthenticated request must be blocked (401)");
+
+  const starterOverview = await api(`/api/properties/prop-qa-starter/reports/v2/overview?from=${todayStr}&to=${futureStr}`, {
+    headers: { cookie: starterOwner.cookie },
+  });
+  assert.equal(starterOverview.status, 200, "Starter must retain access to the overview report");
+
+  for (const endpoint of ["occupancy", "reservations"]) {
+    const lockedResponse = await api(`/api/properties/prop-qa-starter/reports/v2/${endpoint}?from=${todayStr}&to=${futureStr}`, {
+      headers: { cookie: starterOwner.cookie },
+    });
+    assert.equal(lockedResponse.status, 403, `Starter must not access the ${endpoint} report`);
+    const lockedBody = await lockedResponse.json() as { error?: string };
+    assert.equal(lockedBody.error, "REPORT_NOT_INCLUDED_IN_PLAN");
+  }
+
+  const lockedExport = await api(`/api/properties/prop-qa-starter/reports/v2/export?from=${todayStr}&to=${futureStr}&format=csv`, {
+    headers: { cookie: starterOwner.cookie },
+  });
+  assert.equal(lockedExport.status, 403, "Starter must not export the locked reservations report");
 
   // Housekeeper has reservations:read, which is the temporary fallback, so they must be allowed (200)
   const hkRes = await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${futureStr}`, {
@@ -238,9 +251,7 @@ try {
 
   // 3. Financial Permission Redaction Check
   console.log("Testing Financial Redaction...");
-  // Overview Redaction Check
-  // Overview Redaction Check
-  // Overview Redaction Check
+  // Overview redaction check
   const viewerOverview = await expectJson<{ report: { totals: Record<string, any> } }>(
     await api(`/api/properties/prop-qa-alpha/reports/v2/overview?from=${todayStr}&to=${futureStr}`, {
       headers: { cookie: viewer.cookie },
@@ -259,7 +270,6 @@ try {
     200,
     "Admin overview"
   );
-  console.log("DEBUG ADMIN OVERVIEW TOTALS:", JSON.stringify(adminOverview.report.totals));
   assert.ok(adminOverview.report.totals.expectedRevenue > 0, "Revenue must be populated for admin");
   assert.ok(adminOverview.report.totals.adr > 0, "ADR must be populated for admin");
   assert.ok(adminOverview.report.totals.revpar > 0, "RevPAR must be populated for admin");
@@ -339,7 +349,7 @@ try {
   const xlsxBuffer = await adminXlsx.arrayBuffer();
   assert(xlsxBuffer.byteLength > 0, "XLSX payload must not be empty");
 
-  console.log("\n[reports-v2-smoke] All 46 validation criteria and smoke assertions passed successfully!");
+  console.log("\n[reports-v2-smoke] All validation criteria and smoke assertions passed successfully!");
 } finally {
   console.log("SERVER LOGS:\n", output.join(""));
   await stopChild(appProcess);

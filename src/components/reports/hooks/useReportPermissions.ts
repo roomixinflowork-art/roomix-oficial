@@ -7,28 +7,36 @@ export const useReportPermissions = (user?: StaffUser) => {
   const role = user?.role;
 
   const permissions = useMemo(() => {
-    const canView =
-      role === "SUPER_ADMIN" ||
-      role === "ACCOUNT_OWNER" ||
-      role === "Property Admin" ||
-      role === "MANAGER" ||
-      role === "FINANCE" ||
-      role === "RECEPTION" ||
-      role === "VIEWER";
+    const normalizedRole = String(role || "");
+    const viewRoles = new Set([
+      "SUPER_ADMIN",
+      "SUPER_ADMIN_ROOMIX",
+      "ACCOUNT_OWNER",
+      "TENANT_OWNER",
+      "OWNER",
+      "Property Admin",
+      "PROPERTY_ADMIN",
+      "MANAGER",
+      "FINANCE",
+      "RECEPTION",
+      "FRONT_DESK",
+      "VIEWER",
+    ]);
+    const financialRoles = new Set([
+      "SUPER_ADMIN",
+      "SUPER_ADMIN_ROOMIX",
+      "ACCOUNT_OWNER",
+      "TENANT_OWNER",
+      "OWNER",
+      "Property Admin",
+      "PROPERTY_ADMIN",
+      "MANAGER",
+      "FINANCE",
+    ]);
 
-    const canExport =
-      role === "SUPER_ADMIN" ||
-      role === "ACCOUNT_OWNER" ||
-      role === "Property Admin" ||
-      role === "MANAGER" ||
-      role === "FINANCE";
-
-    const canViewFinancial =
-      role === "SUPER_ADMIN" ||
-      role === "ACCOUNT_OWNER" ||
-      role === "Property Admin" ||
-      role === "MANAGER" ||
-      role === "FINANCE";
+    const canView = viewRoles.has(normalizedRole);
+    const canExport = financialRoles.has(normalizedRole);
+    const canViewFinancial = financialRoles.has(normalizedRole);
 
     return {
       canView,

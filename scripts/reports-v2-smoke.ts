@@ -105,7 +105,7 @@ try {
   try {
     runMigrations(db);
     seedQaFoundation(db);
-    
+
     // Explicitly add beta properties access for beta admin so we can test tenant isolation
     db.prepare(
       `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)

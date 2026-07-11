@@ -126,16 +126,18 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
     setCustomTo(filters.to);
   }, [filters.from, filters.to]);
 
+  const hasExtendedFilters = ["summary", "reservations", "occupancy"].includes(activeReport);
+
   const activeChips = useMemo(() => {
     const chips: Array<{ key: keyof ReportFiltersV2; label: string }> = [];
     const findLabel = (items: string[][], value?: string) => items.find(([id]) => id === value)?.[1];
     if (filters.status) chips.push({ key: "status", label: findLabel(STATUSES, filters.status) || filters.status });
     if (filters.source) chips.push({ key: "source", label: findLabel(SOURCES, filters.source) || filters.source });
-    if (filters.roomTypeId) chips.push({ key: "roomTypeId", label: roomTypes.find((item) => item.id === filters.roomTypeId)?.name || "Categoria" });
-    if (filters.roomId) chips.push({ key: "roomId", label: rooms.find((item) => item.id === filters.roomId)?.name || "Unidade" });
-    if (filters.paymentStatus) chips.push({ key: "paymentStatus", label: findLabel(PAYMENT_STATUSES, filters.paymentStatus) || filters.paymentStatus });
+    if (hasExtendedFilters && filters.roomTypeId) chips.push({ key: "roomTypeId", label: roomTypes.find((item) => item.id === filters.roomTypeId)?.name || "Categoria" });
+    if (hasExtendedFilters && filters.roomId) chips.push({ key: "roomId", label: rooms.find((item) => item.id === filters.roomId)?.name || "Unidade" });
+    if (hasExtendedFilters && filters.paymentStatus) chips.push({ key: "paymentStatus", label: findLabel(PAYMENT_STATUSES, filters.paymentStatus) || filters.paymentStatus });
     return chips;
-  }, [filters.paymentStatus, filters.roomId, filters.roomTypeId, filters.source, filters.status, roomTypes, rooms]);
+  }, [filters.paymentStatus, filters.roomId, filters.roomTypeId, filters.source, filters.status, hasExtendedFilters, roomTypes, rooms]);
 
   const applyCustomDates = () => {
     if (!customFrom || !customTo || new Date(customFrom) > new Date(customTo)) {
@@ -180,7 +182,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border-subtle bg-white px-3 text-[10px] font-semibold text-text-muted">
             <SlidersHorizontal size={13} />
-            {DATE_BASES.find((item) => item.id === filters.dateBasis)?.label}
+            {hasExtendedFilters ? DATE_BASES.find((item) => item.id === filters.dateBasis)?.label : "Período por estadia"}
           </span>
           <button
             type="button"
@@ -239,14 +241,22 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
               {dateError && <p className="text-[10px] font-semibold text-red-600">{dateError}</p>}
             </div>
             <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Atalhos adicionais</span><select value={EXTRA_PERIODS.some((item) => item.id === activePeriod) ? activePeriod : ""} onChange={(event) => event.target.value && setPresetPeriod(event.target.value)} className={selectClass}><option value="">Selecionar período</option>{EXTRA_PERIODS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Base de data</span><select value={filters.dateBasis} onChange={(event) => setFilterField("dateBasis", event.target.value as DateBasisType)} className={selectClass}>{DATE_BASES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Comparação</span><select value={filters.comparison} onChange={(event) => setFilterField("comparison", event.target.value as ComparisonType)} className={selectClass}>{COMPARISONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Agrupamento</span><select value={filters.grouping} onChange={(event) => setFilterField("grouping", event.target.value as GroupingType)} className={selectClass}>{GROUPINGS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            {hasExtendedFilters && (
+              <>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Base de data</span><select value={filters.dateBasis} onChange={(event) => setFilterField("dateBasis", event.target.value as DateBasisType)} className={selectClass}>{DATE_BASES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Comparação</span><select value={filters.comparison} onChange={(event) => setFilterField("comparison", event.target.value as ComparisonType)} className={selectClass}>{COMPARISONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Agrupamento</span><select value={filters.grouping} onChange={(event) => setFilterField("grouping", event.target.value as GroupingType)} className={selectClass}>{GROUPINGS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+              </>
+            )}
             <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Status da reserva</span><select value={filters.status || ""} onChange={(event) => setFilterField("status", event.target.value || undefined)} className={selectClass}><option value="">Todos</option>{STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
             <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Origem / canal</span><select value={filters.source || ""} onChange={(event) => setFilterField("source", event.target.value || undefined)} className={selectClass}><option value="">Todas</option>{SOURCES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Categoria de quarto</span><select value={filters.roomTypeId || ""} onChange={(event) => setFilterField("roomTypeId", event.target.value || undefined)} className={selectClass}><option value="">Todas</option>{roomTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Quarto / unidade</span><select value={filters.roomId || ""} onChange={(event) => setFilterField("roomId", event.target.value || undefined)} className={selectClass}><option value="">Todos</option>{rooms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Status de pagamento</span><select value={filters.paymentStatus || ""} onChange={(event) => setFilterField("paymentStatus", event.target.value || undefined)} className={selectClass}><option value="">Todos</option>{PAYMENT_STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+            {hasExtendedFilters && (
+              <>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Categoria de quarto</span><select value={filters.roomTypeId || ""} onChange={(event) => setFilterField("roomTypeId", event.target.value || undefined)} className={selectClass}><option value="">Todas</option>{roomTypes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Quarto / unidade</span><select value={filters.roomId || ""} onChange={(event) => setFilterField("roomId", event.target.value || undefined)} className={selectClass}><option value="">Todos</option>{rooms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label className="space-y-2"><span className="text-[10px] font-extrabold text-text-main">Status de pagamento</span><select value={filters.paymentStatus || ""} onChange={(event) => setFilterField("paymentStatus", event.target.value || undefined)} className={selectClass}><option value="">Todos</option>{PAYMENT_STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+              </>
+            )}
           </div>
           <p className="mt-4 text-[10px] font-medium text-text-muted">Os controles são aplicados à seção {REPORT_LABELS[activeReport]} conforme o contrato disponível.</p>
         </div>

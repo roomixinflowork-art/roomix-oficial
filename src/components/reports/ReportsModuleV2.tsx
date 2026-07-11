@@ -67,7 +67,14 @@ export const ReportsModuleV2: React.FC<ReportsModuleV2Props> = ({
   const [activeReport, setActiveReport] = useState<ReportTypeV2>("summary");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const { filters, activePeriod, setPresetPeriod, setCustomRange, setFilterField, resetFilters } = useReportFilters(property?.id);
-  const { canView, canExport, canViewFinancial } = useReportPermissions(currentUser);
+  const {
+    canView: roleCanView,
+    canExport: roleCanExport,
+    canViewFinancial: roleCanViewFinancial,
+  } = useReportPermissions(currentUser);
+  const canView = roleCanView || commercialGatesExempt;
+  const canExport = roleCanExport || commercialGatesExempt;
+  const canViewFinancial = roleCanViewFinancial || commercialGatesExempt;
   const planTier = String(property?.planTier || "Starter");
 
   useEffect(() => {

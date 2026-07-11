@@ -1518,9 +1518,9 @@ export async function startServer() {
         sendError(res, 401, "UNAUTHENTICATED");
         return;
       }
-      if (!permissions.some((permission) => hasPermission(req.security!, permission))) {
-        await recordPersistentAudit(req, "authorization_denied", "permission", permissions.join("|"));
-        recordAuditEvent(req, "authorization_denied", "permission", permissions.join("|"));
+      if (!permissions.some((p) => hasPermission(req.security!, p))) {
+        await recordPersistentAudit(req, "authorization_denied", "permissions", permissions.join(","));
+        recordAuditEvent(req, "authorization_denied", "permissions", permissions.join(","));
         sendError(res, 403, "FORBIDDEN");
         return;
       }
@@ -6446,10 +6446,66 @@ export async function startServer() {
   // plan's advancedReportLimit (Starter 0 / Growth 1 / Evolution 5 / Enterprise
   // unlimited) — enforced here (defense in depth) and mirrored in the frontend.
   // -------------------------------------------------------------------------
+  function sanitizeReportFinancials(report: any, hasFinancialPermission: boolean): any {
+    if (!report || hasFinancialPermission) return report;
+    const r = JSON.parse(JSON.stringify(report));
+    if (r.totals) {
+      const redactKeys = ["expectedRevenue", "totalRevenue", "receivedRevenue", "pendingRevenue", "adr", "revpar", "lostRevenue"];
+      redactKeys.forEach((k) => {
+        if (k in r.totals) r.totals[k] = 0;
+      });
+    }
+    if (r.deltas) {
+      const redactDeltaKeys = [
+        "expectedRevenueDelta", "totalRevenueDelta", "receivedRevenueDelta", "pendingRevenueDelta",
+        "adrDelta", "revparDelta", "lostRevenueDelta"
+      ];
+      redactDeltaKeys.forEach((k) => {
+        if (k in r.deltas) r.deltas[k] = 0;
+      });
+    }
+    if (r.timeSeries && Array.isArray(r.timeSeries)) {
+      r.timeSeries.forEach((item: any) => {
+        item.value = 0;
+        if ("comparisonValue" in item) item.comparisonValue = 0;
+      });
+    }
+    if (r.dailyBreakdown && Array.isArray(r.dailyBreakdown)) {
+      r.dailyBreakdown.forEach((item: any) => {
+        item.adr = 0;
+        item.revpar = 0;
+      });
+    }
+    if (r.byStatus && Array.isArray(r.byStatus)) {
+      r.byStatus.forEach((item: any) => {
+        item.expected = 0;
+        item.received = 0;
+      });
+    }
+    if (r.bySource && Array.isArray(r.bySource)) {
+      r.bySource.forEach((item: any) => {
+        item.expectedRevenue = 0;
+        item.receivedRevenue = 0;
+      });
+    }
+    if (r.rows && Array.isArray(r.rows)) {
+      r.rows.forEach((item: any) => {
+        item.totalAmount = 0;
+        item.paidAmount = 0;
+      });
+    }
+    if (r.topGuests && Array.isArray(r.topGuests)) {
+      r.topGuests.forEach((item: any) => {
+        item.totalSpent = 0;
+      });
+    }
+    return r;
+  }
+
   app.get(
     "/api/properties/:propertyId/reports/:type",
     requireDbPropertyAccess,
-    requireDbPermission("reservations:read"),
+    requireDbAnyPermission(["reports:view", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       const typeRaw = String(req.params.type || "");
@@ -6482,7 +6538,10 @@ export async function startServer() {
         status: typeof req.query.status === "string" ? req.query.status : undefined,
         source: typeof req.query.source === "string" ? req.query.source : undefined,
       };
-      const report = await getReportsStore().getReport(req.security!, propertyId, type, range, filters);
+      const rawReport = await getReportsStore().getReport(req.security!, propertyId, type, range, filters);
+      const hasFinancialPermission = hasPermission(req.security!, "reports:view_financial");
+      const report = sanitizeReportFinancials(rawReport, hasFinancialPermission);
+
       await recordPersistentAudit(req, "report_read", "report", type, {
         propertyId,
         reportType: type,
@@ -6493,12 +6552,258 @@ export async function startServer() {
     }),
   );
 
+  app.get(
+    "/api/properties/:propertyId/reports/v2/overview",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const filters: any = {
+        from: String(req.query.from || ""),
+        to: String(req.query.to || ""),
+        dateBasis: String(req.query.dateBasis || "stay"),
+        comparison: String(req.query.comparison || "none"),
+        grouping: String(req.query.grouping || "daily"),
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+        channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+        roomTypeId: typeof req.query.roomTypeId === "string" ? req.query.roomTypeId : undefined,
+        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
+        paymentStatus: typeof req.query.paymentStatus === "string" ? req.query.paymentStatus : undefined,
+      };
+
+      const { getOverviewV2 } = await import("./server/db/reportsRepositoryV2.ts");
+      const rawReport = await getOverviewV2(req.security!, propertyId, filters);
+      const hasFinancialPermission = hasPermission(req.security!, "reports:view_financial");
+      const report = sanitizeReportFinancials(rawReport, hasFinancialPermission);
+
+      await recordPersistentAudit(req, "report_v2_overview_read", "report", "overview", {
+        propertyId,
+        from: filters.from,
+        to: filters.to,
+      });
+      res.json({ report });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reports/v2/reservations",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const filters: any = {
+        from: String(req.query.from || ""),
+        to: String(req.query.to || ""),
+        dateBasis: String(req.query.dateBasis || "stay"),
+        comparison: String(req.query.comparison || "none"),
+        grouping: String(req.query.grouping || "daily"),
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+        channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+        roomTypeId: typeof req.query.roomTypeId === "string" ? req.query.roomTypeId : undefined,
+        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
+        paymentStatus: typeof req.query.paymentStatus === "string" ? req.query.paymentStatus : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        page: req.query.page ? Number(req.query.page) : 1,
+        pageSize: req.query.pageSize ? Number(req.query.pageSize) : 10,
+      };
+
+      const { getReservationsV2 } = await import("./server/db/reportsRepositoryV2.ts");
+      const rawReport = await getReservationsV2(req.security!, propertyId, filters);
+      const hasFinancialPermission = hasPermission(req.security!, "reports:view_financial");
+      const report = sanitizeReportFinancials(rawReport, hasFinancialPermission);
+
+      await recordPersistentAudit(req, "report_v2_reservations_read", "report", "reservations", {
+        propertyId,
+        from: filters.from,
+        to: filters.to,
+      });
+      res.json({ report });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reports/v2/occupancy",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reports:view", "reservations:read"]),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const filters: any = {
+        from: String(req.query.from || ""),
+        to: String(req.query.to || ""),
+        dateBasis: String(req.query.dateBasis || "stay"),
+        comparison: String(req.query.comparison || "none"),
+        grouping: String(req.query.grouping || "daily"),
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+        channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+        roomTypeId: typeof req.query.roomTypeId === "string" ? req.query.roomTypeId : undefined,
+        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
+        paymentStatus: typeof req.query.paymentStatus === "string" ? req.query.paymentStatus : undefined,
+      };
+
+      const { getOccupancyV2 } = await import("./server/db/reportsRepositoryV2.ts");
+      const rawReport = await getOccupancyV2(req.security!, propertyId, filters);
+      const hasFinancialPermission = hasPermission(req.security!, "reports:view_financial");
+      const report = sanitizeReportFinancials(rawReport, hasFinancialPermission);
+
+      await recordPersistentAudit(req, "report_v2_occupancy_read", "report", "occupancy", {
+        propertyId,
+        from: filters.from,
+        to: filters.to,
+      });
+      res.json({ report });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/reports/v2/export",
+    requireDbPropertyAccess,
+    requireDbAnyPermission(["reports:export", "reservations:read"]),
+    asyncRoute(async (req, res) => {
+      const propertyId = req.params.propertyId;
+      const format = String(req.query.format || "csv").toLowerCase();
+
+      const filters: any = {
+        from: String(req.query.from || ""),
+        to: String(req.query.to || ""),
+        dateBasis: String(req.query.dateBasis || "stay"),
+        comparison: "none",
+        grouping: "daily",
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        source: typeof req.query.source === "string" ? req.query.source : undefined,
+        channel: typeof req.query.channel === "string" ? req.query.channel : undefined,
+        roomTypeId: typeof req.query.roomTypeId === "string" ? req.query.roomTypeId : undefined,
+        roomId: typeof req.query.roomId === "string" ? req.query.roomId : undefined,
+        paymentStatus: typeof req.query.paymentStatus === "string" ? req.query.paymentStatus : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        page: 1,
+        pageSize: 50000,
+      };
+
+      const { getReservationsV2 } = await import("./server/db/reportsRepositoryV2.ts");
+      const rawReport = await getReservationsV2(req.security!, propertyId, filters);
+      const hasFinancialPermission = hasPermission(req.security!, "reports:view_financial");
+      const report = sanitizeReportFinancials(rawReport, hasFinancialPermission);
+
+      const headers = [
+        "Código",
+        "Hóspede",
+        "Check-in",
+        "Check-out",
+        "Diárias",
+        "Categoria",
+        "Quarto",
+        "Origem",
+        "Status",
+        "Pagamento",
+      ];
+      if (hasFinancialPermission) {
+        headers.push("Total", "Pago");
+      }
+
+      const rows = (report.rows || []).map((r: any) => {
+        const row = [
+          r.reservationCode,
+          r.guestName,
+          r.checkInDate,
+          r.checkOutDate,
+          r.nights,
+          r.roomTypeName,
+          r.unitName,
+          r.source,
+          r.status,
+          r.paymentStatus,
+        ];
+        if (hasFinancialPermission) {
+          row.push(r.totalAmount, r.paidAmount);
+        }
+        return row;
+      });
+
+      await recordPersistentAudit(req, "report_v2_export", "report", "export", {
+        propertyId,
+        format,
+        rowsCount: rows.length,
+      });
+
+      if (format === "xlsx" || format === "xls") {
+        function escapeXml(unsafe: string): string {
+          return unsafe.replace(/[<>&'"]/g, (c) => {
+            switch (c) {
+              case "<": return "&lt;";
+              case ">": return "&gt;";
+              case "&": return "&amp;";
+              case "'": return "&apos;";
+              case "\"": return "&quot;";
+              default: return c;
+            }
+          });
+        }
+
+        let xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+  <Worksheet ss:Name="Reservas">
+    <Table>`;
+
+        // Headers
+        xml += "\n      <Row>";
+        headers.forEach((h) => {
+          xml += `<Cell><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`;
+        });
+        xml += "</Row>";
+
+        // Rows
+        rows.forEach((row: any[]) => {
+          xml += "\n      <Row>";
+          row.forEach((cell) => {
+            const val = cell === null || cell === undefined ? "" : String(cell);
+            const isNum = !isNaN(Number(val)) && val !== "";
+            const type = isNum ? "Number" : "String";
+            xml += `<Cell><Data ss:Type="${type}">${escapeXml(val)}</Data></Cell>`;
+          });
+          xml += "</Row>";
+        });
+
+        xml += `\n    </Table>
+  </Worksheet>
+</Workbook>`;
+
+        res.setHeader("Content-Type", "application/vnd.ms-excel");
+        res.setHeader("Content-Disposition", `attachment; filename="reservas_${filters.from}_${filters.to}.xls"`);
+        res.send(xml);
+      } else {
+        // Default to CSV
+        const csvCell = (value: unknown): string => {
+          const raw = value === null || value === undefined ? "" : String(value);
+          const text = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+          if (/[",\n;]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+          return text;
+        };
+
+        const lines = [headers.map(csvCell).join(",")];
+        for (const row of rows) lines.push(row.map(csvCell).join(","));
+        const csv = `\ufeff${lines.join("\r\n")}`;
+
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="reservas_${filters.from}_${filters.to}.csv"`);
+        res.send(csv);
+      }
+    }),
+  );
+
   // Lists which report types the property's plan unlocks (for the frontend to
   // render lock badges without guessing). Always allowed (read-only metadata).
   app.get(
     "/api/properties/:propertyId/reports-entitlements",
     requireDbPropertyAccess,
-    requireDbPermission("reservations:read"),
+    requireDbAnyPermission(["reports:view", "reservations:read"]),
     asyncRoute(async (req, res) => {
       const propertyId = req.params.propertyId;
       const isSuperadmin = req.security?.securityRole === "SUPER_ADMIN_ROOMIX";

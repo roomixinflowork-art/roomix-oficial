@@ -111,7 +111,10 @@ export type Permission =
   | "commercial:read"
   | "commercial:write"
   | "commercial:diagnose"
-  | "audit:read";
+  | "audit:read"
+  | "reports:view"
+  | "reports:export"
+  | "reports:view_financial";
 
 export interface QaAuthUser {
   id: string;
@@ -332,6 +335,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "commercial:write",
     "commercial:diagnose",
     "audit:read",
+    "reports:view",
+    "reports:export",
+    "reports:view_financial",
   ],
   TENANT_OWNER: [
     "properties:create",
@@ -375,6 +381,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "compliance:write",
     "commercial:read",
     "commercial:write",
+    "reports:view",
+    "reports:export",
+    "reports:view_financial",
   ],
   PROPERTY_ADMIN: [
     "reservations:read",
@@ -417,6 +426,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "compliance:write",
     "commercial:read",
     "commercial:write",
+    "reports:view",
+    "reports:export",
+    "reports:view_financial",
   ],
   MANAGER: [
     "reservations:read",
@@ -447,6 +459,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "compliance:read",
     "commercial:read",
     "commercial:write",
+    "reports:view",
+    "reports:export",
+    "reports:view_financial",
   ],
   FRONT_DESK: [
     "reservations:read",
@@ -463,6 +478,7 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "channel:read",
     "compliance:read",
     "commercial:read",
+    "reports:view",
   ],
   HOUSEKEEPING: [
     "reservations:read",
@@ -474,7 +490,17 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "inventory:pos_view",
     "inventory:view_history",
   ],
-  FINANCE: ["reservations:read", "guests:read", "finance:read", "finance:write", "documents:read", "commercial:read", "commercial:write"],
+  FINANCE: [
+    "reservations:read",
+    "guests:read",
+    "finance:read",
+    "finance:write",
+    "documents:read",
+    "commercial:read",
+    "commercial:write",
+    "reports:view",
+    "reports:view_financial",
+  ],
   VIEWER: [
     "reservations:read",
     "guests:read",
@@ -487,6 +513,7 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "rates:read",
     "channel:read",
     "commercial:read",
+    "reports:view",
   ],
 };
 

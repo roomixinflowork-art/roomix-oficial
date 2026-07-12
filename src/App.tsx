@@ -279,6 +279,8 @@ import type {
   RateWeekday,
 } from "./types/rates";
 
+import { ReportsModuleV2 } from "./components/reports/ReportsModuleV2";
+
 import { motion, AnimatePresence } from "motion/react";
 
 const ROOMIX_LAYER_Z = {
@@ -9087,7 +9089,7 @@ interface StaffPermission {
   level?: "none" | "view" | "edit" | "admin";
 }
 
-interface StaffUser {
+export interface StaffUser {
   id: string;
   name: string;
   email: string;
@@ -36466,13 +36468,19 @@ const ReportsView = ({
   property,
   lang,
   currentUser,
+  roomTypes = [],
 }: {
   rooms: Room[];
   bookings: Booking[];
   property: PropertyConfig;
   lang: Language;
   currentUser?: StaffUser;
+  roomTypes?: any[];
 }) => {
+  // Keep the previous presentation below as a short-lived rollback path while
+  // the evolved workspace becomes the default Reports experience.
+  const showV2 = true;
+
   const { t, formatCurrency } = useRoomixTranslation(lang);
   const [activePeriod, setActivePeriod] = useState<"today" | "7d" | "30d" | "month">("30d");
   const [activeReport, setActiveReport] = useState<ReportsReportType>("summary");
@@ -36514,6 +36522,10 @@ const ReportsView = ({
   // Fetch the active report from the tenant-scoped backend whenever the report
   // type or period changes. The backend re-enforces plan gating + isolation.
   useEffect(() => {
+    if (showV2) {
+      setLoading(false);
+      return;
+    }
     if (isLocked(activeReport)) {
       setReport(null);
       setError(null);
@@ -36536,7 +36548,7 @@ const ReportsView = ({
     return () => {
       cancelled = true;
     };
-  }, [activeReport, property.id, range.from, range.to, isLocked]);
+  }, [activeReport, property.id, range.from, range.to, isLocked, showV2]);
 
   const handleExport = useCallback(() => {
     if (!report) return;
@@ -36718,6 +36730,21 @@ const ReportsView = ({
       (Array.isArray(report.byRoomType) && report.byRoomType.length > 0) ||
       (Array.isArray(report.bySource) && report.bySource.length > 0) ||
       (Array.isArray(report.topGuests) && report.topGuests.length > 0));
+
+  if (showV2) {
+    return (
+      <ReportsModuleV2
+        property={property}
+        currentUser={currentUser}
+        roomTypes={roomTypes}
+        rooms={rooms}
+        currency={currency}
+        lang={lang}
+        formatCurrencyFn={formatCurrency}
+        commercialGatesExempt={commercialGatesExempt}
+      />
+    );
+  }
 
   return (
     <div className="h-full overflow-y-auto custom-scrollbar bg-surface-muted/30 p-8 space-y-8">
@@ -51759,6 +51786,7 @@ export default function App() {
                           property={property}
                           lang={lang}
                           currentUser={currentUser}
+                          roomTypes={roomTypes}
                         />
                       </div>
                     </SecureModuleLoader>

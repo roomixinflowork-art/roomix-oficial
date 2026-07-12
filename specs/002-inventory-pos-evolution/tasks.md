@@ -45,3 +45,12 @@
 - [x] T062 Criar screenshots e documentação de validação.
 - [ ] T063 Criar commit, push e PR não draft.
 - [ ] T064 Validar Vercel Preview e manter localhost em execução.
+
+## Gate 8 - Entitlement e publicação controlada
+
+- [x] T070 Usar `inventory` como chave canônica no SaaS e no Console.
+- [x] T071 Bloquear Starter no frontend, em todas as APIs e no repositório.
+- [x] T072 Liberar Growth, Evolution e Enterprise sem backfill por tenant.
+- [x] T073 Cobrir rotas diretas, exportação, upgrade e downgrade por plano efetivo.
+- [ ] T074 Aplicar migration 048 em Produção após preflight.
+- [ ] T075 Executar smoke e registrar deployment de Produção.

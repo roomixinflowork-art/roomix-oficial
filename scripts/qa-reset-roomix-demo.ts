@@ -235,7 +235,7 @@ const resetQaNamespace = async (client: QaSqlClient) => {
 const seedPlans = async (client: QaSqlClient) => {
   const plans = [
     ["plan-starter", "starter", "Starter", { properties: 1, modules: ["core"] }],
-    ["plan-growth", "growth", "Growth", { properties: 1, modules: ["core", "housekeeping", "messages"] }],
+    ["plan-growth", "growth", "Growth", { properties: 1, modules: ["core", "housekeeping", "messages", "inventory"] }],
     ["plan-evolution", "evolution", "Evolution", { properties: 3, modules: ["core", "inventory", "rates", "reports", "payment_gateways"] }],
     ["plan-enterprise", "enterprise", "Enterprise", { properties: "custom", modules: ["all"], channelManager: true, paymentGateways: true }],
   ];

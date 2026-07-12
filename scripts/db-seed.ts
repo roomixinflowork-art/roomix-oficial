@@ -90,7 +90,7 @@ export const seedQaFoundation = (db: RoomixDatabase) => {
 
   const plans = [
     ["plan-starter", "starter", "Starter", JSON.stringify({ properties: 1, modules: ["core"] })],
-    ["plan-growth", "growth", "Growth", JSON.stringify({ properties: 1, modules: ["core", "housekeeping", "messages"] })],
+    ["plan-growth", "growth", "Growth", JSON.stringify({ properties: 1, modules: ["core", "housekeeping", "messages", "inventory"] })],
     ["plan-evolution", "evolution", "Evolution", JSON.stringify({ properties: 2, modules: ["core", "inventory", "reports"] })],
     ["plan-enterprise", "enterprise", "Enterprise", JSON.stringify({ properties: "custom", modules: ["all"], channelManager: true })],
   ];
@@ -937,7 +937,7 @@ export const seedPostgresQaFoundation = async (pool: RoomixPostgresPool) => {
 
   const plans = [
     ["plan-starter", "starter", "Starter", JSON.stringify({ properties: 1, modules: ["core"] })],
-    ["plan-growth", "growth", "Growth", JSON.stringify({ properties: 1, modules: ["core", "housekeeping", "messages"] })],
+    ["plan-growth", "growth", "Growth", JSON.stringify({ properties: 1, modules: ["core", "housekeeping", "messages", "inventory"] })],
     ["plan-evolution", "evolution", "Evolution", JSON.stringify({ properties: 2, modules: ["core", "inventory", "reports"] })],
     ["plan-enterprise", "enterprise", "Enterprise", JSON.stringify({ properties: "custom", modules: ["all"], channelManager: true })],
   ];

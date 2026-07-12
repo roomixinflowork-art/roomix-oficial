@@ -15,6 +15,12 @@ O módulo anterior concentrava 1.016 linhas em `src/App.tsx`, persistia produtos
 - frontend modular em cinco abas e modal de item em três etapas;
 - estados distintos de loading, vazio, erro, permissão e integração ausente.
 
+## Entitlement comercial
+
+O módulo usa a chave canônica `inventory`. O plano `Starter` não pode abrir rotas nem APIs do Inventário & POS. Os planos `Growth`, `Evolution` e `Enterprise` têm acesso; `Growth` e `Evolution` suportam até 500 itens e `Enterprise` permanece sem limite numérico.
+
+O acesso é derivado do plano efetivo em tempo real. Listas antigas em `properties.enabled_modules` são normalizadas na interface: `inventory` é acrescentado para planos elegíveis e removido no `Starter`. O backend repete a validação antes de qualquer operação do POS e dentro do repositório. Por isso não há backfill destrutivo nem edição individual de tenant.
+
 ## Fontes reais preservadas
 
 | Superfície | Endpoint |
@@ -66,3 +72,5 @@ A matriz automatizada está em [`visual-validation.json`](./visual-validation.js
 - Roomix Direct permanece desabilitado no backend e na interface;
 - upload de imagem permanece desabilitado até existir storage aprovado;
 - transferência entre locais fica fora desta fase.
+
+Consulte também [`production-readiness.md`](./production-readiness.md) para matriz de dados, permissões, migration e rollback.

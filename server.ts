@@ -213,6 +213,7 @@ import {
   canUseReportForPlan,
   canUseRoomixDirectAdvancedIntegrationsForPlan,
   getBlockedRoomixDirectAdvancedIntegrationFields,
+  inventoryPosPlanIncluded,
   unlockedAdvancedReportsForPlan,
 } from "./server/planGates.ts";
 import {
@@ -1877,6 +1878,24 @@ export async function startServer() {
         planTier: property.planTier,
       });
       sendError(res, 403, "PAYMENT_GATEWAYS_NOT_ENABLED");
+      return;
+    }
+    next();
+  });
+
+  const requireInventoryPosIncluded = asyncRoute(async (req, res, next) => {
+    const propertyId = req.params.propertyId;
+    const property = await getInventoryStore().getProperty(req.security!, propertyId);
+    if (!inventoryPosPlanIncluded(property.planTier)) {
+      await recordPersistentAudit(req, "inventory_pos_plan_denied", "property", propertyId, {
+        reason: "inventory_pos_not_included",
+        planTier: property.planTier,
+      });
+      recordAuditEvent(req, "inventory_pos_plan_denied", "property", propertyId, {
+        reason: "inventory_pos_not_included",
+        planTier: property.planTier,
+      });
+      sendError(res, 403, "INVENTORY_POS_NOT_INCLUDED");
       return;
     }
     next();
@@ -6281,6 +6300,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/inventory-pos/bootstrap",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:pos_view"),
     asyncRoute(async (req, res) => {
       const bootstrap = await getInventoryPosStore().getBootstrap(req.security!, req.params.propertyId);
@@ -6291,6 +6311,7 @@ export async function startServer() {
   app.post(
     "/api/properties/:propertyId/inventory-pos/locations",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:adjust_stock"),
     asyncRoute(async (req, res) => {
       const location = await getInventoryPosStore().createLocation(req.security!, req.params.propertyId, req.body || {});
@@ -6308,6 +6329,7 @@ export async function startServer() {
   app.post(
     "/api/properties/:propertyId/inventory-pos/items",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:manage_items"),
     asyncRoute(async (req, res) => {
       const item = await getInventoryPosStore().createItem(req.security!, req.params.propertyId, req.body || {});
@@ -6326,6 +6348,7 @@ export async function startServer() {
   app.patch(
     "/api/properties/:propertyId/inventory-pos/items/:itemId",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:manage_items"),
     asyncRoute(async (req, res) => {
       const item = await getInventoryPosStore().updateItem(
@@ -6345,6 +6368,7 @@ export async function startServer() {
   app.delete(
     "/api/properties/:propertyId/inventory-pos/items/:itemId",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:manage_items"),
     asyncRoute(async (req, res) => {
       const result = await getInventoryPosStore().removeItem(req.security!, req.params.propertyId, req.params.itemId);
@@ -6363,6 +6387,7 @@ export async function startServer() {
   app.post(
     "/api/properties/:propertyId/inventory-pos/stock-adjustments",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:adjust_stock"),
     asyncRoute(async (req, res) => {
       const result = await getInventoryPosStore().adjustStock(req.security!, req.params.propertyId, req.body || {});
@@ -6382,6 +6407,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/inventory-pos/eligible-stays",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:create_sale"),
     requireDbPermission("reservations:read"),
     asyncRoute(async (req, res) => {
@@ -6393,6 +6419,7 @@ export async function startServer() {
   app.post(
     "/api/properties/:propertyId/inventory-pos/sales",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:create_sale"),
     asyncRoute(async (req, res) => {
       const result = await getInventoryPosStore().createSale(
@@ -6422,6 +6449,7 @@ export async function startServer() {
   app.post(
     "/api/properties/:propertyId/inventory-pos/sales/:saleId/cancel",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:cancel_sale"),
     asyncRoute(async (req, res) => {
       const result = await getInventoryPosStore().cancelSale(
@@ -6443,6 +6471,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/inventory-pos/history",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:view_history"),
     asyncRoute(async (req, res) => {
       const history = await getInventoryPosStore().getHistory(req.security!, req.params.propertyId, req.query);
@@ -6453,6 +6482,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/inventory-pos/reports",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:view_reports"),
     asyncRoute(async (req, res) => {
       const report = await getInventoryPosStore().getReports(req.security!, req.params.propertyId, req.query);
@@ -6463,6 +6493,7 @@ export async function startServer() {
   app.get(
     "/api/properties/:propertyId/inventory-pos/export",
     requireDbPropertyAccess,
+    requireInventoryPosIncluded,
     requireDbPermission("inventory:export"),
     asyncRoute(async (req, res) => {
       const rows: any[] = [];

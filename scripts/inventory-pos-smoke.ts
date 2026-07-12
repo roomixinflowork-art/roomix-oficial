@@ -64,7 +64,6 @@ try {
   try {
     runMigrations(db);
     seedQaFoundation(db);
-    db.prepare("UPDATE organizations SET plan_code = 'enterprise' WHERE id = 'org-roomix-qa'").run();
     db.prepare(
       `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'PROPERTY_ADMIN', 'active', 1, datetime('now'), datetime('now'))`,
@@ -120,10 +119,13 @@ try {
   const starterOwner = await login("owner.starter@roomix.test");
   const betaAdmin = await login("inventory.beta@roomix.test");
   const alpha = "/api/properties/prop-qa-alpha/inventory-pos";
+  const starter = "/api/properties/prop-qa-starter/inventory-pos";
 
   console.log("Testing Inventory & POS authorization and scope...");
   await expectJson(await api(`${alpha}/bootstrap`), 401, "unauthenticated bootstrap");
   const hkBootstrap = await expectJson<any>(await api(`${alpha}/bootstrap`, { headers: auth(housekeeper) }), 200, "housekeeper read");
+  assert.equal(hkBootstrap.inventory.plan.tier, "growth", "Growth must be the active Inventory & POS plan");
+  assert.equal(hkBootstrap.inventory.plan.itemLimit, 500, "Growth must have an operational item allowance");
   assert.equal(hkBootstrap.inventory.capabilities.manageItems, false);
   await expectJson(await api(`${alpha}/items`, { method: "POST", headers: auth(housekeeper), body: "{}" }), 403, "housekeeper item write");
   await expectJson(await api(`${alpha}/stock-adjustments`, { method: "POST", headers: auth(housekeeper), body: "{}" }), 403, "housekeeper adjustment");
@@ -132,9 +134,58 @@ try {
   await expectJson(await api("/api/properties/prop-qa-beta/inventory-pos/items", { method: "POST", headers: auth(admin), body: "{}" }), 403, "cross-property item write");
   const betaBootstrap = await expectJson<any>(await api("/api/properties/prop-qa-beta/inventory-pos/bootstrap", { headers: auth(betaAdmin) }), 200, "beta bootstrap");
   assert.equal(betaBootstrap.inventory.items.length, 0);
-  await expectJson(await api("/api/properties/prop-qa-starter/inventory-pos/items", {
-    method: "POST", headers: auth(starterOwner), body: JSON.stringify({ name: "Bloqueado", category: "Teste", type: "service", priceCents: 100 }),
-  }), 403, "starter item limit");
+  const starterRequests: Array<[string, RequestInit, string]> = [
+    [`${starter}/bootstrap`, { headers: auth(starterOwner) }, "bootstrap"],
+    [`${starter}/locations`, { method: "POST", headers: auth(starterOwner), body: "{}" }, "locations"],
+    [`${starter}/items`, {
+      method: "POST",
+      headers: auth(starterOwner),
+      body: JSON.stringify({ name: "Bloqueado", category: "Teste", type: "service", priceCents: 100 }),
+    }, "items"],
+    [`${starter}/items/item-inexistente`, { method: "PATCH", headers: auth(starterOwner), body: "{}" }, "item update"],
+    [`${starter}/items/item-inexistente`, { method: "DELETE", headers: auth(starterOwner) }, "item delete"],
+    [`${starter}/stock-adjustments`, { method: "POST", headers: auth(starterOwner), body: "{}" }, "stock"],
+    [`${starter}/eligible-stays`, { headers: auth(starterOwner) }, "eligible stays"],
+    [`${starter}/sales`, { method: "POST", headers: auth(starterOwner), body: "{}" }, "sales"],
+    [`${starter}/sales/sale-inexistente/cancel`, { method: "POST", headers: auth(starterOwner), body: "{}" }, "sale cancel"],
+    [`${starter}/history`, { headers: auth(starterOwner) }, "history"],
+    [`${starter}/reports`, { headers: auth(starterOwner) }, "reports"],
+    [`${starter}/export`, { headers: auth(starterOwner) }, "export"],
+  ];
+  for (const [url, init, label] of starterRequests) {
+    const denied = await expectJson<any>(await api(url, init), 403, `Starter ${label}`);
+    assert.equal(denied.error, "INVENTORY_POS_NOT_INCLUDED", `Starter ${label} must use the plan gate`);
+  }
+
+  console.log("Testing Inventory & POS upgrade and downgrade semantics...");
+  const lifecycleDb = openRoomixDatabase();
+  lifecycleDb.prepare("UPDATE organizations SET plan_code = 'growth' WHERE id = 'org-roomix-starter-qa'").run();
+  lifecycleDb.close();
+  const upgradedBootstrap = await expectJson<any>(
+    await api(`${starter}/bootstrap`, { headers: auth(starterOwner) }),
+    200,
+    "Starter property upgraded to Growth",
+  );
+  assert.equal(upgradedBootstrap.inventory.plan.tier, "growth");
+  const preservedItem = await expectJson<any>(await api(`${starter}/items`, {
+    method: "POST",
+    headers: auth(starterOwner),
+    body: JSON.stringify({ name: "Histórico preservado", category: "Teste", type: "service", priceCents: 100 }),
+  }), 201, "Growth item after upgrade");
+  const downgradeDb = openRoomixDatabase();
+  downgradeDb.prepare("UPDATE organizations SET plan_code = 'starter' WHERE id = 'org-roomix-starter-qa'").run();
+  downgradeDb.close();
+  await expectJson(
+    await api(`${starter}/bootstrap`, { headers: auth(starterOwner) }),
+    403,
+    "Growth property downgraded to Starter",
+  );
+  const preservationDb = openRoomixDatabase();
+  const preserved = preservationDb.prepare(
+    "SELECT COUNT(*) AS count FROM inventory_pos_items WHERE id = ? AND property_id = 'prop-qa-starter'",
+  ).get(preservedItem.item.id) as { count: number };
+  preservationDb.close();
+  assert.equal(Number(preserved.count), 1, "downgrade must preserve Inventory & POS data");
 
   console.log("Testing catalog, locations and stock ledger...");
   const locationBody = await expectJson<any>(await api(`${alpha}/locations`, {

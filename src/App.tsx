@@ -9680,6 +9680,7 @@ const MODULE_ENTITLEMENTS: Record<string, View[]> = {
     "housekeeping",
     "messages",
     "crm",
+    "inventory",
   ],
   Evolution: [
     "dashboard",
@@ -9735,7 +9736,7 @@ const PLAN_FEATURE_LIMITS: Record<PlanTier, FeatureLimits> = {
     channelConnectionLimit: "ADD_ON",
     propertyLimit: 1,
     advancedReportLimit: 1,
-    inventoryItemsLimit: 0,
+    inventoryItemsLimit: 500,
     staffUserLimit: 5,
   },
   Evolution: {
@@ -9841,6 +9842,17 @@ const ensureCoreModules = (modules: View[] = []) =>
 const getDefaultModulesForPlan = (planTier?: string): View[] =>
   ensureCoreModules(MODULE_ENTITLEMENTS[planTier || "Starter"] || MODULE_ENTITLEMENTS.Starter);
 
+const inventoryPosIncludedForPlan = (planTier?: string) =>
+  ["growth", "evolution", "enterprise", "platform sandbox"].includes(
+    String(planTier || "Starter").trim().toLowerCase(),
+  );
+
+const applyCommercialModuleRules = (modules: View[], planTier?: string): View[] => {
+  const normalized = ensureCoreModules(modules);
+  if (inventoryPosIncludedForPlan(planTier)) return uniqueViews([...normalized, "inventory"]);
+  return normalized.filter((moduleId) => moduleId !== "inventory");
+};
+
 const getPlanFeatureLimits = (planTier?: string): FeatureLimits =>
   PLAN_FEATURE_LIMITS[(planTier as PlanTier) || "Starter"] || PLAN_FEATURE_LIMITS.Starter;
 
@@ -9922,12 +9934,19 @@ const buildModuleEntitlements = (
   }, {});
 
 const getEnabledModulesForProperty = (property: PropertyConfig): View[] => {
-  if (property.enabledModules?.length) return ensureCoreModules(property.enabledModules);
-  if (property.allowedViews?.length) return ensureCoreModules(property.allowedViews);
+  if (property.enabledModules?.length) {
+    return applyCommercialModuleRules(property.enabledModules, property.planTier);
+  }
+  if (property.allowedViews?.length) {
+    return applyCommercialModuleRules(property.allowedViews, property.planTier);
+  }
   const explicit = Object.entries(property.moduleEntitlements || {})
     .filter(([, enabled]) => enabled)
     .map(([moduleId]) => moduleId as View);
-  return explicit.length ? ensureCoreModules(explicit) : getDefaultModulesForPlan(property.planTier);
+  return applyCommercialModuleRules(
+    explicit.length ? explicit : getDefaultModulesForPlan(property.planTier),
+    property.planTier,
+  );
 };
 
 const getPlanMonthlyPrice = (planTier?: string) =>

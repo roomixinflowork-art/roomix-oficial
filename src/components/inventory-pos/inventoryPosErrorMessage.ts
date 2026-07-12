@@ -2,6 +2,7 @@ import { InventoryPosApiError } from "../../services/inventoryPosApiService";
 
 const messages: Record<string, string> = {
   INVENTORY_API_NON_JSON_RESPONSE: "O servidor não retornou uma resposta válida.",
+  INVENTORY_POS_NOT_INCLUDED: "O Inventário & POS está disponível a partir do plano Growth.",
   INVENTORY_ITEM_LIMIT_REACHED: "O limite de itens do plano atual foi atingido.",
   INVENTORY_SKU_CONFLICT: "Este SKU já está em uso nesta propriedade.",
   INVENTORY_STOCK_INSUFFICIENT: "O estoque disponível não é suficiente para concluir a operação.",

@@ -10,6 +10,7 @@ import {
   type RoomixPostgresPool,
 } from "./database.ts";
 import { hasPermission, SecurityError, type AuthContext } from "../security.ts";
+import { inventoryPosPlanIncluded } from "../planGates.ts";
 
 type DbTransaction = {
   provider: DatabaseProvider;
@@ -255,7 +256,7 @@ const normalizeAvailability = (value: unknown): InventoryPosAvailability => {
 const normalizePlan = (value: unknown) => String(value || "starter").trim().toLowerCase();
 const planLimit = (plan: string) => {
   if (plan === "enterprise" || plan === "platform sandbox") return null;
-  if (plan === "evolution") return 500;
+  if (plan === "growth" || plan === "evolution") return 500;
   return 0;
 };
 
@@ -341,6 +342,9 @@ const getScope = async (tx: DbTransaction, context: AuthContext, propertyId: str
     }
   }
   const tier = normalizePlan(property.plan_code);
+  if (!inventoryPosPlanIncluded(tier)) {
+    throw new InventoryPosError(403, "INVENTORY_POS_NOT_INCLUDED");
+  }
   return {
     id: property.id,
     tenantId: property.tenant_id,

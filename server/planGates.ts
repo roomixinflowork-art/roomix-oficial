@@ -37,6 +37,12 @@ export const canUseRoomixDirectAdvancedIntegrationsForPlan = (
   roomixDirectAdvancedIntegrationsPlanIncluded(planTier) ||
   roomixDirectAdvancedIntegrationsExplicitlyEnabled(propertyId, env);
 
+// Inventory & POS is a commercial module from Growth upward. This gate is
+// intentionally plan-only: a property-level module override must never make
+// the module operational on Starter.
+export const inventoryPosPlanIncluded = (planTier?: string | null) =>
+  ["growth", "evolution", "enterprise", "platform sandbox"].includes(normalizePlanTier(planTier));
+
 // ---------------------------------------------------------------------------
 // Reports & Operational Pulse gating (defense-in-depth on the backend).
 //

@@ -48,7 +48,7 @@
     "owner": "Roomix Security"
   },
   {
-    "id": "server_sensitive_response_server_ts_4830",
+    "id": "server_sensitive_response_server_ts_4847",
     "arquivo": "server.ts",
     "motivo": "Mesma resposta de setup TOTP autenticado ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll.",
     "controleCompensatorio": "Fluxo autenticado, secret pendente criptografada, recuperacao persistida apenas como hash apos verificacao, auditoria mfa_enroll_started e ausencia de token de sessao novo na resposta.",
@@ -88,7 +88,7 @@
     "owner": "Roomix Security"
   },
   {
-    "id": "server_sensitive_response_server_ts_2746",
+    "id": "server_sensitive_response_server_ts_2763",
     "arquivo": "server.ts",
     "motivo": "Mesma resposta de setup TOTP por challenge de login ja controlada pelo allowlist sensitive_response_key_post_api_auth_mfa_enroll_login.",
     "controleCompensatorio": "Challenge e validado no servidor, expira, e consumido apenas no verify; segredo pendente e criptografado; codigos sao persistidos somente como hashes apos TOTP valido.",

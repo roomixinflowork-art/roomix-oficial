@@ -1,0 +1,314 @@
+{
+  "generatedAt": "2026-07-12T01:13:09.097Z",
+  "browser": "Chrome headless CDP",
+  "theme": "light",
+  "criteria": {
+    "documentOverflow": "none",
+    "controlsOutsideViewport": "none",
+    "textButtonsClipped": "none",
+    "activeNavigation": "matches requested tab",
+    "wideTables": "controlled horizontal scroll is allowed"
+  },
+  "results": [
+    {
+      "requested": {
+        "width": 1024,
+        "height": 768,
+        "tab": "Produtos & serviços"
+      },
+      "active": "Produtos & serviços",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "mainRight": 1024,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1024,
+        "height": 768,
+        "tab": "Estoque"
+      },
+      "active": "Estoque",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "mainRight": 1024,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1024,
+        "height": 768,
+        "tab": "Vendas & consumos"
+      },
+      "active": "Vendas & consumos",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "mainRight": 1024,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1024,
+        "height": 768,
+        "tab": "Histórico"
+      },
+      "active": "Histórico",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "mainRight": 1024,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1024,
+        "height": 768,
+        "tab": "Relatórios"
+      },
+      "active": "Relatórios",
+      "viewport": 1024,
+      "documentWidth": 1024,
+      "mainRight": 1024,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1280,
+        "height": 800,
+        "tab": "Produtos & serviços"
+      },
+      "active": "Produtos & serviços",
+      "viewport": 1280,
+      "documentWidth": 1280,
+      "mainRight": 1280,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1280,
+        "height": 800,
+        "tab": "Estoque"
+      },
+      "active": "Estoque",
+      "viewport": 1280,
+      "documentWidth": 1280,
+      "mainRight": 1280,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1280,
+        "height": 800,
+        "tab": "Vendas & consumos"
+      },
+      "active": "Vendas & consumos",
+      "viewport": 1280,
+      "documentWidth": 1280,
+      "mainRight": 1280,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1280,
+        "height": 800,
+        "tab": "Histórico"
+      },
+      "active": "Histórico",
+      "viewport": 1280,
+      "documentWidth": 1280,
+      "mainRight": 1280,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 1,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1280,
+        "height": 800,
+        "tab": "Relatórios"
+      },
+      "active": "Relatórios",
+      "viewport": 1280,
+      "documentWidth": 1280,
+      "mainRight": 1280,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1440,
+        "height": 900,
+        "tab": "Produtos & serviços"
+      },
+      "active": "Produtos & serviços",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "mainRight": 1440,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1440,
+        "height": 900,
+        "tab": "Estoque"
+      },
+      "active": "Estoque",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "mainRight": 1440,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1440,
+        "height": 900,
+        "tab": "Vendas & consumos"
+      },
+      "active": "Vendas & consumos",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "mainRight": 1440,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1440,
+        "height": 900,
+        "tab": "Histórico"
+      },
+      "active": "Histórico",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "mainRight": 1440,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1440,
+        "height": 900,
+        "tab": "Relatórios"
+      },
+      "active": "Relatórios",
+      "viewport": 1440,
+      "documentWidth": 1440,
+      "mainRight": 1440,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1920,
+        "height": 1080,
+        "tab": "Produtos & serviços"
+      },
+      "active": "Produtos & serviços",
+      "viewport": 1920,
+      "documentWidth": 1920,
+      "mainRight": 1920,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1920,
+        "height": 1080,
+        "tab": "Estoque"
+      },
+      "active": "Estoque",
+      "viewport": 1920,
+      "documentWidth": 1920,
+      "mainRight": 1920,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1920,
+        "height": 1080,
+        "tab": "Vendas & consumos"
+      },
+      "active": "Vendas & consumos",
+      "viewport": 1920,
+      "documentWidth": 1920,
+      "mainRight": 1920,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1920,
+        "height": 1080,
+        "tab": "Histórico"
+      },
+      "active": "Histórico",
+      "viewport": 1920,
+      "documentWidth": 1920,
+      "mainRight": 1920,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    },
+    {
+      "requested": {
+        "width": 1920,
+        "height": 1080,
+        "tab": "Relatórios"
+      },
+      "active": "Relatórios",
+      "viewport": 1920,
+      "documentWidth": 1920,
+      "mainRight": 1920,
+      "escapedControls": [],
+      "clippedButtons": [],
+      "horizontalScrollRegions": 0,
+      "pass": true
+    }
+  ]
+}

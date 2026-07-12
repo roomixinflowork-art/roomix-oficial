@@ -78,6 +78,10 @@ import {
 } from "./server/db/guestReservationRepository.ts";
 import { createConfiguredInventoryStore, type InventoryStore } from "./server/db/inventoryRepository.ts";
 import {
+  createConfiguredInventoryPosStore,
+  type InventoryPosStore,
+} from "./server/db/inventoryPosRepository.ts";
+import {
   createConfiguredReportsStore,
   isReportType,
   normalizeReportRange,
@@ -245,6 +249,7 @@ const __dirname = path.dirname(__filename);
 
 let authStore: PersistentAuthStore | null = null;
 let inventoryStore: InventoryStore | null = null;
+let inventoryPosStore: InventoryPosStore | null = null;
 let guestReservationStore: GuestReservationStore | null = null;
 let reportsStore: ReportsStore | null = null;
 let housekeepingStore: HousekeepingStore | null = null;
@@ -280,6 +285,11 @@ const getAuthStore = () => {
 const getInventoryStore = () => {
   inventoryStore ||= createConfiguredInventoryStore();
   return inventoryStore;
+};
+
+const getInventoryPosStore = () => {
+  inventoryPosStore ||= createConfiguredInventoryPosStore();
+  return inventoryPosStore;
 };
 
 const getGuestReservationStore = () => {
@@ -1250,6 +1260,12 @@ const closeInventoryStore = async () => {
   inventoryStore = null;
 };
 
+const closeInventoryPosStore = async () => {
+  if (!inventoryPosStore) return;
+  await inventoryPosStore.close();
+  inventoryPosStore = null;
+};
+
 const closeGuestReservationStore = async () => {
   if (!guestReservationStore) return;
   await guestReservationStore.close();
@@ -1331,6 +1347,7 @@ const closeCustomerOnboardingService = async () => {
 const closeStores = async () => {
   await closeAuthStore();
   await closeInventoryStore();
+  await closeInventoryPosStore();
   await closeGuestReservationStore();
   await closeReportsStore();
   await closeHousekeepingStore();
@@ -6256,6 +6273,235 @@ export async function startServer() {
         propertyId: req.params.propertyId,
       });
       res.json(result);
+    }),
+  );
+
+  // Inventory & POS is a separate product-stock domain. It deliberately does
+  // not reuse the accommodation inventory repository above.
+  app.get(
+    "/api/properties/:propertyId/inventory-pos/bootstrap",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:pos_view"),
+    asyncRoute(async (req, res) => {
+      const bootstrap = await getInventoryPosStore().getBootstrap(req.security!, req.params.propertyId);
+      res.json({ inventory: bootstrap });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/inventory-pos/locations",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:adjust_stock"),
+    asyncRoute(async (req, res) => {
+      const location = await getInventoryPosStore().createLocation(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "inventory_pos_location_created", "inventory_pos_location", location.id, {
+        propertyId: req.params.propertyId,
+        code: location.code,
+      });
+      recordAuditEvent(req, "inventory_pos_location_created", "inventory_pos_location", location.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.status(201).json({ location });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/inventory-pos/items",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:manage_items"),
+    asyncRoute(async (req, res) => {
+      const item = await getInventoryPosStore().createItem(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "inventory_pos_item_created", "inventory_pos_item", item.id, {
+        propertyId: req.params.propertyId,
+        itemType: item.type,
+        stockControlled: item.stockControlled,
+      });
+      recordAuditEvent(req, "inventory_pos_item_created", "inventory_pos_item", item.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.status(201).json({ item });
+    }),
+  );
+
+  app.patch(
+    "/api/properties/:propertyId/inventory-pos/items/:itemId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:manage_items"),
+    asyncRoute(async (req, res) => {
+      const item = await getInventoryPosStore().updateItem(
+        req.security!, req.params.propertyId, req.params.itemId, req.body || {},
+      );
+      await recordPersistentAudit(req, "inventory_pos_item_updated", "inventory_pos_item", item.id, {
+        propertyId: req.params.propertyId,
+        changedFields: Object.keys(req.body || {}),
+      });
+      recordAuditEvent(req, "inventory_pos_item_updated", "inventory_pos_item", item.id, {
+        propertyId: req.params.propertyId,
+      });
+      res.json({ item });
+    }),
+  );
+
+  app.delete(
+    "/api/properties/:propertyId/inventory-pos/items/:itemId",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:manage_items"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryPosStore().removeItem(req.security!, req.params.propertyId, req.params.itemId);
+      await recordPersistentAudit(req, "inventory_pos_item_removed", "inventory_pos_item", result.id, {
+        propertyId: req.params.propertyId,
+        disposition: result.disposition,
+      });
+      recordAuditEvent(req, "inventory_pos_item_removed", "inventory_pos_item", result.id, {
+        propertyId: req.params.propertyId,
+        disposition: result.disposition,
+      });
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/inventory-pos/stock-adjustments",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:adjust_stock"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryPosStore().adjustStock(req.security!, req.params.propertyId, req.body || {});
+      await recordPersistentAudit(req, "inventory_pos_stock_adjusted", "inventory_pos_movement", result.movementId, {
+        propertyId: req.params.propertyId,
+        itemId: result.item.id,
+        movementType: req.body?.type,
+      });
+      recordAuditEvent(req, "inventory_pos_stock_adjusted", "inventory_pos_movement", result.movementId, {
+        propertyId: req.params.propertyId,
+        itemId: result.item.id,
+      });
+      res.status(201).json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/inventory-pos/eligible-stays",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:create_sale"),
+    requireDbPermission("reservations:read"),
+    asyncRoute(async (req, res) => {
+      const stays = await getInventoryPosStore().listEligibleStays(req.security!, req.params.propertyId);
+      res.json({ stays });
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/inventory-pos/sales",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:create_sale"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryPosStore().createSale(
+        req.security!,
+        req.params.propertyId,
+        req.body || {},
+        { canApplyDiscount: hasPermission(req.security!, "inventory:apply_discount") },
+      );
+      if (!result.replayed) {
+        await recordPersistentAudit(req, "inventory_pos_sale_completed", "inventory_pos_sale", result.sale.id, {
+          propertyId: req.params.propertyId,
+          chargeMode: result.sale.chargeMode,
+          paymentMethod: result.sale.paymentMethod,
+          reservationId: result.sale.reservationId || null,
+          itemCount: result.sale.items.length,
+          totalCents: result.sale.totalCents,
+        });
+        recordAuditEvent(req, "inventory_pos_sale_completed", "inventory_pos_sale", result.sale.id, {
+          propertyId: req.params.propertyId,
+          chargeMode: result.sale.chargeMode,
+        });
+      }
+      res.status(result.replayed ? 200 : 201).json(result);
+    }),
+  );
+
+  app.post(
+    "/api/properties/:propertyId/inventory-pos/sales/:saleId/cancel",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:cancel_sale"),
+    asyncRoute(async (req, res) => {
+      const result = await getInventoryPosStore().cancelSale(
+        req.security!, req.params.propertyId, req.params.saleId, req.body || {},
+      );
+      if (!result.replayed) {
+        await recordPersistentAudit(req, "inventory_pos_sale_cancelled", "inventory_pos_sale", result.sale.id, {
+          propertyId: req.params.propertyId,
+          reasonProvided: Boolean(req.body?.reason),
+        });
+        recordAuditEvent(req, "inventory_pos_sale_cancelled", "inventory_pos_sale", result.sale.id, {
+          propertyId: req.params.propertyId,
+        });
+      }
+      res.json(result);
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/inventory-pos/history",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:view_history"),
+    asyncRoute(async (req, res) => {
+      const history = await getInventoryPosStore().getHistory(req.security!, req.params.propertyId, req.query);
+      res.json({ history });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/inventory-pos/reports",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:view_reports"),
+    asyncRoute(async (req, res) => {
+      const report = await getInventoryPosStore().getReports(req.security!, req.params.propertyId, req.query);
+      res.json({ report });
+    }),
+  );
+
+  app.get(
+    "/api/properties/:propertyId/inventory-pos/export",
+    requireDbPropertyAccess,
+    requireDbPermission("inventory:export"),
+    asyncRoute(async (req, res) => {
+      const rows: any[] = [];
+      let page = 1;
+      let totalCount = 0;
+      do {
+        const history = await getInventoryPosStore().getHistory(req.security!, req.params.propertyId, {
+          ...req.query,
+          page,
+          pageSize: 100,
+        });
+        totalCount = history.totalCount;
+        rows.push(...history.rows);
+        page += 1;
+      } while (rows.length < totalCount && page <= 50);
+      const csvCell = (value: unknown) => {
+        const raw = value === null || value === undefined ? "" : String(value);
+        const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+        return /[",\n;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+      };
+      const csvRows = [
+        ["Data/hora", "Tipo", "Descrição", "Reserva", "Quarto", "Valor (centavos)", "Usuário", "Status"],
+        ...rows.map((row) => [
+          row.occurredAt, row.type, row.description, row.reservationCode,
+          row.roomName, row.valueCents, row.actorName, row.status,
+        ]),
+      ];
+      const csv = `\ufeff${csvRows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+      await recordPersistentAudit(req, "inventory_pos_exported", "inventory_pos_export", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        rowCount: rows.length,
+      });
+      recordAuditEvent(req, "inventory_pos_exported", "inventory_pos_export", req.params.propertyId, {
+        propertyId: req.params.propertyId,
+        rowCount: rows.length,
+      });
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="inventario_${req.params.propertyId}.csv"`);
+      res.send(csv);
     }),
   );
 
@@ -12769,8 +13015,16 @@ export async function startServer() {
 
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
+    const configuredHmrPort = Number(process.env.ROOMIX_VITE_HMR_PORT || 0);
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === "true"
+          ? false
+          : configuredHmrPort > 0
+            ? { port: configuredHmrPort, clientPort: configuredHmrPort }
+            : undefined,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);

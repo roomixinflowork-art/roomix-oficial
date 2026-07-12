@@ -18,7 +18,7 @@
     "lint": "tsc --noEmit",
     "test": "npm run security:test && npm run channel-manager:intake:test && npm run platform:console:test && npm run platform:approvals:test && npm run internal-users:test",
     "platform:approvals:test": "tsx scripts/approvals-smoke.ts",
-    "reports:test": "tsx scripts/reports-pulse-smoke.ts",
+    "reports:test": "tsx scripts/reports-pulse-smoke.ts && tsx scripts/reports-v2-smoke.ts",
     "i18n:audit": "node scripts/i18n-audit.mjs",
     "agents:test": "tsx scripts/agent-guide-routing-smoke.ts && tsx scripts/roomix-agents-smoke.ts && tsx scripts/agent-orchestrator-smoke.ts && tsx scripts/agent-security-smoke.ts && tsx scripts/agent-center-smoke.ts && tsx scripts/agent-recommendations-smoke.ts && tsx scripts/agent-widget-ux-smoke.ts && tsx scripts/agent-rate-coverage-smoke.ts && tsx scripts/agent-module-coverage-smoke.ts && tsx scripts/agent-users-permissions-smoke.ts && tsx scripts/agent-booking-engine-smoke.ts && tsx scripts/agent-availability-smoke.ts && tsx scripts/agent-room-inventory-smoke.ts",
     "agent:chat:test": "tsx scripts/agent-orchestrator-smoke.ts",

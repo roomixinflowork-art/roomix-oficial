@@ -107,6 +107,54 @@ export const fetchReport = async (
   return body?.report ?? null;
 };
 
+export const fetchReportV2 = async (
+  propertyId: string,
+  type: string,
+  filters: any,
+  signal?: AbortSignal,
+): Promise<any> => {
+  const params: Record<string, string | undefined> = {
+    from: filters.from,
+    to: filters.to,
+    dateBasis: filters.dateBasis,
+    comparison: filters.comparison,
+    grouping: filters.grouping,
+    status: filters.status,
+    source: filters.source,
+    channel: filters.channel,
+    roomTypeId: filters.roomTypeId,
+    roomId: filters.roomId,
+    paymentStatus: filters.paymentStatus,
+    search: filters.search,
+    page: filters.page ? String(filters.page) : undefined,
+    pageSize: filters.pageSize ? String(filters.pageSize) : undefined,
+  };
+  const query = buildQuery(params);
+  const reportPath = type
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  const response = await fetch(
+    `/api/properties/${encodeURIComponent(propertyId)}/reports/${reportPath}${query}`,
+    { credentials: "include", headers: { Accept: "application/json" }, signal },
+  );
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    try {
+      const body = await response.json();
+      if (body && typeof body.error === "string") code = body.error;
+      else if (body && typeof body.code === "string") code = body.code;
+    } catch {
+      /* ignore */
+    }
+    throw new ReportFetchError(response.status, code);
+  }
+  const body = await response.json();
+  return body?.report ?? null;
+};
+
+
 export const fetchOperationalPulse = async (propertyId: string, date?: string): Promise<any> => {
   const query = buildQuery({ date });
   const response = await fetch(

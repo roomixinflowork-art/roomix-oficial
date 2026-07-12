@@ -1233,10 +1233,11 @@ const createStore = (provider: DatabaseProvider): InventoryPosStore => {
         const page = Math.max(1, integerValue(filters.page || 1, "INVENTORY_PAGE_INVALID", 1));
         const pageSize = Math.min(100, Math.max(1, integerValue(filters.pageSize || 10, "INVENTORY_PAGE_SIZE_INVALID", 1)));
         const users = await tx.all<{ id: string; name: string }>(
-          `SELECT DISTINCT u.id, u.name
+          `SELECT u.id, u.name
            FROM users u JOIN user_property_access a ON a.user_id = u.id AND a.tenant_id = u.tenant_id
            WHERE a.property_id = ? AND a.tenant_id = ? AND a.organization_id = ?
              AND a.status = 'active' AND a.deleted_at IS NULL AND u.status = 'active' AND u.deleted_at IS NULL
+           GROUP BY u.id, u.name
            ORDER BY lower(u.name) ASC`,
           [scope.id, scope.tenantId, scope.organizationId],
         );

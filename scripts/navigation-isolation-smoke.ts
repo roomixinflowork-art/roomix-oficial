@@ -197,6 +197,7 @@ const verifyFrontendContracts = () => {
 
   assertIncludes(growthBlock, '"dashboard"', "Growth modules");
   assertIncludes(growthBlock, '"crm"', "Growth modules");
+  assertIncludes(growthBlock, '"inventory"', "Growth modules");
   assertExcludes(growthBlock, '"integrations"', "Growth modules");
   assertExcludes(growthBlock, '"roomix-agents"', "Growth modules");
 

@@ -85,6 +85,16 @@ export type Permission =
   | "inventory:read"
   | "inventory:write"
   | "inventory:delete"
+  | "inventory:pos_view"
+  | "inventory:manage_items"
+  | "inventory:adjust_stock"
+  | "inventory:view_cost"
+  | "inventory:create_sale"
+  | "inventory:apply_discount"
+  | "inventory:cancel_sale"
+  | "inventory:view_history"
+  | "inventory:view_reports"
+  | "inventory:export"
   | "rates:read"
   | "rates:write"
   | "rates:delete"
@@ -298,6 +308,16 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "inventory:read",
     "inventory:write",
     "inventory:delete",
+    "inventory:pos_view",
+    "inventory:manage_items",
+    "inventory:adjust_stock",
+    "inventory:view_cost",
+    "inventory:create_sale",
+    "inventory:apply_discount",
+    "inventory:cancel_sale",
+    "inventory:view_history",
+    "inventory:view_reports",
+    "inventory:export",
     "rates:read",
     "rates:write",
     "rates:delete",
@@ -338,6 +358,16 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "inventory:read",
     "inventory:write",
     "inventory:delete",
+    "inventory:pos_view",
+    "inventory:manage_items",
+    "inventory:adjust_stock",
+    "inventory:view_cost",
+    "inventory:create_sale",
+    "inventory:apply_discount",
+    "inventory:cancel_sale",
+    "inventory:view_history",
+    "inventory:view_reports",
+    "inventory:export",
     "rates:read",
     "rates:write",
     "rates:delete",
@@ -373,6 +403,16 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "inventory:read",
     "inventory:write",
     "inventory:delete",
+    "inventory:pos_view",
+    "inventory:manage_items",
+    "inventory:adjust_stock",
+    "inventory:view_cost",
+    "inventory:create_sale",
+    "inventory:apply_discount",
+    "inventory:cancel_sale",
+    "inventory:view_history",
+    "inventory:view_reports",
+    "inventory:export",
     "rates:read",
     "rates:write",
     "rates:delete",
@@ -402,6 +442,16 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "housekeeping:write",
     "inventory:read",
     "inventory:write",
+    "inventory:pos_view",
+    "inventory:manage_items",
+    "inventory:adjust_stock",
+    "inventory:view_cost",
+    "inventory:create_sale",
+    "inventory:apply_discount",
+    "inventory:cancel_sale",
+    "inventory:view_history",
+    "inventory:view_reports",
+    "inventory:export",
     "rates:read",
     "rates:write",
     "rates:apply",
@@ -421,13 +471,25 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "documents:read",
     "housekeeping:read",
     "inventory:read",
+    "inventory:pos_view",
+    "inventory:create_sale",
+    "inventory:view_history",
     "rates:read",
     "channel:read",
     "compliance:read",
     "commercial:read",
     "reports:view",
   ],
-  HOUSEKEEPING: ["reservations:read", "settings:read", "housekeeping:read", "housekeeping:write", "inventory:read", "inventory:write"],
+  HOUSEKEEPING: [
+    "reservations:read",
+    "settings:read",
+    "housekeeping:read",
+    "housekeeping:write",
+    "inventory:read",
+    "inventory:write",
+    "inventory:pos_view",
+    "inventory:view_history",
+  ],
   FINANCE: [
     "reservations:read",
     "guests:read",
@@ -445,6 +507,9 @@ const ROLE_PERMISSIONS: Record<SecurityRole, Permission[]> = {
     "settings:read",
     "housekeeping:read",
     "inventory:read",
+    "inventory:pos_view",
+    "inventory:view_history",
+    "inventory:view_reports",
     "rates:read",
     "channel:read",
     "commercial:read",

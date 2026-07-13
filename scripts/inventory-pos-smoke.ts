@@ -64,6 +64,7 @@ try {
   try {
     runMigrations(db);
     seedQaFoundation(db);
+    db.prepare("UPDATE organizations SET plan_code = 'pro' WHERE id = 'org-roomix-qa'").run();
     db.prepare(
       `INSERT INTO users (id, tenant_id, email, name, password_hash, security_role, status, session_version, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'PROPERTY_ADMIN', 'active', 1, datetime('now'), datetime('now'))`,
@@ -124,8 +125,8 @@ try {
   console.log("Testing Inventory & POS authorization and scope...");
   await expectJson(await api(`${alpha}/bootstrap`), 401, "unauthenticated bootstrap");
   const hkBootstrap = await expectJson<any>(await api(`${alpha}/bootstrap`, { headers: auth(housekeeper) }), 200, "housekeeper read");
-  assert.equal(hkBootstrap.inventory.plan.tier, "growth", "Growth must be the active Inventory & POS plan");
-  assert.equal(hkBootstrap.inventory.plan.itemLimit, 500, "Growth must have an operational item allowance");
+  assert.equal(hkBootstrap.inventory.plan.tier, "growth", "legacy Pro must normalize to Growth");
+  assert.equal(hkBootstrap.inventory.plan.itemLimit, 500, "legacy Pro must retain the Growth item allowance");
   assert.equal(hkBootstrap.inventory.capabilities.manageItems, false);
   await expectJson(await api(`${alpha}/items`, { method: "POST", headers: auth(housekeeper), body: "{}" }), 403, "housekeeper item write");
   await expectJson(await api(`${alpha}/stock-adjustments`, { method: "POST", headers: auth(housekeeper), body: "{}" }), 403, "housekeeper adjustment");

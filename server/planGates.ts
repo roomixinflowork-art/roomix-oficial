@@ -1,4 +1,7 @@
-const normalizePlanTier = (planTier?: string | null) => String(planTier || "starter").trim().toLowerCase();
+const normalizePlanTier = (planTier?: string | null) => {
+  const normalized = String(planTier || "starter").trim().toLowerCase();
+  return normalized === "pro" ? "growth" : normalized;
+};
 
 const envIncludesProperty = (env: NodeJS.ProcessEnv, key: string, propertyId: string) =>
   String(env[key] || "")

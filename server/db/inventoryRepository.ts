@@ -331,7 +331,7 @@ type RoomRow = {
 
 const toPlanTier = (planCode?: string | null) => {
   const normalized = String(planCode || "starter").toLowerCase();
-  if (normalized === "growth") return "Growth";
+  if (normalized === "growth" || normalized === "pro") return "Growth";
   if (normalized === "evolution") return "Evolution";
   if (normalized === "enterprise") return "Enterprise";
   return "Starter";

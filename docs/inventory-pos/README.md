@@ -19,7 +19,7 @@ O módulo anterior concentrava 1.016 linhas em `src/App.tsx`, persistia produtos
 
 O módulo usa a chave canônica `inventory`. O plano `Starter` não pode abrir rotas nem APIs do Inventário & POS. Os planos `Growth`, `Evolution` e `Enterprise` têm acesso; `Growth` e `Evolution` suportam até 500 itens e `Enterprise` permanece sem limite numérico.
 
-O acesso é derivado do plano efetivo em tempo real. Listas antigas em `properties.enabled_modules` são normalizadas na interface: `inventory` é acrescentado para planos elegíveis e removido no `Starter`. O backend repete a validação antes de qualquer operação do POS e dentro do repositório. Por isso não há backfill destrutivo nem edição individual de tenant.
+O acesso é derivado do plano efetivo em tempo real. O código legado `pro`, ainda presente em contas anteriores ao catálogo atual, é normalizado de forma conservadora para `Growth`. Listas antigas em `properties.enabled_modules` são normalizadas na interface: `inventory` é acrescentado para planos elegíveis e removido no `Starter`. O backend repete a validação antes de qualquer operação do POS e dentro do repositório. Por isso não há backfill destrutivo nem edição individual de tenant.
 
 ## Fontes reais preservadas
 

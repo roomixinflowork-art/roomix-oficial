@@ -9843,7 +9843,7 @@ const getDefaultModulesForPlan = (planTier?: string): View[] =>
   ensureCoreModules(MODULE_ENTITLEMENTS[planTier || "Starter"] || MODULE_ENTITLEMENTS.Starter);
 
 const inventoryPosIncludedForPlan = (planTier?: string) =>
-  ["growth", "evolution", "enterprise", "platform sandbox"].includes(
+  ["growth", "pro", "evolution", "enterprise", "platform sandbox"].includes(
     String(planTier || "Starter").trim().toLowerCase(),
   );
 

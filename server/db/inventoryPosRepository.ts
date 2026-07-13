@@ -253,7 +253,10 @@ const normalizeAvailability = (value: unknown): InventoryPosAvailability => {
   };
 };
 
-const normalizePlan = (value: unknown) => String(value || "starter").trim().toLowerCase();
+const normalizePlan = (value: unknown) => {
+  const normalized = String(value || "starter").trim().toLowerCase();
+  return normalized === "pro" ? "growth" : normalized;
+};
 const planLimit = (plan: string) => {
   if (plan === "enterprise" || plan === "platform sandbox") return null;
   if (plan === "growth" || plan === "evolution") return 500;

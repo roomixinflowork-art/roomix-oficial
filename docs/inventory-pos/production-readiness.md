@@ -9,7 +9,7 @@
 | Evolution | Sim | Permitida conforme permissão | 500 |
 | Enterprise | Sim | Permitida conforme permissão | Sem limite numérico |
 
-O plano é obtido da assinatura efetiva da propriedade, com fallback para o plano da organização. Upgrade concede acesso e downgrade bloqueia o módulo sem apagar dados. O Console e o SaaS usam a mesma chave `inventory`.
+O plano é obtido da assinatura efetiva da propriedade, com fallback para o plano da organização. O código legado `pro` é tratado como alias de `Growth`, o menor tier elegível. Upgrade concede acesso e downgrade bloqueia o módulo sem apagar dados. O Console e o SaaS usam a mesma chave `inventory`.
 
 ## Escopo multi-tenant
 

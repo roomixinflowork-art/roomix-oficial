@@ -1,4 +1,6 @@
 import axios, { AxiosError, type AxiosRequestConfig } from "axios";
+import { SecurityError } from "./security.ts";
+import { readChannelManagerMode } from "./channelManagerMode.ts";
 
 /**
  * ROOMIX Channel Manager client (server-side only).
@@ -84,14 +86,14 @@ type IntakeRecord = {
   messages: any[];
   challenges: any[];
   nextBestAction: string;
-  mode: "mock" | "api";
+  mode: "disabled" | "mock" | "api";
   createdAt: string;
   updatedAt: string;
 };
 
 const BASE_URL = process.env.CHANNEL_MANAGER_BASE_URL || "http://127.0.0.1:3333";
 const SERVICE_TOKEN = process.env.CHANNEL_MANAGER_SERVICE_TOKEN || "";
-const MODE = (process.env.CHANNEL_MANAGER_MODE || "mock").toLowerCase();
+const MODE = readChannelManagerMode();
 const TIMEOUT = Number.parseInt(process.env.CHANNEL_MANAGER_TIMEOUT_MS || "10000", 10);
 
 // One-shot startup warning if the SaaS will operate in mock mode in
@@ -146,6 +148,9 @@ const channelManagerRequest = async <T = any>(
   context: Pick<ChannelManagerContext, "tenantId" | "workspaceId">,
   config: AxiosRequestConfig,
 ) => {
+  if (MODE !== "api") {
+    throw new SecurityError(503, "CHANNEL_MANAGER_DISABLED");
+  }
   try {
     const response = await client.request<T>({
       ...config,

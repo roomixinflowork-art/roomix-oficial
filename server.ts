@@ -9,6 +9,10 @@ import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { channelManagerClient } from "./server/channelManagerClient.ts";
+import {
+  isChannelManagerDisabled,
+  readChannelManagerMode,
+} from "./server/channelManagerMode.ts";
 import { directChannelOutbox } from "./server/directChannelOutbox.ts";
 import { channelManagerOutboxWorker } from "./server/channelManagerOutboxWorker.ts";
 import { communicationAutomationWorker } from "./server/communicationAutomationWorker.ts";
@@ -1573,6 +1577,10 @@ export async function startServer() {
   });
 
   const sendChannelManagerError = (res: express.Response) => {
+    if (isChannelManagerDisabled()) {
+      sendError(res, 503, "CHANNEL_MANAGER_DISABLED");
+      return;
+    }
     sendError(res, 502, "CHANNEL_MANAGER_REQUEST_FAILED");
   };
 
@@ -1618,11 +1626,16 @@ export async function startServer() {
     error: unknown,
   ) => {
     const code = getChannelManagerErrorCode(error);
-    const notProvisioned = code === "CHANNEL_MANAGER_404";
-    const message = notProvisioned
+    const disabled = code === "CHANNEL_MANAGER_DISABLED" || isChannelManagerDisabled();
+    const notProvisioned = !disabled && code === "CHANNEL_MANAGER_404";
+    const message = disabled
+      ? "ROOMIX Channel Manager está desativado neste ambiente."
+      : notProvisioned
       ? "ROOMIX Channel ainda não provisionado para esta propriedade."
       : "ROOMIX Channel Manager indisponível no momento.";
-    const nextAction = notProvisioned
+    const nextAction = disabled
+      ? "Aguardar ativação segura da integração"
+      : notProvisioned
       ? "Solicitar conexão de canais"
       : "Tentar novamente em instantes";
     const diagnostic =
@@ -1636,13 +1649,13 @@ export async function startServer() {
 
     return {
       propertyName: propertyContext.property.name || propertyContext.externalPropertyId,
-      status: notProvisioned ? "not_connected" : "blocked",
+      status: disabled ? "disabled" : notProvisioned ? "not_connected" : "blocked",
       readinessScore: 0,
       mappedUnitsCount: 0,
       totalUnitsCount: 0,
       activeChannels: 0,
       channelsInSetup: 0,
-      blockedChannels: notProvisioned ? 0 : 1,
+      blockedChannels: disabled || notProvisioned ? 0 : 1,
       lastSyncAt: "",
       lastHealthCheckAt: "",
       nextAction,
@@ -1658,13 +1671,13 @@ export async function startServer() {
       entitlements: [],
       channels: [],
       mapping: [],
-      mode: process.env.CHANNEL_MANAGER_MODE || "mock",
+      mode: readChannelManagerMode(),
       planIncluded: entitlement.included,
       planCode: entitlement.planCode,
       canRunPreflight: false,
       canTestConnection: false,
       canOpenAdvancedPanel: false,
-      canRequestSetup: notProvisioned,
+      canRequestSetup: !disabled && notProvisioned,
       ...(diagnostic ? { diagnostic } : {}),
     };
   };
@@ -3816,7 +3829,7 @@ export async function startServer() {
       status: "ok",
       mode: process.env.NODE_ENV || "development",
       vercelEnvironment: process.env.VERCEL_ENV || "local",
-      channelMode: process.env.CHANNEL_MANAGER_MODE || "mock",
+      channelMode: readChannelManagerMode(),
       databaseProvider: getSafeDatabaseProvider(),
       timestamp: new Date().toISOString(),
       outbox: await directChannelOutbox.getStats(),
@@ -3901,6 +3914,14 @@ export async function startServer() {
     "/api/internal/cron/channel-manager-outbox-drain",
     asyncRoute(async (req, res) => {
       if (!authorizeCronRequest(req, res)) return;
+      if (isChannelManagerDisabled()) {
+        res.json({
+          ok: true,
+          job: "channel-manager-outbox-drain",
+          result: { skipped: true, reason: "channel_manager_disabled" },
+        });
+        return;
+      }
       const result = await channelManagerOutboxWorker.runOnce();
       res.json({ ok: true, job: "channel-manager-outbox-drain", result });
     }),
@@ -3979,6 +4000,10 @@ export async function startServer() {
   // --- End internal cron endpoints --------------------------------------------
 
   app.post("/api/webhooks/channel-manager", (req, res) => {
+    if (isChannelManagerDisabled()) {
+      sendError(res, 503, "CHANNEL_MANAGER_DISABLED");
+      return;
+    }
     const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";
     if (!validateWebhookSignature(req, rawBody)) {
       sendError(res, 401, "WEBHOOK_SIGNATURE_INVALID");
@@ -4080,6 +4105,10 @@ export async function startServer() {
     String(process.env.CHANNEL_MANAGER_INBOUND_ENABLED || "").toLowerCase() === "true";
 
   app.post("/api/webhooks/channel-manager/inbound", asyncRoute(async (req, res) => {
+    if (isChannelManagerDisabled()) {
+      sendError(res, 503, "CHANNEL_MANAGER_DISABLED");
+      return;
+    }
     const rawBody = (req as express.Request & { rawBody?: string }).rawBody || "";
     if (!validateWebhookSignature(req, rawBody)) {
       sendError(res, 401, "WEBHOOK_SIGNATURE_INVALID");
@@ -6139,7 +6168,7 @@ export async function startServer() {
         tenantId: propertyContext.tenantId,
         externalWorkspaceId: propertyContext.workspaceId,
         channelManager: {
-          mode: (process.env.CHANNEL_MANAGER_MODE || "mock").toLowerCase(),
+          mode: readChannelManagerMode(),
           baseUrlConfigured: Boolean(process.env.CHANNEL_MANAGER_BASE_URL),
           serviceTokenConfigured: Boolean(process.env.CHANNEL_MANAGER_SERVICE_TOKEN),
         },
@@ -8529,7 +8558,7 @@ export async function startServer() {
           entitlements: [],
           channels: [],
           mapping: [],
-          mode: process.env.CHANNEL_MANAGER_MODE || "mock",
+          mode: readChannelManagerMode(),
           planIncluded: false,
           planCode: entitlement.planCode,
           canRunPreflight: false,
@@ -11529,8 +11558,10 @@ export async function startServer() {
         return;
       }
 
-      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
-      const outboxEnabled = String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
+      const channelMode = readChannelManagerMode();
+      const outboxEnabled =
+        channelMode === "api" &&
+        String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
 
       await recordPersistentAudit(req, "platform_channel_manager_action", "channel_manager", rawAction, {
         action: rawAction,
@@ -11843,7 +11874,7 @@ export async function startServer() {
       // We never expose: raw cookies, session token, hashed token,
       // password hash, totp secrets, recovery codes — anything that
       // could be replayed.
-      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const channelMode = readChannelManagerMode();
       const isProduction = String(process.env.NODE_ENV || "development") === "production";
       await recordPersistentAudit(req, "platform_session_me_read", "platform_console", "session", {
         actorId: security.actorUserId,
@@ -11869,6 +11900,7 @@ export async function startServer() {
         guarantees: {
           otaReal: false,
           channelManagerProduction:
+            channelMode === "api" &&
             String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true",
           gatewayReal: false,
           fnrhProduction: false,
@@ -11897,9 +11929,11 @@ export async function startServer() {
       } catch {
         propertyCount = -1;
       }
-      const inboundMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
-      const outboxEnabled = String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
-      const hmacConfigured = Boolean(process.env.CHANNEL_MANAGER_WEBHOOK_SECRET);
+      const inboundMode = readChannelManagerMode();
+      const outboxEnabled =
+        inboundMode === "api" &&
+        String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
+      const hmacConfigured = inboundMode !== "disabled" && Boolean(process.env.CHANNEL_MANAGER_WEBHOOK_SECRET);
 
       await recordPersistentAudit(req, "platform_console.integration_status_read", "platform_console", "integration", {
         propertyCount,
@@ -12355,8 +12389,9 @@ export async function startServer() {
       const scope = String(req.body?.scope || "platform-console").trim().slice(0, 80);
       // Build a sanitized context the agent can reason over. We
       // deliberately strip anything that could carry PII or secrets.
-      const channelMode = String(process.env.CHANNEL_MANAGER_MODE || "mock");
+      const channelMode = readChannelManagerMode();
       const outboxEnabled =
+        channelMode === "api" &&
         String(process.env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED || "false") === "true";
       const context: Record<string, unknown> = {
         agentId,

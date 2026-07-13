@@ -4,6 +4,7 @@ import {
   parseOutboxNumber,
   readChannelManagerOutboxMaxAttempts,
 } from "./channelManagerOutboxConfig.ts";
+import { isChannelManagerDisabled } from "./channelManagerMode.ts";
 
 type ChannelManagerOutboxWorkerOptions = {
   enabled?: boolean;
@@ -12,6 +13,7 @@ type ChannelManagerOutboxWorkerOptions = {
   maxAttempts?: number;
   lockTimeoutMs?: number;
   workerId?: string;
+  disabledByMode?: boolean;
 };
 
 type ChannelManagerOutboxWorkerRuntimeStatus = {
@@ -30,6 +32,7 @@ type ChannelManagerOutboxWorkerRuntimeStatus = {
   lastRunRetried: number;
   lastRunFailed: number;
   lastError: string | null;
+  disabledByMode: boolean;
 };
 
 const parseBoolean = (value: unknown, fallback = false) => {
@@ -39,14 +42,18 @@ const parseBoolean = (value: unknown, fallback = false) => {
 
 export const readChannelManagerOutboxWorkerOptions = (
   env: NodeJS.ProcessEnv = process.env,
-): Required<ChannelManagerOutboxWorkerOptions> => ({
-  enabled: parseBoolean(env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED, false),
-  intervalMs: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_WORKER_INTERVAL_MS, 30_000, 1_000, 60 * 60 * 1000),
-  batchSize: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_WORKER_BATCH_SIZE, 25, 1, 250),
-  maxAttempts: readChannelManagerOutboxMaxAttempts(env),
-  lockTimeoutMs: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_LOCK_TIMEOUT_MS, 5 * 60 * 1000, 10_000, 60 * 60 * 1000),
-  workerId: env.CHANNEL_MANAGER_OUTBOX_WORKER_ID || `roomix-saas-outbox-${process.pid}-${crypto.randomUUID()}`,
-});
+): Required<ChannelManagerOutboxWorkerOptions> => {
+  const disabledByMode = isChannelManagerDisabled(env);
+  return {
+    enabled: parseBoolean(env.CHANNEL_MANAGER_OUTBOX_WORKER_ENABLED, false) && !disabledByMode,
+    intervalMs: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_WORKER_INTERVAL_MS, 30_000, 1_000, 60 * 60 * 1000),
+    batchSize: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_WORKER_BATCH_SIZE, 25, 1, 250),
+    maxAttempts: readChannelManagerOutboxMaxAttempts(env),
+    lockTimeoutMs: parseOutboxNumber(env.CHANNEL_MANAGER_OUTBOX_LOCK_TIMEOUT_MS, 5 * 60 * 1000, 10_000, 60 * 60 * 1000),
+    workerId: env.CHANNEL_MANAGER_OUTBOX_WORKER_ID || `roomix-saas-outbox-${process.pid}-${crypto.randomUUID()}`,
+    disabledByMode,
+  };
+};
 
 export const createChannelManagerOutboxWorker = (options = readChannelManagerOutboxWorkerOptions()) => {
   let timer: NodeJS.Timeout | null = null;
@@ -67,9 +74,13 @@ export const createChannelManagerOutboxWorker = (options = readChannelManagerOut
     lastRunRetried: 0,
     lastRunFailed: 0,
     lastError: null,
+    disabledByMode: Boolean(options.disabledByMode),
   };
 
   const runOnce = async () => {
+    if (status.disabledByMode) {
+      return { skipped: true, reason: "channel_manager_disabled", status: { ...status } };
+    }
     if (status.inProgress) return { skipped: true, reason: "already_running", status: { ...status } };
     status.inProgress = true;
     status.lastRunStartedAt = new Date().toISOString();

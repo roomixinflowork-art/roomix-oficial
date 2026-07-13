@@ -43,6 +43,7 @@
     "agent:availability:test": "tsx scripts/agent-availability-smoke.ts",
     "agent:room-inventory:test": "tsx scripts/agent-room-inventory-smoke.ts",
     "channel-manager:intake:test": "tsx scripts/channel-manager-intake-smoke.ts",
+    "channel-manager:mode-safety:test": "tsx scripts/channel-manager-mode-safety-smoke.ts",
     "channel-manager:outbox:drain": "tsx scripts/channel-manager-outbox-drain.ts",
     "channel-manager:outbox:test": "tsx scripts/channel-manager-outbox-smoke.ts",
     "qa:reset": "tsx scripts/qa-reset-roomix-demo.ts",

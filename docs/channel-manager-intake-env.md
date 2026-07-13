@@ -28,13 +28,19 @@ CHANNEL_MANAGER_ADVANCED_PANEL_URL=http://localhost:5173
 
 `CHANNEL_MANAGER_TIMEOUT_MS` controla o timeout das chamadas backend-to-backend. O padrão é `10000`.
 
-## Alternar Mock/API
+## Alternar o modo
 
 1. Ajustar `CHANNEL_MANAGER_MODE`.
 2. Confirmar `CHANNEL_MANAGER_BASE_URL`.
 3. Definir `CHANNEL_MANAGER_SERVICE_TOKEN` no ambiente do servidor.
 4. Reiniciar o backend do SaaS.
 5. Rodar `npm run channel-manager:intake:test` para validar contrato de headers.
+
+Valores suportados:
+
+- `disabled`: estado seguro de Produção enquanto a integração externa não estiver aprovada; sem mock e sem rede.
+- `mock`: desenvolvimento e testes locais apenas.
+- `api`: bridge real; exige credenciais corretas e homologação concluída antes da ativação.
 
 ## Feature Gate por Plano/Propriedade
 

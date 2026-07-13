@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type { NextFunction, Request, Response } from "express";
+import { readChannelManagerMode } from "./channelManagerMode.ts";
 
 export type LegacyAuthRole = "SUPER_ADMIN" | "QA" | "OWNER" | "RECEPTION" | "HOUSEKEEPING";
 
@@ -1111,7 +1112,7 @@ export const recordAuditEvent = (
 
 export const validateWebhookSignature = (req: Request, rawBody: string) => {
   const secret = process.env.CHANNEL_MANAGER_WEBHOOK_SECRET;
-  if (!secret) return process.env.CHANNEL_MANAGER_MODE === "mock";
+  if (!secret) return readChannelManagerMode() === "mock";
   const signature = String(req.headers["x-roomix-signature"] || "");
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
   const a = Buffer.from(signature);
